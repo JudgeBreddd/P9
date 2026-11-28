@@ -767,7 +767,9 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   await page.fill('#setRemoteName', 'test-host'); await page.locator('#setRemoteAdd button').click();
   await page.locator('#setRemote li', { hasText: 'test-host' }).locator('text=Added here').waitFor({ timeout: 10000 });
   assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).remotes, ['test-host']);
-  await page.locator('#setRemote').scrollIntoViewIfNeeded();
+  // O278: as O274 (the test above): Settings draws itself again when a late read lands; a scroll waiting on the old #setRemote
+  // failed as no longer in the page (CI). The scroll is one step inside the page.
+  await page.evaluate(() => document.getElementById('setRemote').scrollIntoView({ block: 'nearest' }));
   await evidence(page, 'd3-remote-list');
   await page.locator('[data-remote-remove="test-host"]').click();
   await page.locator('#setRemote li', { hasText: 'test-host' }).waitFor({ state: 'detached', timeout: 10000 });
