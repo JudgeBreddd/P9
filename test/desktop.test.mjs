@@ -245,16 +245,21 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     // reached the page, the test lost it (a hand keeps moving; the test's last move is its only one) and it is sent once more.
     // If it reached the page and the dock is still short, the page dropped it: no resend, and the size check fails.
     const reached = (w, h, timeout) => page.waitForFunction(([w, h]) => { const r = document.querySelector('#dock').getBoundingClientRect(); return Math.round(r.width) === w && Math.round(r.height) === h; }, [w, h], { timeout }).then(() => true, () => false);
-    await page.evaluate(() => { window.__moves = []; addEventListener('mousemove', (e) => window.__moves.push([e.clientX, e.clientY]), true); });
+    // O278: a bare resize:both box takes every move, at 8x CPU throttle and past its parent's edge. On a short dock these
+    // events (with ms) are what the page saw meanwhile; the move handler is main's, so a move costs what it did before.
+    await page.evaluate(() => { window.__moves = []; window.__ends = []; const t0 = performance.now();
+      addEventListener('mousemove', (e) => window.__moves.push([e.clientX, e.clientY]), true);
+      for (const type of ['blur', 'focus', 'visibilitychange', 'pointercancel', 'lostpointercapture', 'mouseup', 'mouseleave', 'contextmenu'])
+        addEventListener(type, (e) => window.__ends.push(type + '@' + Math.round(performance.now() - t0) + (e.target?.id ? '#' + e.target.id : '')), true); });
     let lostMove = '';
     const dragBy = async (gw, gh) => { const b = await dockBox(), to = [b.x + b.width + gw - 3, b.y + b.height + gh - 3], size = [Math.round(b.width + gw), Math.round(b.height + gh)];
-      await page.evaluate(() => { window.__moves.length = 0; });
+      await page.evaluate(() => { window.__moves.length = 0; window.__ends.length = 0; });
       await page.mouse.move(b.x + b.width - 3, b.y + b.height - 3); await page.mouse.down(); await page.mouse.move(...to, { steps: 6 });
       if (!(await reached(...size, 1000))) {
-        const moves = await page.evaluate(() => window.__moves), last = moves.at(-1) ?? [];
-        lostMove = `moves the page saw: ${moves.length}, last ${JSON.stringify(last)}, asked ${JSON.stringify(to.map(Math.round))}`;
+        const [moves, ends, focused] = await page.evaluate(() => [window.__moves, window.__ends, document.hasFocus()]), last = moves.at(-1) ?? [];
+        lostMove = `moves the page saw: ${moves.length}, last ${JSON.stringify(last)}, asked ${JSON.stringify(to.map(Math.round))}; other events: ${ends.join(' ') || 'none'}; window focused ${focused}`;
         if (Math.round(last[0]) !== Math.round(to[0]) || Math.round(last[1]) !== Math.round(to[1])) { lostMove += ' (never reached the page: sent again)'; await page.mouse.move(to[0] + 1, to[1] + 1); await page.mouse.move(...to); await reached(...size, 2000); }
-        else lostMove += ' (reached the page, which did not resize: a page bug)';
+        else lostMove += ' (reached the page, and the dock stayed short: the other events above are what the page saw meanwhile)';
       }
       await page.mouse.up(); return await dockBox(); };
     let d2 = await dragBy(120, 80), drags = 1, why = '';

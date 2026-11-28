@@ -267,20 +267,27 @@ export function watchStartup(page) {
 export async function waitStartup(page, watch, locator, { what, chat, timeout }) {
   const started = Date.now();
   return locator.waitFor({ timeout }).catch(async (error) => {
-    const seen = await page.evaluate(async (chat) => {
+    // O278: the page as it was at the timeout, taken before any read (a row drawn while one is out would hide the empty list).
+    const seen = await Promise.race([page.evaluate(async (chat) => {
+      const nav = document.querySelector('#nav'), r = chat && document.querySelector('#navList .row[data-chat="' + chat + '"]');
+      const drawn = { note: document.querySelector('#dataNote')?.textContent, focus: document.querySelector('.shell')?.dataset.focus, hidden: document.hidden,
+        rows: document.querySelectorAll('#navList .row').length, wrap: r ? r.closest('.rowwrap')?.outerHTML.slice(0, 400) ?? null : null,
+        // The list is never drawn while the panel is folded to the strip (panel.mjs stripped()).
+        panel: { collapsed: nav?.hasAttribute('data-collapsed'), narrow: nav?.parentElement?.hasAttribute('data-narrow'), width: innerWidth, strip: document.querySelectorAll('#rBots > *').length, html: document.querySelector('#navList')?.innerHTML.length } };
       const timed = async (action, body) => {
         const at = performance.now();
         const r = await Promise.race([Promise.resolve().then(() => window.p9.chat(action, body)).catch((e) => ({ status: String(e) })), new Promise((resolve) => setTimeout(() => resolve({ status: 'no answer', capped: true }), 3000))]);
         return { r, line: action + ' ' + r.status + (r.capped ? ' > 3000' : ' ' + Math.round(performance.now() - at)) + ' ms' };
       };
-      // events needs chat ids: the one waited on, else every listed chat (none listed: skipped, it would only answer 400).
-      const list = await timed('list', {}), only = chat ? [chat] : (list.r.body?.conversations || []).map((c) => c.id);
-      const events = only.length ? await timed('events', { after: 0, only, tail: 200 }) : { r: {}, line: 'events skipped (no chat listed)' }, profiles = await timed('profiles', {});
-      const r = chat && document.querySelector('#navList .row[data-chat="' + chat + '"]');
-      return { reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line], note: document.querySelector('#dataNote')?.textContent,
-        focus: document.querySelector('.shell')?.dataset.focus, hidden: document.hidden, rows: document.querySelectorAll('#navList .row').length, wrap: r ? r.closest('.rowwrap')?.outerHTML.slice(0, 400) ?? null : null,
+      // Fresh reads now, not the page's own startup reads. The list is drawn only after agents, profiles and start defaults
+      // answer (chat-view list()), so all three are timed; they run together. events needs chat ids: the one waited on, else
+      // every listed chat (none listed: skipped, it would only answer 400).
+      const [list, profiles, agents, starts] = await Promise.all([timed('list', {}), timed('profiles', {}), timed('agents', {}), timed('newChatDefaults', {})]);
+      const only = chat ? [chat] : (list.r.body?.conversations || []).map((c) => c.id);
+      const events = only.length ? await timed('events', { after: 0, only, tail: 200 }) : { r: {}, line: 'events skipped (no chat listed)' };
+      return { ...drawn, reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line, agents.line, starts.line],
         listed: (list.r.body?.conversations || []).map((c) => ({ id: c.id.slice(0, 8), state: c.state })) };
-    }, chat ?? null).catch((e) => String(e));
+    }, chat ?? null).catch((e) => String(e)), new Promise((resolve) => setTimeout(() => resolve('the page did not answer in 8 s'), 8000).unref())]);
     console.log('startup wait timed out (' + what + '): ' + JSON.stringify({ afterWindowMs: Date.now() - watch.opened, waitedMs: Date.now() - started, seen, logged: watch.logged }));
     throw error;
   });
