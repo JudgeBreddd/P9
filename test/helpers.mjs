@@ -276,8 +276,11 @@ export async function waitStartup(page, watch, locator, { what, chat, timeout })
       // events needs chat ids: the one waited on, else every listed chat (none listed: skipped, it would only answer 400).
       const list = await timed('list', {}), only = chat ? [chat] : (list.r.body?.conversations || []).map((c) => c.id);
       const events = only.length ? await timed('events', { after: 0, only, tail: 200 }) : { r: {}, line: 'events skipped (no chat listed)' }, profiles = await timed('profiles', {});
+      // O278: the list is drawn only after agents, profiles and start defaults answer (chat-view list()), and never while the panel is folded to the strip.
+      const agents = await timed('agents', {}), starts = await timed('newChatDefaults', {}), nav = document.querySelector('#nav');
       const r = chat && document.querySelector('#navList .row[data-chat="' + chat + '"]');
-      return { reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line], note: document.querySelector('#dataNote')?.textContent,
+      return { reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line, agents.line, starts.line],
+        panel: { collapsed: nav?.hasAttribute('data-collapsed'), narrow: nav?.parentElement?.hasAttribute('data-narrow'), width: innerWidth, strip: document.querySelectorAll('#rBots > *').length, html: document.querySelector('#navList')?.innerHTML.length }, note: document.querySelector('#dataNote')?.textContent,
         focus: document.querySelector('.shell')?.dataset.focus, hidden: document.hidden, rows: document.querySelectorAll('#navList .row').length, wrap: r ? r.closest('.rowwrap')?.outerHTML.slice(0, 400) ?? null : null,
         listed: (list.r.body?.conversations || []).map((c) => ({ id: c.id.slice(0, 8), state: c.state })) };
     }, chat ?? null).catch((e) => String(e));
