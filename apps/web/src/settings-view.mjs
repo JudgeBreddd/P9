@@ -394,7 +394,7 @@ let tabFailed = false, tabSaving = null;
 const tabNote = () => tabFailed ? 'P9 did not answer; try again in a moment.' : 'Off: Usage shows Limits alone, here and on the phone. P9 still records every turn.';
 function renderSettings() {
   const on = Object.values(outer.settings.focus).filter(Boolean).length;
-  // O278: a redraw while Settings is open (its reads landing, the agents' lists, a toggle) keeps the drawn device list,
+  // O278: a redraw while Settings is open, as its reads land or a toggle changes, keeps the drawn device list,
   // its Try again and its 5 s loop, instead of loading it again; opening Settings, or a new host, loads it fresh.
   const host = String(outer.serverInfo?.host ?? ''), kept = outer.$('#setDlg').open ? outer.$('#setDevicesList') : null;
   outer.$('#setBody').innerHTML = `<div class="set-row"><a data-slot="button" data-variant="outline" id="setDocs" href="https://github.com/JudgeBreddd/p9#readme" target="_blank" rel="noopener">P9 docs on GitHub</a><button data-slot="button" data-variant="outline" id="setAm">Anymouse</button>${window.p9?.chat ? '<button data-slot="button" data-variant="outline" id="setWel">Setup</button>' : ''}<span class="spacer"></span>${info('The P9 guide (opens on GitHub), Anymouse (a note to P9\'s makers: an idea, a bug or a gripe) and Setup (the first-start window again).', 'settings')}</div>`
