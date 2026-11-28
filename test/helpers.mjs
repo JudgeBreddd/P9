@@ -287,7 +287,7 @@ export async function waitStartup(page, watch, locator, { what, chat, timeout })
       const events = only.length ? await timed('events', { after: 0, only, tail: 200 }) : { r: {}, line: 'events skipped (no chat listed)' };
       return { ...drawn, reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line, agents.line, starts.line],
         listed: (list.r.body?.conversations || []).map((c) => ({ id: c.id.slice(0, 8), state: c.state })) };
-    }, chat ?? null).catch((e) => String(e)), new Promise((resolve) => setTimeout(() => resolve('the page did not answer in 8 s'), 8000))]);
+    }, chat ?? null).catch((e) => String(e)), new Promise((resolve) => setTimeout(() => resolve('the page did not answer in 8 s'), 8000).unref())]);
     console.log('startup wait timed out (' + what + '): ' + JSON.stringify({ afterWindowMs: Date.now() - watch.opened, waitedMs: Date.now() - started, seen, logged: watch.logged }));
     throw error;
   });
