@@ -259,7 +259,7 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
         const [moves, ends, focused] = await page.evaluate(() => [window.__moves, window.__ends, document.hasFocus()]), last = moves.at(-1) ?? [];
         lostMove = `moves the page saw: ${moves.length}, last ${JSON.stringify(last.slice(0, 2))}, asked ${JSON.stringify(to.map(Math.round))}, at ms ${moves.map(m => m[2]).join(' ')}; other events: ${ends.join(' ') || 'none'}; window focused ${focused}`;
         if (Math.round(last[0]) !== Math.round(to[0]) || Math.round(last[1]) !== Math.round(to[1])) { lostMove += ' (never reached the page: sent again)'; await page.mouse.move(to[0] + 1, to[1] + 1); await page.mouse.move(...to); await reached(...size, 2000); }
-        else lostMove += ' (reached the page, which did not resize: a page bug)';
+        else lostMove += ' (reached the page, which did not resize: the drag was ended under it, see other events)';
       }
       await page.mouse.up(); return await dockBox(); };
     let d2 = await dragBy(120, 80), drags = 1, why = '';
