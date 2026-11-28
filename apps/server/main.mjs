@@ -1,6 +1,6 @@
 import { mkdir, open, lstat, chmod, unlink, readdir, realpath, readFile, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { constants, unlinkSync } from 'node:fs';
+import { constants } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
@@ -223,11 +223,11 @@ let stopping = false;
 function stop() {
   if (stopping) return;
   stopping = true;
-  // O278: a forced or failed stop still takes desktop.json down. It says a daemon runs here; the background script's stop waits
-  // only for the lock (freed at exit), and the desktop reads it to connect.
-  const failed = () => { try { unlinkSync(path.join(values.state, 'desktop.json')); } catch {} process.exit(1); };
+  // O300: desktop.json goes first, so a forced or failed stop does not leave it saying a daemon runs here (the background
+  // script's stop waits only for the lock, and the desktop reads it to connect). Async, so a stalled disk cannot hold the exit.
+  const gone = unlink(path.join(values.state, 'desktop.json')); gone.catch(() => {});
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
-  setTimeout(() => { server.closeAllConnections(); failed(); }, 10000).unref();
+  setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
   const usage = Promise.all(Object.values(polls).map((poll) => poll.close()));
@@ -241,11 +241,11 @@ function stop() {
       await drainSaves();
       await usage; // W2 FIX1: a usage read still opening closes its process before the exit
       server.closeAllConnections();
-      await unlink(path.join(values.state, 'desktop.json'));
+      await gone;
       if (windows) await new Promise((resolve) => workspaceLock.close(resolve));
       else await workspaceLock?.close();
       process.exit(0);
-    } catch { failed(); }
+    } catch { process.exit(1); }
   });
 }
 process.on('SIGTERM', stop);
