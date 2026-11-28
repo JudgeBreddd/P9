@@ -223,6 +223,9 @@ let stopping = false;
 function stop() {
   if (stopping) return;
   stopping = true;
+  // O300: desktop.json goes first, so a forced or failed stop does not leave it saying a daemon runs here (the background
+  // script's stop waits only for the lock, and the desktop reads it to connect). Async, so a stalled disk cannot hold the exit.
+  const gone = unlink(path.join(values.state, 'desktop.json')); gone.catch(() => {});
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
@@ -238,11 +241,11 @@ function stop() {
       await drainSaves();
       await usage; // W2 FIX1: a usage read still opening closes its process before the exit
       server.closeAllConnections();
-      await unlink(path.join(values.state, 'desktop.json'));
+      await gone;
       if (windows) await new Promise((resolve) => workspaceLock.close(resolve));
       else await workspaceLock?.close();
       process.exit(0);
-    } catch { process.exit(1); }
+    } catch { await gone.catch(() => {}); process.exit(1); } // its removal may still be pending; the 10 s exit still caps it
   });
 }
 process.on('SIGTERM', stop);
