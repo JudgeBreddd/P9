@@ -49,6 +49,9 @@ test('O264: files sent with an accepted message stay gone after a reload when th
   await page.evaluate(() => { indexedDB.open = () => ({}); });
   await send(page, 'accepted');
   await page.waitForFunction(() => !document.querySelectorAll('#attached .chip-img, #attached .chip-file').length, null, { timeout: 10000 });
+  // O278: the chips leave the box when the send starts (its card holds them), not when it is answered; a reload before the
+  // 202 is handled brings the send back unanswered with its files, so the files were never marked sent (9 and 11 of 30 runs, three at a time; 0 of 30 with this wait).
+  await sent(page);
   assert.equal(posts.length, 2); assert.deepEqual([posts[1].images?.length, posts[1].files?.length], [1, 1], 'the accepted send carried both files');
   await page.reload(); await page.waitForSelector('#prompt', { state: 'visible', timeout: 15000 });
   assert.deepEqual(await settled(page, 0), { chips: 0, stored: 0 }, 'the sent files came back after the reload');

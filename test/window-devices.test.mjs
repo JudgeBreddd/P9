@@ -54,6 +54,11 @@ test('O205: Settings lists a waiting phone (code, lapse time) and a signed-in on
   await page.locator('#setDlg[open]').waitFor();
   await page.locator('[data-set-page="Remote Connect"]').click();
   await page.locator('#setDevices').getByText('The device list did not load.').waitFor({ timeout: 10000 });
+  // O278: a Settings redraw (its reads landing late, the agents' lists, a toggle) keeps this list and its Try again; it
+  // used to load the list again, so a slow runner's late redraw took the button from under the click (main e68cd16b).
+  const retry = await page.locator('#setDevices [data-devices-retry]').elementHandle();
+  await page.evaluate(() => document.querySelector('#setWarn').dispatchEvent(new Event('change')));
+  assert.ok(await retry.evaluate((b) => b.isConnected), 'a Settings redraw kept the device list and its Try again');
   await cdp.send('Network.setBlockedURLs', { urls: [] });
   await page.locator('#setDevices [data-devices-retry]').click();
   const list = page.locator('#setDevices'), waiting = list.locator('li', { hasText: 'Kitchen tablet' }), signed = list.locator('li', { hasText: 'Pixel' });

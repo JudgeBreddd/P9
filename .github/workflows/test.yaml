@@ -141,6 +141,10 @@ jobs:
     env: &linux-env
       GITLEAKS: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      # O278: Electron's own log lines go to stderr, which Playwright prints only when a launch fails. Three tests have
+      # died at "Process failed to launch!" with nothing said (well under 1 in 1000 launches, not reproduced in 30 runs
+      # three at a time); this makes the next one say why.
+      ELECTRON_ENABLE_LOGGING: 1
     steps: &linux-steps
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
