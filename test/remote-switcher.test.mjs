@@ -52,6 +52,7 @@ test('O248 the switcher opens at once on a remote over a slow link', { skip, tim
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
   const page = await app.firstWindow({ timeout: 60000 });
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  let loads = 0; page.on('load', () => { loads += 1; }); // for a click that opened nothing: a reload under it starts in Chat (controller.mjs setFocus('chat'))
   await page.setViewportSize({ width: 1400, height: 900 }).catch(() => {});
   await page.locator('#serverBadge', { hasText: 'test-host' }).waitFor({ timeout: 120000 });
   await page.locator('#navList .row[data-chat]').nth(3).waitFor({ timeout: 120000 });
@@ -60,7 +61,12 @@ test('O248 the switcher opens at once on a remote over a slow link', { skip, tim
   // open; the focus pane shown), then it is closed again. ms from the click.
   const timed = async (name, click, open, close) => {
     const t0 = Date.now(); await click();
-    await open().catch((e) => { throw new Error(name + ' not open in 30 s: ' + e.message); });
+    await open().catch(async (e) => {
+      // ponytail: what the window showed, for a click that opened nothing (O278: once in 7 CI runs, 0 in 30 dev-space runs)
+      const shown = await page.evaluate(() => ({ focus: document.querySelector('.shell')?.dataset.focus, on: [...document.querySelectorAll('.fpane.on')].map((p) => p.dataset.focus),
+        dev: document.querySelector('#rDev')?.hidden ? 'hidden' : document.querySelector('#rDev')?.getAttribute('aria-pressed'), dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id) })).catch((x) => x.message);
+      throw new Error(name + ' not open in 30 s (page loads ' + loads + ', ' + JSON.stringify(shown) + '): ' + e.message);
+    });
     const ms = Date.now() - t0; await close(); return [name, ms];
   };
   const round = async () => Object.fromEntries([
