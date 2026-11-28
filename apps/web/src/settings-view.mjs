@@ -394,6 +394,9 @@ let tabFailed = false, tabSaving = null;
 const tabNote = () => tabFailed ? 'P9 did not answer; try again in a moment.' : 'Off: Usage shows Limits alone, here and on the phone. P9 still records every turn.';
 function renderSettings() {
   const on = Object.values(outer.settings.focus).filter(Boolean).length;
+  // O278: a redraw while Settings is open (its reads landing, the agents' lists, a toggle) keeps the drawn device list,
+  // its Try again and its 5 s loop, instead of loading it again; opening Settings, or a new host, loads it fresh.
+  const host = String(outer.serverInfo?.host ?? ''), kept = outer.$('#setDlg').open ? outer.$('#setDevicesList') : null;
   outer.$('#setBody').innerHTML = `<div class="set-row"><a data-slot="button" data-variant="outline" id="setDocs" href="https://github.com/JudgeBreddd/p9#readme" target="_blank" rel="noopener">P9 docs on GitHub</a><button data-slot="button" data-variant="outline" id="setAm">Anymouse</button>${window.p9?.chat ? '<button data-slot="button" data-variant="outline" id="setWel">Setup</button>' : ''}<span class="spacer"></span>${info('The P9 guide (opens on GitHub), Anymouse (a note to P9\'s makers: an idea, a bug or a gripe) and Setup (the first-start window again).', 'settings')}</div>`
     + (window.p9?.setSettings ? `<div class="set-row"><span><strong>Zoom</strong><span class="muted sm">Ctrl = and Ctrl - from the shell; Ctrl 0 resets</span></span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="icon-sm" id="zOut" title="Zoom out">−</button><span class="mono" id="zVal">${Math.round(outer.settings.zoom * 100)}%</span><button data-slot="button" data-variant="outline" data-size="icon-sm" id="zIn" title="Zoom in">+</button><button data-slot="button" data-variant="ghost" data-size="sm" id="zReset">Reset</button>${info('Makes everything in this window bigger or smaller, in every focus mode.', 'settings')}</div>` : '')
     + `<label class="set-row"><span><strong>Your name</strong><span class="muted sm">Cards waiting on you put this name after "needs". Empty: no name.</span></span><span class="spacer"></span><input data-slot="input" id="setName" maxlength="40" autocomplete="off" spellcheck="false">${info('Cards that wait on you put this name after "needs". Empty: no name.', 'settings')}</label>`
@@ -419,7 +422,8 @@ function renderSettings() {
     devices.innerHTML = '<div class="set-row"><span class="warn sm" role="alert">The device list did not load.</span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="sm" data-devices-retry>Try again</button></div>';
     devices.querySelector('[data-devices-retry]').onclick = () => { devices.innerHTML = '<p class="muted sm">Loading…</p>'; loadDevices(); };
   });
-  if (devices) loadDevices();
+  if (devices && kept?.dataset.host === host) devices.replaceWith(kept);
+  else if (devices) { devices.dataset.host = host; loadDevices(); }
   const zoom = z => saveSettings({ ...outer.settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 });
   if (outer.$('#zIn')) { outer.$('#zIn').onclick = () => zoom(outer.settings.zoom + 0.1); outer.$('#zOut').onclick = () => zoom(outer.settings.zoom - 0.1); outer.$('#zReset').onclick = () => zoom(1); }
   outer.$('#setName').value = outer.settings.name || '';
