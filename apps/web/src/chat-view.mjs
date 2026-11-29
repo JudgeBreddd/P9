@@ -3,7 +3,7 @@ import { artifactView, artifactsIn, KIND_NAMES, chipArtifact } from './artifact.
 import { pastedFiles, quoted, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
-import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted } from './composer.mjs';
+import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
 import { LABEL, projectOf } from './panel.mjs'; import { fillAgents } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
@@ -105,7 +105,12 @@ function chatItems(s) {
   return out.filter(it => it.type !== 'artifact' || versions.get(it.art.title).at(-1) === it.art).map(it => it.type === 'artifact' ? { ...it, versions: versions.get(it.art.title) } : it).reverse();
 }
 // The daemon's workspace folder, once, from the setup read the welcome screen uses (the agents' paths are absolute under it).
-const loadWs = () => { if (CF.asked) return; CF.asked = true; outer.loadSetup().then(b => { CF.ws = b?.workspace ?? null; if (!CF.ws) CF.asked = false; renderChatFiles(); }, () => { CF.asked = false; }); };
+const loadWs = () => { if (CF.asked) return; const ask = CF.asked = {}; outer.loadSetup().then(b => { if (CF.asked !== ask) return; CF.ws = b?.workspace ?? null; if (!CF.ws) CF.asked = false; renderChatFiles(); }, () => { if (CF.asked === ask) CF.asked = false; }); };
+// #606 review: Setup's Change the folder, in this window. The page takes the folder the change answers with (the same one when
+// cancelled), so the list's paths and Open in Dev follow it at once: no read in between. CF.asked is a read in flight (an object);
+// one from before the change finds another value there and is dropped.
+// ponytail: a chat from the old folder keeps its relative paths, which now name files under the new one (refused when not there).
+const wsChanged = ws => { if (typeof ws !== 'string' || !ws || ws === CF.ws) return; CF.ws = ws; CF.asked = true; CF.html = null; if (outer.side.current()?.slot === 'chat-files') renderChatFiles(); };
 function openChatFiles(sid) {
   if (CF.sid !== sid && outer.side.current()?.slot === 'chat-files') localStorage.removeItem(cfKey(CF.sid)); // one list open at a time
   if (CF.sid !== sid) CF.tab = localStorage.getItem(cfKey(sid)) === 'changes' ? 'changes' : 'artifacts';
@@ -1130,7 +1135,11 @@ const editFiles = (d, tool) => {
   const paths = [d.rawInput?.file_path, d.rawInput?.notebook_path, ...(Array.isArray(d.locations) ? d.locations.map(l => l?.path) : []), ...diffs.map(c => c.path), ...(tool.files ?? []).map(f => f.path)].filter(p => typeof p === 'string' && p);
   const was = p => tool.files?.find(f => f.path === p), created = p => { const c = diffs.find(c => c.path === p); return c ? diffCreated(c) : was(p)?.created ?? /^Write\b/.test(tool.title); };
   const deleted = p => { const c = diffs.find(c => c.path === p); return c ? diffDeleted(c) : !!was(p)?.deleted; };
-  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), diff: rows(p) })) : tool.files;
+  // F10 B: where Changes > Open in Dev puts the cursor (diffLine): the file's first diff in the call, from the line the call's locations
+  // report for it. The reported line is kept (at), since it may come with the call and the diff with a later update (round 2).
+  const at = p => (Array.isArray(d.locations) ? d.locations : []).find(l => l?.path === p && Number.isSafeInteger(l.line))?.line ?? was(p)?.at;
+  const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
+  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
 const toolText = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(-4000);
 // Item 19, plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
@@ -1529,5 +1538,5 @@ async function loadChat() {
     try { outer.renderTabs(); renderChats(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
   }
 }
-  return { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, loadChat, keepPlace, sentImgs, takenBack, turnsOf };
+  return { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, loadChat, keepPlace, sentImgs, takenBack, turnsOf, wsChanged };
 }

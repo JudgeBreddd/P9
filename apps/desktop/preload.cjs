@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   onServerUpdate: (callback) => { ipcRenderer.on('p9:server-update', (_event, update) => callback(update)); },
   pickVault: () => ipcRenderer.invoke('p9:pick-vault'), // row 73: the Obsidian vault folder, through the native picker
   pickFolder: (kind) => ipcRenderer.invoke('p9:pick-folder', ...(kind === undefined ? [] : [kind])),
+  openInDev: (path, line) => ipcRenderer.invoke('p9:open-in-dev', { path, line }), // F10 B: Changes > Open in Dev, at the changed line
   onFocus: (callback) => { ipcRenderer.on('p9:focus', (_event, focus) => callback(focus)); },
   terminal: (action, payload) => ipcRenderer.invoke('p9:terminal', action, payload),
   terminalOpen: (id) => ipcRenderer.invoke('p9:terminal-open', id),

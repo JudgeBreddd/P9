@@ -7,6 +7,7 @@ import { KIND_NAMES } from './artifact.mjs';
 const fwd = p => String(p).replace(/\\/g, '/');
 // An agent's file path as a workspace path ('proj/notes.md'), or null outside the workspace (or while its path is not known
 // yet). A relative path is from the chat's folder.
+const ABS = /^(\/|[A-Za-z]:[\\/])/;
 function wsPath(CF, p, folder) {
   p = fwd(p); const ws = CF.ws && fwd(CF.ws).replace(/\/$/, '');
   const rel = /^(\/|[A-Za-z]:\/)/.test(p) ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
@@ -34,7 +35,8 @@ export function linesOf(ws) {
 }
 
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
-  const b = outer.side.body, changes = CF.tab === 'changes';
+  // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
+  const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
   const row = (it, i) => {
     if (it.type === 'artifact') return `<li><button type="button" class="cf-item" data-cf="${i}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[it.art.kind])}</span><span class="cf-name">${esc(it.art.title)}</span><span class="cf-sub">Artifact${it.versions.length > 1 ? ` · ${it.versions.length} versions` : ''}</span></button></li>`;
@@ -43,7 +45,11 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
     const ws = writes(s, it.path), { add, del } = linesOf(ws);
     const lines = add || del ? `<span class="cf-lines" title="${add} line${add === 1 ? '' : 's'} added, ${del} removed, over ${ws.length} write${ws.length === 1 ? '' : 's'} in this chat"><span class="cf-add">+${add}</span> <span class="cf-del">−${del}</span></span>` : '';
     return `<li><button type="button" data-cf="${i}" title="Show the changes to ${esc(shown)} (read-only)" class="cf-item" data-cf-file><span class="art-kind">Diff</span><span class="cf-name">${esc(shown.slice(cut + 1))}</span>${lines}<span class="cf-sub">${esc(kindOf(ws) + ' · ' + where)}</span></button>`
-      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button></li>`;
+      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button>`
+      // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again). #606 review: and
+      // only an absolute path (ACP's are): a relative one can't be placed once Setup may have changed the folder, so an old chat's
+      // file never opens a same-named one in the new folder. ponytail: an agent that reports relative paths gets no Open in Dev.
+      + (dev && CF.ws && rel !== null && ABS.test(it.path) && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '') + '</li>';
   };
   const tab = (id, label, n) => `<button type="button" role="tab" ${GH} data-cf-tab="${id}" aria-selected="${CF.tab === id}">${label} <span class="cf-n">${n}</span></button>`;
   const html = `<div class="cf-tabs" role="tablist">${tab('artifacts', 'Artifacts', arts.length)}${tab('changes', 'Changes', files.length)}</div>`
@@ -57,6 +63,14 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
   CF.html = html; b.innerHTML = html;
   b.querySelectorAll('[data-cf-tab]').forEach(el => el.onclick = () => { CF.tab = el.dataset.cfTab; localStorage.setItem(cfKey(CF.sid), CF.tab); again(); });
   b.querySelectorAll('[data-cf]').forEach(el => el.onclick = () => { const it = items[+el.dataset.cf]; if (it.type === 'artifact') openArtifact({ ...it.art, sid: s.id, list: true, versions: it.versions.map(v => ({ ...v, sid: s.id })) }); else openChange(CF, s, it, openArtifact); });
+  // The path as the agent wrote it (absolute), not wsPath's: a backslash in a Linux name stays in the name. The line is the newest
+  // write's first changed line (editFiles, diffLine). The desktop checks the file, here or on the remote.
+  b.querySelectorAll('[data-cf-dev]').forEach(el => el.onclick = async () => {
+    const it = items[+el.dataset.cfDev];
+    const r = outer.focusOn('dev') ? await window.p9.openInDev(it.path, writes(s, it.path).at(-1)?.line ?? 1).catch(() => null) : { error: 'dev-off' };
+    if (r?.ok) return;
+    el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
+  });
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call

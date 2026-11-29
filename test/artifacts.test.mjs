@@ -385,7 +385,7 @@ async function chatDesktop(t, prompts, prepare) {
     assert.equal(await page.locator('#side .art').getAttribute('data-rendered'), 'rendered');
     return (await page.locator('#side .art-frame').elementHandle()).contentFrame();
   };
-  return { id, turn, page, shot, show, frame, app };
+  return { id, turn, page, shot, show, frame, app, instance };
 }
 
 test('artifacts: the chat files panel has an Artifacts tab and a Changes tab; an edited file shows its diff, read-only', { timeout: 120000 }, async (t) => {
@@ -459,6 +459,94 @@ test('O222: the Changes tab tells a v2 edited file from a created one, and shows
   const f = await frame();
   assert.deepEqual(await f.locator('.del').allTextContents(), ['- old line']);
   assert.deepEqual(await f.locator('.add').allTextContents(), ['+ new line']);
+});
+
+// F10 PR B: Changes > Open in Dev. The row's button asks the desktop (p9:open-in-dev, the same checks as p9 edit) to open the
+// file at its first changed line, and the shell goes to Dev. The editor itself needs the Linux editor host: test/cli.test.mjs
+// checks that a request reaches its tab at the line; here the page's request (path and line) and the desktop's answer.
+test('F10 B: a changed file opens in Dev at its first changed line; a missing file, an outside path, a folder and line 0 do not', { timeout: 120000 }, async (t) => {
+  const { page, show, shot, app, instance } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], proj => writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'));
+  const { button } = await show();
+  await button.click();
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  await page.locator('#side .cf-item[data-cf-file] .cf-sub', { hasText: 'Created · proj' }).waitFor({ timeout: 8000 });
+  const dev = name => page.locator('#side li', { hasText: name }).locator('[data-cf-dev]');
+  assert.equal(await dev('kept.md').textContent(), 'Open in Dev');
+  assert.equal(await dev('p9-outside.md').count(), 0, 'a file outside the workspace has no Open in Dev');
+  assert.equal(await page.locator('#side li', { hasText: 'p9-outside.md' }).count(), 1);
+  // #606 review: a relative path cannot be placed once the folder may have changed (ACP's paths are absolute): listed, no button.
+  assert.equal(await dev('rel.md').count(), 0, 'a relative path has no Open in Dev');
+  assert.equal(await page.locator('#side li', { hasText: 'rel.md' }).count(), 1);
+  await shot('f10-open-in-dev');
+  const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
+  // kept.md is on disk: the shell goes to Dev.
+  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel (#608).
+  assert.ok(await page.locator('#cards .card').first().isVisible(), 'a card is showing');
+  await dev('kept.md').click();
+  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
+  await page.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
+  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat', null, { timeout: 10000 });
+  // fresh.md was reported but never written: refused, said on the button, and the shell stays.
+  await dev('fresh.md').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].some(b => b.textContent === 'Could not open'), null, { timeout: 10000 });
+  assert.equal(await focus(), 'chat');
+  // The desktop refuses what p9 edit refuses: a path outside the workspace, a relative path, line 0.
+  for (const [p, line] of [['/etc/hostname', 1], ['proj/kept.md', 1], [path.join(instance.workspace, 'proj', 'kept.md'), 0], [path.join(instance.workspace, 'proj'), 1]]) {
+    const r = await page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
+    assert.deepEqual(r, { ok: false }, JSON.stringify([p, line]));
+  }
+  assert.equal(await focus(), 'chat');
+  // What the page asks for: the file's absolute path and its first changed line (the hunk starts at 3; one context row).
+  await app.evaluate(({ ipcMain }) => { globalThis.asked = []; ipcMain.removeHandler('p9:open-in-dev'); ipcMain.handle('p9:open-in-dev', (_e, a) => { globalThis.asked.push(a); return { ok: true }; }); });
+  await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].every(b => b.textContent === 'Open in Dev'), null, { timeout: 5000 });
+  await dev('kept.md').click();
+  for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.asked.length)); i++) await page.waitForTimeout(100);
+  const asked = await app.evaluate(() => globalThis.asked);
+  assert.equal(asked.length, 1); assert.equal(asked[0].line, 4);
+  assert.ok(path.isAbsolute(asked[0].path) && asked[0].path.endsWith('/proj/kept.md'), asked[0].path);
+  // Round 1: the line of an edit with no hunks. A whole-file old and new text: its first changed line (5). An edited piece: the
+  // line the agent reported (40) plus the unchanged rows before the change (1). A backslash in a name is kept, not made a folder.
+  const ask = async name => {
+    const n = await app.evaluate(() => globalThis.asked.length);
+    await dev(name).click();
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.asked.length)) === n; i++) await page.waitForTimeout(100);
+    return app.evaluate(() => globalThis.asked.at(-1));
+  };
+  assert.equal((await ask('whole.md')).line, 5, 'whole-file text: the first changed line');
+  // #606 round 1 (fresh): a reported line is a line of the file (ACP locations), so it is used as it is, never moved by the diff's text.
+  assert.equal((await ask('whole2.md')).line, 5, 'whole-file text with a reported line: that line');
+  assert.equal((await ask('frag.md')).line, 40, 'an edited piece: the reported line');
+  const bs = await ask('b.md');
+  assert.ok(bs.path.endsWith('/proj/a\\b.md'), 'the name as the agent wrote it: ' + bs.path);
+  // Dev turned off in Settings: no Open in Dev, so nothing is asked for that would open later.
+  const before = await app.evaluate(() => globalThis.asked.length);
+  await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.uncheck('#setF-dev'); await page.click('#setClose');
+  await page.waitForFunction(() => document.querySelector('[data-focus-btn="dev"]')?.hidden, null, { timeout: 5000 });
+  await page.locator('#side .cf-tabs [role=tab]').nth(0).click(); await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  await page.locator('#side li', { hasText: 'kept.md' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#side [data-cf-dev]').count(), 0, 'Dev off: no Open in Dev');
+  assert.equal(await app.evaluate(() => globalThis.asked.length), before);
+  // #606 review (fresh round 1, round 2, the cut, the redesign): Setup's Change the folder, in this window, with main's change stood
+  // in. The page takes the folder the change answers with, error or not: cancelled (the same folder back), Open in Dev still opens
+  // the file; changed, or failed half-way on a third folder, the old folder's files have no button (never a same-named file in the
+  // new one); back to the first folder, the button is back at once (no read in between).
+  await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.check('#setF-dev'); await page.click('#setClose');
+  await page.locator('#side [data-cf-dev]').first().waitFor({ timeout: 5000 });
+  const change = async ws => {
+    await app.evaluate(({ ipcMain }, ws) => { ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => (typeof ws === 'string' ? { workspace: ws } : ws)); }, ws);
+    await page.evaluate(() => new Promise(r => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.act = 'change'; document.getElementById('welDlg').append(b); b.click(); b.remove(); setTimeout(r, 300); }));
+  };
+  await change(instance.workspace);
+  assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');
+  const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
+  await mkdir(path.join(wsB, 'proj'), { recursive: true }); await writeFile(path.join(wsB, 'proj', 'kept.md'), 'another file\n');
+  await change(wsB);
+  assert.equal(await dev('kept.md').count(), 0, "changed: the old folder's file has no button, though the new folder has one by that name");
+  assert.equal(await page.locator('#side li', { hasText: 'kept.md' }).count(), 1, 'the list stays');
+  await change(instance.workspace);
+  assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'back to the first folder: the button at once');
+  await change({ error: 'workspace-not-started', detail: 'daemon-not-answering', workspace: path.join(path.dirname(wsB), 'work-c') });
+  assert.equal(await dev('kept.md').count(), 0, 'a change that failed half-way on a third folder: no button');
 });
 
 // MC-15: a file the agent changed through the shell (no edit call) is in the Changes tab, with its diff (shell-edits.mjs).

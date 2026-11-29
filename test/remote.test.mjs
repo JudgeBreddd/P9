@@ -351,6 +351,35 @@ test('Temporary or Always on in the window: the question, the status line, the a
 // layer goes and the window is on the remote.
 // P20 on the desktop: over the remote's ssh link a long open chat loads its newest 200 blocks, not its whole history;
 // Show earlier reads the blocks before them, in order, until the first message.
+// F10 PR B on a remote: Changes > Open in Dev asks the remote's daemon for the file (in its workspace, a file, not a folder) and
+// opens it in Dev there; main refused every remote file.
+test('F10 B on a remote: Open in Dev opens a file of the remote workspace; a missing file, a folder, a link, line 0 and a path outside do not', { skip, timeout: 90000 }, async (t) => {
+  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
+  await mkdir(path.join(remote.workspace, 'proj'), { recursive: true });
+  await writeFile(path.join(remote.workspace, 'proj', 'kept.md'), 'one\ntwo\nthree\n');
+  // A link the remote's listing does not follow, though its target is a file of the workspace: here both daemons share one
+  // disk, so this is what shows the remote was asked and not this computer's real-path check.
+  await symlink('kept.md', path.join(remote.workspace, 'proj', 'link.md'));
+  const profile = path.join(s.directory, 'profile');
+  await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  const open = (p, line) => page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
+  const ws = remote.workspace, focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
+  for (const [p, line] of [[path.join(ws, 'proj', 'gone.md'), 1], [path.join(ws, 'proj'), 1], [path.join(ws, 'proj', 'link.md'), 1], ['/etc/hostname', 1], [path.join(ws, 'proj', 'kept.md'), 0], [ws + '/proj/../../x', 1], ['proj/kept.md', 1]])
+    assert.deepEqual(await open(p, line), { ok: false }, JSON.stringify([p, line]));
+  assert.equal(await focus(), 'chat');
+  assert.deepEqual(await open(path.join(ws, 'proj', 'kept.md'), 3), { ok: true, name: 'proj/kept.md', line: 3 });
+  // Round 2: a chat in proj reporting ./kept.md; the page joins it as it was written.
+  assert.deepEqual(await open(ws + '/proj/./kept.md', 2), { ok: true, name: 'proj/kept.md', line: 2 });
+  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
+});
+
 test('Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote), id = randomUUID();
   const db = new DatabaseSync(path.join(remote.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
