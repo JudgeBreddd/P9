@@ -5,6 +5,7 @@
 // sprint in use loses no idle worker. Also left alone: a chat never sent to; one that is working, waiting on an answer
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
+// a chat the owner pinned, with its workers (O305);
 // and a chat and its workers whole while their sprint is paused or one of them has reported ready and has no verdict yet
 // (a paused sprint's held messages and a report under review are not events, so "used" does not see them).
 // A check that archived anything is kept in prefs ('archive-last': { hours, at, count }) for a window that was not open.
@@ -22,6 +23,7 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   const top = (c) => { for (let i = 0; i < 20 && all.has(c.parent); i += 1) c = all.get(c.parent); return c.id; };
   const used = new Map(), held = new Set();
   for (const c of open) { used.set(top(c), Math.max(used.get(top(c)) ?? 0, c.used)); if (c.paused || (c.ready && !c.verdict)) held.add(top(c)); }
+  for (const c of all.values()) if (c.pinned) held.add(top(c)); // an archived pinned chat still holds its open workers
   let scheduled = new Set();
   // A prompt still to go, from this chat or to it (a paused one waits on the user, and holds nothing here).
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }

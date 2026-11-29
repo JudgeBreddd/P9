@@ -158,9 +158,9 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         const files = await edited(id, path.isAbsolute(conversation.folder ?? '') ? cwdOf(conversation) : workspace);
         if (!files) { unfreeze(id); emit(id, 'move-failed', { message: 'This chat changed more than ' + MAX_FILES + ' files; P9 cannot check them all on the remote.' }); return refused(409, 'too-many-files'); }
         await mkdir(moves, { recursive: true, mode: 0o700 });
-        // The history the server shows, without this computer's own move events.
+        // The history the server shows, without this computer's own move events or its pin (O305: the pin is kept in prefs, which stay here).
         const lines = [];
-        for (const event of db.prepare("SELECT type, data, at FROM events WHERE conversation = ? AND type NOT IN ('moving', 'moved', 'move-failed') ORDER BY cursor").iterate(id)) {
+        for (const event of db.prepare("SELECT type, data, at FROM events WHERE conversation = ? AND type NOT IN ('moving', 'moved', 'move-failed', 'pinned') ORDER BY cursor").iterate(id)) {
           try { lines.push(JSON.stringify({ type: event.type, at: event.at, data: JSON.parse(event.data) })); } catch {}
         }
         await writeFile(staged(id + '.events'), lines.join('\n') + '\n', { mode: 0o600 });

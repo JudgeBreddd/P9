@@ -112,7 +112,7 @@ export function installProjects(o, api) {
     return `<p class="instr">${esc(l.slice(0, 3).join('\n'))}${rest.length ? `<span${all ? '' : ' hidden'} data-rest>\n${esc(rest.join('\n'))}</span>` : ''}</p>`
       + (rest.length ? `<button class="instr-all" data-pj="all" aria-expanded="${all}">${all ? 'Show fewer lines' : `Show ${rest.length} more line${rest.length > 1 ? 's' : ''}`}</button>` : ''); };
   const mark = s => { const st = stateOf(s, false); return st ? `<span class="mk mk-${st === 'running' ? 'run' : st}" title="${LABEL[st]}">${st === 'needs' ? I.hand : st === 'failed' ? svg.x : ''}</span>` : ''; };
-  const chatRow = s => `<button class="crow" data-chat="${esc(s.id)}" data-s="${stateOf(s, false)}"><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${esc(s.title)}</span>${mark(s)}<span class="when">${fmt(when(s))}</span></button>`;
+  const chatRow = s => `<button class="crow" data-chat="${esc(s.id)}" data-s="${stateOf(s, false)}"><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${esc(s.title)}</span>${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}${mark(s)}<span class="when">${fmt(when(s))}</span></button>`;
   function projectHtml(p) {
     const kids = listedChats(o.S.sessions).filter(s => s.project === p.id), mine = p.work.kind === 'p9', f = p.work.folder;
     // In P9: the daemon gives no path for P9's own folder, so the page names it instead (report: open question 1).
@@ -392,6 +392,7 @@ export function installProjects(o, api) {
     if (m.dataset.pjchat === 'rename') return renameChat(s);
     if (m.dataset.pjchat === 'archive') return archiveChat(s, true);
     if (m.dataset.pjchat === 'askable') return askableChat(s);
+    if (m.dataset.pjchat === 'pin') return pinChat(s);
     if (m.dataset.pjchat === 'delete') return deleteChat(s);
   }, { signal: o.lifetime.signal });
   // Name and about save when they lose the focus; Enter ends the name, Escape puts it back.
@@ -497,6 +498,11 @@ export function installProjects(o, api) {
     const r = await call('askableChat', { id: s.id, on: !s.askable }); if (r.status !== 200) return failed(r);
     s.askable = r.body.on; say(s.askable ? `${s.title} is open to questions from other chats in its project. It answers them read-only.` : `${s.title} no longer takes questions from other chats.`);
   }
+  // O305: pinned chats are first in the list, and the unused-chats check leaves them.
+  async function pinChat(s) {
+    const r = await call('pinChat', { id: s.id, on: !s.pinned }); if (r.status !== 200) return failed(r);
+    s.pinned = r.body.on; o.renderTabs();
+  }
   async function deleteChat(s) {
     if (!await confirmIt({ title: `Delete “${s.title}”?`, body: `Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.${s.state === 'running' || s.pending ? ' It stops first.' : ''} This can't be undone.`, ok: 'Delete chat', danger: true })) return;
     const r = await call('deleteChat', { id: s.id }); if (r.status !== 200) return failed(r);
@@ -587,5 +593,5 @@ export function installProjects(o, api) {
   }
 
   o.openProject = openProject; o.newProject = newProject; o.renderPage = renderPage; o.openArchived = () => { o.S.view = { kind: 'archived' }; if (o.S.focus !== 'chat') o.setFocus('chat'); o.renderTabs(); page.focus(); };
-  o.chatMenuItems = s => `<div class="sep"></div><button role="menuitem" data-pjchat="rename" data-id="${esc(s.id)}">${svg.edit}Rename…</button><button role="menuitem" data-pjchat="archive" data-id="${esc(s.id)}">${svg.history}Archive</button><button role="menuitem" data-pjchat="askable" data-id="${esc(s.id)}">${svg.chat ?? svg.edit}${s.askable ? 'Close to questions' : 'Open to questions'}</button><button role="menuitem" class="danger" data-pjchat="delete" data-id="${esc(s.id)}">${svg.x}Delete…</button>`;
+  o.chatMenuItems = s => `<div class="sep"></div><button role="menuitem" data-pjchat="rename" data-id="${esc(s.id)}">${svg.edit}Rename…</button><button role="menuitem" data-pjchat="pin" data-id="${esc(s.id)}">${svg.pin}${s.pinned ? 'Unpin' : 'Pin'}</button><button role="menuitem" data-pjchat="archive" data-id="${esc(s.id)}">${svg.history}Archive</button><button role="menuitem" data-pjchat="askable" data-id="${esc(s.id)}">${svg.chat ?? svg.edit}${s.askable ? 'Close to questions' : 'Open to questions'}</button><button role="menuitem" class="danger" data-pjchat="delete" data-id="${esc(s.id)}">${svg.x}Delete…</button>`;
 }

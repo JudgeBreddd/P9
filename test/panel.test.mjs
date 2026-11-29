@@ -278,3 +278,38 @@ test('O247 a click on a sidebar row made while the list re-sorts still opens tha
   assert.deepEqual(errors, []);
   console.log('PASS O247: a press held while the sidebar re-sorted still opened the pressed chat; the list re-sorted after');
 });
+
+// O305: a pinned chat is first in the list, above the chat the owner wrote in last, in every window and after a restart.
+test('O305 a pinned chat stays first when another chat is written in and after a window restart; Unpin puts it back in order', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const make = async (name) => {
+    const id = (await call(instance, '/chat', 'POST', { provider: 'claude', title: name })).conversation;
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' }); await ended(instance, id);
+    await call(instance, `/chat/${id}/stop`, 'POST', {}); return id;
+  };
+  const a = await make('Alpha'), b = await make('Beta'), c = await make('Gamma');
+  let { app, page, errors } = await launch(t, instance);
+  const rows = () => page.locator('#navList [data-zone=""] .row[data-chat]').evaluateAll((els) => els.map((el) => el.dataset.chat));
+  const item = async (id) => { await page.locator(`#navList .row[data-chat="${id}"]`).hover(); await page.locator(`#navList [data-more="${id}"]`).click(); return page.locator('.lp-menu [data-pjchat=pin]'); };
+  await until(async () => (await rows()).join() === [c, b, a].join(), 'the last one written in is first');
+  const pin = await item(a); assert.equal((await pin.textContent()).trim(), 'Pin'); await pin.click();
+  await until(async () => (await rows()).join() === [a, c, b].join(), 'pinned, Alpha is first');
+  await page.locator(`#navList .row[data-chat="${a}"] .pin`).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#navList .row .pin').count(), 1, 'only the pinned row has the mark');
+  assert.equal((await conv(instance, a)).pinned, true, 'the daemon keeps it');
+  await call(instance, `/chat/${b}/prompt`, 'POST', { text: 'hello' }); await ended(instance, b, 2);
+  await until(async () => (await rows()).join() === [a, b, c].join(), 'Beta, written in, goes above Gamma and under the pinned chat');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned ' + (await page.screenshot()).toString('base64'));
+  // Another window, with nothing saved of its own: the pin is the daemon's.
+  await app.close();
+  ({ app, page, errors } = await launch(t, instance));
+  await until(async () => (await rows()).join() === [a, b, c].join(), 'the pin survives a restart, in a new window');
+  const unpin = await item(a); assert.equal((await unpin.textContent()).trim(), 'Unpin'); await unpin.click();
+  await until(async () => (await rows()).join() === [b, c, a].join(), 'unpinned, Alpha is back in order');
+  assert.equal(await page.locator('#navList .row .pin').count(), 0);
+  assert.equal((await conv(instance, a)).pinned, undefined);
+  // A pin set elsewhere (another window) reaches this one by its event.
+  await call(instance, `/chat/${c}/pin`, 'POST', { on: true });
+  await until(async () => (await rows()).join() === [c, b, a].join(), 'a pin from elsewhere moves the row here');
+  assert.deepEqual(errors, []);
+});
