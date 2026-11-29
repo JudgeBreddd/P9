@@ -1029,6 +1029,33 @@ test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad n
   assert.deepEqual(online(errors), []);
 }));
 
+// #606 r1 #7 (O293): Changes > Open in Dev through the desktop's own handler (not a stand-in, as test/artifacts.test.mjs's
+// path-and-line checks use): from Chat Focus the shell goes to Dev, and the editor's active tab is the file with the cursor on
+// the asked line, also when the file is already open at another line.
+test('F10 B: Open in Dev leaves the file the active tab with the cursor on the asked line', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
+  const editor = await editorFor();
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
+  const { instance, shell, dev, errors } = await openDevFocus(t, editor, {});
+  await mkdir(path.join(instance.workspace, 'proj'), { recursive: true });
+  const file = path.join(instance.workspace, 'proj', 'kept.md');
+  await writeFile(file, 'one\ntwo\nthree\nfour\nfive\nsix\n');
+  await writeFile(path.join(instance.workspace, 'other.md'), 'other\n');
+  await dev.evaluate(() => window.devFocus.open('other.md'));
+  const at = () => dev.evaluate(() => { const e = window.devFocus.v.window.activeTextEditor; return e ? { file: e.document.uri.path, line: e.selection.active.line + 1 } : null; });
+  const until = async line => { let got; for (let i = 0; i < 60; i++) { got = await at(); if (got?.file.endsWith('/proj/kept.md') && got.line === line) return got; await sleep(150); } return got; };
+  await shell.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
+  await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat');
+  assert.equal((await shell.evaluate(p => window.p9.openInDev(p, 4), file)).ok, true);
+  await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
+  let got = await until(4);
+  assert.deepEqual({ file: got?.file.endsWith('/proj/kept.md'), line: got?.line }, { file: true, line: 4 }, 'the file, the cursor on line 4: ' + JSON.stringify(got));
+  await shot(dev, 'f10-open-in-dev-cursor');
+  assert.equal((await shell.evaluate(p => window.p9.openInDev(p, 6), file)).ok, true);
+  got = await until(6);
+  assert.deepEqual({ file: got?.file.endsWith('/proj/kept.md'), line: got?.line }, { file: true, line: 6 }, 'already open: the cursor moves to line 6: ' + JSON.stringify(got));
+  assert.deepEqual(online(errors), []);
+}));
+
 // O268: with a GPU there, the editor terminal used the GPU renderer, which drew every letter tiny and faded in its cell (reported
 // 2026-11-25). Software WebGL stands in for the GPU; the default must still draw the page renderer's rows at the terminal's size.
 test('O268: the editor terminal uses the page renderer at its font size when WebGL is there (the GPU renderer is off by default; a renderer test, not a check of painted letters)', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
