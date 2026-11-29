@@ -134,6 +134,27 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'panel');
   });
 
+  // #608 (O293): a full panel covers the page, so its rows keep the cards' column free (an artifact keeps the whole width).
+  await t.test('4b. narrow: a full panel that is not an artifact leaves the cards their column', async () => {
+    await reset();
+    t.after(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1)).catch(() => {}));
+    await page.evaluate(() => window.__setup({ writable: false }));
+    await page.waitForFunction(() => document.querySelector('#cards .card'));
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setContentSize(720, 800); w.webContents.setZoomFactor(1.25); });
+    const inner = () => page.evaluate(() => { const b = document.querySelector('#side .sbody'), r = b.getBoundingClientRect(), c = document.querySelector('#cards .card').getBoundingClientRect();
+      return { right: Math.round(r.right - parseFloat(getComputedStyle(b).paddingRight)), side: Math.round(document.querySelector('#side').getBoundingClientRect().right), card: Math.round(c.left) }; });
+    for (const slot of ['chat-files', 'artifact']) {
+      await page.evaluate(slot => window.__side.open(slot, { title: slot, mode: 'panel', render: b => { b.textContent = (slot + ' row text ').repeat(40); } }), slot);
+      await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'full' && !document.querySelector('#cards .card').getAnimations({ subtree: true }).length);
+      const got = await inner();
+      if (slot === 'artifact') near(got.right, got.side, 'an artifact keeps the whole width: ' + JSON.stringify(got));
+      else assert.ok(got.right <= got.card, 'the rows end left of the cards: ' + JSON.stringify(got));
+      await shot('narrow-full-' + slot);
+      await page.evaluate(slot => window.__side.close(slot), slot);
+    }
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.webContents.setZoomFactor(1); w.setContentSize(1400, 900); });
+  });
+
   await t.test('5. Dev Focus layout: the chat is beside the editor on the right, its tab dragged across swaps them, and the swap is kept', async () => {
     await reset(); await goDev();
     assert.equal(await page.locator('.stage').getAttribute('data-side'), 'right');
