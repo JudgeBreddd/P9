@@ -522,6 +522,10 @@ test('A2 step 6: a selection in a reply, or its Quote button, opens a box under 
   const sel = await select();
   await pop.waitFor({ timeout: 5000 }); await page.waitForTimeout(300);
   assert.equal(await box.count(), 0, 'a selection alone opens no box');
+  // O303: the button sits under the selection's left edge (where the box opens), filled with the theme's primary colour.
+  const put = await pop.evaluate((b) => { const r = b.getBoundingClientRect(), s = getComputedStyle(b), probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--primary)'; const primary = getComputedStyle(probe).color; probe.remove(); return { left: r.left, top: r.top, bg: s.backgroundColor, primary }; });
+  assert.ok(Math.abs(put.left - Math.max(8, sel.left)) < 1 && put.top >= sel.bottom && put.top <= sel.bottom + 8, 'the button is under the selection\'s left edge: ' + JSON.stringify({ put, sel }));
+  assert.equal(put.bg, put.primary, 'the button is filled with the theme\'s primary colour');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'The second sentence.', 'the text stays selected, so it can be copied');
   const pshot = await page.screenshot({ type: 'png', clip: { x: Math.max(0, sel.left - 40), y: Math.max(0, sel.bottom - 60), width: 520, height: 140 } });
   if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'a2-comment-button.png'), pshot); else console.log('P9_SHOT a2-comment-button ' + pshot.toString('base64'));
