@@ -212,7 +212,11 @@ async function mutate(path: string, body: Json, deadline = 0, op = '') {
 let openId = ''; // the chat on the chat screen; '' is the Chats list
 // O269: an automatic read waits while the page is hidden or offline, as the live poll does; a chat's, while Chat is not on screen.
 const awake = (view?: string) => !document.hidden && navigator.onLine && (!view || document.body.dataset.view === view);
+// #618 CI: a link to a chat not listed yet (made a moment ago elsewhere) waits, and opens when the list next has it. show()
+// drops it, so a screen the owner went to meanwhile is not taken from them; route() does not call show(), so route('') keeps it.
+let linkWaits = '';
 function show(view: string) {
+  linkWaits = ''; // #619 r2: any screen change (the nav, Mission's Open tmux, a file) drops a link still waiting for its chat
   document.body.dataset.view = view;
   document.body.classList.toggle('inchat', view === 'chat' && !!openId);
   document.querySelectorAll<HTMLElement>('[data-view]').forEach((section) => { section.hidden = section.dataset.view !== view; });
@@ -263,6 +267,9 @@ function fillPicker() {
   // fallback to its first (newest) option sent that chat's composer to another chat. On the list the newest is the default.
   if (openId) pickOpen(select, kept);
   else if ([...select.options].some((option) => option.value === was)) select.value = was;
+  if (linkWaits && [...select.options].some((option) => option.value === linkWaits)) { const id = linkWaits;
+    // Still waiting when it runs (a screen change or a pick drops it), and the hash may have moved on.
+    setTimeout(() => { if (linkWaits !== id || new URLSearchParams(location.hash.slice(1)).get('chat') !== id || !applyLink()) return; show('chat'); route(id); }); }
 }
 // O21: the open chat is always picked. A list without it (it reads moving, a refresh caught it between states, or a new
 // chat opened before the list has it) keeps its option as it read last, or 'This chat': set to a missing value, a select reads ''.
@@ -279,7 +286,7 @@ function applyLink() {
   select.value = id;
   return true;
 }
-addEventListener('hashchange', () => { if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else if (openId) route(''); });
+addEventListener('hashchange', () => { linkWaits = ''; if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else { if (openId) route(''); linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } });
 // Reads every event after state.cursor into state.events (the daemon pages 500 at a time); wait > 0 long-polls for the
 // first. `extra` narrows it to some chats (the first read, PH3). The page holds what it has read, so a reload or a second
 // visit shows each chat in full.
@@ -777,7 +784,7 @@ function route(id: string) {
 function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
-const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean }>();
+const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean; stale?: boolean }>();
 // O12 piece 3: the daemon's newest 'folder' event for a chat (published by a folder read or a turn end that found a change).
 const folderMoves = perChat((events) => events.findLast((event) => event.type === 'folder'));
 const phoneFoldersLoading = new Set<string>();
@@ -829,7 +836,7 @@ function render() {
   patch(events, shown); watchShots(picked, events);
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
   const asked = phoneFolders.get(picked);
-  if (!asked && !phoneFoldersLoading.has(picked)) {
+  if ((!asked || asked.stale) && !phoneFoldersLoading.has(picked)) {
       phoneFoldersLoading.add(picked); const after = state.cursor, era = folderEra;
       request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
         if (era !== folderEra) return;
@@ -838,7 +845,7 @@ function render() {
         if (era !== folderEra) return;
         // A 404 that names the daemon's own 'folder' event keeps its cursor, so an older event the phone holds does not win (#618 r1).
         const cursor = Number(error?.body?.cursor);
-        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { if (era !== folderEra) return; phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { const kept = phoneFolders.get(picked); if (era !== folderEra || !kept?.unavailable) return; kept.stale = true; if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1); the answer shows until a new one lands (O293 batch 5: deleting it showed the older folder event meanwhile)
       }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
   const info = phoneFolder(picked);
@@ -1897,7 +1904,7 @@ one<HTMLElement>('#slash').onclick = (event) => {
   const button = (event.target as Element).closest<HTMLButtonElement>('[data-cmd]'), input = one<HTMLTextAreaElement>('#prompt'); if (!button) return;
   input.value = '/' + button.dataset.cmd + ' '; showSlash(); input.focus();
 };
-one<HTMLSelectElement>('#conversation').onchange = render; // a stub's history loads from render
+one<HTMLSelectElement>('#conversation').onchange = () => { linkWaits = ''; render(); }; // a stub's history loads from render
 // P10: a question's Answer and Decline, the same POST /chat/:id/answer.
 async function answerQuestion(form: HTMLFormElement, decline: boolean) {
   const id = openId, request = form.dataset.question!;

@@ -1760,6 +1760,48 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   const where = await page.evaluate(() => ({ pop: document.querySelector('.comment-pop').getBoundingClientRect().top, sel: getSelection().getRangeAt(0).getBoundingClientRect().top }));
   assert.ok(where.pop < where.sel, 'above the selection with the keyboard up ' + JSON.stringify(where));
   await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
+  // O293 batch 5. The selection in the middle of the history first, so it has room on both sides.
+  const rects = () => page.evaluate(() => { const r = (e) => { const b = e.getBoundingClientRect ? e.getBoundingClientRect() : e; return { top: b.top, bottom: b.bottom, left: b.left }; };
+    const range = getSelection().getRangeAt(0); return { pop: r(document.querySelector('.comment-pop')), sel: r(range), first: r([...range.getClientRects()].find((x) => x.width)), hist: r(document.querySelector('#chatBody')) }; });
+  const fakeVV = (make) => page.evaluate((src) => { const r = getSelection().rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null;
+    window.__vv = Object.assign(new EventTarget(), (0, eval)(src)(r)); Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__vv }); getSelection().removeAllRanges(); }, make.toString());
+  const reselect = async () => { await until(async () => await pop.count() === 0, 'the button goes with the selection', 5000); await select(); await pop.waitFor({ timeout: 5000 }); };
+  const centre = () => page.evaluate(() => [...document.querySelectorAll('#events article[data-kind="agent"]')].find((a) => a.textContent.includes('echo:The first sentence')).querySelector('p').scrollIntoView({ block: 'center' }));
+  await centre(); await fakeVV(() => ({ offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight })); await reselect();
+  let at = await rects(); assert.ok(at.pop.top >= at.sel.bottom, 'under the selection with no keyboard ' + JSON.stringify(at));
+  // #619 r1 #3: a keyboard opening after it showed moves it above the selection.
+  await page.evaluate(() => { window.__vv.height = getSelection().getRangeAt(0).getBoundingClientRect().bottom + 12; window.__vv.dispatchEvent(new Event('resize')); });
+  at = await rects(); assert.ok(at.pop.top < at.sel.top, 'the keyboard opening moves it above ' + JSON.stringify(at));
+  // #600 r1: a selection with room on neither side (it fills what is visible) gets the button at the bottom edge, not the top.
+  await fakeVV((r) => ({ offsetLeft: 0, offsetTop: r.top - 30, width: innerWidth, height: r.height + 60 })); await reselect();
+  at = await rects(); assert.ok(Math.abs(at.pop.bottom - (at.sel.bottom + 22)) < 2, 'at the bottom edge of what is visible ' + JSON.stringify(at));
+  // #600 r1: a selection at the history's bottom edge gets the button above it, not over the message box under the history.
+  await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
+  await page.evaluate(() => { const h = document.querySelector('#chatBody'), sel = getSelection().getRangeAt(0).getBoundingClientRect();
+    h.style.flex = 'none'; h.style.height = (sel.bottom + 20 - h.getBoundingClientRect().top) + 'px'; getSelection().removeAllRanges(); });
+  await reselect();
+  at = await rects(); assert.ok(at.hist.bottom - at.sel.bottom < 40, 'set up: no room under the selection inside the history ' + JSON.stringify(at));
+  assert.ok(at.pop.bottom <= at.hist.bottom && at.pop.top < at.sel.top, 'above, inside the history ' + JSON.stringify(at));
+  // #621 r1: a keyboard or zoom leaving a strip of history shorter than the button keeps the button on screen.
+  await fakeVV(() => ({ offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight })); await reselect();
+  await page.evaluate(() => { const sel = getSelection().getRangeAt(0).getBoundingClientRect(); const h = document.querySelector('#chatBody'); h.style.height = (sel.bottom + 5 - h.getBoundingClientRect().top) + 'px';
+    window.__vv.offsetTop = sel.top - 5; window.__vv.height = innerHeight - sel.top + 5; window.__vv.dispatchEvent(new Event('resize')); });
+  at = await rects(); const vvNow = await page.evaluate(() => ({ top: window.__vv.offsetTop, bottom: window.__vv.offsetTop + window.__vv.height }));
+  assert.ok(at.pop.top >= vvNow.top && at.pop.bottom <= vvNow.bottom, 'on screen ' + JSON.stringify({ ...at, vvNow }));
+  await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
+  await page.evaluate(() => { const h = document.querySelector('#chatBody'); h.style.flex = ''; h.style.height = ''; });
+  // #600 r1: a selection over two lines starts the button where the selection starts, not at the lower line's left.
+  await centre();
+  await page.evaluate(() => { const p = [...document.querySelectorAll('#events article[data-kind="agent"]')].find((a) => a.textContent.includes('echo:The first sentence')).querySelector('p');
+    p.style.width = '170px'; getSelection().removeAllRanges(); });
+  await until(async () => await pop.count() === 0, 'the button goes', 5000);
+  await page.evaluate(() => { const p = [...document.querySelectorAll('#events article[data-kind="agent"]')].find((a) => a.textContent.includes('echo:The first sentence')).querySelector('p');
+    const r = document.createRange(); r.setStart(p.firstChild, 11); r.setEnd(p.firstChild, 40); getSelection().addRange(r); });
+  await until(async () => await pop.count() === 1, 'the button for the two-line selection', 5000);
+  at = await rects(); assert.ok(at.first.left > at.sel.left + 10 && Math.abs(at.pop.left - at.first.left) < 1, 'under the first line\'s start ' + JSON.stringify(at));
+  await page.evaluate(() => { [...document.querySelectorAll('#events article[data-kind="agent"]')].find((a) => a.textContent.includes('echo:The first sentence')).querySelector('p').style.width = ''; getSelection().removeAllRanges(); });
+  await until(async () => await pop.count() === 0, 'the button goes', 5000);
+  await select(); await pop.waitFor({ timeout: 5000 });
   // A selection changed after the button showed takes it away (it never quotes the old words); selected again, it is back.
   await page.evaluate(() => getSelection().modify('extend', 'backward', 'character'));
   await until(async () => await pop.count() === 0, 'a changed selection takes the Comment button away', 5000);

@@ -90,6 +90,49 @@ test('PH1: the link carries the chat id, the QR is drawn in the window, and the 
     await page.waitForSelector('#conversation option', { state: 'attached' });
     assert.equal(await page.inputValue('#conversation'), other);
   }
+  // #618 CI (O293): a link on an open page to a chat the phone has not listed yet (made a moment ago elsewhere) opens it
+  // once the list has it, instead of being dropped. The events reads are held, so the phone cannot list it first: one
+  // throwaway chat ends the read already in flight, and the next one waits.
+  let wake, held = false; const asleep = new Promise((resolve) => { wake = resolve; });
+  const events = (url) => new URL(url).pathname.endsWith('/chat/events');
+  await page.route(events, async (route) => { held = true; await asleep; await route.continue().catch(() => {}); });
+  await call(server, '/chat', { provider: 'claude' });
+  await until(async () => held, 'an events read is held');
+  const fresh = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  await page.evaluate((id) => { location.hash = '#chat=' + id; }, fresh);
+  await page.waitForTimeout(300);
+  assert.notEqual(await page.inputValue('#conversation'), fresh, 'not listed yet, so not open yet');
+  wake(); await page.unroute(events);
+  await until(async () => (await page.inputValue('#conversation')) === fresh, 'the linked chat opens once the list has it');
+  // #619 r1: a waiting link is dropped once the owner goes elsewhere; it does not pull them back to the chat later.
+  let wake2, held2 = false; const asleep2 = new Promise((resolve) => { wake2 = resolve; });
+  await page.route(events, async (route) => { held2 = true; await asleep2; await route.continue().catch(() => {}); });
+  await call(server, '/chat', { provider: 'claude' });
+  await until(async () => held2, 'an events read is held again');
+  const later = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  await page.evaluate((id) => { location.hash = '#chat=' + id; }, later);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.querySelector('[data-nav="files"]').click()); // the nav's own handler (hidden in a chat)
+  wake2(); await page.unroute(events);
+  await until(async () => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), later), 'the list has the later chat');
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files', 'Files stays open');
+  // #619 r2 (O293 batch 5): a screen opened without the nav (Mission's Open tmux shows Terminal itself) drops it too: show()
+  // drops a waiting link, whoever calls it.
+  let wake3, held3 = false; const asleep3 = new Promise((resolve) => { wake3 = resolve; });
+  await page.route(events, async (route) => { held3 = true; await asleep3; await route.continue().catch(() => {}); });
+  await page.route(/\/mission\/sprint\/tmux$/, (route) => route.fulfill({ status: 201, json: { terminal: 'held-tmux' } }));
+  await call(server, '/chat', { provider: 'claude' });
+  await until(async () => held3, 'an events read is held a third time');
+  const third = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  await page.evaluate((id) => { location.hash = '#chat=' + id; }, third);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.sprintTmux = ''; document.querySelector('#mission').append(b); b.click(); });
+  await until(async () => (await page.evaluate(() => document.body.dataset.view)) === 'terminal', 'Open tmux shows Terminal');
+  wake3(); await page.unroute(events);
+  await until(async () => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), third), 'the list has the third chat');
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'terminal', 'Terminal stays open');
 });
 
 // Correction 7: a link that meets sign-in still opens its chat. The server's redirect to /login keeps the fragment (the

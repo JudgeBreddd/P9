@@ -526,6 +526,7 @@ test('A2 step 6: a selection in a reply, or its Quote button, opens a box under 
   const put = await pop.evaluate((b) => { const r = b.getBoundingClientRect(), s = getComputedStyle(b), probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--primary)'; const primary = getComputedStyle(probe).color; probe.remove(); return { left: r.left, top: r.top, bg: s.backgroundColor, primary }; });
   assert.ok(Math.abs(put.left - Math.max(8, sel.left)) < 1 && put.top >= sel.bottom && put.top <= sel.bottom + 8, 'the button is under the selection\'s left edge: ' + JSON.stringify({ put, sel }));
   assert.equal(put.bg, put.primary, 'the button is filled with the theme\'s primary colour');
+  await pop.hover(); assert.equal(await pop.evaluate((b) => getComputedStyle(b).filter), 'brightness(1.15)', 'the button brightens under the pointer (#600 r1, O293 batch 5)');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'The second sentence.', 'the text stays selected, so it can be copied');
   const pshot = await page.screenshot({ type: 'png', clip: { x: Math.max(0, sel.left - 40), y: Math.max(0, sel.bottom - 60), width: 520, height: 140 } });
   if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'a2-comment-button.png'), pshot); else console.log('P9_SHOT a2-comment-button ' + pshot.toString('base64'));
