@@ -200,8 +200,8 @@ test('O304 in a project too, the chat the owner wrote in last is first', { timeo
   await call(instance, `/chat/${a}/prompt`, 'POST', { text: 'hello' }); await ended(instance, a, 2);
   await call(instance, `/chat/${b}/prompt`, 'POST', { text: 'slow' });
   await until(async () => (await rows()).join() === [b, a].join(), 'the project chat written in last is first');
-  await ended(instance, b, 2); await page.waitForTimeout(500);
-  assert.deepEqual(await rows(), [b, a], 'and its turn ending moves nothing');
+  await call(instance, `/chat/${a}/stop`, 'POST', {}); await call(instance, `/chat/${b}/stop`, 'POST', {}); await page.waitForTimeout(800);
+  assert.deepEqual(await rows(), [b, a], 'and a stop moves nothing');
   assert.deepEqual(errors, []);
 });
 
