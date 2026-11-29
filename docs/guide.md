@@ -56,6 +56,8 @@ When an agent makes something to look at, such as a page, a diagram or a plan, i
 
 ### Delegate
 
+**Order.** On the desktop, the sidebar lists chats with the one you wrote in last first (a chat you have not written in counts from when it was made). The agent's work, a worker's notice, a stop or a reopen does not move a chat: the icon on its row shows those. The phone's list is most recently used first.
+
 A chat's agent can hand part of a task to a **worker**: another P9 chat. Workers appear beneath the chat that started them in the sidebar. Open a worker to read its work or send it a message; its questions and approvals also appear in the parent chat. Stopping or closing the parent stops its workers, including workers they started. The agent can also interrupt a worker's current turn or close it altogether.
 
 In **Settings → Delegation**, choose who may start a sprint (a chat and its workers):
