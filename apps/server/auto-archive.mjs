@@ -23,8 +23,11 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   const top = (c) => { for (let i = 0; i < 20 && all.has(c.parent); i += 1) c = all.get(c.parent); return c.id; };
   const used = new Map(), held = new Set();
   for (const c of open) { used.set(top(c), Math.max(used.get(top(c)) ?? 0, c.used)); if (c.paused || (c.ready && !c.verdict)) held.add(top(c)); }
-  // An archived pinned chat still holds its open workers; an archived pinned worker with nothing open under it holds nothing (#607 r2 #1).
-  for (const c of all.values()) if (c.pinned && (!c.archived || parents.has(c.id))) held.add(top(c));
+  // An archived pinned chat still holds the open chats under it, at any depth (#620 r1); one with nothing open under it
+  // holds nothing (#607 r2 #1).
+  const above = new Set();
+  for (let c of open) for (let i = 0; i < 20 && all.has(c.parent); i += 1) { c = all.get(c.parent); above.add(c.id); }
+  for (const c of all.values()) if (c.pinned && (!c.archived || above.has(c.id))) held.add(top(c));
   let scheduled = new Set();
   // A prompt still to go, from this chat or to it (a paused one waits on the user, and holds nothing here).
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }

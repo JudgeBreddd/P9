@@ -242,10 +242,12 @@ test('O251 back after time away: the window draws the current state in one step,
   await page.locator(`section.pane[data-id="${other}"]`).waitFor({ timeout: 30000 });
   await new Promise((r) => setTimeout(r, 2000));
   link.hold();
+  // #607 r1, #620 r1: a pin while away, before the stream, so its event is outside the shown chat's tail: the row gets it
+  // from the list the catch-up reads.
+  assert.equal((await call(instance, `/chat/${id}/pin`, 'POST', { on: true })).status, 200);
   const N = 1500;
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'stream ' + N }); await ended(instance, id);
   assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
-  assert.equal((await call(instance, `/chat/${id}/pin`, 'POST', { on: true })).status, 200); // #607 r1: a pin while away
   // A chat made while away: its created event is in the skipped gap, so its row comes from the list.
   assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Made away' })).status < 300, true);
   const gap = (await call(instance, '/chat/events?after=0&only=&tail=1')).cursor; // a tail of no chats answers with the newest cursor

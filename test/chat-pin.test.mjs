@@ -60,5 +60,18 @@ test('O305: a pin is kept on the list row and logged; the unused-chats check lea
   await call(instance, `/chat/${kept}/archive`, 'POST', { archived: false }); await pin(kept, { on: true });
   assert.equal((await call(instance, `/chat/${kept}/delete`, 'POST', {})).status, 200);
   assert.equal(db.prepare("SELECT count(*) AS n FROM prefs WHERE key = ?").get('pinned:' + kept).n, 0, 'the pin goes with the chat');
+  // #620 r1: an archived pinned lead holds an open grandchild even when the worker between them is archived too.
+  const lead = await make(), mid = await make(), grand = await make();
+  db.prepare('UPDATE conversations SET parent = ?, key = ? WHERE id = ?').run(lead, 'm', mid);
+  db.prepare('UPDATE conversations SET parent = ?, key = ? WHERE id = ?').run(mid, 'g', grand);
+  await pin(lead, { on: true });
+  for (const id of [lead, mid]) await call(instance, `/chat/${id}/archive`, 'POST', { archived: true });
+  for (const id of [lead, mid, grand]) age(id);
+  db.prepare("UPDATE events SET at = at - ? WHERE conversation IN (?, ?, ?) AND type = 'archived'").run(300 * 3600_000, lead, mid, grand);
+  await call(instance, '/auto-archive', 'POST', { hours: 72 });
+  assert.equal((await row(grand)).archived, false, 'the pinned lead two levels up holds the grandchild');
+  await pin(lead, { on: false });
+  await call(instance, '/auto-archive', 'POST', { hours: 72 });
+  assert.equal((await row(grand)).archived, true, 'unpinned, the grandchild goes');
   console.log('PASS O305: 2 pinned chats and 1 worker left by the check, 1 plain chat taken; unpinned, they went');
 });
