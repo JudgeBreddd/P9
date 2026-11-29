@@ -1,5 +1,6 @@
 // O301: an update on connect with a missing setup item. The update's toast says only the update; the item is its own short
-// notice, told once per update, whose dialog holds the name, the why and the command in a copy box.
+// notice, told once per item per remote until its command changes (part 4), whose dialog holds the name, the why and the
+// command in a copy box. setup-step.test.mjs walks the rules; this checks the page keeps them across a reload.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -12,7 +13,7 @@ import { sandboxDependency } from '../apps/server/deps.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-test('remote update: the toast has no command and is under 120 characters; the setup item is its own notice, once per update', { timeout: 60000 }, async (t) => {
+test('remote update: the toast has no command and is under 120 characters; the setup item is its own notice, once until its command changes', { timeout: 60000 }, async (t) => {
   // The real sandbox item, as a restricted Ubuntu remote reports it (deps.mjs), so its real command is what must stay out.
   const item = await sandboxDependency({ electron: '/srv/p9/node_modules/electron/dist/electron', read: async (f) => f.endsWith('userns') ? '1' : '', loaded: async () => [] });
   assert.ok(item.command?.includes('sudo'), 'the item carries its command');
@@ -48,17 +49,38 @@ test('remote update: the toast has no command and is under 120 characters; the s
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o301-setup-command ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
   const after = async (n, u, why) => { await send(u); await page.waitForTimeout(300); assert.equal(await told(), n, why); };
-  // One update reports the list up to three times (waiting, restarting, done): told once. Before the dependency check the
-  // list is empty, which tells nothing. The next update tells it again (once per item per remote is cut from this PR).
+  const center = async () => { await page.keyboard.press('Control+Shift+N'); await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 }); };
+  const alerts = async () => { await center(); const n = await page.locator('#mdlBody .mlist li', { hasText: 'remote setup' }).count(); await page.keyboard.press('Escape'); return n; };
+  // One update reports the list up to three times (waiting, restarting, done), and the next update the same item with the
+  // same command: told once. Before the dependency check the list is empty, and an older daemon's done has none: nothing.
   const next = { ...update, version: '0.1.9-beta.20' };
   await after(1, { ...next, phase: 'building', missing: [] }, 'an early empty list tells nothing');
-  await after(2, { ...next, phase: 'waiting-turns' }, 'the next update tells it');
-  // Opened and dismissed in between: the same update's later reports still tell nothing.
-  await page.locator('#toasts .toast', { hasText: 'Optional setup' }).last().click();
-  await page.locator('#mdlFoot [data-dismiss]').click();
-  for (const phase of ['restarting', 'done']) await after(2, { ...next, phase }, 'one notice for one update: ' + phase);
-  await after(3, { ...next, version: '0.1.9-beta.21' }, 'a newer update tells it again');
-  await page.keyboard.press('Control+Shift+N'); await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 });
-  assert.equal(await page.locator('#mdlBody .mlist li', { hasText: 'remote setup' }).count(), 1, 'the newer notice replaced the older one');
+  for (const phase of ['waiting-turns', 'restarting', 'done']) await after(1, { ...next, phase }, 'same item, same command: ' + phase);
+  await after(1, { phase: 'done', host: 'buildbox', version: '0.1.9-beta.20' }, 'no list (an older daemon) tells nothing');
+  assert.equal(await alerts(), 1, 'its alert stays in the Notification Center');
+  // A reload: the alert is drawn from the stored record, with no toast.
+  await page.reload(); await shellReady(page, { timeout: 15000 }); await watch();
+  await page.waitForTimeout(500);
+  assert.equal(await told(), 0, 'no toast on reload'); assert.equal(await alerts(), 1, 'the alert is back after a reload');
+  // Dismissed in the Notification Center: quiet for that command, also after a reload; a new command is told again.
+  await center(); await page.locator('#mdlBody .mlist [data-i]', { hasText: 'Optional setup' }).click();
+  await page.locator('#mdlFoot [data-dismiss]').click(); await page.keyboard.press('Escape');
+  await after(0, { ...next, version: '0.1.9-beta.21' }, 'dismissed: the next update with the same command is quiet');
+  await page.reload(); await shellReady(page, { timeout: 15000 }); await watch();
+  assert.equal(await alerts(), 0, 'dismissed stays dismissed after a reload');
+  const moved = { ...next, version: '0.1.9-beta.22', missing: [{ ...update.missing[0], command: item.command + ' # new' }] };
+  await after(1, moved, 'a new command is told again');
+  // Fixed (listed no more): its alert goes; if it comes back, it is told.
+  await after(1, { ...moved, missing: [] }, 'fixed tells nothing');
+  assert.equal(await alerts(), 0, 'a fixed item has no alert');
+  await after(2, moved, 'back again: told');
+  // A full localStorage: the record is not kept, but the alert shown stays until an event with a list says otherwise; a
+  // dropped connection or a failed update carries none.
+  await page.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('eh-setup:')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+  await after(3, { ...update, host: 'otherbox' }, 'a write that fails still tells');
+  assert.equal(await alerts(), 2, 'both remotes have an alert');
+  for (const phase of ['dropped', 'failed', 'rolled-back']) await send({ phase, host: 'otherbox', version: '0.1.9-beta.19', error: 'x' });
+  await page.waitForTimeout(300);
+  assert.equal(await alerts(), 2, 'events with no list keep the alert a failed write could not store');
   console.log('PASS O301 toasts', JSON.stringify(said));
 });

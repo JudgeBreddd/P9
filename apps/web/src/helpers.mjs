@@ -265,9 +265,6 @@ export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
 }
 
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
-// ponytail: told once per update, not once per item per remote (the row's part 4, cut at review round 2: the stored
-// memory of opened items lost notices; it comes back as its own PR).
-export const setupKey = m => m.id + '\n' + (m.command ?? '');
 // Only these phases come after the dependency check; before it the job's list is still empty, which is not "all fixed".
 export const AFTER_CHECK = new Set(['waiting-turns', 'restarting', 'done']);
 const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule' };
@@ -278,6 +275,32 @@ export function setupNotice(missing) {
   const n = fresh.length + ' item' + (fresh.length === 1 ? '' : 's');
   return { fresh, txt: !fresh.length ? '' : (fresh.every(m => OPTIONAL.has(m.id)) ? 'Optional setup on the remote: ' : 'Setup needed on the remote: ') + n };
 }
+// O301 part 4: told once per item per remote until its command changes. The record is the page's `eh-setup:<host>`:
+// { id: { command, why, state: 'shown' | 'dismissed' } }; an id not in it is absent. One event at a time:
+//   update: an authoritative phase with a missing array lists an item: absent, or a new command -> shown, told; the same
+//     command -> nothing. An item the array lacks -> absent (fixed; told again if it comes back). A phase before the
+//     check, or one with no array (an older daemon's done, rolled-back): nothing.
+//   dismiss: the user pressed Dismiss in the alert's dialog, from the Notification Center or the toast (not a toast fading): each item it showed
+//     goes dismissed, only if the record still has that command (a stale alert changes nothing).
+// Opening a dialog writes nothing. The alert is drawn from the record (setupShown), so a second window draws the same one.
+export function setupStep(record, ev) {
+  const rec = { ...record }, told = [];
+  if (ev.type === 'update') {
+    if (!AFTER_CHECK.has(ev.phase) || !Array.isArray(ev.missing)) return { record: rec, told };
+    const listed = setupNotice(ev.missing).fresh, ids = new Set(listed.map(m => m.id));
+    for (const id of Object.keys(rec)) if (!ids.has(id)) delete rec[id];
+    for (const m of listed) {
+      const command = m.command ?? '', had = rec[m.id];
+      if (had?.command === command) { rec[m.id] = { ...had, why: m.why ?? had.why }; continue; }
+      rec[m.id] = { command, why: m.why ?? '', state: 'shown' }; told.push(m.id);
+    }
+  } else if (ev.type === 'dismiss') {
+    for (const m of ev.setup ?? []) if (rec[m.id]?.state === 'shown' && rec[m.id].command === (m.command ?? '')) rec[m.id] = { ...rec[m.id], state: 'dismissed' };
+  }
+  return { record: rec, told };
+}
+// The items the remote's alert lists: its shown ones, in the record's order.
+export const setupShown = record => Object.entries(record).filter(([, v]) => v?.state === 'shown').map(([id, v]) => ({ id, why: v.why, command: v.command || null }));
 export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
   + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
     + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
