@@ -940,7 +940,9 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
     chipsAfter: await chips(), said: said.slice(-8) });
   const waitChips = async (n, what) => { for (let i = 0; i < 50; i++) { const got = await chips(); if (got.length >= n) return got; await sleep(100); } assert.fail(what + ': ' + JSON.stringify(await chips()) + ' ' + await why()); };
   assert.equal(await shell.evaluate(() => document.querySelector('#side').hidden || !document.querySelector('#sideChats .composer')), true, 'the side chat starts off');
-  const pick = async label => { const item = dev.locator('.monaco-menu .action-item:not(.disabled) .action-label', { hasText: label }).first(); await item.waitFor({ timeout: 10000 }); await item.click(); };
+  // A menu item takes a mouseup only 100 ms after it is drawn (the editor's menu.js: the right-click's own release must not
+  // pick an item), and no event says when; a click before that is dropped. So wait past it.
+  const pick = async label => { const item = dev.locator('.monaco-menu .action-item:not(.disabled) .action-label', { hasText: label }).first(); await item.waitFor({ timeout: 10000 }); await sleep(400); await item.click(); };
 
   // 1. The file list's menu on a file: the side chat opens, with the file's chip (the whole path, as the agent reads it).
   await dev.locator('.explorer-folders-view .monaco-list-row', { hasText: 'kept.md' }).first().click({ button: 'right' });
