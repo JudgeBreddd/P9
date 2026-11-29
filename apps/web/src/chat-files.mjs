@@ -34,7 +34,8 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-export const PR_ASK = 'Open a pull request for the files this chat changed: put them on a new branch, commit, push it and create the PR with gh. Reply with the PR\'s link.';
+// O12: the PR is the files the list shows, by the paths the agent wrote (as Send to chat), and nothing else in the folder (#613 r1).
+const prAsk = files => `Open a pull request with only these files this chat changed, and leave every other change in the folder out: ${files.map(it => it.path).join(', ')}. Put them on a new branch, commit, push it and create the PR with gh. Reply with the PR's link.`;
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toBox, takes, again }) {
   // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
   const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
@@ -77,7 +78,9 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toB
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
   b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
-  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { if (!toBox(s, PR_ASK)) { pr.textContent = 'This chat takes no messages'; setTimeout(() => { pr.textContent = 'Create PR'; }, 2000); } };
+  // #613 r1: a slash command waiting in the box stays as typed (the prompt after it would make it a different command).
+  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { const no = /^\s*\//.test(s.draft ?? '') ? 'Send or clear the command first' : !toBox(s, prAsk(files)) && 'This chat takes no messages';
+    if (no) { pr.textContent = no; setTimeout(() => { pr.textContent = 'Create PR'; }, 2000); } };
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call

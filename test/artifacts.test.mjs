@@ -668,16 +668,25 @@ test('O12 Create PR puts the pull request prompt in the chat\'s box once and sen
   const tabs = page.locator('#side .cf-tabs [role=tab]'), pr = page.locator('#side [data-cf-pr]'), box = page.locator('.pane .composer textarea').first();
   await tabs.nth(1).click();
   await page.locator('#side .cf-item[data-cf-file]').first().waitFor({ timeout: 8000 });
+  // #613 r1: a slash command waiting in the box is left alone (the prompt would turn it into a different command).
+  await box.fill('/compact');
+  await pr.click();
+  assert.equal(await box.inputValue(), '/compact', 'a waiting slash command is not changed');
+  assert.equal(await pr.textContent(), 'Send or clear the command first');
   await box.fill('first this');
+  await page.waitForTimeout(2100);
   await pr.click();
-  const ask = 'Open a pull request for the files this chat changed: put them on a new branch, commit, push it and create the PR with gh. Reply with the PR\'s link.';
-  assert.equal(await box.inputValue(), 'first this\n' + ask, 'after what was typed, on its own line');
+  const got = await box.inputValue(), [first, ask] = got.split(/\n([\s\S]*)/);
+  assert.equal(first, 'first this', 'after what was typed, on its own line');
+  // #613 r1: the prompt names the files the list shows, and only those, so other changes in the folder stay out.
+  assert.match(ask, /^Open a pull request with only these files this chat changed, and leave every other change in the folder out: .+\. Put them on a new branch, commit, push it and create the PR with gh\. Reply with the PR's link\.$/);
+  assert.ok(ask.includes(' folder out: redo.md, notes.md, new.md. '), 'the listed files, as the agent wrote their paths, in the list\'s order: ' + ask);
   await pr.click();
-  assert.equal(await box.inputValue(), 'first this\n' + ask, 'a second click adds nothing');
+  assert.equal(await box.inputValue(), got, 'a second click adds nothing');
   assert.ok(await box.evaluate(el => el === document.activeElement), 'the box has the focus, ready to send');
   await shot('o12-create-pr');
   await page.waitForTimeout(500);
-  assert.equal(await box.inputValue(), 'first this\n' + ask, 'not sent: the box still holds it');
+  assert.equal(await box.inputValue(), got, 'not sent: the box still holds it');
   await tabs.nth(0).click();
   await page.locator('#side .cf-tabs [aria-selected=true]', { hasText: 'Artifacts' }).waitFor({ timeout: 8000 });
   assert.equal(await pr.count(), 0, 'not on the Artifacts tab');
