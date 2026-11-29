@@ -11,7 +11,7 @@ import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTa
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey } from './remote.mjs';
-import { updateServer } from './server-update.mjs';
+import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
 import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
@@ -237,7 +237,7 @@ export async function createDesktop({ state, open } = {}) {
   const agentsFor = Object.fromEntries(Object.entries(saved?.agents && typeof saved.agents === 'object' ? saved.agents : {}).filter(([h, list]) => named(h) && pickable(list)));
   const agentsAgain = new Set(), agentsTried = new WeakSet();
   let agentsJob = null; // { host, names, phase: running | done | failed, error, at }
-  const slimTried = new Map(); // review 2 L2: host -> the old slim version this launch reinstalled over
+  const slimFirst = slimOnce(); // review 2 L2 (server-update.mjs): one reinstall per host and old slim version, each launch
   // Row I1: Keep P9 running there? per host (keep.mjs), applied at each connect.
   // U8: Keep on the slim Temporary P9 there (P9_KEEP full) is the full install, with keep and this password if any.
   const keeper = createKeeper({ saved: saved?.keep, named, save: () => keepServer(), run: (h, action, password) => remoteMode(h, action, sshCommand, password)
@@ -262,18 +262,8 @@ export async function createDesktop({ state, open } = {}) {
   // The server update's last event, kept for a window that loads after it (a switch reloads the window); tellUpdate is
   // pointed at the window once it exists.
   let serverUpdate = null, serverUpdating = false, tellUpdate = () => {}, updateWindow = null;
-  // W1 (ask first, one rule for every build kind): a dialog naming both versions before this app
-  // changes the server's P9. Not now leaves it as it is, and that host and pair are not asked again until the next launch.
-  const updateDeclined = new Map();
-  const askUpdate = async ({ host, server: there, app: here }) => {
-    if (updateDeclined.get(host) === there + '>' + here) return false;
-    const options = { type: 'question', title: 'Update P9 on ' + host + '?', message: 'P9 on ' + host + ' is ' + there + '. This app is ' + here + '.',
-      detail: 'Update the server to ' + here + '? It waits for running turns to finish, then restarts. Not now leaves it on ' + there + '.',
-      buttons: ['Not now', 'Update to ' + here], defaultId: 1, cancelId: 0, noLink: true };
-    const { response } = await (updateWindow && !updateWindow.isDestroyed() ? dialog.showMessageBox(updateWindow, options) : dialog.showMessageBox(options));
-    if (response !== 1) updateDeclined.set(host, there + '>' + here);
-    return response === 1;
-  };
+  // W1 (server-update.mjs updateAsker): ask before this app changes the server's P9, in the update window when it is open.
+  const askUpdate = updateAsker(options => updateWindow && !updateWindow.isDestroyed() ? dialog.showMessageBox(updateWindow, options) : dialog.showMessageBox(options));
   // D15a (remote-install.mjs, threat model row 67; U6: no separate yes): the install on this remote, its last event for the
   // status poll; phase 'starting' while setUp tries startServer first.
   let remoteInstall = null;
@@ -314,8 +304,8 @@ export async function createDesktop({ state, open } = {}) {
           checkout: !app.isPackaged && process.env.P9_PACKAGED !== '1' ? fileURLToPath(new URL('../../', import.meta.url)) : null,
           reinstall: s.slim ? old => {
             if (attempt !== serverTry || remoteInstall?.phase === 'running') return;
-            if (slimTried.get(serverHost) === old) return false; // L2: once per host and old version, each launch
-            slimTried.set(serverHost, old); runInstall();
+            if (!slimFirst(serverHost, old)) return false; // L2: once per host and old version, each launch
+            runInstall();
           } : null,
           ask: askUpdate, tell: event => { serverUpdate = event; tellUpdate(event); } }).catch(() => {}).finally(() => { serverUpdating = false; });
       }
