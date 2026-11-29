@@ -467,7 +467,14 @@ for (const agent of ['claude', 'codex']) {
     // P1: no 35vh strip over the chat; one chip row, and a tap opens the plan in a sheet.
     assert.equal(await page.locator('#chips .chip').first().textContent(), 'Plan 1/3 ▸');
     await page.click('#chips .chip'); await page.waitForSelector('#sheet[open] .plan li');
-    assert.equal(await page.locator('#sheet .plan li').count(), 3); await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#sheet .plan li').count(), 3);
+    // O12: the sheet's Open shows the plan as a page, the finished entry struck through, as the strip draws it.
+    await page.click('#sheet [data-open-plan="entries"]');
+    const pf = page.frameLocator('#sheetBody .art-host iframe');
+    await pf.locator('li', { hasText: 'Check it on the phone' }).waitFor({ timeout: 10000 });
+    assert.deepEqual(await pf.locator('li').evaluateAll((ls) => ls.map((l) => [l.textContent.trim(), getComputedStyle(l).textDecorationLine])),
+      [['Read the chat ledger', 'line-through'], ['Pin the plan above the composer (in progress)', 'none'], ['Check it on the phone', 'none']], 'O12: only the finished entry is struck through on the phone');
+    await page.keyboard.press('Escape');
     // The agent's own MCP server (P9's) is how it pins; the fake agent hands over the command that starts it.
     await send('mcp');
     let entry;

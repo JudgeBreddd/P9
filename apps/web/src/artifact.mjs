@@ -32,7 +32,9 @@ const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String
 export function frameDoc(a) {
   if (a.kind === 'html') return { html: a.src, runtimes: [] };
   if (a.kind === 'svg') return { html: page(a.src), runtimes: [] };
-  if (a.kind === 'markdown') return { html: page(md.parse(a.src)), runtimes: [] };
+  // O12: a ticked task item is struck through (the Plan panel's finished entries, on desktop and phone); the box sits in the
+  // item or, in a loose list, in its first paragraph. Only the item's own box counts, not a ticked item nested under it.
+  if (a.kind === 'markdown') return { html: page(md.parse(a.src), '<style>li:has(> input[type=checkbox]:checked, > p:first-child > input[type=checkbox]:checked) { text-decoration: line-through }</style>'), runtimes: [] };
   // A chat's file changes (controller.mjs openChange): text, its + and - lines tinted. P9 makes this kind; an agent cannot.
   if (a.kind === 'diff') return { html: page(`<pre>${String(a.src).split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>`,
     '<style>.add{background:#2ea0432e}.del{background:#f851492e}.hunk{opacity:.65}</style>'), runtimes: [] };
