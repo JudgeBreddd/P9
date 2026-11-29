@@ -196,6 +196,30 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     near(dev.x + dev.width, side.x - 8, 'the editor view is as wide as without cards');
     assert.ok(await page.locator('#cards').evaluate(c => getComputedStyle(c).visibility === 'hidden'), 'the page keeps its own stack hidden, so nothing is drawn twice');
     await shot('cards-over-dev', true);
+    // F10 B1: in Dev the cards keep their place at the stage's right (over the panel) whatever the panel's width, so the overlay
+    // never covers the editor's activity bar or title actions. No editor tab and the file list hidden (O294 files-only, as the
+    // editor page says it) leaves the editor its icon strip and the chat the rest; then the panel is dragged narrower.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:dev-files', { tabs: 0, list: 0, rest: 48 }));
+    await page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().width > document.querySelector('.stage').clientWidth - 120);
+    const stack = () => page.locator('#cards').evaluate(c => { const r = c.getBoundingClientRect(); return { x: Math.round(r.x), width: Math.round(r.width) }; });
+    for (let i = 0; i < 40 && Math.abs((await native())[1].x - (await stack()).x) > 1; i++) await new Promise(r => setTimeout(r, 150));
+    const [, wide] = await native(), st = await box('.stage'), sk = await stack();
+    near(sk.x + sk.width, st.x + st.width - 14, 'the stack keeps its place at the stage right: ' + JSON.stringify({ sk, st, side: await box('#side') }));
+    near(wide.x, sk.x, 'the overlay sits where the stack is');
+    const strip = (await native())[0];
+    assert.ok(wide.x >= strip.x + strip.width, 'no card over the editor strip: ' + JSON.stringify({ wide, strip }));
+    await shot('cards-over-dev-icon-strip', true);
+    // Dragged narrower, a card would fit beside the panel (the review's case: just past it, it would sit on the activity bar);
+    // in Dev it stays at the stage's right all the same, and the overlay with it, clear of the editor view.
+    for (const dx of [100, 400]) {
+      await drag(mid(await box('#side .handle-v')), dx);
+      if (dx === 400) await page.waitForFunction(() => document.querySelector('.stage').hasAttribute('data-cards-beside')); // a card fits beside it now
+      await frames();
+      const [devB, back] = await native(), sk2 = await stack();
+      near(sk2.x + sk2.width, st.x + st.width - 14, 'Dev keeps the stack at the stage right after a drag of ' + dx);
+      near(back.x, sk2.x, 'the overlay with it'); assert.ok(back.x >= devB.x + devB.width, 'clear of the editor view: ' + JSON.stringify({ back, devB }));
+    }
+    await shot('cards-over-dev-beside-side', true);
     // A click in the overlay reaches the shell: the x skips the welcome card, so it leaves the stack.
     const n = await page.locator('#cards .card').count();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[1].webContents.executeJavaScript("document.querySelector('.x').click()"));

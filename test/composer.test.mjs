@@ -916,9 +916,17 @@ test('O266 review 3: Show earlier keeps the first run\'s diff for a file the rep
   assert.equal(await diffRows.count(), 1, 'one row for the call repeated with its diff');
   assert.match(await diffRows.first().textContent(), /diff tool output/, 'a repeat that carries only its diff keeps the first run\'s output');
   await page.locator('.pane [data-chat-files]').first().click();
-  await page.locator('#side .cf-tabs [role=tab]').nth(1).dispatchEvent('click'); // a card in this window's corner covers the tab
+  // F10 B1: a card in this window's corner sat over the side panel's tabs and the rows' buttons; now the cards sit left of the
+  // panel, so a plain click (Playwright checks what is under the pointer) reaches both.
+  assert.ok(await page.locator('#cards .card').count() > 0, 'a card is showing');
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click({ timeout: 5000 });
   const item = page.locator('#side .cf-item[data-cf-file]', { hasText: 'kept.md' });
   await item.waitFor({ timeout: 8000 });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+  const copyBtn = page.locator('#side li', { hasText: 'kept.md' }).locator('[data-cf-copy]');
+  await copyBtn.click({ timeout: 5000 });
+  await page.waitForFunction(el => /Copied|Copy failed/.test(el.textContent), await copyBtn.elementHandle(), { timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10-b1-cards ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.match(await item.textContent(), /\+1 −1/, 'the file keeps the first run\'s diff: ' + await item.textContent());
   // Review 5: other.md came only with the repeated call, which the live view skips, so Show earlier does not add it either.
   assert.doesNotMatch(await diffRows.first().textContent(), /other\.md/, 'the repeat\'s own diff is not put on the first run');
