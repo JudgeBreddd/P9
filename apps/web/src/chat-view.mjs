@@ -54,7 +54,7 @@ function openArtifact(art) {
 // finished entry is struck through, as in the pinned plan (O12).
 function openPlan(s, which) {
   const e = s.events[+which], entries = s.events.find(x => x.t === 'plan')?.entries ?? [];
-  const src = e?.plan ?? entries.map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${st === 'completed' ? `~~${t}~~` : t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
+  const src = e?.plan ?? entries.map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${st === 'completed' && t.trim() ? `~~${t.trim()}~~` : t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
   openArtifact({ kind: 'markdown', lang: 'md', mode: 'panel', title: 'Plan', src, sid: s.id });
 }
 // A turn ended: the newest artifact of its reply opens by itself when that chat is on screen (else its chip waits).
