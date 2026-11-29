@@ -251,7 +251,7 @@ const danChat = { title: 'Chat', focuses: ['dev'], defaultWidth: w => w / 2,
   render: b => { b.innerHTML = '<select data-slot="select" id="sidePick" aria-label="Chat shown here" hidden></select><div class="chats" id="sideChats" data-split="false"></div>'; $('#sidePick').onchange = e => { S.sideId = e.target.value; renderSideChat(); }; renderSideChat(); },
   onClose: why => { if (why === 'close') localStorage.setItem('eh-dan-chat:dev', 'off'); } };
 function setSideChat(on) { localStorage.setItem('eh-dan-chat:dev', on ? 'on' : 'off'); if (on) side.open('dan-chat', danChat); else side.close('dan-chat'); }
-side.onResize(() => { const on = side.current()?.slot === 'dan-chat'; $('#sideToggle').setAttribute('aria-pressed', String(on)); placeDev(); });
+side.onResize(() => { const on = side.current()?.slot === 'dan-chat'; $('#sideToggle').setAttribute('aria-pressed', String(on)); placeDev(); cardsOverlay(); }); // F10 B1: Dev's card overlay follows the stack, which moves with a panel docked right
 $('#sideToggle').onclick = () => setSideChat(side.current()?.slot !== 'dan-chat');
 side.tab($('#devTab .stab'), 'main');
 function devFilesSaid(state) {
