@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon, shellReady } from './helpers.mjs';
+import { root, daemon, shellReady, http, authenticated } from './helpers.mjs';
 import { sddl, userSid } from './win-acl.mjs';
 import { editorFor } from './editor-fixture.mjs';
 import { AZURE, FIXTURE, OTHERS, RGB, contrast } from './azure-fixture.mjs';
@@ -912,6 +912,67 @@ test('Dev Focus: a light look turns the editor light', { skip: process.platform 
   console.log('NOTE remote status item: ' + JSON.stringify(status));
   assert.ok(status, 'the status bar has a remote item');
   assert.deepEqual(status.got, status.want, 'the remote status item wears the look accent: ' + JSON.stringify(status));
+  assert.deepEqual(online(errors), []);
+}));
+
+// F10 PR C2: Send to chat from Dev. A file from the file list's menu, the lines picked from the editor's menu and a tab's file
+// go in the side chat's box as chips (the side chat opens if it was off); nothing is sent. The bridge takes only a plain name
+// inside the folder served, in its exact shape, and only from the Dev page.
+test('F10 C2: Send to chat from Dev puts the file or the lines picked in the side chat\'s box; bad names and other pages are refused', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
+  const editor = await editorFor();
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
+  const made = await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude' }) });
+  assert.equal(made.status, 201, made.text);
+  await writeFile(path.join(instance.workspace, 'kept.md'), 'one\ntwo\nthree\nfour\n');
+  await mkdir(path.join(instance.workspace, 'docs'), { recursive: true });
+  await writeFile(path.join(instance.workspace, 'docs', 'deep.md'), 'deep\n');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
+  const { app, shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
+  const chips = () => shell.evaluate(() => [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ title: c.title, label: c.querySelector('.truncate')?.textContent })));
+  const waitChips = async (n, what) => { for (let i = 0; i < 50; i++) { const got = await chips(); if (got.length >= n) return got; await sleep(100); } assert.fail(what + ': ' + JSON.stringify(await chips())); };
+  assert.equal(await shell.evaluate(() => document.querySelector('#side').hidden || !document.querySelector('#sideChats .composer')), true, 'the side chat starts off');
+  const pick = async label => { const item = dev.locator('.monaco-menu .action-item:not(.disabled) .action-label', { hasText: label }).first(); await item.waitFor({ timeout: 10000 }); await item.click(); };
+
+  // 1. The file list's menu on a file: the side chat opens, with the file's chip (the whole path, as the agent reads it).
+  await dev.locator('.explorer-folders-view .monaco-list-row', { hasText: 'kept.md' }).first().click({ button: 'right' });
+  await pick('Send to chat');
+  let got = await waitChips(1, 'the file list\'s Send to chat');
+  assert.deepEqual(got, [{ title: path.join(instance.workspace, 'kept.md'), label: 'kept.md' }]);
+  // 2. Lines 2 and 3 picked (the pick ends at the start of line 4, which it does not take): the editor's own menu.
+  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('kept.md'); ed.selection = new v.Selection(1, 0, 3, 0); });
+  await dev.locator('.view-line', { hasText: 'two' }).first().click({ button: 'right' });
+  await pick('Send selection to chat');
+  got = await waitChips(2, 'the editor\'s Send selection to chat');
+  assert.deepEqual(got[1], { title: path.join(instance.workspace, 'kept.md') + ':2-3\ntwo\nthree\n', label: 'kept.md:2-3' });
+  // 3. A tab's file in a folder; the same file again adds nothing.
+  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('docs/deep.md'); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); });
+  got = await waitChips(3, 'a tab\'s Send to chat');
+  await sleep(300);
+  got = await chips();
+  assert.deepEqual(got.map(c => c.label), ['kept.md', 'kept.md:2-3', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
+  assert.equal(got[2].title, path.join(instance.workspace, 'docs', 'deep.md'));
+  await shot(shell, 'f10-c2-dev-to-chat');
+  // Nothing was sent: the chat has no user event.
+  const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
+  assert.ok(!events.some(e => e.type === 'user'), 'nothing sent');
+
+  // The bridge's shape: a plain name inside the folder served, lines with their text; anything else is refused.
+  const tries = await dev.evaluate(async () => {
+    const out = [];
+    for (const item of [{ name: '../outside.md' }, { name: '/etc/passwd' }, { name: 'C:x' }, { name: 'docs//deep.md' }, { name: 'docs/./deep.md' }, { name: '' }, { name: 'kept.md', extra: 1 },
+      { name: 'kept.md', from: 3, to: 2, text: 'x' }, { name: 'kept.md', from: 0, to: 1, text: 'x' }, { name: 'kept.md', from: 1, to: 1 }, { name: 'kept.md\0' }, 'kept.md'])
+      out.push(await window.p9dev.toChat(item).then(r => JSON.stringify(r), e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message));
+    return out;
+  });
+  assert.deepEqual(tries, Array(12).fill('refused'));
+  const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
+    const sender = BrowserWindow.getAllWindows()[0].webContents;
+    try { await ipcMain._invokeHandlers.get('p9dev:to-chat')({ sender, senderFrame: sender.mainFrame }, { name: 'kept.md' }); return false; } catch (error) { return error.message === 'ipc-sender-refused'; }
+  });
+  assert.equal(refused, true, 'the shell page may not call it');
+  assert.equal((await chips()).length, 3, 'no chip from a refused call');
   assert.deepEqual(online(errors), []);
 }));
 

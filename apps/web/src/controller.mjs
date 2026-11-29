@@ -82,7 +82,7 @@ export function mountShell({ askAdmin } = {}) {
     get wiredBars() { return wiredBars; }, get wizPicked() { return wizPicked; }, get wizRender() { return wizRender; },
     get written() { return written; }, get xfer() { return xfer; }, get xferAsk() { return xferAsk; }, get xferRefused() { return xferRefused; } };
   const { pullTopLevels, usage, loadUsage, pollUsage, usageNow, restartBtn, restartP9, loadMission, refreshMission, pollMission, queueSoon, noticeLine, listRow, answerLive, widgetOn, allNotes, usageBody, tokensSay, art, launchTile, winTop, winPanel, NEEDS, placed, placedCols, placedHtml, topRow, byFile, missionEmpty, missionIntro, loadGuide, renderSpaceBtn, bindOnboard, missionLive, noteKey, liveFileModal, noteFoot, saveNote, missionModal } = installMission(outer);
-  const { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, sentImgs, takenBack, turnsOf, loadChat, keepPlace, wsChanged } = installChat(outer);
+  const { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, sentImgs, takenBack, turnsOf, loadChat, keepPlace, wsChanged, toChat } = installChat(outer);
   onCodeColours(() => renderChats()); // O37: a parser arrived, so the open chats redraw once with colours
   const { saveSettings, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, AGENTS_PICK, wizPicked, wizReady, ADMIN_NAMES, STEP_NAMES, checkSetup, skipWelcome, tour, firstRun, W, wizPaths, wizChoosing, wizSteps, welcome, wizRefresh, WIZ_ERR, wizRemote } = installSettings(outer);
   const { PET_ROLES, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, cardsOverlay, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
@@ -274,6 +274,14 @@ function devFilesSaid(state) {
   if (state && side.current()) side.apply();
 }
 window.p9?.onDevFiles?.(devFilesSaid);
+// F10 PR C2: Dev's Send to chat. The file, or the lines picked, goes in the side chat's box as a chip (nothing is sent); the
+// side chat opens first if it was off, so the chip is seen.
+window.p9?.onToChat?.(item => {
+  const s = sideSession();
+  if (!s) return toast({ kind: 'to-chat', txt: 'No chat yet. Start one in Chat Focus.', level: 'warn' }, true);
+  if (S.focus === 'dev' && !chatOn()) setSideChat(true);
+  if (!toChat(s, item.path, item.lines ? item : undefined)) toast({ kind: 'to-chat', txt: 'This chat takes no messages', level: 'warn' }, true);
+});
 // The real editor is a view laid over this pane, 8 px short of the side panel. The sample explorer and editor under it are not
 // drawn in the desktop: the sample's "Open a file from the explorer." showed through that gap beside the file list (O294).
 if (window.p9?.devView && !sampleView) $('#fDev').dataset.real = ''; // sample data: the sample is the editor, in the desktop too

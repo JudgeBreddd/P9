@@ -124,5 +124,21 @@ export function devIpc(outer) {
     outer.window.webContents.send('p9:dev-files', outer.devFiles);
     return { ok: true, only: outer.devOnly };
   });
+  // F10 PR C2: Send to chat from Dev. The page names a workspace file, relative to the folder it was served (and the lines picked,
+  // with their text); main makes the path whole from that folder, as the agent reads it, and hands it to the shell, which puts
+  // it in the side chat's box as a chip. Nothing is sent from here.
+  ipcMain.handle('p9dev:to-chat', async (event, ...args) => {
+    const x = args[0], keys = x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().join(',') : '';
+    const line = n => Number.isSafeInteger(n) && n >= 1 && n <= 10000000, name = x?.name;
+    const plain = typeof name === 'string' && name && name.length <= 4096 && !name.includes('\0') && !/^([\\/]|[a-zA-Z]:)/.test(name)
+      && !name.split(/[\\/]/).some(part => part === '' || part === '.' || part === '..');
+    const lines = keys === 'from,name,text,to' && typeof x.text === 'string' && x.text.length <= 200000 && line(x.from) && line(x.to) && x.from <= x.to;
+    if (!outer.fromDev(event) || args.length !== 1 || !plain || !(keys === 'name' || lines)) throw new Error('ipc-sender-refused');
+    const base = outer.devServing?.outside ? outer.devServing.path : (await health(outer.state).catch(() => null))?.workspace;
+    if (!base) return { ok: false, error: 'no-workspace' };
+    const file = (/^[a-zA-Z]:|\\/.test(base) ? path.win32 : path.posix).join(base, name);
+    outer.window.webContents.send('p9:to-chat', lines ? { path: file, lines: x.from === x.to ? String(x.from) : x.from + '-' + x.to, text: x.text } : { path: file });
+    return { ok: true };
+  });
   return { request };
 }

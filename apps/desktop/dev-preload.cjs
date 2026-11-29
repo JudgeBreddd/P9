@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('p9dev', Object.freeze({
   installEditor: () => ipcRenderer.invoke('p9dev:install-editor'),
   // O294: the page says what it shows ({ tabs, list, rest }); main answers and later says whether the shell shows it files-only (the view's width then, or false).
   files: (state) => ipcRenderer.invoke('p9dev:files', state),
+  toChat: (item) => ipcRenderer.invoke('p9dev:to-chat', item),
   onOnly: (callback) => { ipcRenderer.on('p9dev:only', (_event, only) => callback(only)); },
   onLook: (callback) => { ipcRenderer.on('p9dev:look', (_event, look) => callback(look)); },
   // p9 edit / p9 diff: the page says when it can open files, then main sends each checked request.
