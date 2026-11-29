@@ -217,7 +217,13 @@ await initialize({ ...getAuthentication(), ...getTesting(), ...getTask(), ...get
 });
 // The workbench stays inert (no keys, no clicks, so no Ctrl+S) until the save basis below is tracked.
 const extension = registerExtension({ name: 'dev-focus', publisher: 'p9', version: '0.0.1', engines: { vscode: '*' },
-  contributes: { commands: [{ command: 'p9.openInVSCode', title: 'Open in VS Code' }] } }, ExtensionHostKind.LocalProcess);
+  contributes: { commands: [{ command: 'p9.openInVSCode', title: 'Open in VS Code' }, { command: 'p9.sendToChat', title: 'Send to chat' }],
+  // F10 PR C2: Send to chat on a file in the list, on an editor tab, and in the editor: the whole file (#612 cut: lines picked
+  // need a cap that counts the quote as the composer writes it, OPEN-ITEMS F10).
+  menus: { 'explorer/context': [{ command: 'p9.sendToChat', when: '!explorerResourceIsFolder', group: '7_p9' }],
+    'editor/title/context': [{ command: 'p9.sendToChat', group: '7_p9' }],
+    'editor/context': [{ command: 'p9.sendToChat', group: '9_p9' }] } } },
+  ExtensionHostKind.LocalProcess);
 const v = await extension.getApi();
 const service = await getService(IFileService);
 await service.activateProvider(root.scheme);
@@ -241,6 +247,15 @@ textFiles.files.onDidResolve(({ model }) => promote(model));
 textFiles.files.models.forEach(promote);
 
 // "Open in VS Code": every click asks why and is logged (the Phase 8 retirement gate counts them).
+// F10 PR C2: the file's name as the guard reads it (relative to the folder served, its own case kept) goes to main, which
+// makes it whole and hands it to the shell's side chat. ponytail: a multi-pick in the file list sends the one clicked.
+const sendToChat = async uri => {
+  const name = uri && relative(uri) !== null ? uri.path.slice(prefix.length) : null;
+  if (!name) return v.window.showInformationMessage('Open a workspace file first.');
+  const result = await window.p9dev.toChat({ name }).catch(() => null);
+  if (!result?.ok) v.window.showErrorMessage('Could not put it in the chat.');
+};
+v.commands.registerCommand('p9.sendToChat', uri => sendToChat(uri?.scheme ? uri : v.window.activeTextEditor?.document.uri));
 v.commands.registerCommand('p9.openInVSCode', async () => {
   const editor = v.window.activeTextEditor, name = editor && relative(editor.document.uri);
   if (name === null || !editor) return v.window.showInformationMessage('Open a workspace file first.');
