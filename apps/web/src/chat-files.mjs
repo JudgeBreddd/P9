@@ -4,12 +4,15 @@
 import { esc, copy } from './helpers.mjs';
 import { KIND_NAMES } from './artifact.mjs';
 
-const fwd = p => String(p).replace(/\\/g, '/');
+// #619 r1 #5: a backslash is a separator only on Windows: the workspace the daemon reports is a drive or UNC path (before it is
+// known, any path not starting with '/'). A Linux name may hold a literal backslash, which stays.
+const WIN = /^([A-Za-z]:[\\/]|\\\\)/;
+export const fwd = (p, CF) => (CF?.ws ? WIN.test(CF.ws) : !String(p).startsWith('/')) ? String(p).replace(/\\/g, '/') : String(p);
 // An agent's file path as a workspace path ('proj/notes.md'), or null outside the workspace (or while its path is not known
 // yet). A relative path is from the chat's folder.
 const ABS = /^(\/|[A-Za-z]:[\\/])/;
 function wsPath(CF, p, folder) {
-  p = fwd(p); const ws = CF.ws && fwd(CF.ws).replace(/\/$/, '');
+  p = fwd(p, CF); const ws = CF.ws && fwd(CF.ws, CF).replace(/\/$/, '');
   const rel = /^(\/|[A-Za-z]:\/)/.test(p) ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
   const parts = rel?.split('/').filter(x => x && x !== '.');
   return !parts?.length || parts.includes('..') ? null : parts.join('/');
@@ -40,12 +43,12 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, tak
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
   const row = (it, i) => {
     if (it.type === 'artifact') return `<li><button type="button" class="cf-item" data-cf="${i}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[it.art.kind])}</span><span class="cf-name">${esc(it.art.title)}</span><span class="cf-sub">Artifact${it.versions.length > 1 ? ` · ${it.versions.length} versions` : ''}</span></button></li>`;
-    const rel = wsPath(CF, it.path, s.folder), shown = rel ?? fwd(it.path), cut = shown.lastIndexOf('/');
+    const rel = wsPath(CF, it.path, s.folder), shown = rel ?? fwd(it.path, CF), cut = shown.lastIndexOf('/');
     const where = rel === null ? (CF.ws ? 'outside the workspace, ' : '') + (shown.slice(0, cut) || '/') : cut < 0 ? 'workspace' : shown.slice(0, cut);
     const ws = writes(s, it.path), { add, del } = linesOf(ws);
     const lines = add || del ? `<span class="cf-lines" title="${add} line${add === 1 ? '' : 's'} added, ${del} removed, over ${ws.length} write${ws.length === 1 ? '' : 's'} in this chat"><span class="cf-add">+${add}</span> <span class="cf-del">−${del}</span></span>` : '';
     return `<li><button type="button" data-cf="${i}" title="Show the changes to ${esc(shown)} (read-only)" class="cf-item" data-cf-file><span class="art-kind">Diff</span><span class="cf-name">${esc(shown.slice(cut + 1))}</span>${lines}<span class="cf-sub">${esc(kindOf(ws) + ' · ' + where)}</span></button>`
-      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button>`
+      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path, CF))}">Copy path</button>`
       // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again). #606 review: and
       // only an absolute path (ACP's are): a relative one can't be placed once Setup may have changed the folder, so an old chat's
       // file never opens a same-named one in the new folder. ponytail: an agent that reports relative paths gets no Open in Dev.
@@ -74,7 +77,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, tak
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
   b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
-  b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
+  b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path, CF), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call
 // of the loaded chat that wrote it, oldest first, each as the line diff the chat shows (editFiles keeps one per file).
@@ -82,5 +85,5 @@ function openChange(CF, s, it, openArtifact) {
   const edits = writes(s, it.path).map(f => f.diff);
   const src = edits.map((rows, i) => (edits.length > 1 ? `@@ Edit ${i + 1} of ${edits.length} @@\n` : '')
     + (rows?.length ? rows.map(([k, l]) => (k === 'file' || k === 'hunk' ? '' : k === 'add' ? '+ ' : k === 'del' ? '- ' : '  ') + l).join('\n') : 'No diff was recorded for this edit.')).join('\n\n');
-  openArtifact({ kind: 'diff', lang: 'diff', mode: 'panel', title: wsPath(CF, it.path, s.folder) ?? fwd(it.path), src, sid: s.id, list: true });
+  openArtifact({ kind: 'diff', lang: 'diff', mode: 'panel', title: wsPath(CF, it.path, s.folder) ?? fwd(it.path, CF), src, sid: s.id, list: true });
 }
