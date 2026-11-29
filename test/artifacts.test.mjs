@@ -567,6 +567,9 @@ test('F10 C: Send to chat on a changed file adds a chip of its path to the chat\
   assert.ok((await chips.first().getAttribute('title')).endsWith('kept.md'));
   assert.equal(await page.evaluate(() => document.activeElement?.matches('.composer textarea')), true, 'the box has focus');
   await shot('f10-send-to-chat');
+  // Self-review: a second press on the same file adds no second chip.
+  await send('kept.md').click(); await page.waitForTimeout(300);
+  assert.equal(await chips.count(), 1, 'the same file is in the box once');
   // A second file, then × on it: one chip left.
   await send('whole.md').click();
   await chips.nth(1).waitFor({ timeout: 5000 });
