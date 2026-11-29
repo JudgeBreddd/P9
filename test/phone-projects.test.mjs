@@ -102,11 +102,19 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await rename(path.join(server.workspace, 'o12-plain'), path.join(server.workspace, 'o12-plain-gone'));
   const gone = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
-  await answer({ error: 'folder-unavailable', cursor: gone.cursor });
+  await answer({ error: 'folder-unavailable', cursor: gone.cursor }); const answered = Date.now();
   await page.waitForTimeout(1000); // drawn, and well before its 5 s retry asks again
   assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker for a folder the daemon says is gone');
+  // #618 r2 (cut): the folder comes back and its event reaches the phone before the read's 5 s retry. The line shows it, but
+  // the picker waits for a read that answered (a failed one has no workspace, so the root would be saved as an absolute path).
+  await rename(path.join(server.workspace, 'o12-plain-gone'), path.join(server.workspace, 'o12-plain'));
+  const back = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(back.status, 200); assert.ok(back.cursor > gone.cursor, 'the folder is back as a newer event');
   wakeEvents(); await page.unroute(eventReads);
+  await page.locator('#events .empty', { hasText: path.join(server.workspace, 'o12-plain') }).waitFor({ timeout: 2000 });
+  assert.ok(Date.now() - answered < 4500, 'checked before the retry reads again');
+  assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker until a read answers with the workspace');
   assert.equal((await call(server, '/chat/' + plainChat + '/delete', {})).status, 200); // the steps below count one chat
   await page.goto(server.origin + '/phone/');
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.

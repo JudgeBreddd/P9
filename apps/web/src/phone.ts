@@ -847,7 +847,8 @@ function render() {
   if (!blocks.length) {
     const item = state.conversations.find(entry => entry.id === picked);
     const folder = info ? info.folder + (info.branch ? ' · ' + info.branch : '') : 'Loading folder…';
-    const canPick = !!info && !info.unavailable && !item?.project && !item?.sent;
+    // The picker needs a read that answered (its workspace); the line may show a newer event meanwhile (#618 r2).
+    const canPick = !!asked && !asked.unavailable && !!info && !info.unavailable && !item?.project && !item?.sent;
     events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
   }
   if (stuck) body.scrollTop = body.scrollHeight;
@@ -889,14 +890,15 @@ one('#sheetBody').addEventListener('click', (event) => {
   if (one('#pinned').innerHTML) one('#sheetBody').innerHTML = one('#pinned').innerHTML; else sheet.close();
 });
 let pickChatAt = '', pickChatWhole = false, pickChatWorkspace = '';
-// The folder a chat shows, for its line and its picker alike (#618 r1): the read's answer, or a folder event newer than it.
+// The folder a chat shows (#618 r1): the read's answer, or a folder event newer than it. The picker also needs the read's own
+// answer to be available, for its workspace (#618 r2).
 function phoneFolder(id: string) {
   const asked = phoneFolders.get(id), moved = asked && folderMoves(id), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;
   return asked && move ? { ...asked, folder: move.folder ? String(move.folder) : 'Folder unavailable', branch: move.branch ? String(move.branch) : '', unavailable: !move.folder } : asked;
 }
 async function showChatFolders(at = '') {
-  const id = openId, info = phoneFolder(id); if (!info || info.unavailable) return;
-  pickChatWorkspace = info.workspace;
+  const id = openId, asked = phoneFolders.get(id), info = phoneFolder(id); if (!asked || asked.unavailable || !info || info.unavailable) return;
+  pickChatWorkspace = asked.workspace;
   try {
     let result: Json, dirs: { path: string; name: string }[], parent: string | null;
     try {
