@@ -99,7 +99,10 @@ test('Delegate window: workers indented under their chat and folded past three; 
   // The chat on screen is never folded away: open a worker, and its row stays.
   await page.click('#navList .row.subs'); await row(kids[1]).click();
   await page.locator(`.pane[data-id="${kids[1]}"]`).waitFor();
-  await page.click('#navList .row.subs');
+  // #619 r1 #2: the group is held open, so its Hide is disabled and says why; a click on it changes nothing.
+  await until(() => page.locator('#navList .row.subs').isDisabled(), 'the held Hide is enabled'); // the sidebar redraws after the pane opens
+  assert.match(await page.locator('#navList .row.subs').getAttribute('title'), /on screen/);
+  await page.click('#navList .row.subs', { force: true });
   await page.waitForTimeout(500);
   assert.ok((await listed(page)).includes('1:' + kids[1]), 'the open worker was folded away');
 
@@ -335,6 +338,45 @@ test('project cut keeps an opened worker group together', { timeout: 60000 }, as
   await shot(page, 'sidebar-project-cut-workers');
   assert.deepEqual(order.slice(order.indexOf('lead') + 1, order.indexOf('lead') + 5).sort(), ['worker0', 'worker1', 'worker2', 'worker3']);
   assert.equal(order[order.indexOf('lead') + 5], 'toggle');
+});
+
+// #607 r1 #3 (the owner: a pin always keeps its chat visible), #619 r1 #2, #622 r1: a pinned worker opens its group and keeps its
+// lead (seventh) above the cut; the group's Hide is disabled and a click on its label changes nothing; a closed project
+// still shows the pinned worker's group.
+test('a pinned worker keeps its group and lead in sight, in a closed project too; the held Hide does nothing', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const { app, page, errors } = await launch(t, instance);
+  await app.evaluate(({ ipcMain }) => {
+    const now = Date.now(), project = { id: 'project1', name: 'Workers', work: { kind: 'p9', folder: '' }, files: [] };
+    const conv = (id, extra = {}) => ({ id, provider: 'claude', title: id, folder: '~', created: now, state: 'running', sent: 1, used: now, said: now, project: 'project1', archived: false, parent: null, ...extra });
+    const rows = [conv('lead', { used: now - 100, said: now - 100 }), ...Array.from({ length: 4 }, (_, i) => conv('worker' + i, { parent: 'lead', ...(i === 2 && { pinned: true }) })), ...Array.from({ length: 6 }, (_, i) => conv('chat' + i))];
+    ipcMain.removeHandler('p9:chat');
+    ipcMain.handle('p9:chat', async (_e, action) => {
+      if (action === 'list') return { status: 200, body: { conversations: rows, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [project] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'events') { await new Promise(resolve => setTimeout(resolve, 100)); return { status: 200, body: { events: [], cursor: 0, more: false } }; }
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      return { status: 404, body: {} };
+    });
+  });
+  await page.reload();
+  const zone = page.locator('#navList [data-zone="project1"]'), projectRow = zone.locator('[data-proj="project1"]');
+  await projectRow.waitFor({ timeout: 15000 });
+  if (await projectRow.getAttribute('aria-expanded') !== 'true') await zone.locator('[data-toggle="project1"]').click();
+  const shown = () => zone.locator('[data-chat]').evaluateAll(els => els.map(e => e.dataset.chat).filter(id => /lead|worker/.test(id)));
+  await until(async () => (await shown()).length === 5, 'the pinned worker opens its group, the lead above the cut');
+  assert.deepEqual((await shown()).sort(), ['lead', 'worker0', 'worker1', 'worker2', 'worker3']);
+  const hide = zone.locator('[data-subs="lead"]');
+  assert.equal(await hide.isDisabled(), true); assert.match(await hide.getAttribute('title'), /pinned/);
+  await hide.locator('.t').click({ force: true }); await page.waitForTimeout(200);
+  assert.equal((await shown()).length, 5, 'a click on the held Hide changes nothing');
+  await zone.locator('[data-toggle="project1"]').click();
+  await until(async () => (await projectRow.getAttribute('aria-expanded')) === 'false', 'the project closed');
+  assert.deepEqual((await shown()).sort(), ['lead', 'worker0', 'worker1', 'worker2', 'worker3'], 'a closed project still shows the pinned worker and its lead');
+  assert.equal(await zone.locator('[data-chat="chat0"]').count(), 0, 'and nothing else');
+  await shot(page, 'sidebar-closed-project-pinned-worker');
+  assert.deepEqual(errors, []);
 });
 
 // O109 (what the lead is doing and its composer could not be found): a busy lead chat, with a worker (the

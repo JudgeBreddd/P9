@@ -171,11 +171,14 @@ test('projects: delete leaves the folder, Locate, archive and back, a chat\'s Re
   const a = await chat({ project: site }, 'title Landing copy'), b = await chat({ project: site }, 'title Footer');
   const plain = await chat({}, 'title Scratch');
   await rename(path.join(ws, 'moveme'), path.join(ws, 'moved'));
+  await call(instance, '/chat/' + a + '/pin', 'POST', { on: true }); // #607 r2 #3: the project page marks a pinned chat
 
   const { page, errors, pickNext } = await launch(t, instance);
   // Delete: asks once, names what goes and what stays, moves the chats to Chats; the user's folder is untouched.
   await page.locator(`#navList [data-proj="${site}"]`).click();
   await page.locator('#projPage h1', { hasText: 'Site' }).waitFor({ timeout: 10000 });
+  await page.locator(`#projPage .crow[data-chat="${a}"] .pin[title="Pinned"]`).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#projPage .crow .pin').count(), 1, 'only the pinned chat has the mark');
   await page.locator('#projPage [data-pj=more]').click();
   await page.locator('.lp-menu [data-pjm=delete]').click();
   const ask = page.locator('#pjAsk');
@@ -201,7 +204,14 @@ test('projects: delete leaves the folder, Locate, archive and back, a chat\'s Re
   await page.locator('.lp-menu [data-pjm=archive]').click();
   await page.locator(`#navList [data-proj="${gone}"]`).waitFor({ state: 'detached', timeout: 5000 });
   assert.equal((await call(instance, '/projects/' + gone)).project.archived, true);
-  await page.locator('#navList [data-archived]').click();
+  // O307: Archived sits at the panel's bottom, just above the footer (the bell and Commands), with the short list above it.
+  const [arch, foot, lastRow] = await Promise.all(['#nav [data-archived]', '#nav .p-foot', '#navList .row >> nth=-1'].map(q => page.locator(q).boundingBox()));
+  assert.ok(Math.abs(foot.y - (arch.y + arch.height)) <= 6, `Archived ends at ${arch.y + arch.height}, the footer starts at ${foot.y}`);
+  assert.ok(lastRow.y + lastRow.height < arch.y - 40, 'the list is short here: a gap between its last row and Archived');
+  const toast = await page.locator('.lp-toast').boundingBox(); // the archive's Undo, still up: above the row, not on it
+  assert.ok(toast && toast.y + toast.height <= arch.y, `the Undo pill ends at ${toast && toast.y + toast.height}, Archived starts at ${arch.y}`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o307-archived-bottom ' + (await page.locator('#nav').screenshot({ type: 'png' })).toString('base64'));
+  await page.locator('#navArch [data-archived]').click();
   // The Files pane drawn while the Archived page shows (no project, no chat in view): it used to throw in renderTree.
   const palette = async (cmd) => { await page.keyboard.press('Control+k'); await page.fill('#palIn', cmd); await page.locator('#palList li[data-i]', { hasText: cmd }).first().waitFor({ timeout: 5000 }); await page.keyboard.press('Enter'); };
   await palette('Toggle files pane'); if (await page.locator('#files').isHidden()) await palette('Toggle files pane');
@@ -229,7 +239,7 @@ test('projects: delete leaves the folder, Locate, archive and back, a chat\'s Re
   await menu(b); await page.locator('.lp-menu [data-pjchat=archive]').click();
   await page.locator(`#navList .row[data-chat="${b}"]`).waitFor({ state: 'detached', timeout: 5000 });
   assert.equal((await conv(instance, b)).archived, true);
-  await page.locator('#navList [data-archived]').click();
+  await page.locator('#navArch [data-archived]').click();
   await page.locator(`#projPage [data-pj=unchat][data-id="${b}"]`).click();
   await page.locator(`#navList .row[data-chat="${b}"]`).waitFor({ timeout: 5000 });
   await menu(a); await page.locator('.lp-menu [data-pjchat=delete]').click();

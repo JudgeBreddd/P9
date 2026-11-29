@@ -140,6 +140,9 @@ test('PH1: the link carries the chat id, the QR is drawn in the window, and the 
 test('PH1: sign-in keeps the linked chat, and drops any fragment that is not #chat=<uuid>', { timeout: 120000 }, async (t) => {
   const { page, context, server } = await phoneOn(t);
   const signIn = async (where, landing) => {
+    // Leave the open phone page first: signed out, its next read's 401 sends it to /login#chat=<its own chat>
+    // (toLogin), which raced this goto on CI (an aborted load, or the old chat's login page).
+    await page.goto('about:blank');
     await context.clearCookies();
     await page.goto(server.origin + where);
     await page.waitForURL(server.origin + '/login' + where.slice(where.indexOf('#')), { timeout: 10000 });

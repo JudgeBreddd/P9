@@ -45,7 +45,7 @@ test('O212: a chat read scrolled up keeps its place through the Archived page, w
   await push(1); // painted once since the reader scrolled up
   o = await offset();
   assert.ok(o !== null && Math.abs(o - 100) <= 1, `the reader starts at 100 px: ${o}`);
-  const archived = async () => { await page.locator('#navList [data-archived]').click(); await page.locator('#projPage h1', { hasText: 'Archived' }).waitFor({ timeout: 5000 }); assert.ok(await page.locator('#chats').isHidden(), 'the Archived page hides the chats'); };
+  const archived = async () => { await page.locator('#navArch [data-archived]').click(); await page.locator('#projPage h1', { hasText: 'Archived' }).waitFor({ timeout: 5000 }); assert.ok(await page.locator('#chats').isHidden(), 'the Archived page hides the chats'); };
   const back = async () => { await open(); await page.locator('#chats').waitFor({ state: 'visible', timeout: 5000 }); };
   // 1. There and back with nothing arriving meanwhile: the paint on coming back must not take the pane for a reader at the top or the bottom.
   await archived(); await back();
