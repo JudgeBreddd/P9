@@ -212,13 +212,8 @@ test('O6b: a dev window\'s Windows task is its own: unit, task name, query, repa
   assert.match(ps1, /\$root = Join-Path \$env:LOCALAPPDATA \$\(if \(\$dev\) \{ \$Unit \} else \{ 'P9' \}\)/);
   assert.match(ps1, /Where-Object \{ \(-not \$dev -and \$_\.ExecutablePath -eq \$bundled\) -or \$_\.ExecutablePath -like \(\$daemons \+ '\\\*\\node\.exe'\) \}/);
   assert.match(ps1, /\$argv = @\(\$Node, \$Server, '--workspace', \$Workspace, '--state', \$state, '--recovery', \$recovery, '--settings', \$Settings\)\n[^\n]*\nif \(\$dev\) \{ \$argv \+= @\('--ownership', \$root\) \}\n\$payloadJson = @\{ argv = \$argv;/);
-  // The desktop (text: these run only on win32): wake names the unit's task and repairs only the daily one; Restart, Repair and
-  // Change the folder refuse a dev window whose task is missing before any dialog, and pass the unit on.
-  const main = await readFile(path.join(root, 'apps', 'desktop', 'main.mjs'), 'utf8');
-  const wake = main.slice(main.indexOf('const wake = async'), main.indexOf('// AU4: the AppImage'));
-  assert.match(wake, /const unit = unitOf\(localState\), task = await windowsTask\(unit\);[^]*&& !repaired && unit === 'p9-foundation'\) \{[^]*\['\/Run', '\/TN', windowsTaskName\(unit\)\]/);
-  const service = main.slice(main.indexOf('const service = repair =>'), main.indexOf("ipcMain.handle('p9:restart-service'"));
-  assert.match(service, /const unit = win && !serverHost \? unitOf\(state\) : 'p9-foundation';\s*if \(unit !== 'p9-foundation' && !await windowsTask\(unit\)\) return \{ error: 'dev-task-missing' \};[^]*showMessageBox[^]*restartWindowsTask\(state\)[^]*repairWindowsTask\(process\.resourcesPath, undefined, unit\)/);
+  // The desktop: wake names the unit's task and repairs only the daily one; Restart and Repair refuse a dev window whose task
+  // is missing before any dialog, and pass the unit on. test/local-service.test.mjs runs them.
   // Change the folder's dev-task-missing before any dialog: test/workspace-change.test.mjs runs it.
   assert.match(await readFile(path.join(root, 'apps', 'web', 'src', 'settings-view.mjs'), 'utf8'), /'dev-task-missing': \["This window runs on a second \(dev\) P9/);
 });
