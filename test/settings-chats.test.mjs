@@ -806,6 +806,12 @@ test('Chat folder: a new chat shows its folder and replaces only an unsent chat'
   assert.equal(await pane.locator('[data-chat-folder]').count(), 0, 'folder cannot change after sending');
   await pane.locator('.chat-folder-readonly', { hasText: ' · o12-next' }).waitFor({ timeout: 10000 });
   assert.equal(await pane.locator('.chat-folder-readonly').innerText(), path.join(instance.workspace, 'proj/sub') + ' · o12-next');
+  // A Stop with no turn end asks again too (#616 r1).
+  await call(instance, `/chat/${chats[0].id}/prompt`, 'POST', { text: 'slow' });
+  await pane.locator('.working').waitFor({ timeout: 15000 });
+  gitSub('symbolic-ref', 'HEAD', 'refs/heads/o12-stop');
+  await call(instance, `/chat/${chats[0].id}/stop`, 'POST', {});
+  await pane.locator('.chat-folder-readonly', { hasText: ' · o12-stop' }).waitFor({ timeout: 15000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT desktop-folder-readonly ' + (await page.screenshot()).toString('base64'));
   await page.click('#newBtn');
   await page.waitForFunction(async () => (await window.p9.chat('list')).body.conversations.length === 2, null, { timeout: 10000 });

@@ -1,6 +1,6 @@
 import './phone-errors';  // O128: first, so it hears errors from everything after it
 import type { EditorView } from 'codemirror';
-import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
+import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, folderReader } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
 import { pinned, applyCard, isReport, openReport, reportKey, SHUT } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
@@ -775,9 +775,8 @@ function route(id: string) {
 function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
-const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string }>();
-const phoneFoldersLoading = new Set<string>();
-const phoneFoldersStale = new Set<string>(); // O12 piece 3: asked again after a turn (the agent may have switched branch); the old line stays meanwhile
+// O12 piece 3: the folder and its git branch, asked again after a turn ends or stops (helpers.mjs folderReader).
+const phoneFolders = folderReader((id: string) => request('/chat/' + encodeURIComponent(id) + '/folder').then(r => ({ folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '' })), (id: string) => { if (openId === id) render(); });
 const phoneFolderLine = document.createElement('p');
 phoneFolderLine.className = 'chat-folder-readonly'; phoneFolderLine.hidden = true; one('#events').before(phoneFolderLine);
 function render() {
@@ -825,13 +824,6 @@ function render() {
   patch(events, shown); watchShots(picked, events);
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
   const info = phoneFolders.get(picked);
-  if ((!info || phoneFoldersStale.has(picked)) && !phoneFoldersLoading.has(picked)) {
-      phoneFoldersLoading.add(picked); phoneFoldersStale.delete(picked);
-      request('/chat/' + encodeURIComponent(picked) + '/folder').then(r => {
-        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '' });
-        if (openId === picked) render();
-      }).catch(() => {}).finally(() => phoneFoldersLoading.delete(picked));
-  }
   phoneFolderLine.hidden = !blocks.length || !info;
   if (info) phoneFolderLine.textContent = info.folder + (info.branch ? ' · ' + info.branch : ''); // O12 piece 3: and its git branch
   if (!blocks.length) {
@@ -1101,7 +1093,7 @@ async function listen() {
       // Review 5: it wakes the queue itself (a redraw on the list or a loading chat does not), and counts the end (ends), so
       // a refusal answered after it does not wait out a new backoff.
       let woke = false;
-      for (const event of state.events.slice(held)) if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(String(event.type))) { const c = String(event.conversation); retryAt.delete(c); ends.set(c, (ends.get(c) ?? 0) + 1); phoneFoldersStale.add(c); woke = true; }
+      for (const event of state.events.slice(held)) if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(String(event.type))) { const c = String(event.conversation); retryAt.delete(c); ends.set(c, (ends.get(c) ?? 0) + 1); phoneFolders.stale(c); woke = true; }
       if (woke) void drain();
       // A chat made, used, stopped or closed anywhere moves in the picker.
       // A stub's row reads its state from the list, so a turn's end or a question asked or answered lists again too.

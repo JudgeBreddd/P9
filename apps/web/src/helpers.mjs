@@ -305,3 +305,20 @@ export const setupShown = record => Object.entries(record).filter(([, v]) => v?.
 export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
   + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
     + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
+// O12 piece 3: a chat's folder and git branch, for the folder line (desktop chat-view.mjs and the phone). One read per chat at
+// a time; stale(id) after a turn ends or stops asks again on the next get, also when it comes during a read (asked after it).
+// A failed read keeps what was known (null when nothing was) and is asked again retryMs later. get: undefined until read.
+// ponytail: a folder that stays unreadable is asked every retryMs while its chat is drawn (one small GET).
+export function folderReader(ask, draw, retryMs = 5000) {
+  const all = new Map();
+  const get = id => {
+    let e = all.get(id); if (!e) all.set(id, e = { info: undefined, busy: false, stale: true });
+    if (e.stale && !e.busy) {
+      e.busy = true; e.stale = false;
+      ask(id).then(info => { e.info = info; }, () => { if (e.info === undefined) e.info = null; setTimeout(() => { e.stale = true; draw(id); }, retryMs); })
+        .finally(() => { e.busy = false; draw(id); });
+    }
+    return e.info;
+  };
+  return { get, stale: id => { const e = all.get(id); if (e) e.stale = true; } };
+}

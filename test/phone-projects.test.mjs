@@ -129,6 +129,27 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'sent chat cannot change folder');
   await page.locator('.chat-folder-readonly', { hasText: ' · o12-next' }).waitFor({ timeout: 10000 });
   assert.equal(await page.locator('.chat-folder-readonly').innerText(), path.join(server.workspace, 'site') + ' · o12-next');
+  // #616 r1: a read that fails keeps the line and is asked again without another turn; an older answer that lands after a
+  // newer turn end does not stay.
+  const say = async (text) => { await page.locator('#prompt').fill(text); await page.locator('#composer button[type=submit]').click(); await page.locator('#events', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); };
+  const folderUrl = /\/chat\/[^/]+\/folder$/;
+  let failed = 0;
+  await page.route(folderUrl, (route) => (failed++, route.abort()));
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-fail');
+  await say('fails');
+  await until(async () => failed > 0, 'a folder read after the turn');
+  await page.unroute(folderUrl);
+  assert.equal(await page.locator('.chat-folder-readonly').isVisible(), true, 'the line stays on a failed read');
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-fail' }).waitFor({ timeout: 15000 });
+  let release;
+  // The held read answers as the daemon did before the newer turn: branch o12-old.
+  await page.route(folderUrl, (route) => { release = () => route.fulfill({ json: { folder: path.join(server.workspace, 'site'), workspace: server.workspace, branch: 'o12-old' } }); }, { times: 1 });
+  await say('old');
+  await until(async () => !!release, 'the held folder read');
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-new');
+  await say('new');
+  await release();
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-folder-readonly ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.locator('#gap').isHidden(), true, 'the empty chat swap does not report a history gap');
   assert.notEqual(id, original);
