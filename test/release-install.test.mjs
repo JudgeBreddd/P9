@@ -226,6 +226,8 @@ test('v0.1.4 install-windows.ps1: stops the daemon before re-registering, surviv
   assert.match(teh, /export function repairWindowsTask\(resources, workspace, unit = 'p9-foundation'\)[^]*\.\.\.\(workspace \? \['-Workspace', workspace\] : \[\]\)/);
   // Fable review finding 3: wake()'s schtasks /Run between Stop All and the new task restarted the old task on the old folder.
   // Server mode: no task wake either while the window is on a server (that daemon is not this machine's task).
+  // The one piece of Change the folder's wiring its own test (workspace-change) cannot run: hold sets the flag wake() reads.
+  assert.match(main, /hold: on => \{ changing = on; \}/, 'Change the folder holds wake() off');
   assert.match(main, /const wake = async \(\) => \{\s*if \(changing \|\| serverHost \|\| Date\.now\(\) - woke < 30000\) return;/, 'wake() does nothing during a change');
   assert.ok(main.indexOf('health(localState).catch(wake)') > main.indexOf('let serverHost'), 'the launch wake runs once serverHost exists');
   // Fable review finding 1: the page names a saved folder that was not there at the daemon's start.
