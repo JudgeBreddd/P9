@@ -477,12 +477,14 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await shot('f10-open-in-dev');
   const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
   // kept.md is on disk: the shell goes to Dev.
-  await dev('kept.md').dispatchEvent('click'); // the notification cards cover the row's right end (pick above)
+  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel (#608).
+  assert.ok(await page.locator('#cards .card').first().isVisible(), 'a card is showing');
+  await dev('kept.md').click();
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
   await page.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat', null, { timeout: 10000 });
   // fresh.md was reported but never written: refused, said on the button, and the shell stays.
-  await dev('fresh.md').dispatchEvent('click');
+  await dev('fresh.md').click();
   await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].some(b => b.textContent === 'Could not open'), null, { timeout: 10000 });
   assert.equal(await focus(), 'chat');
   // The desktop refuses what p9 edit refuses: a path outside the workspace, a relative path, line 0.
@@ -494,7 +496,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   // What the page asks for: the file's absolute path and its first changed line (the hunk starts at 3; one context row).
   await app.evaluate(({ ipcMain }) => { globalThis.asked = []; ipcMain.removeHandler('p9:open-in-dev'); ipcMain.handle('p9:open-in-dev', (_e, a) => { globalThis.asked.push(a); return { ok: true }; }); });
   await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].every(b => b.textContent === 'Open in Dev'), null, { timeout: 5000 });
-  await dev('kept.md').dispatchEvent('click'); // the notification cards cover the row's right end (pick above)
+  await dev('kept.md').click();
   for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.asked.length)); i++) await page.waitForTimeout(100);
   const asked = await app.evaluate(() => globalThis.asked);
   assert.equal(asked.length, 1); assert.equal(asked[0].line, 4);
@@ -503,7 +505,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   // line the agent reported (40) plus the unchanged rows before the change (1). A backslash in a name is kept, not made a folder.
   const ask = async name => {
     const n = await app.evaluate(() => globalThis.asked.length);
-    await dev(name).dispatchEvent('click');
+    await dev(name).click();
     for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.asked.length)) === n; i++) await page.waitForTimeout(100);
     return app.evaluate(() => globalThis.asked.at(-1));
   };

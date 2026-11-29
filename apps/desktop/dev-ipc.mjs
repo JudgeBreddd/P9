@@ -79,6 +79,7 @@ export function devIpc(outer) {
   const checkRemote = async ({ path: file, line }) => {
     if (typeof file !== 'string' || !Number.isSafeInteger(line) || line < 1 || line > 10000000) return null;
     const ws = String((await health(outer.state)).workspace).replace(/\/$/, '');
+    file = path.posix.normalize(file); // round 2: a chat in a subfolder may name ./kept.md; the daemon's listing refuses . and .. (an absolute path keeps no ..)
     if (!file.startsWith(ws + '/')) return null;
     const name = file.slice(ws.length + 1), cut = name.lastIndexOf('/');
     const listed = await daemonRequest(outer.state, 'GET', '/files/list?path=' + encodeURIComponent(cut < 0 ? '' : name.slice(0, cut)));

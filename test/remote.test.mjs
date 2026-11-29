@@ -375,6 +375,8 @@ test('F10 B on a remote: Open in Dev opens a file of the remote workspace; a mis
     assert.deepEqual(await open(p, line), { ok: false }, JSON.stringify([p, line]));
   assert.equal(await focus(), 'chat');
   assert.deepEqual(await open(path.join(ws, 'proj', 'kept.md'), 3), { ok: true, name: 'proj/kept.md', line: 3 });
+  // Round 2: a chat in proj reporting ./kept.md; the page joins it as it was written.
+  assert.deepEqual(await open(ws + '/proj/./kept.md', 2), { ok: true, name: 'proj/kept.md', line: 2 });
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
 });
 
