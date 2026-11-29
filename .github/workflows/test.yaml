@@ -184,6 +184,9 @@ jobs:
           test -x ~/.local/share/p9/codium-server/bin/codium-server
           mkdir -p "$RUNNER_TEMP/evidence"
           echo "P9_EVIDENCE=$RUNNER_TEMP/evidence" >> "$GITHUB_ENV"
+          # With the editor host the Dev Focus tests run, and test/remote.test.mjs takes about 750 s (594 s
+          # done when 600 s killed it, nightly fix run 2026-11-29). ponytail: 1200 s only here; past that, split the file.
+          echo "P9_FILE_LIMIT_S=1200" >> "$GITHUB_ENV"
       - name: Tests
         env:
           FILES: ${{ inputs.files }}
