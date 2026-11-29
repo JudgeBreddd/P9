@@ -274,8 +274,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const project = c.req.query('project');
     if (project !== undefined) {
       if (c.get('device')) return { status: 404, error: 'not-found' };
-      const root = await chat.projects?.filesStart?.(project)?.catch(() => null);
-      return root ? { root, privateRoot: true } : { status: 404, error: 'unknown-project' };
+      // O309: a folder project's tree reads its work folder too (readRoot), not only an In P9 project's files/.
+      const got = await chat.projects?.readRoot?.(project)?.catch((error) => error);
+      if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
+      return got ?? { status: 404, error: 'unknown-project' };
     }
     return c.get('device') ? phoneTarget(c.req.query('root')) : { root: workspace };
   };

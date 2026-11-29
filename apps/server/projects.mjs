@@ -78,6 +78,15 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     const value = await record(id); // null for anything but a project's UUID
     return value?.work.kind === 'p9' ? ownFiles(value.id) : null;
   }
+  // O309: what the Current project file tree reads for a project: In P9 its own files/ (ownFiles), else its work folder,
+  // checked as a chat start there is (folderCheck: an absolute folder only in Unrestricted). null when there is no such project.
+  async function readRoot(id) {
+    const value = await record(id);
+    if (!value) return null;
+    if (value.work.kind === 'p9') return { root: await ownFiles(value.id), privateRoot: true };
+    await folderCheck(value.work.folder);
+    return { root: path.resolve(workspace, value.work.folder), privateRoot: false };
+  }
   // Any project's own files/ (step 1d, threat model row N1d: its chats' agents read there without being asked), with the
   // same check as filesStart: projects/<id>/ and files/ real folders, no link. null when there is no such project.
   async function ownFiles(id) {
@@ -318,6 +327,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     record,
     startFolder,
     filesStart,
+    readRoot,
     ownFiles,
     // What the agent gets (N1 chats): the project's instructions and its added files' paths, as one text block before
     // the message. hash names what was sent; prompt() sends it only when it differs from the chat's last message's.

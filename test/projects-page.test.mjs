@@ -429,6 +429,37 @@ test('MC-18: In P9 chat lists and opens its project file', { timeout: 90000 }, a
   assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project: randomUUID(), path: '' }))).status, 404);
 });
 
+// O309: a folder project whose work folder is absolute (Unrestricted) showed "Not readable" in Current project: the tree
+// asked /files/list for a workspace path it refuses. It now reads by project, with a chat start's folder check.
+test('O309: a folder project at an absolute path lists and opens its files in Current project', { timeout: 90000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'p9-o309-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'ledger.txt'), 'Business ledger');
+  const created = await call(instance, '/projects', 'POST', { name: 'Finances', work: { kind: 'linked', folder: outside } });
+  assert.equal(created.status, 201, JSON.stringify(created));
+  const p = created.project;
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project: p.id })).conversation;
+  await call(instance, '/chat/' + chat + '/prompt', 'POST', { text: 'title Finances chat' }); await ended(instance, chat);
+  const { page } = await launch(t, instance);
+  await page.locator(`#navList .row[data-chat="${chat}"]`).click({ timeout: 10000 });
+  if (await page.locator('#files').isHidden()) await page.locator('[data-tool=files]').click();
+  await page.locator('#fileScope').selectOption('project');
+  await page.locator('#tree [data-lfile]', { hasText: 'ledger.txt' }).waitFor({ timeout: 12000 });
+  assert.equal(await treeRoot(page), outside, 'the tree names the work folder');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o309 ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await page.locator('#tree [data-lfile]', { hasText: 'ledger.txt' }).click();
+  await page.locator('#mdlBody textarea').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#mdlBody textarea').inputValue(), 'Business ledger');
+  const traversal = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: '../x' }));
+  assert.equal(traversal.status, 400, JSON.stringify(traversal));
+  // Outside Unrestricted an absolute folder is refused, as a chat start there is.
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
+  const refused = await call(instance, '/files/list?' + new URLSearchParams({ project: p.id, path: '' }));
+  assert.equal(refused.status, 400, JSON.stringify(refused)); assert.equal(refused.error, 'unsafe-path');
+});
+
 test('MC-18: switching chats switches the In P9 project files both ways', { timeout: 90000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const chats = [];
