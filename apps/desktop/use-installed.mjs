@@ -1,5 +1,5 @@
 // O135 part B: whether the window offers to move a service that runs another copy onto the installed daemon (teh.mjs
-// useInstalledDaemon, which needs the user's OK). Pure: no file, no systemd (main.mjs reads and writes keep-my-setup.json),
+// useInstalledDaemon, which needs the user's OK). Pure: no file, no systemd (installed-offer.mjs reads and writes keep-my-setup.json),
 // so the rule is tested on its own.
 // result: appImageService's answer ({ checkout, seen } when the service runs another copy); from: /health from (where the
 // daemon runs from; a daemon older than #261, or none answering, has none); keep: the checkout the user chose to keep
@@ -22,7 +22,7 @@ export function keptCheckout(text) {
 }
 export const keepText = (checkout) => JSON.stringify({ checkout }) + '\n';
 // failureOf: the Keep my setup write's answer, null when written or why it was not (the error's own message), so the window
-// says so instead of asking again next start with no word why. main.mjs does the write; this stays pure.
+// says so instead of asking again next start with no word why. installed-offer.mjs does the write; this stays pure.
 export const failureOf = (write) => Promise.resolve(write).then(() => null, (error) => error?.message || String(error));
 // guarded: runs a dialog step and answers its result, or logs why it failed (thrown or rejected) and answers null, so a failed
 // dialog is one log line: not an unhandled rejection, not another dialog.
