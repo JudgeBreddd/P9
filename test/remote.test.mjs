@@ -1739,7 +1739,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
 test('O250 Dev Focus on a remote keeps its open files and file tree through Chat focus, This computer and back, and restarts; O258 on this computer too', { skip, timeout: 540000 }, async (t) => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const remote = await editorDaemon(t, editor), local = await daemon(t), s = await stage(remote);
+  const remote = await editorDaemon(t, editor), local = await editorDaemon(t, editor), s = await stage(remote); // O258 opens Dev here too: the local daemon needs the user bus
   const profile = path.join(s.directory, 'profile');
   await mkdir(profile); await mkdir(path.join(remote.workspace, 'sub'));
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host', remotes: ['test-host'] }));
