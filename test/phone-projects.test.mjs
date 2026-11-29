@@ -83,6 +83,8 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // empty chat offers no picker (the 404's cursor is kept; the line and the picker read one folder state).
   await mkdir(path.join(server.workspace, 'o12-plain'), { recursive: true });
   const plainChat = (await call(server, '/chat', { provider: 'claude', folder: 'o12-plain' })).conversation;
+  // A #chat= change names only a chat the phone already lists, so wait for the new chat before the hash change (CI race).
+  await until(() => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), plainChat), 'the phone lists the new chat');
   let answer;
   await page.route(/\/chat\/[^/]+\/folder$/, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
   await page.goto(server.origin + '/phone/#chat=' + plainChat);
