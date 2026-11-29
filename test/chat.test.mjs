@@ -36,7 +36,9 @@ async function until(instance, match, after = 0) {
     seen.push(...body.events);
     after = body.cursor;
     const hit = body.events.find(match);
-    if (hit) return { hit, seen, cursor: after };
+    // O278 (d): the hit's own cursor, not the batch's: an event after the hit in the same batch (its turn-end, on a
+    // loaded runner) is then found by the next until() instead of skipped for good.
+    if (hit) return { hit, seen, cursor: hit.cursor };
   }
   throw new Error('event-timeout: ' + JSON.stringify(seen.slice(-5)));
 }
@@ -195,6 +197,9 @@ test('O267: Interrupt while the previous prompt is still setting its model waits
   assert.ok(now.body.held, 'held for the starting turn\'s end: ' + now.text);
   assert.equal((await first).status, 202, 'the first prompt still ran');
   await unlink(path.join(instance.workspace, 'slow-config'));
+  // O278 (d): wait so one poll gets the held turn's user event and its turn-end together (as on a loaded runner); the
+  // next until() must still find that turn-end.
+  await new Promise((r) => setTimeout(r, 3000));
   const user = await until(instance, (e) => e.conversation === id && e.type === 'user' && e.data.text === 'right after', warm.cursor);
   const texts = user.seen.filter((e) => e.conversation === id && e.type === 'user').map((e) => e.data.text);
   assert.deepEqual(texts.slice(-2), ['first, on opus', 'right after'], 'after the turn it waited for: ' + JSON.stringify(texts));
