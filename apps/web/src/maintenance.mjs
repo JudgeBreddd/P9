@@ -1,10 +1,11 @@
 import { esc, info } from './helpers.mjs';
 
 // MT1: Settings → Maintenance, for when P9 misbehaves. Each button also has a Ctrl K entry (controller.mjs cmds); `when`
-// says whether this window offers it (the desktop's window.p9; Rebuild only in a source checkout).
+// says whether this window offers it (the desktop's window.p9; Rebuild only in a source checkout); focus: its Ctrl K row only while that focus is on
+// (U8: Mission is off in Settings, or a slim Temporary remote has none).
 export const MAINTENANCE = [
   { id: 'mtReload', label: 'Reload window', tip: 'Loads this window again. Chats keep running; text you have not sent is lost.', when: () => true },
-  { id: 'mtMission', label: 'Refresh Mission', tip: "Reads your Mission Control files again now, instead of at the next check (for every Mission Control card and button).", when: () => !!window.p9?.mission },
+  { id: 'mtMission', label: 'Refresh Mission', focus: 'mission', tip: "Reads your Mission Control files again now, instead of at the next check (for every Mission Control card and button).", when: () => !!window.p9?.mission },
   { id: 'mtRestart', label: 'Restart daemon', tip: "Restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.", when: () => !!window.p9?.restartService },
   { id: 'mtRepair', label: 'Repair daemon service', tip: "Sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it, for one that is missing or out of date. Running chats, scripts and terminals stop.", when: () => !!window.p9?.repairService },
   { id: 'mtRebuild', label: 'Rebuild + reload', tip: "Source checkouts only: rebuilds P9's window from its code (pnpm build), then reloads this window with the new build.", when: () => !!window.p9?.source },

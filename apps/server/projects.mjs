@@ -362,12 +362,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
       return { status: 200, archived: body.archived };
     },
-    // O302: the owner wrote in a chat the unused-chats check archived (it may still be open in a tab): it comes back.
-    // Their own archive is theirs, and stays.
+    // O302: the owner wrote in a chat the unused-chats check archived (it may still be open in a tab), or sent it a note:
+    // it comes back, with its lead and workers (#601 r2), as the check takes them as one. Their own archive is theirs, and stays.
     used(id) {
-      if (chat(id)?.archived !== 1) return;
-      let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? '{}').auto; } catch { /* not the check's */ }
-      if (auto) this.archive(id, { archived: false });
+      if (!chat(id)) return;
+      const parent = db.prepare('SELECT parent FROM conversations WHERE id = ?'), under = db.prepare('SELECT id FROM conversations WHERE parent = ?');
+      let top = id; for (let i = 0; i < 20 && parent.get(top)?.parent && chat(parent.get(top).parent); i += 1) top = parent.get(top).parent;
+      const group = [top]; for (let i = 0; i < group.length && group.length < 1000; i += 1) group.push(...under.all(group[i]).map((r) => r.id));
+      for (const c of group) {
+        if (chat(c)?.archived !== 1) continue;
+        let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(c)?.data ?? '{}').auto; } catch { /* not the check's */ }
+        if (auto) this.archive(c, { archived: false });
+      }
     },
     // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are
     // content-addressed, so one may be in several chats). One 'deleted' event tells every window, and the watcher and

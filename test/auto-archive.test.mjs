@@ -49,6 +49,9 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1);
   assert.deepEqual(await Promise.all([parent, lead, idle, waiting].map(archived)), [true, false, false, false], 'parent, lead, idle, waiting');
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 2160 })).body.archived, 0);
+  // #601 r2: the check archived the lead and its worker as one, so writing in the lead brings both back.
+  assert.ok([200, 202].includes((await call(instance, `/chat/${parent}/prompt`, 'POST', { text: 'again' })).status));
+  assert.deepEqual(await Promise.all([parent, child].map(archived)), [false, false], 'writing in the lead: parent, child');
   console.log('PASS O302: 3 of 9 chats archived over two checks; the 6 in use, unsent, waiting, under a chat in use or just back stayed');
 });
 
@@ -73,7 +76,7 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   Object.assign(names, { [solo]: 'solo', [pausedLead]: 'pausedLead', [pausedWorker]: 'pausedWorker', [readyLead]: 'readyLead', [readyWorker]: 'readyWorker' });
   for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) { await ended(id); age(id); }
   pref('paused:' + pausedLead, []);
-  sprint(readyWorker, { ready: { commit: 'abc1234', at: 1 }, verdict: null });
+  sprint(readyWorker, { ready: { commit: 'abc1234', at: Date.now() }, verdict: null });
 
   assert.equal((await call(instance, '/auto-archive')).body.last ?? null, null, 'a last check before any ran');
   const saved = await call(instance, '/auto-archive', 'POST', { hours: 72 });
@@ -82,6 +85,9 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   // B5: the check's own record, for a window that was not open to see its events.
   const { last } = (await call(instance, '/auto-archive')).body;
   assert.deepEqual([last.hours, last.count, last.at], [72, 1, (await events(instance, solo)).findLast((e) => e.type === 'archived').data.auto.at], JSON.stringify(last));
+  // #601 r2: each check, with the chats it took, so a window closed over two says both and counts a chat once.
+  const checks = async () => (await call(instance, '/auto-archive')).body.checks;
+  assert.deepEqual(await checks(), [{ hours: 72, at: last.at, ids: [solo] }]);
   // B3: the owner writes in a chat the check archived (it can still be open in a tab): it comes back, and stays.
   assert.ok([200, 202].includes((await call(instance, `/chat/${solo}/prompt`, 'POST', { text: 'again' })).status));
   assert.equal(await archived(solo), false, 'the owner\'s message left the chat archived');
@@ -92,10 +98,18 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   await call(instance, `/chat/${own}/archive`, 'POST', { archived: true });
   await call(instance, `/chat/${own}/prompt`, 'POST', { text: 'again' });
   assert.equal(await archived(own), true, 'a message undid the owner\'s own archive');
-  // Resumed, and the verdict given: the two workers go at the next check, as any unused worker does.
+  // #601 r2: a report waits on its review for the set hours, as a message would; one never reviewed holds nothing after.
+  sprint(readyWorker, { ready: { commit: 'abc1234', at: Date.now() - 100 * 3600_000 }, verdict: null });
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1);
+  assert.deepEqual(await Promise.all([readyWorker, pausedWorker].map(archived)), [true, false], 'an old report with no verdict: readyWorker, pausedWorker');
+  // Resumed: the paused sprint's worker goes at the next check, as any unused worker does; so does readyLead, its
+  // worker gone in the last one.
   db.prepare('DELETE FROM prefs WHERE key = ?').run('paused:' + pausedLead);
-  sprint(readyWorker, { verdict: { pass: true, at: 2 } });
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 2);
-  assert.deepEqual(await Promise.all([pausedWorker, readyWorker, pausedLead, readyLead].map(archived)), [true, true, false, false], 'pausedWorker, readyWorker, pausedLead, readyLead');
+  assert.deepEqual(await Promise.all([pausedWorker, readyWorker, pausedLead, readyLead].map(archived)), [true, true, false, true], 'pausedWorker, readyWorker, pausedLead, readyLead');
+  assert.deepEqual((await checks()).map((c) => [...c.ids].sort()), [[solo], [readyWorker], [pausedWorker, readyLead].sort()], 'the checks kept');
+  // #601 r2: the owner's Sprint View note to a worker the check archived brings it back, as a message does.
+  assert.ok([200, 202].includes((await call(instance, `/chat/${pausedWorker}/note`, 'POST', { text: 'a note' })).status));
+  assert.equal(await archived(pausedWorker), false, 'the owner\'s note left the worker archived');
   console.log('PASS O302 review: paused and awaiting-verdict chats kept; the owner\'s message brought an auto-archived chat back; the last check is kept');
 });

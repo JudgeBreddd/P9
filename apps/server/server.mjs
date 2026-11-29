@@ -607,7 +607,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
   api.post('/chat/:id/note', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'text' && typeof body.text === 'string' && body.text.trim() && body.text.length <= 20000
-      ? await chat.note(c.req.param('id'), body.text, 'user', 'You, from the Sprint View') : { status: 400, error: 'request-refused' }); });
+      ? (chat.projects.chats.used(c.req.param('id')), await chat.note(c.req.param('id'), body.text, 'user', 'You, from the Sprint View')) : { status: 400, error: 'request-refused' }); }); // used: #601 r2
   api.post('/chat/:id/cancel', async (c) => reply(c, await chat.cancel(c.req.param('id'))));
   api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
   // A2 step 3: desktop only. The phone has no editor, and an edit keeps the sender's authority, so a phone revoked later must not have worded it.

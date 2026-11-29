@@ -32,7 +32,7 @@ export function mountShell({ askAdmin } = {}) {
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
     get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
-    get addHalos() { return addHalos; }, get autoArchived() { return autoArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
+    get addHalos() { return addHalos; }, get autoArchived() { return autoArchived; }, get readArchived() { return readArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
     get bottoms() { return bottoms; }, get busy() { return busy; }, get applyMode() { return applyMode; }, get modeShown() { return modeShown; }, get cardList() { return cardList; }, get chatImgs() { return chatImgs; },
     get chatOn() { return chatOn; }, get closeModal() { return closeModal; }, get closedChats() { return closedChats; },
     get danChat() { return danChat; }, get dataNote() { return dataNote; }, get defaultMode() { return defaultMode; }, get dirty() { return dirty; },
@@ -963,15 +963,13 @@ const focusKey = (e, code) => e.code === code && (e.ctrlKey || e.altKey) && !e.s
 const zoomBy = z => saveSettings({ ...settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 }), zooms = () => !!window.p9?.setSettings;
 const cmds = commands();
 cmds.add(['Command palette', () => $('#palette').open ? $('#palette').close() : openPal(), { hint: 'Ctrl K', key: e => (e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k', palette: false }],
-  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2') }], ['Mission Control', () => setFocus('mission'), { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
+  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], ['Mission Control', () => setFocus('mission'), { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
   ['Zoom in', () => zoomBy(settings.zoom + 0.1), { hint: 'Ctrl =', key: e => zoomKey(e, 'Equal'), when: zooms }], ['Zoom out', () => zoomBy(settings.zoom - 0.1), { hint: 'Ctrl -', key: e => zoomKey(e, 'Minus'), when: zooms }], ['Reset zoom', () => zoomBy(1), { hint: 'Ctrl 0', key: e => zoomKey(e, 'Digit0'), when: zooms }],
-  ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id]]));
+  ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id], m.focus && { when: () => focusOn(m.focus) }]));
 let palSel = 0;
-// U8: no Mission commands on a slim Temporary remote, which has no Mission Control, or while Mission is off in Settings.
-const MISSION_CMDS = new Set(['Mission Control', 'Refresh Mission']);
 // N1 point 5: Ctrl K also jumps to a chat or a project (panel.jumps: [label, run, icon, hint]); run() indexes this list.
 let palRows = [];
-function renderPal() { const q = $('#palIn').value.toLowerCase(); palRows = [...cmds.rows(q).filter(c => ((!serverInfo?.slim && settings.focus.mission !== false) || !MISSION_CMDS.has(c[0]))), ...panel.jumps(q)]; palSel = Math.min(palSel, Math.max(0, palRows.length - 1)); $('#palList').innerHTML = palRows.map((c, i) => `<li role="option" aria-selected="${i === palSel}" data-i="${i}">${c[2] || svg.bolt.replace('<svg', '<svg width="14" height="14"')}${esc(c[0])}${c[3] ? `<small>${esc(c[3])}</small>` : ''}${i === palSel ? '<kbd>↵</kbd>' : ''}</li>`).join('') || '<li class="muted">Nothing matches</li>'; $('#palList').querySelectorAll('li[data-i]').forEach(li => li.onclick = () => run(+li.dataset.i)); }
+function renderPal() { const q = $('#palIn').value.toLowerCase(); palRows = [...cmds.rows(q), ...panel.jumps(q)]; palSel = Math.min(palSel, Math.max(0, palRows.length - 1)); $('#palList').innerHTML = palRows.map((c, i) => `<li role="option" aria-selected="${i === palSel}" data-i="${i}">${c[2] || svg.bolt.replace('<svg', '<svg width="14" height="14"')}${esc(c[0])}${c[3] ? `<small>${esc(c[3])}</small>` : ''}${i === palSel ? '<kbd>↵</kbd>' : ''}</li>`).join('') || '<li class="muted">Nothing matches</li>'; $('#palList').querySelectorAll('li[data-i]').forEach(li => li.onclick = () => run(+li.dataset.i)); }
 function run(i) { $('#palette').close(); palRows[i][1](); }
 function openPal() { $('#palIn').value = ''; palSel = 0; renderPal(); $('#palette').showModal(); $('#palIn').focus(); }
 $('#rCmd').onclick = openPal;
@@ -1450,20 +1448,29 @@ function setupApply(host, ev) {
   if (JSON.stringify(record) !== JSON.stringify(was)) try { localStorage.setItem('eh-setup:' + host, JSON.stringify(record)); } catch {}
   setupDraw(host, record, told.length > 0);
 }
-// O302: the unused-chats check archived a chat (its live 'archived' event carries auto: { hours, at }). One quiet line
-// in the Notification Center for the whole check, counted up as its events arrive; never a toast.
-// count: the daemon's record of its newest check, read once at load for a check this window was not open for; the
-// newest check said is kept on this machine (p9-archived-seen), so a reload does not say it again.
-function autoArchived({ hours, at, count }) {
+// O302: the unused-chats check archived chats (each live 'archived' event carries auto: { hours, at }). One quiet line in
+// the Notification Center per check, never a toast. ids: the chats counted, so one seen both live and in the daemon's
+// record counts once (#601 r2); count: an older P9's record, which names none. The newest check said is kept on this
+// machine (p9-archived-seen), so a reload does not say it again.
+function autoArchived({ hours, at, ids, count }) {
   let a = S.alerts.find(x => x.kind === 'archived' && x.at === at);
-  if (a && count) return;
-  if (!a) S.alerts.push(a = { kind: 'archived', level: 'ok', at, n: 0 });
-  a.n = count ?? a.n + 1;
+  if (!a) S.alerts.push(a = { kind: 'archived', level: 'ok', at, ids: [] });
+  for (const id of ids ?? []) if (!a.ids.includes(id)) a.ids.push(id);
+  a.n = Math.max(a.ids.length, count ?? 0);
   try { if (!(+localStorage.getItem('p9-archived-seen') >= at)) localStorage.setItem('p9-archived-seen', at); } catch { /* no storage: said again after a reload */ }
   a.txt = `Archived ${a.n} chat${a.n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
   renderCards(); missionLive();
 }
-window.p9?.chat?.('autoArchive', {}).then(r => { const last = r?.status === 200 && r.body?.last; let seen = 0; try { seen = +localStorage.getItem('p9-archived-seen') || 0; } catch { /* no storage */ } if (last && last.at > seen) autoArchived(last); }).catch(() => {});
+// The daemon's checks this window has not said, or has said only in part: read when the chat stream first answers (a remote
+// that had not answered yet is asked then), and after a jump, which skips the events in between (chat-view.mjs jumpNow).
+function readArchived() {
+  window.p9?.chat?.('autoArchive', {}).then(r => {
+    if (r?.status !== 200) return;
+    let seen = 0; try { seen = +localStorage.getItem('p9-archived-seen') || 0; } catch { /* no storage */ }
+    for (const c of Array.isArray(r.body?.checks) ? r.body.checks : r.body?.last ? [r.body.last] : [])
+      if (c.at > seen || S.alerts.some(x => x.kind === 'archived' && x.at === c.at)) autoArchived(c);
+  }).catch(() => {});
+}
 function setupDraw(host, record, tell) {
   S.alerts = S.alerts.filter(x => !(x.kind === 'remote setup' && x.host === host));
   const items = setupShown(record), a = items.length && { kind: 'remote setup', txt: setupNotice(items).txt, level: 'ok', setup: items, host };

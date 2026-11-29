@@ -134,6 +134,16 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   await pick('Chat Focus'); await until(() => focusOn('chat'), 'the Chat Focus row goes back');
   await page.keyboard.press('Alt+2'); await until(() => focusOn('dev'), 'Alt 2 goes to Dev too');
   await page.keyboard.press('Control+1'); await until(() => focusOn('chat'), 'Ctrl 1 back to Chat');
+  // #605 r1 #4: Mission off in Settings: no Mission rows, and Ctrl 3, which can't switch, is left to the page (not consumed).
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
+  await page.click('[data-set-page="Mission Control"]'); await page.uncheck('#setF-mission');
+  await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  const off = await rows();
+  assert.deepEqual([off['Mission Control'], off['Refresh Mission'], off['Dev Focus']], [undefined, undefined, 'Ctrl 2'], 'Mission off: rows ' + JSON.stringify(off));
+  await page.keyboard.press('Escape'); await until(async () => !await palOpen(), 'Escape closes it');
+  const taken = () => page.evaluate(() => { const e = new KeyboardEvent('keydown', { code: 'Digit3', key: '3', ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; });
+  assert.equal(await taken(), false, 'Ctrl 3 was consumed with Mission off');
+  assert.equal(await focusOn('chat'), true, 'Ctrl 3 left Chat Focus');
   assert.deepEqual(errors, []);
   console.log('PASS commands: palette rows show their keys; keys and rows run the same; when() hides both');
 });
