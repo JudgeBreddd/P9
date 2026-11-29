@@ -34,6 +34,7 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     assert.deepEqual(await application.evaluate(({ ipcMain }) => { const event = { sender: {} }; ipcMain.listeners('p9:agents')[0](event); return event.returnValue; }), { agents: [], local: false }, 'any other sender: none');
     const [defaults, fresh] = await page.evaluate(async () => [window.p9.defaults, await window.p9.getSettings()]);
     assert.ok(defaults?.xfer && fresh?.name, 'both read');
+    assert.equal(defaults.name, '', 'main hands the window no name of its own');
     assert.deepEqual({ ...defaults, name: fresh.name }, fresh, 'the window\'s defaults are main.mjs DEFAULT_SETTINGS');
     assert.deepEqual(await page.evaluate(() => window.p9.getStatus()), { status: 'unavailable' });
     // Auto-update (threat model row 39): a source checkout never updates; the bridge takes only its three calls.

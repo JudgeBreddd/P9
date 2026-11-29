@@ -164,6 +164,8 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
     assert.deepEqual(last, want);
   };
   await status({ status: 'ok', mode: 'server', host: 'test-host', background: false, ask: false });
+  // Before F10 and O12 (was a text check of main.mjs): the catalog main hands a window on a remote is not this computer's own.
+  assert.equal(await page.evaluate(() => window.p9.agents.local), false, 'on a remote: not local');
   assert.equal(JSON.parse(await readFile(path.join(forward, 'desktop.json'), 'utf8')).cookie, remote.credentials.cookie);
   await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor();
   // The files panel has no Send files to remote in Remote mode: the files are the remote's already.
@@ -249,6 +251,7 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await page.locator('#serverPop [data-server-go=""]').click();
   await page.locator('#serverBadge', { hasText: 'Local' }).waitFor();
   await status({ status: 'ok' });
+  assert.equal(await page.evaluate(() => window.p9.agents.local), true, 'back on this computer: local');
   assert.ok(await gone(forward));
   assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')), { host: null, last: 'test-host', remotes: [], keep: {}, noKey: [], agents: {}, devPorts: {} });
 });

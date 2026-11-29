@@ -19,10 +19,10 @@ import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
 
-// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's files holds it, so moving code
+// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's source files (.mjs, .ts, .astro, .html) holds it, so moving code
 // between those files breaks no check. Only for wiring no test can reach by behaviour (each use says why).
 const webSource = async () => {
-  const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|ts)$/.test(n));
+  const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|ts|astro|html)$/.test(n));
   return (await Promise.all(names.map((n) => readFile(path.join(dir, n), 'utf8')))).join('\n');
 };
 
@@ -115,9 +115,12 @@ test('CAT-2 settings: the window starts from the desktop\'s DEFAULT_SETTINGS, pa
   const source = await readFile(path.join(root, 'apps/desktop/preload.cjs'), 'utf8');
   vm.runInNewContext(source, { require: (m) => m === 'electron' ? electron : {}, process: { argv: ['electron', '--p9-defaults=' + JSON.stringify(defaults)], platform: 'linux', env: {} }, console });
   assert.equal(JSON.stringify(exposed?.defaults), JSON.stringify(defaults), 'the preload hands the window main\'s defaults'); // its own realm's objects
-  // That main.mjs hands the window its DEFAULT_SETTINGS is checked in the real app (desktop.test.mjs Phase 4); the window
-  // starting from them is every shell test (without them it has no settings). Here: no web file keeps its own copy.
-  assert.doesNotMatch(await webSource(), /fileMiB: \d/, 'the web page keeps no copy of the Send files limits');
+  // That main.mjs hands the window its DEFAULT_SETTINGS is checked in the real app (desktop.test.mjs Phase 4). Here: the
+  // window starts from them (a hand-written copy would pass the shell tests, as getSettings() soon replaces it), and no web
+  // file keeps its own copy of the Send files limits.
+  const web = await webSource();
+  assert.match(web, /\bsettings = structuredClone\(window\.p9\.defaults\)/, 'the window starts from them, not from a copy');
+  assert.doesNotMatch(web, /fileMiB: \d/, 'the web page keeps no copy of the Send files limits');
   console.log('PASS CAT-2 settings: the window\'s first settings are main.mjs DEFAULT_SETTINGS, over the preload');
 });
 
@@ -134,7 +137,7 @@ test('CAT-2 review 12: the desktop starts from its own catalog over the preload;
   // main.mjs's answer (the window gets the catalog, any other sender none) is checked in the real app (desktop.test.mjs Phase 4).
   // The window taking it as it starts cannot be seen there (the app's own daemon answers GET /agents at once), so the line is found by text.
   const web = await webSource();
-  assert.match(web, /\bfillAgents\(sampleView \? M\.agents : window\.p9\?\.agents\?\.agents \?\? \[\], sampleView \|\| window\.p9\?\.agents\?\.local === true\);/, 'the window takes it as it starts, as its daemon\'s own only when local');
+  assert.match(web, /^fillAgents\(sampleView \? M\.agents : window\.p9\?\.agents\?\.agents \?\? \[\], sampleView \|\| window\.p9\?\.agents\?\.local === true\);/m, 'the window takes it as it starts, as its daemon\'s own only when local');
   // Unrestricted needs a loosest mode to switch to: none known locks it, whatever the lock and File protection say.
   security.fillAgents([]);
   assert.equal(security.freeLocked(false, true), true, 'no catalog: locked');
