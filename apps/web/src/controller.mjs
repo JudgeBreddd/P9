@@ -1449,26 +1449,32 @@ function setupApply(host, ev) {
   setupDraw(host, record, told.length > 0);
 }
 // O302: the unused-chats check archived chats (each live 'archived' event carries auto: { hours, at }). One quiet line in
-// the Notification Center per check, never a toast. ids: the chats counted, so one seen both live and in the daemon's
-// record counts once (#601 r2); count: an older P9's record, which names none. The newest check said is kept on this
-// machine (p9-archived-seen), so a reload does not say it again.
+// the Notification Center per check, never a toast. Each check's own state is kept apart from its line (#601 r2): ids, the
+// chats counted, so one seen both live and in the daemon's record counts once; count, an older P9's record, which names
+// none. A line closed stays closed while its check's last events come in. The checks said are kept on this machine
+// (p9-archived-said, the newest 50), so a reload does not say them again, and a late read cannot skip an older one.
+const archChecks = new Map();
+const archSaid = () => { try { return JSON.parse(localStorage.getItem('p9-archived-said') || '[]'); } catch { return []; } };
 function autoArchived({ hours, at, ids, count }) {
-  let a = S.alerts.find(x => x.kind === 'archived' && x.at === at);
-  if (!a) S.alerts.push(a = { kind: 'archived', level: 'ok', at, ids: [] });
-  for (const id of ids ?? []) if (!a.ids.includes(id)) a.ids.push(id);
-  a.n = Math.max(a.ids.length, count ?? 0);
-  try { if (!(+localStorage.getItem('p9-archived-seen') >= at)) localStorage.setItem('p9-archived-seen', at); } catch { /* no storage: said again after a reload */ }
-  a.txt = `Archived ${a.n} chat${a.n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
+  let c = archChecks.get(at);
+  if (!c) { archChecks.set(at, c = { ids: new Set(), count: 0, line: { kind: 'archived', level: 'ok', at } }); S.alerts.push(c.line); }
+  for (const id of ids ?? []) c.ids.add(id);
+  c.count = Math.max(c.count, count ?? 0);
+  const n = c.line.n = Math.max(c.ids.size, c.count);
+  c.line.txt = `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
+  const said = archSaid(); if (!said.includes(at)) try { localStorage.setItem('p9-archived-said', JSON.stringify([...said, at].slice(-50))); } catch { /* no storage: said again after a reload */ }
   renderCards(); missionLive();
 }
-// The daemon's checks this window has not said, or has said only in part: read when the chat stream first answers (a remote
-// that had not answered yet is asked then), and after a jump, which skips the events in between (chat-view.mjs jumpNow).
+// The daemon's checks this window has not said, or is saying now: read when the chat stream first answers (a remote that
+// had not answered yet is asked then), and after a jump, which skips the events in between (chat-view.mjs jumpNow).
+// p9-archived-seen: the newest check an older window said.
 function readArchived() {
   window.p9?.chat?.('autoArchive', {}).then(r => {
     if (r?.status !== 200) return;
     let seen = 0; try { seen = +localStorage.getItem('p9-archived-seen') || 0; } catch { /* no storage */ }
+    const said = archSaid();
     for (const c of Array.isArray(r.body?.checks) ? r.body.checks : r.body?.last ? [r.body.last] : [])
-      if (c.at > seen || S.alerts.some(x => x.kind === 'archived' && x.at === c.at)) autoArchived(c);
+      if (archChecks.has(c.at) || (c.at > seen && !said.includes(c.at))) autoArchived(c);
   }).catch(() => {});
 }
 function setupDraw(host, record, tell) {

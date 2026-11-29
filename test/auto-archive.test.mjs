@@ -49,7 +49,10 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1);
   assert.deepEqual(await Promise.all([parent, lead, idle, waiting].map(archived)), [true, false, false, false], 'parent, lead, idle, waiting');
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 2160 })).body.archived, 0);
-  // #601 r2: the check archived the lead and its worker as one, so writing in the lead brings both back.
+  // #601 r2: a message P9 refuses brings nothing back; the check archived the lead and its worker as one, so writing in
+  // the lead brings both back.
+  assert.equal((await call(instance, `/chat/${child}/prompt`, 'POST', { nope: 1 })).status, 400);
+  assert.deepEqual(await Promise.all([parent, child].map(archived)), [true, true], 'a refused message: parent, child');
   assert.ok([200, 202].includes((await call(instance, `/chat/${parent}/prompt`, 'POST', { text: 'again' })).status));
   assert.deepEqual(await Promise.all([parent, child].map(archived)), [false, false], 'writing in the lead: parent, child');
   console.log('PASS O302: 3 of 9 chats archived over two checks; the 6 in use, unsent, waiting, under a chat in use or just back stayed');
@@ -78,7 +81,10 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   pref('paused:' + pausedLead, []);
   sprint(readyWorker, { ready: { commit: 'abc1234', at: Date.now() }, verdict: null });
 
-  assert.equal((await call(instance, '/auto-archive')).body.last ?? null, null, 'a last check before any ran');
+  // #601 r2: an older P9's one record of its newest check (no ids) is still said after the upgrade, and kept.
+  pref('archive-last', { hours: 24, at: 1000, count: 4 });
+  assert.deepEqual((await call(instance, '/auto-archive')).body.last, { hours: 24, at: 1000, count: 4 }, 'the older record');
+  const legacy = { hours: 24, at: 1000, ids: [], count: 4 };
   const saved = await call(instance, '/auto-archive', 'POST', { hours: 72 });
   assert.deepEqual(await Promise.all([solo, pausedLead, pausedWorker, readyLead, readyWorker].map(archived)), [true, false, false, false, false], 'solo, pausedLead, pausedWorker, readyLead, readyWorker');
   assert.equal(saved.body.archived, 1);
@@ -87,7 +93,7 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   assert.deepEqual([last.hours, last.count, last.at], [72, 1, (await events(instance, solo)).findLast((e) => e.type === 'archived').data.auto.at], JSON.stringify(last));
   // #601 r2: each check, with the chats it took, so a window closed over two says both and counts a chat once.
   const checks = async () => (await call(instance, '/auto-archive')).body.checks;
-  assert.deepEqual(await checks(), [{ hours: 72, at: last.at, ids: [solo] }]);
+  assert.deepEqual(await checks(), [legacy, { hours: 72, at: last.at, ids: [solo] }]);
   // B3: the owner writes in a chat the check archived (it can still be open in a tab): it comes back, and stays.
   assert.ok([200, 202].includes((await call(instance, `/chat/${solo}/prompt`, 'POST', { text: 'again' })).status));
   assert.equal(await archived(solo), false, 'the owner\'s message left the chat archived');
@@ -107,7 +113,7 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   db.prepare('DELETE FROM prefs WHERE key = ?').run('paused:' + pausedLead);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 2);
   assert.deepEqual(await Promise.all([pausedWorker, readyWorker, pausedLead, readyLead].map(archived)), [true, true, false, true], 'pausedWorker, readyWorker, pausedLead, readyLead');
-  assert.deepEqual((await checks()).map((c) => [...c.ids].sort()), [[solo], [readyWorker], [pausedWorker, readyLead].sort()], 'the checks kept');
+  assert.deepEqual((await checks()).map((c) => [...c.ids].sort()), [[], [solo], [readyWorker], [pausedWorker, readyLead].sort()], 'the checks kept');
   // #601 r2: the owner's Sprint View note to a worker the check archived brings it back, as a message does.
   assert.ok([200, 202].includes((await call(instance, `/chat/${pausedWorker}/note`, 'POST', { text: 'a note' })).status));
   assert.equal(await archived(pausedWorker), false, 'the owner\'s note left the worker archived');

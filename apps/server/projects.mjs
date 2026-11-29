@@ -366,9 +366,11 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // it comes back, with its lead and workers (#601 r2), as the check takes them as one. Their own archive is theirs, and stays.
     used(id) {
       if (!chat(id)) return;
+      // The line's top (a deleted parent ends it, as in the check), then every chat under it; seen: each once, a loop ends.
       const parent = db.prepare('SELECT parent FROM conversations WHERE id = ?'), under = db.prepare('SELECT id FROM conversations WHERE parent = ?');
-      let top = id; for (let i = 0; i < 20 && parent.get(top)?.parent && chat(parent.get(top).parent); i += 1) top = parent.get(top).parent;
-      const group = [top]; for (let i = 0; i < group.length && group.length < 1000; i += 1) group.push(...under.all(group[i]).map((r) => r.id));
+      const seen = new Set([id]); let top = id;
+      for (let up = parent.get(top)?.parent; up && chat(up) && !seen.has(up); up = parent.get(up)?.parent) { seen.add(up); top = up; }
+      const group = new Set([id, top]); for (const c of group) for (const r of under.all(c)) group.add(r.id);
       for (const c of group) {
         if (chat(c)?.archived !== 1) continue;
         let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(c)?.data ?? '{}').auto; } catch { /* not the check's */ }
