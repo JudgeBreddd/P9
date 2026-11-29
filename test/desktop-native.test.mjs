@@ -1,7 +1,7 @@
 // C3 and C4 (v0.1.3): the right-click menu's contents and the Windows full-name reader; both load without Electron.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contextMenu, windowsFullName } from '../apps/desktop/native.mjs';
+import { contextMenu, windowMenu, windowsFullName } from '../apps/desktop/native.mjs';
 
 const shape = (items) => items.map((item) => item.role ?? item.label ?? item.type);
 
@@ -20,8 +20,8 @@ test('right-click: selected page text gets Copy; the bare page gets no menu', ()
   assert.deepEqual(contextMenu({ isEditable: false, selectionText: '' }), []);
 });
 
-// 016 cC: an image gets Copy Image and a link Copy Link Address (an image inside a link gets both); main.mjs wires them to Electron.
-test('right-click: an image gets Copy Image, a link Copy Link Address, and main.mjs wires both', async () => {
+// 016 cC: an image gets Copy Image and a link Copy Link Address (an image inside a link gets both); windowMenu wires them to Electron.
+test('right-click: an image gets Copy Image, a link Copy Link Address, and windowMenu wires both', async () => {
   const said = [], act = { copyImage: () => said.push('image'), copyLink: (url) => said.push(url) };
   const image = contextMenu({ isEditable: false, selectionText: '', mediaType: 'image', hasImageContents: true }, null, null, act);
   assert.deepEqual(shape(image), ['Copy Image']);
@@ -31,9 +31,14 @@ test('right-click: an image gets Copy Image, a link Copy Link Address, and main.
   image[0].click(); link[1].click();
   assert.deepEqual(said, ['image', 'https://example.com/a']);
   assert.deepEqual(contextMenu({ isEditable: false, mediaType: 'image', hasImageContents: false }, null, null, act), [], 'a broken image has nothing to copy');
-  const main = (await import('node:fs')).readFileSync(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
-  assert.match(main, /copyImage: \(\) => window\.webContents\.copyImageAt\(params\.x, params\.y\)/);
-  assert.match(main, /copyLink: url => clipboard\.writeText\(url\)/);
+  // windowMenu (what main.mjs's context-menu handler calls) wires each item to that window's own Electron call.
+  const calls = [], wc = { copyImageAt: (x, y) => calls.push(['copyImageAt', x, y]), replaceMisspelling: (w) => calls.push(['replace', w]),
+    session: { addWordToSpellCheckerDictionary: (w) => calls.push(['learn', w]) } }, clip = { writeText: (t) => calls.push(['writeText', t]) };
+  const menu = windowMenu(wc, clip, { isEditable: false, selectionText: '', mediaType: 'image', hasImageContents: true, linkURL: 'https://example.com/c', x: 7, y: 9 });
+  menu[0].click(); menu[1].click();
+  const spell = windowMenu(wc, clip, { isEditable: true, misspelledWord: 'teh', dictionarySuggestions: ['the'] });
+  spell[0].click(); spell[1].click();
+  assert.deepEqual(calls, [['copyImageAt', 7, 9], ['writeText', 'https://example.com/c'], ['replace', 'the'], ['learn', 'teh']]);
 });
 
 test('Windows full name: read from net user; a blank or missing one gives the login-name fallback', () => {

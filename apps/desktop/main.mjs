@@ -12,7 +12,7 @@ import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey } from './remote.mjs';
 import { updateServer } from './server-update.mjs';
-import { installRemote, sourceArchive, slimArchive, adminLocal, adminArgs } from './remote-install.mjs';
+import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
 import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
@@ -21,7 +21,7 @@ import { sendToServer } from './move.mjs';
 import { XFER_LIMITS, planFolder, resolve as resolveXfer, overLimit, runPlan, describe as describeXfer, noAnswer, open as openXfer, isFull } from './xfer.mjs';
 import { ORIGIN, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
 import { WebSocket } from 'ws';
-import { contextMenu, windowsFullName } from './native.mjs';
+import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, launcherCommand, promoteLauncher, readRollback, markShown,
@@ -500,8 +500,7 @@ export async function createDesktop({ state, open } = {}) {
   window.webContents.on('dom-ready', () => window.webContents.setZoomFactor(settings.zoom));
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('context-menu', (_event, params) => {
-    const menu = contextMenu(params, word => window.webContents.replaceMisspelling(word), word => window.webContents.session.addWordToSpellCheckerDictionary(word),
-      { copyImage: () => window.webContents.copyImageAt(params.x, params.y), copyLink: url => clipboard.writeText(url) });
+    const menu = windowMenu(window.webContents, clipboard, params);
     if (menu.length) Menu.buildFromTemplate(menu).popup({ window });
   });
   window.webContents.on('will-navigate', (event, url) => { if (url !== APP_URL) event.preventDefault(); });
@@ -912,18 +911,7 @@ export async function createDesktop({ state, open } = {}) {
   // answered without P9, one at a time. An unpackaged app sends its own source (sourceArchive); a packaged app has the remote
   // download its version. started: when it began, for the window's elapsed time; a throw ends it failed, never stuck running.
   // admin: row I2's password, after the install stopped at an admin step; passed to installRemote once, kept nowhere.
-  // U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with agents.json);
-  // an unpackaged one builds it from this checkout (bundle-daemon.mjs slimBundle; rolldown is a dev dependency) and removes
-  // it after. null: neither, so the full install runs, as before U8.
-  const slimFolder = async () => {
-    const packaged = path.join(process.resourcesPath ?? '', 'daemon');
-    if (app.isPackaged || process.env.P9_PACKAGED === '1') return await stat(path.join(packaged, 'agents.json')).then(() => ({ folder: packaged }), () => null);
-    try {
-      const { slimBundle } = await import('../../scripts/bundle-daemon.mjs');
-      return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), app.getPath('temp')), built: true };
-    } catch { return null; }
-  };
-  // U8: a remote that is not Always on gets the slim Temporary P9 (slimFolder), never ~/p9; Always on (keep), or full (that
+  // U8: a remote that is not Always on gets the slim Temporary P9 (remote-install.mjs slimSource), never ~/p9; Always on (keep), or full (that
   // remote has the full P9 already, or Keep asked for it), gets row 67's full install as before.
   runInstall = (admin = null, { full = false, keep = keeper.keep[serverHost] === true } = {}) => {
     const host = serverHost, started = Date.now(), asked = remoteInstall;
@@ -931,7 +919,7 @@ export async function createDesktop({ state, open } = {}) {
     // A wrong password keeps what the window showed: the same list and command, asked again.
     const tell = e => { if (serverHost === host) remoteInstall = { ...(/^(wrong-password|not-allowed)$/.test(e.error ?? '') && { need: asked?.need, command: asked?.command }), ...e, started }; };
     const job = (async () => {
-      const slim = full || keep ? null : await slimFolder();
+      const slim = full || keep ? null : await slimSource({ packaged: app.isPackaged || process.env.P9_PACKAGED === '1', resources: process.resourcesPath, temp: () => app.getPath('temp') });
       try {
         const e = slim ? await installRemote({ host, ssh: sshCommand, version: ownVersion, archive: slimArchive(slim.folder), slim: true, admin, tell })
           : await installRemote({ host, ssh: sshCommand, version: ownVersion, keep, admin, tell,

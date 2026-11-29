@@ -100,7 +100,8 @@ export async function mutationInventory(directory, files) {
   // that does not start moved to <root>.failed-*) and writes <ownership>/update/result.json (a temp file, then rename). apps/desktop/server-update.mjs = git archive (fixed argv) into a
   // temp folder for the push, removed after.
   // remote install (D15a, row 67) = apps/desktop/remote-install.mjs: ssh with fixed argv and BatchMode, no shell here; it writes nothing on
-  // this machine (a checkout's git archive goes to ssh's stdin). On the remote: ~/p9 only when absent, then install.sh --headless.
+  // this machine itself (a checkout's git archive goes to ssh's stdin); slimSource, unpackaged, has bundle-daemon.mjs slimBundle build the
+  // slim folder in the temp folder, which main.mjs removes after. On the remote: ~/p9 only when absent, then install.sh --headless.
   // ssh password login (rows 78, 79) = apps/desktop/ssh-login.mjs: ssh's control folder (XDG_RUNTIME_DIR or the temp folder, made 0700,
   // refused unless a real folder this user owns), and in it, for one login only, a random-named Unix socket (0600), the SSH_ASKPASS
   // helper (0700, P9's own Node and a fixed script, no password in it) and ssh's stderr log (0600), all three removed after; ssh with
