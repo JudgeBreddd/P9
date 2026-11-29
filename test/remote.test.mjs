@@ -1617,16 +1617,64 @@ test('M2: the control folder is used only when it is our own folder', { skip: pr
 test('ssh-missing, and a dropped connection is a notification', { timeout: 10000 }, async () => {
   const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-nossh-'));
   await assert.rejects(connectServer({ host: 'remote-a', ssh: path.join(runtime, 'no-such-ssh'), runtime }), { message: 'ssh-missing' });
-  const main = await readFile(path.join(root, 'apps/desktop/main.mjs'), 'utf8');
-  assert.match(main, /onDrop: \(\) => \{ if \(attempt === serverTry && !leaving\.signal\.aborted\) \{[^}]*dropNote\(attempt\)/, 'a drop is noted; a quit is not');
-  assert.match(main, /const dropNote = attempt => \{[^\n]*if \(attempt === serverTry && !server && !leaving\.signal\.aborted\) tellUpdate\(\{ phase: 'dropped', host \}\); \}, 30000\)/, 'only when still down 30 s later (D20 keeps blips quiet)');
-  assert.match(main, /serverError === 'ssh-key-needed' \|\| serverError === 'ssh-missing'\) return;/, 'no timed retry');
-  const page = await readFile(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
-  assert.match(page, /dropped: \['Lost the connection to ' \+ u\.host \+ ' for 30 seconds\. P9 keeps trying to connect again\.', 'bad', true\]/, 'kept as an alert');
+  // In the window: the next test (Before F10 and O12; these were text checks of main.mjs and controller.mjs).
   const shell = await readFile(path.join(root, 'apps/web/src/shell-start.ts'), 'utf8');
   assert.match(shell, /'ssh-missing': 'This computer has no ssh program[^']*Try again\.'/);
   await rm(runtime, { recursive: true, force: true });
   console.log('PASS ssh-missing: a missing ssh program names itself; drops notify');
+});
+
+// The same in the real app. No ssh program is not tried again on a timer: an ssh that appears later runs only on Try again.
+// A tunnel that drops and comes back at once says nothing (D20); one still down 30 s later is an alert, kept in the
+// Notification Center. The test shortens main's 30 s timer to 8 s (the delay main asks for is checked).
+test('Server mode in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert', { skip, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
+  const profile = path.join(s.directory, 'profile'), ssh = path.join(s.directory, 'ssh-later'), down = path.join(s.directory, 'down'), q = (v) => "'" + v + "'";
+  await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#rChat').waitFor();
+  const until = async (what, ok, ms = 20000) => {
+    let last;
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 250))) if (ok(last = await what().catch((error) => error.message))) return last;
+    assert.fail(JSON.stringify(last));
+  };
+  const status = () => page.evaluate(() => window.p9.getStatus());
+  await until(status, (u) => u?.error === 'ssh-missing');
+  await writeFile(ssh, '#!/bin/sh\n[ -e ' + q(down) + ' ] && exit 255\nexec ' + q(s.ssh) + ' "$@"\n');
+  await chmod(ssh, 0o755);
+  await new Promise((resolve) => setTimeout(resolve, 5000)); // a timed retry runs 1 s, then 2 s later
+  assert.deepEqual(await s.calls(), [], 'no timed retry');
+  const loaded = page.waitForEvent('load', { timeout: 20000 });
+  await page.evaluate(() => window.p9.server('test-host')); // Try again (the window reloads onto the remote)
+  await loaded; await shellReady(page, { timeout: 20000 });
+  await until(status, (u) => u?.status === 'ok');
+  const drops = async () => {
+    await page.keyboard.press('Control+Shift+N');
+    await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 });
+    const said = await page.locator('#mdlBody .mlist li', { hasText: 'Lost the connection to test-host' }).allInnerTexts();
+    await page.keyboard.press('Escape');
+    return said;
+  };
+  await app.evaluate(() => { const set = globalThis.setTimeout; globalThis.__asked = 0; globalThis.setTimeout = (f, ms, ...a) => { if (ms === 30000) { globalThis.__asked++; ms = 8000; } return set(f, ms, ...a); }; });
+  const tunnel = async () => (await s.calls()).findLast((c) => c.argv.includes('-L')).pid;
+  // A blip: the tunnel ends and the next one connects at once. Nothing is said, also after the 30 s.
+  const first = await tunnel();
+  process.kill(first, 'SIGTERM');
+  await until(async () => [await tunnel(), (await status()).status], ([pid, up]) => pid !== first && up === 'ok');
+  assert.equal(await app.evaluate(() => globalThis.__asked), 1, 'a drop waits 30 s before it says anything');
+  await new Promise((resolve) => setTimeout(resolve, 9000));
+  assert.deepEqual(await drops(), [], 'a blip says nothing');
+  // Down for good: ssh cannot reach it any more. After the 30 s it is an alert.
+  await writeFile(down, '');
+  process.kill(await tunnel(), 'SIGTERM');
+  const said = await until(drops, (d) => d?.length === 1);
+  assert.ok(said[0].includes('Lost the connection to test-host for 30 seconds. P9 keeps trying to connect again.'), said[0]);
+  console.log('PASS drop in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert');
 });
 
 // O250: the editor keeps its place. Files open and a folder expanded in the server's Dev Focus are still there after time in
