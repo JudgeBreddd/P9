@@ -7,6 +7,7 @@ import { KIND_NAMES } from './artifact.mjs';
 const fwd = p => String(p).replace(/\\/g, '/');
 // An agent's file path as a workspace path ('proj/notes.md'), or null outside the workspace (or while its path is not known
 // yet). A relative path is from the chat's folder.
+const ABS = /^(\/|[A-Za-z]:[\\/])/;
 function wsPath(CF, p, folder) {
   p = fwd(p); const ws = CF.ws && fwd(CF.ws).replace(/\/$/, '');
   const rel = /^(\/|[A-Za-z]:\/)/.test(p) ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
@@ -45,8 +46,10 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
     const lines = add || del ? `<span class="cf-lines" title="${add} line${add === 1 ? '' : 's'} added, ${del} removed, over ${ws.length} write${ws.length === 1 ? '' : 's'} in this chat"><span class="cf-add">+${add}</span> <span class="cf-del">−${del}</span></span>` : '';
     return `<li><button type="button" data-cf="${i}" title="Show the changes to ${esc(shown)} (read-only)" class="cf-item" data-cf-file><span class="art-kind">Diff</span><span class="cf-name">${esc(shown.slice(cut + 1))}</span>${lines}<span class="cf-sub">${esc(kindOf(ws) + ' · ' + where)}</span></button>`
       + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button>`
-      // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again).
-      + (dev && CF.ws && rel !== null && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '') + '</li>';
+      // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again). #606 review: and
+      // only an absolute path (ACP's are): a relative one can't be placed once Setup may have changed the folder, so an old chat's
+      // file never opens a same-named one in the new folder. ponytail: an agent that reports relative paths gets no Open in Dev.
+      + (dev && CF.ws && rel !== null && ABS.test(it.path) && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '') + '</li>';
   };
   const tab = (id, label, n) => `<button type="button" role="tab" ${GH} data-cf-tab="${id}" aria-selected="${CF.tab === id}">${label} <span class="cf-n">${n}</span></button>`;
   const html = `<div class="cf-tabs" role="tablist">${tab('artifacts', 'Artifacts', arts.length)}${tab('changes', 'Changes', files.length)}</div>`
@@ -60,11 +63,11 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
   CF.html = html; b.innerHTML = html;
   b.querySelectorAll('[data-cf-tab]').forEach(el => el.onclick = () => { CF.tab = el.dataset.cfTab; localStorage.setItem(cfKey(CF.sid), CF.tab); again(); });
   b.querySelectorAll('[data-cf]').forEach(el => el.onclick = () => { const it = items[+el.dataset.cf]; if (it.type === 'artifact') openArtifact({ ...it.art, sid: s.id, list: true, versions: it.versions.map(v => ({ ...v, sid: s.id })) }); else openChange(CF, s, it, openArtifact); });
-  // The path as the agent wrote it (a relative one from the chat's folder), not wsPath's: a backslash in a Linux name stays in the
-  // name. The line is the newest write's first changed line (editFiles, diffLine). The desktop checks the file, here or on the remote.
+  // The path as the agent wrote it (absolute), not wsPath's: a backslash in a Linux name stays in the name. The line is the newest
+  // write's first changed line (editFiles, diffLine). The desktop checks the file, here or on the remote.
   b.querySelectorAll('[data-cf-dev]').forEach(el => el.onclick = async () => {
-    const it = items[+el.dataset.cfDev], abs = /^(\/|[A-Za-z]:[\\/])/.test(it.path) ? it.path : CF.ws.replace(/[\\/]$/, '') + '/' + (s.folder ? s.folder + '/' : '') + it.path;
-    const r = outer.focusOn('dev') ? await window.p9.openInDev(abs, writes(s, it.path).at(-1)?.line ?? 1).catch(() => null) : { error: 'dev-off' };
+    const it = items[+el.dataset.cfDev];
+    const r = outer.focusOn('dev') ? await window.p9.openInDev(it.path, writes(s, it.path).at(-1)?.line ?? 1).catch(() => null) : { error: 'dev-off' };
     if (r?.ok) return;
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });

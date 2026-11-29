@@ -474,6 +474,9 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   assert.equal(await dev('kept.md').textContent(), 'Open in Dev');
   assert.equal(await dev('p9-outside.md').count(), 0, 'a file outside the workspace has no Open in Dev');
   assert.equal(await page.locator('#side li', { hasText: 'p9-outside.md' }).count(), 1);
+  // #606 review: a relative path cannot be placed once the folder may have changed (ACP's paths are absolute): listed, no button.
+  assert.equal(await dev('rel.md').count(), 0, 'a relative path has no Open in Dev');
+  assert.equal(await page.locator('#side li', { hasText: 'rel.md' }).count(), 1);
   await shot('f10-open-in-dev');
   const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
   // kept.md is on disk: the shell goes to Dev.
@@ -523,10 +526,10 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await page.locator('#side li', { hasText: 'kept.md' }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator('#side [data-cf-dev]').count(), 0, 'Dev off: no Open in Dev');
   assert.equal(await app.evaluate(() => globalThis.asked.length), before);
-  // #606 review (fresh round 1, round 2, the cut): Setup's Change the folder, in this window, with main's change stood in. The page
-  // takes the folder the change answers with: cancelled (the same folder back), Open in Dev still opens the file there; changed,
-  // every row's button stays and a relative path goes under the new folder at once (no read in between, no button on no folder);
-  // failed half-way, the folder the daemon answers with.
+  // #606 review (fresh round 1, round 2, the cut, the redesign): Setup's Change the folder, in this window, with main's change stood
+  // in. The page takes the folder the change answers with, error or not: cancelled (the same folder back), Open in Dev still opens
+  // the file; changed, or failed half-way on a third folder, the old folder's files have no button (never a same-named file in the
+  // new one); back to the first folder, the button is back at once (no read in between).
   await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.check('#setF-dev'); await page.click('#setClose');
   await page.locator('#side [data-cf-dev]').first().waitFor({ timeout: 5000 });
   const change = async ws => {
@@ -536,11 +539,14 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await change(instance.workspace);
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');
   const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
+  await mkdir(path.join(wsB, 'proj'), { recursive: true }); await writeFile(path.join(wsB, 'proj', 'kept.md'), 'another file\n');
   await change(wsB);
-  assert.equal((await ask('kept.md')).path, path.join(wsB, 'proj', 'kept.md'), 'changed: a relative path goes under the new folder');
-  const wsC = path.join(path.dirname(wsB), 'work-c');
-  await change({ error: 'workspace-not-started', detail: 'daemon-not-answering', workspace: wsC });
-  assert.equal((await ask('kept.md')).path, path.join(wsC, 'proj', 'kept.md'), 'a change that failed half-way: the folder the daemon has now');
+  assert.equal(await dev('kept.md').count(), 0, "changed: the old folder's file has no button, though the new folder has one by that name");
+  assert.equal(await page.locator('#side li', { hasText: 'kept.md' }).count(), 1, 'the list stays');
+  await change(instance.workspace);
+  assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'back to the first folder: the button at once');
+  await change({ error: 'workspace-not-started', detail: 'daemon-not-answering', workspace: path.join(path.dirname(wsB), 'work-c') });
+  assert.equal(await dev('kept.md').count(), 0, 'a change that failed half-way on a third folder: no button');
 });
 
 // MC-15: a file the agent changed through the shell (no edit call) is in the Changes tab, with its diff (shell-edits.mjs).
