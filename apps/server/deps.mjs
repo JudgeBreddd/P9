@@ -96,9 +96,9 @@ export async function found(name, { platform = process.platform, env = process.e
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
 const LINUX = [
-  { id: 'tmux', program: 'tmux', why: "P9's terminals run inside tmux, so a terminal keeps running when its window closes. Without it P9 cannot start.",
+  { id: 'tmux', program: 'tmux', why: 'tmux is a small program, not part of P9, that keeps a terminal running in the background. P9 runs each terminal inside it, so a terminal keeps going when its window closes. P9 cannot start without it.',
     packages: { apt: 'tmux', dnf: 'tmux', pacman: 'tmux', zypper: 'tmux' } },
-  { id: 'ssh', program: 'ssh', why: 'Remote mode and Send to remote reach your other machine over SSH. The rest of P9 works without it.',
+  { id: 'ssh', program: 'ssh', why: 'SSH is a separate program, not part of P9, that connects to another computer securely. P9 uses it only for Remote mode and Send to remote; everything else works without it.',
     packages: { apt: 'openssh-client', dnf: 'openssh-clients', pacman: 'openssh', zypper: 'openssh-clients' } },
 ];
 // apt: a bare machine has no package lists until an update; ';' so one broken third-party list does not stop the install.
@@ -146,7 +146,7 @@ export async function sandboxDependency({ electron = cloneElectron(), read = (fi
   const ok = !restricted || setuid || (await read(PROFILE).then((current) => current === text, () => false)
     && (await loaded()).some((name) => name.replace(/\.\d+$/, '') === 'p9-electron'));
   return { id: 'sandbox', ok, admin: !ok,
-    why: "Ubuntu stops P9's window from opening until AppArmor allows its sandbox. This adds a rule for P9's own Electron only.",
+    why: "A sandbox walls off what P9's window can reach, as in every Chromium-based window. Ubuntu blocks that sandbox for programs it does not know, so P9's window cannot open on this computer until a rule names P9's own copy. Only a window opened on this computer needs it: P9 running in the background, and connecting to it from another computer, work without it.",
     command: ok ? null : `printf '%s' ${shellQuote(text)} | sudo tee ${PROFILE} >/dev/null && sudo apparmor_parser -r ${PROFILE}` };
 }
 

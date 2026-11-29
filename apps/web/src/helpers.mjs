@@ -263,3 +263,19 @@ export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
   return { a, empty: !!a && ml.length < 2 && el.length < 2, html: sel('agent', 'Provider', agents, w.agent)
     + (w.agent ? sel('model', 'Model', ml, w.model) + sel('effort', 'Effort', el, w.effort) : '') };
 }
+
+// O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice. fresh: the
+// items not told before on this remote; an item is told again only when its command changes.
+// ponytail: an item fixed and then lost again with the same command is not told twice; Settings > Setup still lists it.
+export const setupKey = m => m.id + '\n' + (m.command ?? '');
+const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule' };
+// Items P9 runs on without: ssh is only for Remote mode, and the sandbox rule only for a window opened on that computer.
+const OPTIONAL = new Set(['ssh', 'sandbox']), WINDOW_ONLY = new Set(['sandbox']);
+export function setupNotice(missing, seen = []) {
+  const fresh = (Array.isArray(missing) ? missing : []).filter(m => m?.id && !seen.includes(setupKey(m)));
+  const n = fresh.length + ' item' + (fresh.length === 1 ? '' : 's');
+  return { fresh, txt: !fresh.length ? '' : (fresh.every(m => OPTIONAL.has(m.id)) ? 'Optional setup on the remote: ' : 'Setup needed on the remote: ') + n };
+}
+export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
+  + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
+    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');

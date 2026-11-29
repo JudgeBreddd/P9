@@ -1,4 +1,4 @@
-import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode } from './helpers.mjs';
+import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupKey, setupHtml } from './helpers.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
 import { DUWOP, shareLook } from './theme-picker';
@@ -481,7 +481,8 @@ function renderModal() {
     $('#mdlFoot [data-dismiss]').onclick = () => closeModal();
   } else if (m.kind === 'alert') {
     const a = m.a; $('#mdlT').textContent = a.kind;
-    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
+    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
+    body.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
     $('#mdlFoot').innerHTML = `<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
     $('#mdlFoot [data-dismiss]').onclick = () => { S.alerts = S.alerts.filter(x => x !== a); renderCards(); missionLive(); m.back ? openModal(m.back) : closeModal(); };
   } else missionModal(m, body, row);
@@ -513,7 +514,7 @@ addEventListener('click', e => { const b = e.target.closest('#mdlFoot [data-slot
 // closed anywhere (Settings, the connecting screen, a confirm): above it and clickable.
 // 733: __setup shows the welcome card, the one card left on the stack, so the layout tests have a card to place. It holds
 // against the start's checkSetup, which ends seconds later with no daemon in the sample.
-if (sampleView) window.__toast = toast, window.__setup = s => { Object.defineProperty(S, 'setup', { get: () => s, set() {} }); renderCards(); }; // ponytail: the UI test's door, as window.__side
+if (sampleView) window.__toast = toast, window.__serverUpdate = onServerUpdate, window.__setup = s => { Object.defineProperty(S, 'setup', { get: () => s, set() {} }); renderCards(); }; // ponytail: the UI test's door, as window.__side
 const showModal = HTMLDialogElement.prototype.showModal, modals = []; // in the order opened: the top layer's, not the page's
 HTMLDialogElement.prototype.showModal = function () { showModal.call(this); modals.splice(modals.indexOf(this) >>> 0, 1); modals.push(this); raiseToasts(); };
 lifetime.signal.addEventListener('abort', () => { HTMLDialogElement.prototype.showModal = showModal; }); // F7: the next view patches its own
@@ -1453,7 +1454,7 @@ window.p9?.onMove?.(onMove);
 // server newer than this app, as an alert that stays until opened.
 function onServerUpdate(u) {
   if (!u) return;
-  const on = 'P9 on ' + u.host, missing = (u.missing ?? []).map(m => m.id + ' (' + m.why + '): ' + m.command).join('; ');
+  const on = 'P9 on ' + u.host;
   const why = { 'turn-never-ended': 'a chat\'s turn did not end within 2 hours', 'still-older': 'its old P9 kept running after the reinstall; restart that computer or stop P9 there, then connect again' }[u.error] ?? u.error;
   const say = {
     downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
@@ -1474,9 +1475,16 @@ function onServerUpdate(u) {
   if (!say) return;
   // A remote before 0.1.6 (K1): the steps in a dialog at once, then connect again and it updates itself from then on.
   const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
-  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0] + (missing ? ' Missing on the remote: ' + missing + ' (P9 never runs sudo).' : ''), level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}) };
+  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}) };
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
+  // O301: setup the remote still lacks is its own short notice, never pasted into the update's text, and each item is
+  // told once per remote (again only when its command changes). The dialog holds the why and the command.
+  const key = 'eh-setup-seen:' + u.host, seen = (() => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } })();
+  const n = setupNotice(u.missing, seen);
+  if (!n.fresh.length) return;
+  try { localStorage.setItem(key, JSON.stringify([...seen, ...n.fresh.map(setupKey)].slice(-50))); } catch {}
+  toast({ kind: 'remote setup', txt: n.txt, level: 'ok', setup: n.fresh, host: u.host });
 }
 window.p9?.onServerUpdate?.(onServerUpdate);
 window.p9?.whatsNew?.().then(w => { if (w) openModal({ kind: 'whats-new', w }); }, () => {});

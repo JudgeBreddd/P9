@@ -24,7 +24,8 @@ const BEFORE = {
   COMMANDS: { claude: { login: 'claude auth login' }, codex: { login: 'codex login' } },
   SIGNED_OUT: { claude: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     codex: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.' },
-  WHY: { claude: 'Claude Code, for Claude chats and a terminal.', codex: 'Codex, for Codex chats and a terminal.' },
+  WHY: { claude: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
+    codex: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start." },
   SIGN_IN: { claude: ['claudeDir', '.credentials.json'], codex: ['codexHome', 'auth.json'] },
   ADAPTER: { claude: 'claude-agent-acp', codex: 'codex-acp' },
 };
