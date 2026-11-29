@@ -1632,7 +1632,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
     if (old) unheld(id, [old], 'replaced');
-    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
+    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
     if (kept) crashAt('held-event');
     crashHook(body);
     if (kept) crashAt('hold-write');
@@ -1847,8 +1847,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // Most recently used first, for the desktop's History and the phone. used: the chat's newest event,
     // not counting NOT_USE (protocol): the stops a close, an exit or a restart write, a move, rename or archive, nor the created event (its time is a later Date.now()
     // than the row's, so an unsent chat's used is exactly created); sent: a message was ever sent (History leaves out
-    // a chat never used). Each reads the events_conversation index from one end: 36 chats over 200 MB took 40 ms.
-    // said (O304): when the owner last wrote in it (a user event no agent sent and no note), or null; the desktop's list orders by it.
+    // a chat never used). used reads the events_conversation index from one end (36 chats over 200 MB took 40 ms); sent reads events_user.
+    // said (O304): when the owner last sent a message in it, or null; the desktop's list orders by it. The time of the send, not
+    // of its delivery: a message held for a running turn counts from its held event (which says who sent it; again: a restart's
+    // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
+    // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     search, // O200
@@ -1857,7 +1860,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     list: (plans = new Map()) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
         COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1), created) AS used,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
-        (SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL ORDER BY cursor DESC LIMIT 1) AS said,
+        NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
+          COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE a.conversation = c.id AND a.type IN ('approval', 'question')
           AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error') ORDER BY cursor DESC LIMIT 1), 0)
@@ -1975,7 +1979,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         crashAt('pause-write');
         heldAuthority.set(item.id, captureAuthority()); // a phone's line in it, from a phone revoked by Resume, sends nothing
         // Messages that waited for a turn's end are on the window already, under their own IDs.
-        if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause' });
+        if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };
       }
       if (bare && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }

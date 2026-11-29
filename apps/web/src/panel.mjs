@@ -20,13 +20,13 @@ const I = PANEL_ICONS;
 export const LABEL = { running: 'Running', needs: 'Waiting on you', unread: 'Finished, not read yet', failed: 'Failed' };
 // A chat's state for its row and its strip icon: waiting for an answer, failed, finished and unread, running (busy pulses), or none.
 export const stateOf = (s, busy) => s.pending ? 'needs' : s.failed ? 'failed' : s.done && !busy ? 'unread' : s.state === 'running' ? 'running' : '';
-// The strip (the collapsed sidebar): every chat that is not stopped, idle ones already read included, then every stopped chat
-// whose result is not seen yet (unread or failed). A stopped chat leaves it when it is opened (renderChats clears done and failed).
+// The strip (the collapsed sidebar): every chat that is not stopped, idle ones already read included, and every stopped chat
+// whose result is not seen yet (unread or failed), in one order. A stopped chat leaves it when it is opened (renderChats clears done and failed).
 // The order (O304), here and in the list: the chat the owner wrote in last is first (said, the daemon's; a chat they never wrote
 // in counts from when it was made). The agent's work, a worker's notice or a stop never moves a row: its icon says those.
 const when = s => s.used || s.created || 0, said = s => s.said || s.created || 0, recent = (a, b) => said(b) - said(a);
 export const stripChats = sessions => { const live = s => s.state !== 'stopped', ok = sessions.filter(s => !s.archived);
-  return [...ok.filter(live).sort(recent), ...ok.filter(s => !live(s) && (s.done || s.failed)).sort(recent)]; };
+  return ok.filter(s => live(s) || s.done || s.failed).sort(recent); };
 // The list: the chats a message was sent in, and the ones still open (what the tab row and History showed together).
 export const listedChats = sessions => sessions.filter(s => (s.sent || !s.hidden) && !s.archived).sort(recent);
 // A7 Delegate: a chat an agent started (its parent) sits under that chat when both are in the rows given: { s, depth } per
@@ -43,8 +43,10 @@ export const nested = (rows, opened = {}, cur = [], all = false) => { const ids 
   return out; };
 export const cutTree = (ents, expanded) => {
   const count = ents.filter(e => e.s && e.depth === 0).length;
-  let seen = 0;
-  return { count, rows: expanded ? ents : ents.filter(e => { if (e.s && e.depth === 0) seen++; return seen <= 5; }) };
+  let seen = 0, keep = true;
+  // O304: a chat waiting on the owner is never under the cut (the order no longer lifts it); more: the chats that are.
+  const rows = expanded ? ents : ents.filter(e => { if (e.s && e.depth === 0) keep = ++seen <= 5 || !!e.s.pending; return keep; });
+  return { count, rows, more: count - rows.filter(e => e.s && e.depth === 0).length };
 };
 // A chat's project is the id the daemon gives it, never its folder (spec). An id no longer in the list puts it in Chats.
 export const projectOf = (s, projects) => (s.project && projects.find(p => p.id === s.project)) || null;
@@ -97,10 +99,10 @@ export function installPanel(o, { focus, stopChat, busy }) {
     h += groups.map(({ p, kids }) => {
       // A search opens every project with a match, closed ones too (point 5). The count is the chats the row lists when
       // open (listedChats, as the New project offer), not the daemon's count, which takes in hidden and archived chats too.
-      const open = isOpen(p.id) || !!q, ents = tree(kids, q), { count: roots, rows } = cutTree(ents, !!q || !!P.more[p.id]), cut = !q && roots > 5, gone = p.found === false;
+      const open = isOpen(p.id) || !!q, ents = tree(kids, q), { count: roots, rows, more } = cutTree(ents, !!q || !!P.more[p.id]), cut = !q && roots > 5 && (more > 0 || !!P.more[p.id]), gone = p.found === false;
       return `<div data-zone="${esc(p.id)}" data-key="z:${esc(p.id)}"><div class="rowwrap"><button class="row proj" data-proj="${esc(p.id)}" aria-expanded="${open}" aria-current="${o.S.view?.kind === 'project' && o.S.view.id === p.id && o.S.focus === 'chat'}" title="${esc(p.name)}${gone ? ' · folder not found' : ''}"${gone ? ' data-missing' : ''}><span class="chev" data-toggle="${esc(p.id)}">${svg.chev}</span><span class="fold">${gone ? I.alert : I.folder}</span><span class="t">${hl(p.name)}</span><span class="n">${all.filter(s => s.project === p.id).length}</span></button>`
         + `<button class="padd" data-newin="${esc(p.id)}" title="New chat in ${esc(p.name)}" aria-label="New chat in ${esc(p.name)}">${svg.plus}</button></div>`
-        + (open ? `<div class="kids">${rows.map(treeRow).join('')}${cut ? `<button class="row showmore" data-showmore="${esc(p.id)}">${P.more[p.id] ? 'Show fewer' : `Show ${roots - 5} more`}</button>` : ''}${kids.length ? '' : '<p class="none">No chats yet.</p>'}</div>` : '') + '</div>';
+        + (open ? `<div class="kids">${rows.map(treeRow).join('')}${cut ? `<button class="row showmore" data-showmore="${esc(p.id)}">${P.more[p.id] ? 'Show fewer' : `Show ${more} more`}</button>` : ''}${kids.length ? '' : '<p class="none">No chats yet.</p>'}</div>` : '') + '</div>';
     }).join('');
     if (!q || general.length) h += `<div data-zone="" data-key="z:"><div class="sh"><h3>Chats <span class="n">${general.length || ''}</span></h3></div>${tree(general, q).map(treeRow).join('')}</div>`;
     if (q && !groups.length && !general.length) h = `<p class="none">Nothing matches “${esc(P.q)}”.</p>`;

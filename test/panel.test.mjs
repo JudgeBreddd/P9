@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root } from './helpers.mjs';
+import { agent } from './delegate-helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -200,8 +201,18 @@ test('O304 in a project too, the chat the owner wrote in last is first', { timeo
   await call(instance, `/chat/${a}/prompt`, 'POST', { text: 'hello' }); await ended(instance, a, 2);
   await call(instance, `/chat/${b}/prompt`, 'POST', { text: 'slow' });
   await until(async () => (await rows()).join() === [b, a].join(), 'the project chat written in last is first');
-  await call(instance, `/chat/${a}/stop`, 'POST', {}); await call(instance, `/chat/${b}/stop`, 'POST', {}); await page.waitForTimeout(800);
-  assert.deepEqual(await rows(), [b, a], 'and a stop moves nothing');
+  // A message an agent sends (here the lead, to One) is not the owner's: One stays under Two, in a window that saw it live.
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
+  const lead = await agent(t, { ...instance, credentials: { ...instance.credentials, socketPath: path.join(instance.state, 'daemon.sock') } }, { project });
+  await until(async () => (await rows()).join() === [lead.conversation, b, a].join(), 'the lead, written in last, is first');
+  const sent = await lead.tool('send_chat', { chat: a, text: 'hello' });
+  await until(async () => (await call(instance, '/chat/events?after=0&only=' + a)).events.some((e) => e.type === 'user' && e.data.from === lead.conversation), 'the lead\'s message is in One: ' + JSON.stringify(sent));
+  await ended(instance, a, 3); await page.waitForTimeout(500);
+  assert.deepEqual(await rows(), [lead.conversation, b, a], 'a message an agent sent moves nothing');
+  for (const id of [a, b]) await call(instance, `/chat/${id}/stop`, 'POST', {});
+  await until(async () => (await conv(instance, a)).state === 'stopped' && (await conv(instance, b)).state === 'stopped', 'both stopped');
+  await page.waitForTimeout(800); // the events reach the window (local socket)
+  assert.deepEqual(await rows(), [lead.conversation, b, a], 'and a stop moves nothing');
   assert.deepEqual(errors, []);
 });
 

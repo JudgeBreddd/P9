@@ -140,6 +140,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // opens the file unchanged and SQLite keeps the index up to date for it, so it stays outside MIGRATIONS.
   db.exec('CREATE INDEX IF NOT EXISTS events_conversation ON events (conversation, cursor)');
   db.exec("CREATE INDEX IF NOT EXISTS events_user ON events (conversation, cursor) WHERE type = 'user'"); // O304: the list's sent and said read only these
+  db.exec("CREATE INDEX IF NOT EXISTS events_held ON events (conversation, cursor) WHERE type = 'held'"); // O304: said counts a held message from its send
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
   // SQLite uses it). json_valid first: a row that is not JSON (a test inserts one) is left out, not an error on insert or build.

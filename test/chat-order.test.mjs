@@ -25,3 +25,20 @@ test('O304: said is the owner\'s newest message; an agent\'s message to a worker
   assert.equal((await row(parent)).said, lead.said, 'and the parent\'s did not move');
   console.log('PASS O304: said set by the owner\'s message only (3 chats)');
 });
+
+test('O304: a message queued behind a running turn counts from when it was sent, not from when the agent took it', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const row = async (id) => (await rows(instance)).find((c) => c.id === id);
+  const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tools 1' }); // one tool call of 3 s
+  const queued = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'later', when: 'queue' });
+  assert.ok(queued.body.held, 'held behind the running turn: ' + queued.text);
+  const [held] = await of(id, 'held');
+  assert.equal((await row(id)).said, held.at, 'said is the queued message\'s send');
+  for (let i = 0; i < 300 && (await of(id, 'turn-end')).length < 2; i += 1) await pause(100);
+  const taken = (await of(id, 'user')).find((e) => e.data.held?.includes(queued.body.held));
+  assert.ok(taken && taken.at > held.at, 'the agent took it later, in a user event that names it');
+  assert.equal((await row(id)).said, held.at, 'and its delivery did not move said');
+  console.log('PASS O304: a queued message counts from its send (1 chat)');
+});
