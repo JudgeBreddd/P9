@@ -54,7 +54,7 @@ function openArtifact(art) {
 function openPlan(s, which) {
   const e = s.events[+which], entries = s.events.find(x => x.t === 'plan')?.entries ?? [];
   const src = e?.plan ?? entries.map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
-  openArtifact({ kind: 'markdown', lang: 'md', mode: 'panel', title: 'Plan', src, sid: s.id, plan: true }); // plan: finished entries struck (artifact.mjs)
+  openArtifact({ kind: 'plan', lang: 'md', mode: 'panel', title: 'Plan', src, sid: s.id }); // kind plan: finished entries struck (artifact.mjs)
 }
 // A turn ended: the newest artifact of its reply opens by itself when that chat is on screen (else its chip waits).
 function autoArtifact(s) {
