@@ -42,6 +42,7 @@ You can turn off modes you don't use: each mode's page in Settings has its own o
 - **Links in replies.** A link to an `http` or `https` address opens in your browser, never in P9's window, and the real host shows after the link text when the text is not the address itself. Clicking one first shows the full address and asks: **Cancel**, **Open**, or **Open, don't ask again** (remembered in this window's profile). Any other kind of link (`javascript:`, `file:`, a relative path) shows as text. Ctrl+click in a terminal and Mission tiles open without this question, as before.
 - **Send to remote** and **Send files to remote** (beside Hand off and in the files panel) move work to a remote's P9: see [Remote Connect](#remote-connect-send-to-remote-and-send-files).
 - **Hand off** (Claude chats) stops the chat and types `claude --resume <session> --remote-control` into a terminal. Nothing runs until you press Enter.
+- **Order.** On the desktop, the sidebar lists chats with the one you wrote in last first (a chat you have not written in counts from when it was made). The agent's work, a worker's notice, a stop or a reopen does not move a chat: the icon on its row shows those. The phone's list is most recently used first.
 
 ### Artifacts
 
@@ -55,8 +56,6 @@ When an agent makes something to look at, such as a page, a diagram or a plan, i
 - The pinned **Plan** card, and the plan Claude shows when it asks to leave plan mode, have an **Open** button that opens the plan the same way, with the same comments.
 
 ### Delegate
-
-**Order.** On the desktop, the sidebar lists chats with the one you wrote in last first (a chat you have not written in counts from when it was made). The agent's work, a worker's notice, a stop or a reopen does not move a chat: the icon on its row shows those. The phone's list is most recently used first.
 
 A chat's agent can hand part of a task to a **worker**: another P9 chat. Workers appear beneath the chat that started them in the sidebar. Open a worker to read its work or send it a message; its questions and approvals also appear in the parent chat. Stopping or closing the parent stops its workers, including workers they started. The agent can also interrupt a worker's current turn or close it altogether.
 
