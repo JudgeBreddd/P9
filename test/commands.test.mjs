@@ -35,7 +35,7 @@ test('Commands: rows show their hint, skip palette:false and a failing when(); a
   assert.deepEqual(ran, ['one:true', 'two', 'hidden', 'one:false'], 'a key passes its event; a row passes none');
 });
 
-const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
   body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, ...JSON.parse(r.text) }));
 const until = async (check, what, ms = 10000) => {
@@ -56,9 +56,12 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   page.on('pageerror', (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1400, height: 900 }).catch(() => {});
   await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  const openRow = () => page.locator('#navList .row[data-chat][aria-current="true"]').getAttribute('data-chat');
   await page.locator(`#navList .row[data-chat="${made.conversation}"]`).click();
 
   const palOpen = () => page.evaluate(() => document.querySelector('#palette').open);
+  await page.keyboard.press('Meta+k'); await until(palOpen, 'Cmd K opens the palette');
+  await page.keyboard.press('Escape'); await until(async () => !await palOpen(), 'Escape closes it');
   const rows = async () => { if (!await palOpen()) await page.keyboard.press('Control+k'); await until(palOpen, 'the palette opens');
     return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#palList li[data-i]')].map(li => [li.childNodes[1]?.textContent ?? li.textContent, li.querySelector('small')?.textContent ?? '']))); };
   const pick = async (label) => { await rows(); await page.fill('#palIn', label); await page.locator('#palList li[data-i]', { hasText: label }).first().click(); await until(async () => !await palOpen(), 'the palette closes'); };
@@ -75,6 +78,16 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT f10-palette ' + (await page.screenshot({ type: 'png' })).toString('base64')); }
   assert.equal('Command palette' in shown, false); assert.equal('Previous chat' in shown, false);
   await page.keyboard.press('Control+k'); await until(async () => !await palOpen(), 'Ctrl K closes the palette again');
+  // #605 r1 #5: with a second chat opened, Previous chat is offered, and Ctrl Tab / Ctrl Shift Tab go between the two.
+  const second = await call(instance, '/chat', 'POST', { provider: 'claude' }); // made now: the window opens the newest at launch
+  assert.equal(second.status, 201, JSON.stringify(second));
+  await page.locator(`#navList .row[data-chat="${second.conversation}"]`).click();
+  await page.locator(`#navList .row[data-chat="${made.conversation}"]`).click();
+  await until(async () => await openRow() === made.conversation, 'the first chat is open');
+  await page.keyboard.press('Control+Tab'); await until(async () => await openRow() === second.conversation, 'Ctrl Tab goes to the chat open before');
+  await page.keyboard.press('Control+Shift+Tab'); await until(async () => await openRow() === made.conversation, 'Ctrl Shift Tab goes back too');
+  assert.equal((await rows())['Previous chat'], 'Ctrl Tab', 'its row is listed now, with its key');
+  await page.keyboard.press('Escape'); await until(async () => !await palOpen(), 'Escape closes it');
 
   // #605 round 1: each key keeps main's own condition. Extra modifiers main let through still work.
   await page.keyboard.press('Control+Shift+K'); await until(palOpen, 'Ctrl Shift K opens the palette, as on main');

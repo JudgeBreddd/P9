@@ -169,6 +169,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     const family = chat.family(), parent = family.find((c) => c.id === at.sprint)?.parent;
     if (to !== at.sprint && to !== parent && to !== at.notify && !family.some((c) => c.id === to && c.parent === at.sprint))
       return { status: 422, error: 'not-this-sprints', detail: 'A script reaches its own sprint\'s lead, the chats under it, the lead\'s parent and the chat its row names (notify).' };
+    // #601 r1: an archived chat is hidden from the owner, so a script (an `every` one most of all) does not write in it.
+    if (chat.list().find((c) => c.id === to)?.archived) return { status: 409, error: 'chat-archived', detail: 'That chat is archived. Bring it back from Archived first.' };
     const line = `[P9: from sprint script ${at.name}, not from the user.]\n\n` + text;
     const r = action === 'note' ? await chat.note(to, line, 'p9') : await chat.prompt(to, { text: line, when: 'queue' }, undefined, 'p9');
     if (r?.error || r?.status >= 400) return { status: r.status >= 400 ? r.status : 409, error: r.error ?? 'not-sent' };

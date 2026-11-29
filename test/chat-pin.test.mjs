@@ -19,7 +19,8 @@ test('O305: a pin is kept on the list row and logged; the unused-chats check lea
 
   const kept = await make(), plain = await make();
   const a = await agent(t, instance), parent = a.conversation, worker = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
-  await ended(parent); await ended(worker);
+  const other = (await a.tool('open_chat', { text: 'hello', key: 'w2' })).chat; // #607 r2 #2: a second, unpinned worker
+  await ended(parent); await ended(worker); await ended(other);
 
   // The route: only { on: true | false }, only a chat there is.
   for (const body of [{}, { on: 'yes' }, { on: true, more: 1 }, [true]]) assert.equal((await pin(kept, body)).status, 400, JSON.stringify(body));
@@ -31,25 +32,31 @@ test('O305: a pin is kept on the list row and logged; the unused-chats check lea
   assert.deepEqual((await events(instance, kept)).findLast((e) => e.type === 'pinned').data, { on: true });
   assert.equal((await row(kept)).used, used, 'the pin itself is not a use');
 
-  // Old, all four: the check takes the plain one and leaves the pinned chat, and the pinned chat's worker.
-  for (const id of [kept, plain, parent, worker]) age(id);
+  // Old, all five: the check takes the plain one and leaves the pinned chat, and the pinned chat's workers.
+  for (const id of [kept, plain, parent, worker, other]) age(id);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1);
-  assert.deepEqual(await Promise.all([kept, plain, parent, worker].map(async (id) => (await row(id)).archived)), [false, true, false, false], 'kept, plain, parent, worker');
+  assert.deepEqual(await Promise.all([kept, plain, parent, worker, other].map(async (id) => (await row(id)).archived)), [false, true, false, false, false], 'kept, plain, parent, worker, other');
 
   // Unpinned: the next check takes the chat and the worker (the parent after its worker, as O302 has it).
   assert.equal((await pin(kept, { on: false })).body.on, false); await pin(parent, { on: false });
   // The pin and the unpin are not a use (NOT_USE), so the chats are still old.
   assert.equal((await row(kept)).pinned, undefined);
-  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 2);
-  assert.deepEqual(await Promise.all([kept, parent, worker].map(async (id) => (await row(id)).archived)), [true, false, true], 'kept, parent, worker');
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 3);
+  assert.deepEqual(await Promise.all([kept, parent, worker, other].map(async (id) => (await row(id)).archived)), [true, false, true, true], 'kept, parent, worker, other');
   // An archived pinned chat still holds its open worker; a pinned worker holds its parent; a deleted chat's pin goes with it.
   await call(instance, `/chat/${worker}/archive`, 'POST', { archived: false }); await pin(parent, { on: true });
   await call(instance, `/chat/${parent}/archive`, 'POST', { archived: true });
   db.prepare("UPDATE events SET at = at - ? WHERE conversation IN (?, ?) AND type = 'archived'").run(100 * 3600_000, parent, worker);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 0, 'the archived pinned parent holds its worker');
   await call(instance, `/chat/${parent}/archive`, 'POST', { archived: false }); await pin(parent, { on: false }); await pin(worker, { on: true });
-  db.prepare("UPDATE events SET at = at - ? WHERE conversation = ? AND type = 'archived'").run(200 * 3600_000, parent);
-  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 0, 'a pinned worker is left, and its parent with it');
+  await call(instance, `/chat/${other}/archive`, 'POST', { archived: false });
+  db.prepare("UPDATE events SET at = at - ? WHERE conversation IN (?, ?) AND type = 'archived'").run(200 * 3600_000, parent, other);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 0, 'a pinned worker is left, and its parent and the other worker with it');
+  // #607 r2 #1: an archived pinned worker (nothing open under it) holds nothing: the old other worker goes.
+  await call(instance, `/chat/${worker}/archive`, 'POST', { archived: true });
+  db.prepare("UPDATE events SET at = at - ? WHERE conversation = ? AND type = 'archived'").run(200 * 3600_000, worker);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1, 'an archived pinned worker holds nothing');
+  assert.equal((await row(other)).archived, true, 'the other worker went');
   await call(instance, `/chat/${kept}/archive`, 'POST', { archived: false }); await pin(kept, { on: true });
   assert.equal((await call(instance, `/chat/${kept}/delete`, 'POST', {})).status, 200);
   assert.equal(db.prepare("SELECT count(*) AS n FROM prefs WHERE key = ?").get('pinned:' + kept).n, 0, 'the pin goes with the chat');

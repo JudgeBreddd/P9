@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
 import { restart } from './helpers.mjs';
-import { start, call, until, events, agent, pause, connect } from './delegate-helpers.mjs';
+import { start, call, until, events, agent, pause, connect, rows } from './delegate-helpers.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 test('O109: a message held for a turn\'s end survives a daemon restart and is delivered exactly once, under its own sender', { timeout: 240000 }, async (t) => {
@@ -136,11 +136,14 @@ const stopped = (child) => child.exitCode !== null || child.signalCode !== null 
 
 test('O109 FIX1: a replay that finds the chat busy is held again, and its user event names the ID it waited under before the restart', { timeout: 240000 }, async (t) => {
   let { instance, chat, original } = await busyReplay(t);
+  const said = async () => (await rows(instance)).find((c) => c.id === chat).said, before = await said();
   instance.child.kill('SIGTERM'); await stopped(instance.child);
   instance = await restart(t, instance, 'state-2');
   const of = async (type) => (await events(instance, chat)).filter((e) => e.type === type && String(e.data?.text).includes('second kept'));
   for (let i = 0; i < 300 && (await of('held')).length < 2; i += 1) await pause(100);
   assert.equal((await of('held')).length, 2, 'the replay did not find the chat busy (held again): ' + JSON.stringify(await of('held')));
+  // #604 r2 (O304): the second hold says again, so the restart does not move the chat to the restart's time.
+  assert.equal((await of('held'))[1].data.again, true); assert.equal(await said(), before, 'said is still the send before the restart');
   fs.writeFileSync(path.join(instance.workspace, 'go'), '');
   for (let i = 0; i < 300 && (await of('user')).length < 1; i += 1) await pause(100);
   await pause(3000);
@@ -155,8 +158,10 @@ test('O109 FIX1: P9 killed just after a busy replay is held again sends it once 
   const hook = path.join(instance.directory, 'crash-after-replay-hold');
   fs.writeFileSync(hook, '');
   instance.child.kill('SIGTERM'); await stopped(instance.child);
-  instance = await restart(t, instance, 'state-2');
-  await stopped(instance.child); // the hook kills P9 once, just after hold() kept the replayed message
+  // The hook kills P9 once, just after hold() kept the replayed message. That can be before this start saw it ready, which
+  // rejects the start with daemon-exit-null (killed by a signal): that is the planned kill too (#607 CI flake).
+  const planned = await restart(t, instance, 'state-2').catch((error) => { if (!error.message.startsWith('daemon-exit-null')) throw error; return null; });
+  if (planned) await stopped(planned.child);
   assert.ok(!fs.existsSync(hook), 'the crash hook did not fire');
   instance = await restart(t, instance, 'state-3');
   fs.writeFileSync(path.join(instance.workspace, 'go'), '');

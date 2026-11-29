@@ -245,6 +245,7 @@ test('O251 back after time away: the window draws the current state in one step,
   const N = 1500;
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'stream ' + N }); await ended(instance, id);
   assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${id}/pin`, 'POST', { on: true })).status, 200); // #607 r1: a pin while away
   // A chat made while away: its created event is in the skipped gap, so its row comes from the list.
   assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Made away' })).status < 300, true);
   const gap = (await call(instance, '/chat/events?after=0&only=&tail=1')).cursor; // a tail of no chats answers with the newest cursor
@@ -259,6 +260,7 @@ test('O251 back after time away: the window draws the current state in one step,
   }
   assert.ok(drawn, 'the chat shows its current state after wake');
   await page.locator('#navList .row', { hasText: 'Made away' }).first().waitFor({ timeout: 15000 });
+  await page.locator(`#navList .row[data-chat="${id}"] .pin`).waitFor({ timeout: 15000 }); // the catch-up carries the pin
   await page.locator(`section.pane[data-id="${other}"]`).waitFor({ state: 'detached', timeout: 15000 });
   const took = Date.now() - t1;
   const after = link.log.slice(mark), pages = after.filter((e) => /^GET \/chat\/events/.test(e.req));
