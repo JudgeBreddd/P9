@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "file": "test/auto-archive.test.mjs",
+    "name": "O302: a paused sprint and a report with no verdict keep their chats; the owner's message brings a chat the check archived back; the daemon keeps the last check for a window that was closed",
+    "row": "O306",
+    "since": "2026-11-29"
+  }
+]
