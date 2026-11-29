@@ -222,7 +222,7 @@ function show(view: string) {
   if (view === 'files' && !state.file) void loadFolder();
   if (view === 'terminal' && !term.open) void loadTerminals();
 }
-document.querySelectorAll<HTMLButtonElement>('[data-nav]').forEach((button) => { button.onclick = () => { linkWaits = ''; show(button.dataset.nav!); }; });
+document.querySelectorAll<HTMLButtonElement>('[data-nav]').forEach((button) => { button.onclick = () => show(button.dataset.nav!); });
 
 // One load at a time, in order: the page's first load, still reading when New is tapped, must not refill the picker
 // after the newer one with a list from before the new chat (it put the old chat back, and its mode with it).
@@ -263,9 +263,6 @@ function fillPicker() {
   // fallback to its first (newest) option sent that chat's composer to another chat. On the list the newest is the default.
   if (openId) pickOpen(select, kept);
   else if ([...select.options].some((option) => option.value === was)) select.value = was;
-  if (linkWaits && [...select.options].some((option) => option.value === linkWaits)) { const id = linkWaits;
-    // #619 r1: still waiting when it runs (a tap on the nav or the picker drops it), and the hash may have moved on.
-    setTimeout(() => { if (linkWaits !== id) return; linkWaits = ''; if (new URLSearchParams(location.hash.slice(1)).get('chat') === id && applyLink()) { show('chat'); route(id); } }); }
 }
 // O21: the open chat is always picked. A list without it (it reads moving, a refresh caught it between states, or a new
 // chat opened before the list has it) keeps its option as it read last, or 'This chat': set to a missing value, a select reads ''.
@@ -282,9 +279,7 @@ function applyLink() {
   select.value = id;
   return true;
 }
-// #618 CI: a link to a chat not listed yet (made a moment ago elsewhere) waits, and opens when the list next has it.
-let linkWaits = '';
-addEventListener('hashchange', () => { linkWaits = ''; if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else { linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; if (openId) route(''); } });
+addEventListener('hashchange', () => { if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else if (openId) route(''); });
 // Reads every event after state.cursor into state.events (the daemon pages 500 at a time); wait > 0 long-polls for the
 // first. `extra` narrows it to some chats (the first read, PH3). The page holds what it has read, so a reload or a second
 // visit shows each chat in full.
@@ -1902,7 +1897,7 @@ one<HTMLElement>('#slash').onclick = (event) => {
   const button = (event.target as Element).closest<HTMLButtonElement>('[data-cmd]'), input = one<HTMLTextAreaElement>('#prompt'); if (!button) return;
   input.value = '/' + button.dataset.cmd + ' '; showSlash(); input.focus();
 };
-one<HTMLSelectElement>('#conversation').onchange = () => { linkWaits = ''; render(); }; // a stub's history loads from render; #619 r1: a pick drops a waiting link
+one<HTMLSelectElement>('#conversation').onchange = render; // a stub's history loads from render
 // P10: a question's Answer and Decline, the same POST /chat/:id/answer.
 async function answerQuestion(form: HTMLFormElement, decline: boolean) {
   const id = openId, request = form.dataset.question!;
