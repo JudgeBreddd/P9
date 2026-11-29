@@ -962,9 +962,8 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   got = await chips();
   assert.deepEqual(got.map(c => c.label), ['kept.md', 'kept.md:2-3', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
   assert.equal(got[2].title, path.join(instance.workspace, 'docs', 'deep.md'));
-  // The side chat with its chips, and the Dev page beside it (each page's own picture: the shell's window picture leaves out
-  // the Dev view, which is a native view over it).
-  console.log('NOTE side chat: ' + JSON.stringify(await shell.evaluate(() => ({ side: document.querySelector('#side').getBoundingClientRect().toJSON(), page: [innerWidth, innerHeight] }))));
+  // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
+  // #side comes out empty on the CI runner although the chips pass this check.)
   const seen = await shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
     const side = document.querySelector('#side'), sc = document.querySelector('#sideChats'), s = box(side);
     // On top at its centre (not covered), and no ancestor faded out: drawn, not only laid out.
@@ -974,8 +973,6 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
     return { side: s, sideChats: box(sc), sideChatsShown: !!sc?.offsetParent, chips, inside: chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
   console.log('NOTE side chat seen: ' + JSON.stringify(seen));
   assert.equal(seen.inside, true, 'the three chips are drawn inside the side chat: ' + JSON.stringify(seen));
-  await shell.locator('#side').screenshot({ type: 'jpeg', quality: 80 }).then(png => console.log('SHOT f10-c2-side-chat ' + png.toString('base64')));
-  await shot(dev, 'f10-c2-dev');
   // Nothing was sent: the chat has no user event.
   const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!events.some(e => e.type === 'user'), 'nothing sent');
