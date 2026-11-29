@@ -227,9 +227,10 @@ test('v0.1.4 install-windows.ps1: stops the daemon before re-registering, surviv
   // Fable review finding 3: wake()'s schtasks /Run between Stop All and the new task restarted the old task on the old folder.
   // Server mode: no task wake either while the window is on a server (that daemon is not this machine's task).
   // The one piece of Change the folder's wiring its own test (workspace-change) cannot run: hold sets the flag wake() reads.
-  assert.match(main, /hold: on => \{ changing = on; \}/, 'Change the folder holds wake() off');
-  assert.match(main, /const wake = async \(\) => \{\s*if \(changing \|\| serverHost \|\| Date\.now\(\) - woke < 30000\) return;/, 'wake() does nothing during a change');
-  assert.ok(main.indexOf('health(localState).catch(wake)') > main.indexOf('let serverHost'), 'the launch wake runs once serverHost exists');
+  // wake() itself (held off, quiet on a remote, at most every 30 s): local-service.test.mjs. What stays here is main's wiring,
+  // which runs only in Electron: the hold Change the folder sets is local's, and the launch wake runs once local exists.
+  assert.match(main, /hold: local\.hold,/, 'Change the folder holds wake() off');
+  assert.ok(main.indexOf('health(localState).catch(local.wake)') > main.indexOf('const local = localService('), 'the launch wake runs once local exists');
   // Fable review finding 1: the page names a saved folder that was not there at the daemon's start.
   assert.match(main, /h\.savedWorkspace \? \{ savedWorkspace: h\.savedWorkspace, workspace: h\.workspace \}/);
   assert.match(readFileSync(path.join(root, 'apps', 'web', 'src', 'shell-start.ts'), 'utf8'), /result\.savedWorkspace\) \{\s*label\.textContent = 'Workspace folder not found: ' \+ result\.savedWorkspace/);

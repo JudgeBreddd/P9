@@ -37,6 +37,7 @@ import { cardsIpc } from './cards-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
+import { localService } from './local-service.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
@@ -135,28 +136,7 @@ export async function createDesktop({ state, open } = {}) {
   const petsFolder = path.join(app.getPath('userData'), 'pets');
   const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
   settingsSoon.catch(() => {}); savedSoon.catch(() => {}); // read below; a missing file is handled there
-  // Windows: the daemon is the user's 'P9 Foundation' Scheduled Task, which runs at logon. Not answering (it died, or was
-  // stopped) means start it; the page keeps asking until it answers (GitHub issue #4: a relaunch never brought it back).
-  // No task, or v0.1.1's powershell.exe one (issue #6 B3), cannot be fixed by starting it: the installed app runs the
-  // installer's script again, once per launch (no retry loop). If that fails too, reason says reinstall.
-  // Fixed argv, no shell, the user's own task. At most every 30 s, since each look runs PowerShell.
-  // ponytail: a daemon that is running but hung stays hung (/Run on a running task does nothing); the page says not-answering.
-  // changing: p9:workspace-change is between Stop All and the new task's start; a /Run then restarted the old task on the
-  // old folder and the change rolled back (Fable review finding 3).
-  let reason = 'not-answering', woke = 0, repaired = false, changing = false, rebuilding = false;
-  const wake = async () => {
-    if (changing || serverHost || Date.now() - woke < 30000) return;
-    woke = Date.now();
-    // O6b: a dev window (--state %LOCALAPPDATA%\p9-dev\runtime) wakes its own task 'P9 p9-dev', and never re-registers
-    // anything at launch: the dev task is set up by hand (install-windows.ps1 -Unit), so the daily task is not touched.
-    const unit = unitOf(localState), task = await windowsTask(unit);
-    reason = !task ? 'task-missing' : task.execute !== 'conhost.exe' ? 'task-stale' : 'not-answering';
-    if (reason !== 'not-answering' && app.isPackaged && !repaired && unit === 'p9-foundation') {
-      repaired = true;
-      if (await repairWindowsTask(process.resourcesPath)) { reason = 'not-answering'; return; }
-    }
-    if (task) execFile('schtasks.exe', ['/Run', '/TN', windowsTaskName(unit)], { windowsHide: true }, () => {});
-  };
+  let rebuilding = false;
   // AU4: the AppImage's mount goes when it quits, so its daemon is copied out and the service installed, or restarted onto
   // the new version after an update (teh.mjs appImageService, which logs and never throws). Once per launch.
   const appImage = process.platform === 'linux' && app.isPackaged && Boolean(process.env.APPIMAGE);
@@ -213,6 +193,11 @@ export async function createDesktop({ state, open } = {}) {
   let openOn = saved?.openOn === '' ? '' : named(saved?.openOn);
   let openOnKept = openOn, openOnTurn = 0; // what the file holds (moved only when a write lands); a count of the choices made
   let serverHost = openOn === '' ? null : openOn ?? named(saved?.host), serverLast = named(saved?.last) ?? serverHost, server = null, serverError = null, serverTry = 0, knownHosts = null;
+  // Waking and restarting this machine's service: local-service.mjs. Made here, after serverHost exists, since both read it.
+  const local = localService({ platform: process.platform, isPackaged: app.isPackaged, resources: process.resourcesPath, localState,
+    get serverHost() { return serverHost; }, get server() { return server; }, get state() { return state; },
+    unitOf, windowsTask, windowsTaskName, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, execFile, health,
+    daemonRequest, answered, restartServer: host => restartServer(host, sshCommand), ask: options => dialog.showMessageBox(window, options) });
   // D3: the remotes added in Settings, beside the ~/.ssh/config hosts. None is built in.
   let remotes = Array.isArray(saved?.remotes) ? saved.remotes.filter(named) : [];
   // Row 79: P9's own ssh key, in its data folder; noKey: the remotes whose key offer got Don't ask again.
@@ -353,8 +338,8 @@ export async function createDesktop({ state, open } = {}) {
     connect(attempt);
   };
   if (serverHost) { state = serverFolder(serverHost); connect(++serverTry); }
-  // Here, not beside wake(): wake() reads serverHost, which does not exist before this point.
-  if (process.platform === 'win32' && localState) health(localState).catch(wake);
+  // Here, after local (made once serverHost exists): wake() reads serverHost.
+  if (process.platform === 'win32' && localState) health(localState).catch(local.wake);
   app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); });
   // A profile with no pets folder yet gets the bundled Skipper through Add's checks; one the user removes stays removed.
   if (!(await petsSoon)) await addPet(petsFolder, fileURLToPath(new URL('pets/skipper', import.meta.url))).catch(() => null);
@@ -558,8 +543,8 @@ export async function createDesktop({ state, open } = {}) {
       if (h?.status === 'ok') return { status: 'ok', ...(h.savedWorkspace ? { savedWorkspace: h.savedWorkspace, workspace: h.workspace } : {}), ...(other && { note: other }) };
     } catch {}
     if (process.platform !== 'win32' || !state) return { status: 'unavailable', ...(missingLib && { reason: 'missing-library', library: missingLib }) };
-    await wake();
-    return { status: 'unavailable', reason };
+    await local.wake();
+    return { status: 'unavailable', reason: local.reason() };
   });
   ipcMain.handle('p9:usage', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL || args.length) throw new Error('ipc-sender-refused');
@@ -1419,47 +1404,16 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:workspace-change', async (event, ...args) => {
     if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
     return changeWorkspace({ platform: process.platform, serverHost, state, home: os.homedir(), resources: process.resourcesPath,
-      health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: on => { changing = on; },
+      health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,
       pick: async old => { const r = await dialog.showOpenDialog(window, { title: 'Choose the workspace folder', buttonLabel: 'Use this folder',
         properties: ['openDirectory', 'createDirectory'], defaultPath: old }); return r.canceled ? null : r.filePaths[0] ?? null; },
       confirm: async folder => (await dialog.showMessageBox(window, { type: 'warning', title: 'Change the workspace folder?', message: 'Use ' + folder + ' as the workspace?',
         detail: 'P9 restarts its background service. Running chats, scripts and terminals stop.', buttons: ['Cancel', 'Change folder'], defaultId: 0, cancelId: 0, noLink: true })).response === 1 });
   });
-  // Mission's "Restart P9 to apply" (M2) and Settings → Maintenance: restarts the background service on the folder it already
-  // has; asks first, since running chats, scripts and terminals stop. RS1: done only once /health names a new boot (teh.mjs).
-  // Repair (MT1) runs the installer again: install-windows.ps1, as the launch repair does, or the Linux unit enabled again
-  // (installed when it is missing). It is the way back for a task the installer left stale (Windows) without a reinstall.
+  // Restart and Repair (M2, MT1): local-service.mjs; main checks the sender and passes the dialog and the remote in.
   const service = repair => async (event, ...args) => {
     if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
-    if (!state) return { error: 'daemon-unavailable' };
-    if (serverHost && repair) return { error: 'server-mode-local-only' };
-    const win = process.platform === 'win32';
-    if (!serverHost && !win && process.platform !== 'linux') return { error: (repair ? 'repair' : 'restart') + '-unsupported' };
-    if (repair && win && !await stat(path.join(process.resourcesPath, 'daemon', 'scripts', 'install-windows.ps1')).catch(() => null)) return { error: 'service-missing' };
-    // O6b: a dev window restarts or repairs its own task ('P9 p9-dev'), never 'P9 Foundation', and only once that task exists.
-    const unit = win && !serverHost ? unitOf(state) : 'p9-foundation';
-    if (unit !== 'p9-foundation' && !await windowsTask(unit)) return { error: 'dev-task-missing' };
-    const { response } = await dialog.showMessageBox(window, { type: 'warning', title: repair ? 'Repair P9?' : 'Restart P9?',
-      message: repair ? 'Repair P9\'s background service?' : serverHost ? 'Restart P9 on ' + serverHost + '?' : 'Restart P9\'s background service?',
-      detail: (repair ? 'P9 sets up its background service again and starts it. ' : '') + (serverHost ? 'Running chats, scripts and terminals on the remote stop, the ones open on your phone too.' : 'Running chats, scripts and terminals stop.'),
-      buttons: ['Cancel', repair ? 'Repair' : 'Restart'], defaultId: 0, cancelId: 0, noLink: true });
-    if (response !== 1) return { cancelled: true };
-    // A daemon that does not answer at all is restarted anyway (finding 6: otherwise a hung service had no way back); one that
-    // answers but cannot stop something is left running, as before.
-    const stopped = await daemonRequest(state, 'POST', '/stop-all', {}).catch(() => 'no-answer');
-    if (stopped !== 'no-answer' && stopped?.status !== 200) return { error: 'stop-all-failed' };
-    if (serverHost) {
-      const remote = server, before = await remote?.check().then(h => h.boot, () => null);
-      if (!remote || !await restartServer(serverHost, sshCommand)) return { error: 'restart-failed' };
-      return answered(state, before, undefined, () => remote.check());
-    }
-    if (!win) return repair ? repairLinuxService(state) : restartLinuxService(state);
-    changing = true;
-    try {
-      if (!repair) return await restartWindowsTask(state);
-      const before = await health(state).then(h => h.boot, () => null);
-      return await repairWindowsTask(process.resourcesPath, undefined, unit) ? await answered(state, before) : { error: 'repair-failed', detail: 'install-windows.ps1 failed (service-install.log)' };
-    } finally { changing = false; }
+    return local.service(repair);
   };
   ipcMain.handle('p9:restart-service', service(false));
   ipcMain.handle('p9:repair-service', service(true));
