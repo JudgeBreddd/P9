@@ -30,8 +30,9 @@
 .art-host{min-height:0;height:calc(100dvh - 80px)}
 /* Chat files (desktop, 2026-10-30): the 'chat-files' side slot, a chat's artifacts and the files it wrote (with their diffs), newest first. */
 .cf-list{margin:0;padding:8px;list-style:none;display:grid;gap:6px;align-content:start;overflow:auto;min-height:0}
-.cf-list li{display:flex;align-items:center;gap:4px;min-width:0}
-.cf-item{flex:1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:baseline;padding:8px 12px;border:1px solid var(--border,var(--line));border-radius:calc(var(--radius,10px) - 2px);background:var(--card,var(--raised));color:var(--foreground,var(--text));font:inherit;font-size:13px;text-align:left}
+/* F10 C: a file row's buttons go under its name when they do not fit beside it, so the name keeps 180px or more */
+.cf-list li{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
+.cf-item{flex:1 1 180px;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:baseline;padding:8px 12px;border:1px solid var(--border,var(--line));border-radius:calc(var(--radius,10px) - 2px);background:var(--card,var(--raised));color:var(--foreground,var(--text));font:inherit;font-size:13px;text-align:left}
 button.cf-item{cursor:pointer}
 button.cf-item:hover{border-color:var(--primary,var(--cyan))}
 .cf-item .art-kind{grid-row:span 2;align-self:center;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted-foreground,var(--muted))}
