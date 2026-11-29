@@ -224,18 +224,16 @@ test('v0.1.4 install-windows.ps1: stops the daemon before re-registering, surviv
   assert.match(nsh.slice(nsh.indexOf('!macro customInit')), /^[^]*?InitPluginsDir\s+FileOpen \$0 "\$PLUGINSDIR\\p9-event-horizon\.marker" w\s+FileClose \$0/, 'the installer marks its own folder');
   // Row 32: the app passes the folder to the same script and function the launch repair uses.
   assert.match(teh, /export function repairWindowsTask\(resources, workspace, unit = 'p9-foundation'\)[^]*\.\.\.\(workspace \? \['-Workspace', workspace\] : \[\]\)/);
-  const change = main.slice(main.indexOf("ipcMain.handle('p9:workspace-change'"), main.indexOf("ipcMain.handle('p9:pet-remove'"));
-  assert.match(change, /if \(win\) \{[^]*\/stop-all[^]*repairWindowsTask\(process\.resourcesPath, folder, task\)[^]*repairWindowsTask\(process\.resourcesPath, old, task\)[^]*workspace-not-started/, 'Stop All, then the script, else the old folder again');
   // Fable review finding 3: wake()'s schtasks /Run between Stop All and the new task restarted the old task on the old folder.
   // Server mode: no task wake either while the window is on a server (that daemon is not this machine's task).
+  // The one piece of Change the folder's wiring its own test (workspace-change) cannot run: hold sets the flag wake() reads.
+  assert.match(main, /hold: on => \{ changing = on; \}/, 'Change the folder holds wake() off');
   assert.match(main, /const wake = async \(\) => \{\s*if \(changing \|\| serverHost \|\| Date\.now\(\) - woke < 30000\) return;/, 'wake() does nothing during a change');
   assert.ok(main.indexOf('health(localState).catch(wake)') > main.indexOf('let serverHost'), 'the launch wake runs once serverHost exists');
-  assert.match(change, /changing = true;\s*try \{\s*const ran = await repairWindowsTask\(process\.resourcesPath, folder, task\)[^]*\} finally \{ changing = false; \}/, 'the change holds wake() off until it returns');
   // Fable review finding 1: the page names a saved folder that was not there at the daemon's start.
   assert.match(main, /h\.savedWorkspace \? \{ savedWorkspace: h\.savedWorkspace, workspace: h\.workspace \}/);
   assert.match(readFileSync(path.join(root, 'apps', 'web', 'src', 'shell-start.ts'), 'utf8'), /result\.savedWorkspace\) \{\s*label\.textContent = 'Workspace folder not found: ' \+ result\.savedWorkspace/);
-  assert.match(change, /win \? path\.dirname\(stateReal\)/, "on Windows %LOCALAPPDATA%\\P9, the state folder's parent, is refused");
-  console.log('PASS v0.1.4 (text): findings 1-3 and the Windows workspace change are wired');
+  console.log('PASS v0.1.4 (text): findings 1-3 and wake() during a change are wired (the change itself: workspace-change.test.mjs)');
 });
 
 // scripts/install.sh, the one-command Linux install, run against stand-in tools: a PATH that holds only the stubs
