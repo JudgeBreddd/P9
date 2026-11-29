@@ -6,6 +6,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { names } from './server-update.mjs';
 // PASSWORD: one line, so the remote's read takes exactly it and the archive after it is untouched.
 import { HOST, sshOptions, PASSWORD } from './remote.mjs';
@@ -131,6 +133,18 @@ export const SLIM = ['apps/server', 'apps/desktop/tools.sh', 'apps/desktop/edito
 // P9 carries only what chat and the ssh editor need). Licence and notice files stay.
 const NOT_RUN = /(^|\/)(readme|changelog|history|contributing)[^/]*$|\.(d\.[cm]?ts|map)$/i;
 const DOC = /\.(md|markdown)$/i, LEGAL = /(^|\/)(licen[cs]e|notice|copying)[^/]*$/i;
+// U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with agents.json);
+// an unpackaged one builds it from this checkout (bundle-daemon.mjs slimBundle; rolldown is a dev dependency) into temp, and
+// main.mjs removes it after (built). null: neither, so the full install runs, as before U8. main.mjs passes its app's facts:
+// packaged (app.isPackaged or P9_PACKAGED=1), resources (process.resourcesPath) and temp (app.getPath('temp')).
+export async function slimSource({ packaged, resources, temp }) {
+  const folder = path.join(resources ?? '', 'daemon');
+  if (packaged) return await stat(path.join(folder, 'agents.json')).then(() => ({ folder }), () => null);
+  try {
+    const { slimBundle } = await import('../../scripts/bundle-daemon.mjs');
+    return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), temp), built: true };
+  } catch { return null; }
+}
 export function slimArchive(folder) {
   const present = SLIM.filter((name) => existsSync(path.join(folder, name)));
   if (!present.includes('agents.json') || !present.includes('apps/server')) throw new Error('slim-bundle-incomplete');
