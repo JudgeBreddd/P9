@@ -129,7 +129,8 @@ test('panel: project by id not folder, Stop on a running row, unseen stays on th
   console.log('PASS panel: project by id (folder-only chat under Chats), row Stop stopped a running chat, unseen chat kept on the strip until opened, collapse and a failed chat kept over a restart, search opened a closed project, Move + Undo agreed with the daemon, Ctrl K opened a project chat');
 });
 
-test('open chats keep their place and Stop follows the row during a reorder', { timeout: 180000 }, async (t) => {
+// O304: the chat the owner wrote in last is first. The agent's work, a stop or a reopen moves nothing.
+test('O304 the chat the owner wrote in last is first; activity, a stop and a restart do not move a row; Stop follows the row', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const make = async (name) => {
     const id = (await call(instance, '/chat', 'POST', { provider: 'claude', title: name })).conversation;
@@ -141,38 +142,28 @@ test('open chats keep their place and Stop follows the row during a reorder', { 
   const rows = () => page.locator('#navList [data-zone=""] .row[data-chat]').evaluateAll((els) => els.map((el) => el.dataset.chat));
   const send = (id) => call(instance, `/chat/${id}/prompt`, 'POST', { text: 'slow' });
   await call(instance, `/chat/${a}/prompt`, 'POST', { text: 'background quiet' }); await ended(instance, a, 2);
-  await until(async () => (await rows())[0] === a, 'idle Alpha stays open');
-  await send(b); await until(async () => (await rows()).slice(0, 2).join() === [a, b].join(), 'Beta joins below Alpha');
-  await send(c); await until(async () => (await rows()).slice(0, 3).join() === [a, b, c].join(), 'Gamma joins below Beta');
+  await until(async () => (await rows())[0] === a, 'Alpha, written in last, is first');
+  await send(b); await until(async () => (await rows()).slice(0, 2).join() === [b, a].join(), 'Beta, written in, goes above Alpha');
+  await send(c); await until(async () => (await rows()).slice(0, 3).join() === [c, b, a].join(), 'Gamma, written in, goes above Beta');
   await until(async () => (await call(instance, `/chat/events?after=0&only=${a}`)).events.some(e => e.type === 'update' && e.data.toolCallId === 'bg-1'), 'Alpha emits background activity');
   await page.waitForTimeout(1000);
-  assert.deepEqual((await rows()).slice(0, 3), [a, b, c], 'new activity does not move Alpha');
+  assert.deepEqual((await rows()).slice(0, 3), [c, b, a], 'the agent\'s activity does not move Alpha');
   await app.close();
   ({ app, page, errors, profile } = await launch(t, instance, profile));
-  await until(async () => (await rows()).slice(0, 3).join() === [a, b, c].join(), 'open order survives a window restart');
-  // O267: not by timing alone. The list is held after a reload and the panel redrawn meanwhile; the saved order is not pruned
-  // against the still-empty list.
-  const saved = () => page.evaluate(() => localStorage.getItem('p9-panel-open-order')), before = await saved();
-  await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat');
-    ipcMain.handle('p9:chat', async (e, ...args) => { if (args[0] === 'list' && !globalThis.p9listed) await new Promise((r) => { globalThis.p9list = r; }); return h(e, ...args); }); });
-  await page.reload();
-  await until(async () => await app.evaluate(() => !!globalThis.p9list), 'the chat list waits');
-  await page.keyboard.press('Control+b'); await page.keyboard.press('Control+b'); // two panel redraws while it waits
-  assert.equal(await saved(), before, 'the saved open order is kept while the list is out');
-  await app.evaluate(() => { globalThis.p9listed = true; globalThis.p9list(); });
-  await until(async () => (await rows()).slice(0, 3).join() === [a, b, c].join(), 'open order survives the held list');
+  await until(async () => (await rows()).slice(0, 3).join() === [c, b, a].join(), 'the order survives a window restart');
   await page.keyboard.press('Control+b');
-  await until(async () => (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 3).join() === [a, b, c].join(), 'strip keeps the same open order');
+  await until(async () => (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 3).join() === [c, b, a].join(), 'the strip has the same order');
   await call(instance, `/chat/${a}/stop`, 'POST', {});
-  await until(async () => (await conv(instance, a)).state === 'stopped' && (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 2).join() === [b, c].join(), 'closed Alpha drops below the open chats');
+  await until(async () => (await conv(instance, a)).state === 'stopped' && (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 2).join() === [c, b].join(), 'stopped and read, Alpha leaves the strip');
   await send(a);
-  await until(async () => (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 3).join() === [b, c, a].join(), 'reopened Alpha joins the strip at the bottom');
+  await until(async () => (await page.locator('#rBots .bot').evaluateAll((els) => els.map((el) => el.dataset.chat))).slice(0, 3).join() === [a, c, b].join(), 'written in again, Alpha is first on the strip');
   await page.keyboard.press('Control+b');
   await page.locator('#nav:not([data-collapsed])').waitFor({ timeout: 5000 });
   await call(instance, `/chat/${a}/stop`, 'POST', {});
-  await until(async () => (await rows()).join() === [b, c, a].join(), 'closed Alpha drops below open chats');
+  await until(async () => (await conv(instance, a)).state === 'stopped', 'Alpha stopped'); await page.waitForTimeout(500);
+  assert.deepEqual(await rows(), [a, c, b], 'a stop does not move Alpha');
   await send(a);
-  await until(async () => (await rows()).join() === [b, c, a].join() && (await conv(instance, a)).state === 'turn', 'reopened Alpha joins the bottom');
+  await until(async () => (await rows()).join() === [a, c, b].join() && (await conv(instance, a)).state === 'turn', 'written in again, Alpha stays first');
   await page.locator(`#navList .row[data-chat="${c}"]`).click();
   await page.mouse.move(800, 600);
   assert.equal(await page.locator(`#navList .rstop[data-stop="${c}"]`).evaluate((el) => getComputedStyle(el).opacity), '1', 'selected chat shows Stop');
@@ -183,8 +174,7 @@ test('open chats keep their place and Stop follows the row during a reorder', { 
   const box = await stop.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  // O247: Beta stops while Stop is pressed. The list keeps its order until the release, so the press stops Gamma, the chat
-  // it was made on, at the first try, and never a row that moved under the pointer.
+  // O247: Beta stops while Stop is pressed. No row moves, so the press stops Gamma, the chat it was made on, at the first try.
   await call(instance, `/chat/${b}/stop`, 'POST', {});
   await until(async () => (await conv(instance, b))?.state === 'stopped', 'Beta stopped');
   await page.waitForTimeout(500); // the event reaches the window (local socket)
@@ -192,11 +182,11 @@ test('open chats keep their place and Stop follows the row during a reorder', { 
   await page.mouse.up();
   await until(async () => (await conv(instance, c))?.state === 'stopped', 'the first press stops Gamma');
   assert.equal((await conv(instance, a)).state, 'turn', 'a pressed row never stops Alpha by accident');
-  await until(async () => (await rows())[0] === a, 'the list re-sorts after the release: open Alpha first');
+  assert.deepEqual(await rows(), [a, c, b], 'and the stops moved nothing');
   assert.deepEqual(errors, []);
 });
 
-test('open project chats keep their place when activity arrives', { timeout: 120000 }, async (t) => {
+test('O304 in a project too, the chat the owner wrote in last is first', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Project', work: { kind: 'p9' } })).project.id;
   const make = async (title) => {
@@ -209,7 +199,9 @@ test('open project chats keep their place when activity arrives', { timeout: 120
   const rows = () => page.locator(`#navList [data-zone="${project}"] .row[data-chat]`).evaluateAll((els) => els.map(el => el.dataset.chat));
   await call(instance, `/chat/${a}/prompt`, 'POST', { text: 'hello' }); await ended(instance, a, 2);
   await call(instance, `/chat/${b}/prompt`, 'POST', { text: 'slow' });
-  await until(async () => (await rows()).join() === [a, b].join(), 'idle project chat stays above newly opened chat');
+  await until(async () => (await rows()).join() === [b, a].join(), 'the project chat written in last is first');
+  await ended(instance, b, 2); await page.waitForTimeout(500);
+  assert.deepEqual(await rows(), [b, a], 'and its turn ending moves nothing');
   assert.deepEqual(errors, []);
 });
 

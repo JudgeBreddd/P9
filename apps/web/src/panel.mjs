@@ -21,9 +21,10 @@ export const LABEL = { running: 'Running', needs: 'Waiting on you', unread: 'Fin
 // A chat's state for its row and its strip icon: waiting for an answer, failed, finished and unread, running (busy pulses), or none.
 export const stateOf = (s, busy) => s.pending ? 'needs' : s.failed ? 'failed' : s.done && !busy ? 'unread' : s.state === 'running' ? 'running' : '';
 // The strip (the collapsed sidebar): every chat that is not stopped, idle ones already read included, then every stopped chat
-// whose result is not seen yet (unread or failed). The panel's ordered() then puts the open ones in opening order; the stopped
-// ones stay most recent first. A stopped chat leaves it when it is opened (renderChats clears done and failed).
-const when = s => s.used || s.created || 0, recent = (a, b) => when(b) - when(a);
+// whose result is not seen yet (unread or failed). A stopped chat leaves it when it is opened (renderChats clears done and failed).
+// The order (O304), here and in the list: the chat the owner wrote in last is first (said, the daemon's; a chat they never wrote
+// in counts from when it was made). The agent's work, a worker's notice or a stop never moves a row: its icon says those.
+const when = s => s.used || s.created || 0, said = s => s.said || s.created || 0, recent = (a, b) => said(b) - said(a);
 export const stripChats = sessions => { const live = s => s.state !== 'stopped', ok = sessions.filter(s => !s.archived);
   return [...ok.filter(live).sort(recent), ...ok.filter(s => !live(s) && (s.done || s.failed)).sort(recent)]; };
 // The list: the chats a message was sent in, and the ones still open (what the tab row and History showed together).
@@ -67,17 +68,6 @@ export function installPanel(o, { focus, stopChat, busy }) {
   const find = id => o.S.sessions.find(s => s.id === id);
   const shown = () => o.S.focus === 'chat' ? o.S.open.slice(0, o.S.split ? 2 : 1) : [];
   const live = s => s.state === 'running' || !!s.pending;
-  const working = s => s.state !== 'stopped';
-  const savedOrder = (() => { try { const value = JSON.parse(localStorage.getItem('p9-panel-open-order') || '[]'); return Array.isArray(value) ? value.filter(x => Array.isArray(x) && typeof x[0] === 'string' && Number.isSafeInteger(x[1]?.order)) : []; } catch { return []; } })();
-  const positions = new Map(savedOrder); let nextPosition = Math.max(-1, ...savedOrder.map(([, value]) => value.order)) + 1;
-  const ordered = sessions => {
-    for (const s of [...sessions].sort((a, b) => when(a) - when(b))) {
-      const active = working(s), before = positions.get(s.id);
-      if (active && (!before || !before.active || before.project !== s.project)) positions.set(s.id, { active, project: s.project, order: nextPosition++ });
-      else if (!active) positions.set(s.id, { active, project: s.project });
-    }
-    return [...sessions].sort((a, b) => Number(working(b)) - Number(working(a)) || (working(a) ? positions.get(a.id).order - positions.get(b.id).order : recent(a, b)));
-  };
   // Two chats with one title (two new chats of one agent both read "Claude") get a number by age, as the old strip's #n did.
   const title = s => { const same = o.S.sessions.filter(x => x.title === s.title); return same.length > 1 && same[0] !== s ? s.title + ' ' + (same.indexOf(s) + 1) : s.title; };
   const stripped = () => P.collapsed || o.S.focus !== 'chat' || (P.narrow && !P.overlay);
@@ -98,7 +88,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   const tree = (rows, q) => nested(rows, P.subs, shown(), !!q);
   const treeRow = e => e.s ? chatRow(e.s, e.depth) : `<button class="row subs" data-key="subs:${esc(e.fold)}" data-subs="${esc(e.fold)}" data-depth="${Math.min(e.depth, 4)}" aria-expanded="${e.open}"><span class="chev">${svg.chev}</span><span class="t">${e.open ? 'Hide' : 'Show'} ${e.n} workers</span></button>`;
   function renderList() {
-    const q = P.q.toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q), all = ordered(listedChats(o.S.sessions)), ps = projects();
+    const q = P.q.toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q), all = listedChats(o.S.sessions), ps = projects();
     const groups = ps.map(p => ({ p, kids: all.filter(s => s.project === p.id && (hit(s.title) || snip(s) || hit(p.name))) })).filter(g => hit(g.p.name) || g.kids.length);
     const general = all.filter(s => !projectOf(s, ps) && (hit(s.title) || snip(s)));
     // A search shows only the sections it matched; without one, Chats stays as the drop target that takes a chat out of a project.
@@ -124,7 +114,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   }
   // Builder's build fix 2: the strip's marks are bigger than the mock's 12 px (panel.css .bm), so the hand and the cross read apart.
   function renderStrip() {
-    const html = ordered(stripChats(o.S.sessions)).map(s => { const st = stateOf(s, busy(s));
+    const html = stripChats(o.S.sessions).map(s => { const st = stateOf(s, busy(s));
       return `<button class="bot" data-key="${esc(s.id)}" data-chat="${esc(s.id)}" data-agent="${esc(s.agent)}" data-s="${st}"${busy(s) ? ' data-busy' : ''} aria-label="${esc(title(s))} · ${LABEL[st] || 'Idle'}" aria-current="${shown().includes(s.id)}">${agentIcon(s.agent)}<span class="bm">${st === 'needs' ? I.hand : st === 'failed' ? svg.x : ''}</span></button>`; }).join('');
     o.morph(strip, html);
   }
@@ -136,12 +126,6 @@ export function installPanel(o, { focus, stopChat, busy }) {
     searchT = setTimeout(() => ask(q), 250); }
   function renderPanel() {
     if (P.q.length >= 2 && o.S.sessions.some(s => when(s) > searched)) research();
-    // O257: only once the live list is in (S.loaded). Live chat turns on with no chats yet, so pruning then dropped every
-    // saved place and wrote the empty list back: after a restart the open chats came back in activity order.
-    const known = new Set(o.S.sessions.map(s => s.id)), listed = o.liveChat.on && o.S.loaded;
-    if (listed) for (const id of positions.keys()) if (!known.has(id)) positions.delete(id);
-    ordered(o.S.sessions);
-    if (listed) try { localStorage.setItem('p9-panel-open-order', JSON.stringify([...positions].filter(([, value]) => value.active))); } catch {}
     const shut = stripped();
     nav.toggleAttribute('data-collapsed', shut);
     nav.toggleAttribute('data-overlay', P.narrow && P.overlay && o.S.focus === 'chat');
