@@ -309,7 +309,7 @@ test('project cut keeps an opened worker group together', { timeout: 60000 }, as
   const { app, page } = await launch(t, instance);
   await app.evaluate(({ ipcMain }) => {
     const now = Date.now(), project = { id: 'project1', name: 'Workers', work: { kind: 'p9', folder: '' }, files: [] };
-    const conv = (id, extra = {}) => ({ id, provider: 'claude', title: id, folder: '~', created: now, state: 'running', sent: 1, used: now, project: 'project1', archived: false, parent: null, ...extra });
+    const conv = (id, extra = {}) => ({ id, provider: 'claude', title: id, folder: '~', created: now, state: 'running', sent: 1, used: now, said: now, project: 'project1', archived: false, parent: null, ...extra });
     const rows = [conv('lead', { used: now - 100 }), ...Array.from({ length: 4 }, (_, i) => conv('worker' + i, { parent: 'lead' })), ...Array.from({ length: 6 }, (_, i) => conv('chat' + i))];
     ipcMain.removeHandler('p9:chat');
     ipcMain.handle('p9:chat', async (_e, action) => {

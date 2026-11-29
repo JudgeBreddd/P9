@@ -57,8 +57,8 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
-  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
-  const ended = async (id) => { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); };
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type), names = {}; // names: which chat a failed wait was for
+  const ended = async (id) => { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end in ' + (names[id] ?? id) + ': ' + (await events(instance, id)).map((e) => e.type).join(' ')); };
   const age = (id, hours = 100) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
   const archived = async (id) => (await rows(instance)).find((c) => c.id === id).archived;
   const pref = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
@@ -70,6 +70,7 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   // and has no verdict yet. Both are as P9 keeps them (prefs paused:<lead>, sprint:<chat>).
   const p = await agent(t, instance), pausedLead = p.conversation, pausedWorker = (await p.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   const r = await agent(t, instance), readyLead = r.conversation, readyWorker = (await r.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  Object.assign(names, { [solo]: 'solo', [pausedLead]: 'pausedLead', [pausedWorker]: 'pausedWorker', [readyLead]: 'readyLead', [readyWorker]: 'readyWorker' });
   for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) { await ended(id); age(id); }
   pref('paused:' + pausedLead, []);
   sprint(readyWorker, { ready: { commit: 'abc1234', at: 1 }, verdict: null });

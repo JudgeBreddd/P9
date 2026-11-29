@@ -199,3 +199,17 @@ test('worker toggle follows an open group', { timeout: 5000 }, async () => {
   assert.deepEqual(result.rows.filter(e => e.s).map(e => e.s.id), ['chat0', 'worker0', 'worker1', 'worker2', 'worker3', 'chat1', 'chat2', 'chat3', 'chat4']);
   assert.equal(result.rows.at(-1).s.id, 'chat4');
 });
+
+// O304: the strip is one list in the owner's order (a stopped chat with an unseen result keeps its place among the live ones),
+// and a project's cut of five never hides a chat that waits on the owner.
+test('O304 strip order and the cut: a stopped unseen chat keeps its place; a waiting chat is never under Show more', { timeout: 5000 }, async () => {
+  const { stripChats, nested, cutTree } = await import('../apps/web/src/panel.mjs');
+  const strip = stripChats([{ id: 'old-live', state: 'idle', said: 1 }, { id: 'stopped-unread', state: 'stopped', done: true, said: 3 }, { id: 'live', state: 'running', said: 2 },
+    { id: 'stopped-read', state: 'stopped', said: 9 }, { id: 'failed', state: 'stopped', failed: true, said: 4 }, { id: 'archived', state: 'idle', archived: true, said: 8 }]);
+  assert.deepEqual(strip.map(s => s.id), ['failed', 'stopped-unread', 'live', 'old-live']);
+  const chats = Array.from({ length: 8 }, (_, i) => ({ id: `chat${i}`, ...(i === 6 && { pending: {} }) }));
+  const cut = cutTree(nested([...chats, { id: 'w', parent: 'chat6' }], { chat6: true }), false);
+  assert.deepEqual(cut.rows.map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4', 'chat6', 'w']);
+  assert.equal(cut.more, 2);
+  assert.equal(cutTree(nested(chats, {}), true).more, 0);
+});
