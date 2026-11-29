@@ -1007,14 +1007,19 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
   got = await waitChips(6, 'a name with a leading backslash');
   assert.equal(got[5].title, path.join(instance.workspace, '\\odd.md'));
-  // #612 r1 #2: an artifact the reply opens takes the side panel; Send to chat brings the chat back, its chip drawn.
-  await shell.locator('#sideChats .composer textarea').fill('x\n```markdown artifact Held\n# Kept\n```');
-  await shell.locator('#sideChats .composer textarea').press('Enter');
+  // #612 r1 #2: an artifact opened in Chat Focus holds the one side slot, hidden in Dev Focus, so the side chat is not shown
+  // there; Send to chat brings the chat back, its chip drawn. (In Dev Focus an artifact lies over the chat above its box.)
+  await shell.keyboard.press('Control+1');
+  const box = shell.locator('#chats .pane .composer textarea').first();
+  await box.fill('x\n```markdown artifact Held\n# Kept\n```');
+  await box.press('Enter');
   // It opens by itself when its chat is on screen; else its chip in the reply opens it.
-  const held = shell.locator('#side .art-title', { hasText: 'Held' }), chip = shell.locator('#sideChats .artifact-chip').first();
+  const held = shell.locator('#side .art-title', { hasText: 'Held' }), chip = shell.locator('#chats .artifact-chip').first();
   await held.or(chip).first().waitFor({ timeout: 20000 });
   if (!await held.count()) { await chip.click(); await held.waitFor({ timeout: 8000 }); }
-  assert.equal(await shell.evaluate(() => !!document.querySelector('#sideChats .composer textarea')?.offsetParent), false, 'the artifact holds the panel');
+  await shell.keyboard.press('Control+2');
+  await sleep(300);
+  assert.equal(await shell.evaluate(() => !!document.querySelector('#sideChats .composer textarea')?.offsetParent), false, 'the side chat is not shown in Dev Focus');
   await dev.evaluate(() => window.p9dev.toChat({ name: 'docs/deep.md' }));
   got = await waitChips(1, 'Send to chat over an artifact');
   const over = await drawn();
