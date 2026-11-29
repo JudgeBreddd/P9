@@ -280,7 +280,7 @@ export function setupNotice(missing) {
 //   update: an authoritative phase with a missing array lists an item: absent, or a new command -> shown, told; the same
 //     command -> nothing. An item the array lacks -> absent (fixed; told again if it comes back). A phase before the
 //     check, or one with no array (an older daemon's done, rolled-back): nothing.
-//   dismiss: the user dismissed the remote's alert in the Notification Center (not a toast fading): each item it showed
+//   dismiss: the user pressed Dismiss in the alert's dialog, from the Notification Center or the toast (not a toast fading): each item it showed
 //     goes dismissed, only if the record still has that command (a stale alert changes nothing).
 // Opening a dialog writes nothing. The alert is drawn from the record (setupShown), so a second window draws the same one.
 export function setupStep(record, ev) {

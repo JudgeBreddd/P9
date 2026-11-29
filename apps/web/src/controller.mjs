@@ -1,4 +1,4 @@
-import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml } from './helpers.mjs';
+import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK } from './helpers.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
 import { DUWOP, shareLook } from './theme-picker';
@@ -1479,8 +1479,10 @@ function onServerUpdate(u) {
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
   // O301: setup the remote still lacks is its own short notice, never pasted into the update's text; once per item per
-  // remote until its command changes (helpers.mjs setupStep).
-  if (typeof u.host === 'string') setupApply(u.host, { type: 'update', phase: u.phase, missing: u.missing });
+  // remote until its command changes (helpers.mjs setupStep). Only an event with a list after the check steps it: any other
+  // event would leave the record as it is anyway, and redrawing from a record that a full localStorage did not keep would
+  // take the alert away.
+  if (typeof u.host === 'string' && AFTER_CHECK.has(u.phase) && Array.isArray(u.missing)) setupApply(u.host, { type: 'update', phase: u.phase, missing: u.missing });
 }
 // The record first, then the toast: a reload between draws the alert from the record, late but not lost. A record that does
 // not parse reads as empty (told again, not lost); a full localStorage still tells.

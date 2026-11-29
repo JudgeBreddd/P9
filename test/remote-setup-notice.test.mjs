@@ -74,5 +74,13 @@ test('remote update: the toast has no command and is under 120 characters; the s
   await after(1, { ...moved, missing: [] }, 'fixed tells nothing');
   assert.equal(await alerts(), 0, 'a fixed item has no alert');
   await after(2, moved, 'back again: told');
+  // A full localStorage: the record is not kept, but the alert shown stays until an event with a list says otherwise; a
+  // dropped connection or a failed update carries none.
+  await page.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('eh-setup:')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+  await after(3, { ...update, host: 'otherbox' }, 'a write that fails still tells');
+  assert.equal(await alerts(), 2, 'both remotes have an alert');
+  for (const phase of ['dropped', 'failed', 'rolled-back']) await send({ phase, host: 'otherbox', version: '0.1.9-beta.19', error: 'x' });
+  await page.waitForTimeout(300);
+  assert.equal(await alerts(), 2, 'events with no list keep the alert a failed write could not store');
   console.log('PASS O301 toasts', JSON.stringify(said));
 });
