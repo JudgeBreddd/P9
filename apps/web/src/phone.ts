@@ -834,14 +834,14 @@ function render() {
       request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
         if (era !== folderEra) return;
         phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '', after: Number(r.cursor) || 0 });
-      }, () => { // shown as unavailable, asked again on a draw 5 s later
+      }, (error) => { // shown as unavailable, asked again on a draw 5 s later
         if (era !== folderEra) return;
-        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
+        // A 404 that names the daemon's own 'folder' event keeps its cursor, so an older event the phone holds does not win (#618 r1).
+        const cursor = Number(error?.body?.cursor);
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
       }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
-  // A folder event newer than the read (its cursor: the newest event before it) wins over its answer.
-  const moved = asked && folderMoves(picked), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;
-  const info = asked && move ? { ...asked, folder: move.folder ? String(move.folder) : 'Folder unavailable', branch: move.branch ? String(move.branch) : '', unavailable: !move.folder } : asked;
+  const info = phoneFolder(picked);
   phoneFolderLine.hidden = !blocks.length || !info;
   if (info) phoneFolderLine.textContent = info.folder + (info.branch ? ' · ' + info.branch : '');
   if (!blocks.length) {
@@ -889,8 +889,13 @@ one('#sheetBody').addEventListener('click', (event) => {
   if (one('#pinned').innerHTML) one('#sheetBody').innerHTML = one('#pinned').innerHTML; else sheet.close();
 });
 let pickChatAt = '', pickChatWhole = false, pickChatWorkspace = '';
+// The folder a chat shows, for its line and its picker alike (#618 r1): the read's answer, or a folder event newer than it.
+function phoneFolder(id: string) {
+  const asked = phoneFolders.get(id), moved = asked && folderMoves(id), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;
+  return asked && move ? { ...asked, folder: move.folder ? String(move.folder) : 'Folder unavailable', branch: move.branch ? String(move.branch) : '', unavailable: !move.folder } : asked;
+}
 async function showChatFolders(at = '') {
-  const id = openId, info = phoneFolders.get(id); if (!info || info.unavailable) return;
+  const id = openId, info = phoneFolder(id); if (!info || info.unavailable) return;
   pickChatWorkspace = info.workspace;
   try {
     let result: Json, dirs: { path: string; name: string }[], parent: string | null;

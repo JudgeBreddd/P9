@@ -972,7 +972,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const folderPublish = (id) => {
     const step = (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
       const conversation = row(id); if (!conversation) return null;
-      const now = await folderInfo(conversation), last = lastFolder(id);
+      const now = await folderInfo(conversation); if (!row(id)) return null; // deleted during the probe: nothing written back (#618 r1)
+      const last = lastFolder(id);
       if (!last || last.folder !== now.folder || last.branch !== now.branch) emit(id, 'folder', now);
       return lastFolder(id);
     });
@@ -1908,7 +1909,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // The read is published like a turn end (#617 r2) and answers with the chat's newest 'folder' event and its cursor, so a
       // window keeps whichever is newer, this answer or a later event.
       const last = await folderPublish(id).catch(() => null);
-      if (!last?.folder) return { ...refused(404, 'folder-unavailable'), ...(last && { cursor: last.cursor }) };
+      if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
+      if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // Delegate lineage is supplied internally.

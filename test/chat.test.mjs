@@ -122,6 +122,31 @@ test('O12: a folder read and a turn end publish the same folder events, the firs
   console.log('PASS O12 folder events: reads and turn ends published one ordered list per chat, the first snapshot included');
 });
 
+// #618 r1: a folder probe that answers after the chat was deleted writes nothing back and answers no folder.
+test('O12: a folder read whose chat is deleted during the probe writes no folder event', { skip: process.platform === 'win32' && 'a shell-script git' }, async (t) => {
+  const bin = path.join(process.env.TMPDIR || '/tmp', 'p9-o12-bin-' + randomUUID()), hold = path.join(bin, 'hold'), real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+  await mkdir(bin, { recursive: true }); t.after(() => rm(bin, { recursive: true, force: true }));
+  // ponytail: a git that waits while the hold file is there; only the branch probe is held, every other git runs.
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *symbolic-ref*) while [ -e '${hold}' ]; do touch '${hold}.seen'; sleep 0.1; done;; esac\nexec '${real}' "$@"\n`);
+  await chmod(path.join(bin, 'git'), 0o755);
+  const instance = await start(t, { PATH: bin + ':' + process.env.PATH });
+  await mkdir(path.join(instance.workspace, 'o12-del'), { recursive: true });
+  const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 'o12-del' }));
+  assert.equal(made.status, 201, made.text); const id = made.body.conversation;
+  await writeFile(hold, '');
+  const reading = json(call(instance, `/chat/${id}/folder`));
+  for (let i = 0; i < 100 && !existsSync(hold + '.seen'); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(existsSync(hold + '.seen'), 'the read is in its probe');
+  assert.equal((await call(instance, `/chat/${id}/delete`, 'POST', {})).status, 200);
+  await unlink(hold);
+  const read = await reading;
+  assert.equal(read.status, 404, read.text);
+  await new Promise((resolve) => setTimeout(resolve, 500)); // a publish queued by the delete's own Stop has run too
+  const mine = (await json(call(instance, `/chat/events?after=0`))).body.events.filter((event) => event.conversation === id).map((event) => event.type);
+  assert.deepEqual(mine.slice(mine.indexOf('deleted')), ['deleted'], mine.join(','));
+  console.log('PASS O12 deleted during a folder probe: no folder event after deleted, the read answered 404');
+});
+
 test('a reply the agent sends a second time in one piece is recorded once', async (t) => {
   const instance = await start(t);
   const id = await create(instance);

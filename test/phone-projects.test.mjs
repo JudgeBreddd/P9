@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from '@playwright/test';
@@ -79,6 +79,36 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
   await page.goto(server.origin + '/phone/'); await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf); await page.reload();
+  // #618 r1: a folder read whose 404 is newer than a folder event the phone already has: the line says unavailable and the
+  // empty chat offers no picker (the 404's cursor is kept; the line and the picker read one folder state).
+  await mkdir(path.join(server.workspace, 'o12-plain'), { recursive: true });
+  const plainChat = (await call(server, '/chat', { provider: 'claude', folder: 'o12-plain' })).conversation;
+  let answer;
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
+  await page.goto(server.origin + '/phone/#chat=' + plainChat);
+  await until(async () => !!answer, 'the phone folder read, held');
+  // Every events read from the available event on is held, so the phone has that event and not the newer unavailable one.
+  let known, holdFrom, wakeEvents; const knownAt = new Promise((resolve) => { known = resolve; }), eventsAsleep = new Promise((resolve) => { wakeEvents = resolve; });
+  const eventReads = (url) => new URL(url).pathname.endsWith('/chat/events');
+  await page.route(eventReads, async (route) => {
+    const from = await knownAt, after = Number(new URL(route.request().url()).searchParams.get('after'));
+    if (after >= from) await eventsAsleep;
+    await route.continue().catch(() => {});
+  });
+  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && (await r.text().catch(() => '')).includes('"type":"folder"'), { timeout: 30000 });
+  const available = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(available.status, 200); holdFrom = available.cursor; known(holdFrom);
+  await gotFolder;
+  await rename(path.join(server.workspace, 'o12-plain'), path.join(server.workspace, 'o12-plain-gone'));
+  const gone = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
+  await answer({ error: 'folder-unavailable', cursor: gone.cursor });
+  await page.waitForTimeout(1000); // drawn, and well before its 5 s retry asks again
+  assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');
+  assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker for a folder the daemon says is gone');
+  wakeEvents(); await page.unroute(eventReads);
+  assert.equal((await call(server, '/chat/' + plainChat + '/delete', {})).status, 200); // the steps below count one chat
+  await page.goto(server.origin + '/phone/');
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
   await page.route(/\/chat\/[^/]+\/folder$/, (route) => route.abort(), { times: 1 });
   await page.locator(`[data-chat="${original}"]`).click();
