@@ -26,6 +26,7 @@ import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey 
 import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
+import { git } from './folder-copy.mjs';
 import { AGENT_IDS, ADAPTER, SIGNED_OUT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -559,6 +560,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
     wakeAll(type, conversation);
+    if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderChanged(conversation));
   };
   // A resumed message that went into a running turn's queue (202 held) stays in resuming:<lead> as queued: <held id>
   // until a 'user' event carries that id (it reached the agent) or an 'unheld' names it (refused, replaced, cancelled):
@@ -954,6 +956,23 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
   // Where a chat starts, checked at every start (row 24). IN_P9 (N1b): its project's own files/, from the project id, never
   // a path a client sent; a chat no longer in an In P9 project starts in the workspace.
+  // O12 piece 3: the folder line's git branch. GET /chat/:id/folder reads it and remembers what it said; after each turn end
+  // the daemon reads it again and emits one 'folder' event ({ folder, branch }, folder null when it is gone) only when it
+  // changed, so every window follows in event order: no read per turn per window to race, fail or hang (#616), and a turn
+  // that changed nothing still ends on its own end event. A chat with nothing remembered (a daemon restart) is remembered
+  // quietly at its first turn end. ponytail: a branch switched by hand while the chat is idle, or during the first turn after
+  // a daemon restart with no window reading the folder again, shows after the next turn end or the next open.
+  const folderSaid = new Map(), folderQueue = new Map();
+  const folderInfo = async (conversation) => {
+    try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
+      return { folder, branch: b.code === 0 && b.out.trim() || null }; }
+    catch { return { folder: null, branch: null }; }
+  };
+  const folderChanged = (id) => folderQueue.set(id, (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
+    const conversation = row(id); if (!conversation) return;
+    const now = await folderInfo(conversation), key = JSON.stringify(now), said = folderSaid.get(id);
+    folderSaid.set(id, key); if (said !== undefined && key !== said) emit(id, 'folder', now);
+  }).catch(() => {}));
   const startOf = async (conversation) => {
     if (conversation.folder === IN_P9) return await projects.filesStart(conversation.project) ?? (await folderCheck(''), folderPath(''));
     // A worker folder (SECURITY.md § Worker folders): found from the chat's parent and key, never a path a client sent.
@@ -1880,8 +1899,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     async folder(id) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
-      try { return { status: 200, folder: await startOf(conversation), workspace }; }
-      catch { return refused(404, 'folder-unavailable'); }
+      // cursor: the newest event before this read, so a window keeps whichever is newer, this answer or a 'folder' event.
+      const cursor = db.prepare('SELECT MAX(cursor) AS c FROM events').get().c ?? 0, now = await folderInfo(conversation);
+      folderSaid.set(id, JSON.stringify(now));
+      return now.folder === null ? refused(404, 'folder-unavailable') : { status: 200, ...now, workspace, cursor };
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {

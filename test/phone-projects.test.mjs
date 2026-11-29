@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, http, authenticated, root } from './helpers.mjs';
@@ -65,6 +66,9 @@ test('phone: the chat list groups by project (point 12)', { timeout: 180000 }, a
 test('phone: an empty chat shows and changes its starting folder', { timeout: 180000 }, async (t) => {
   const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
   await mkdir(path.join(server.workspace, 'site'), { recursive: true });
+  // O12 piece 3: the folder is a git repository, so its branch shows beside it and follows a switch after a turn.
+  const gitSite = (...args) => execFileSync('git', args, { cwd: path.join(server.workspace, 'site') });
+  gitSite('init', '-q', '-b', 'o12-site');
   await until(async () => (await call(server, '/chat?lists=fresh')).lists?.claude?.state === 'ok', 'the agent model list is available');
   const original = (await call(server, '/chat', { provider: 'claude' })).conversation;
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -119,9 +123,32 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await page.locator('#events', { hasText: '[image image/png' }).waitFor({ timeout: 20000 });
   await page.locator('#prompt').fill('cwd'); await page.locator('#composer button[type=submit]').click();
   await page.locator('#events', { hasText: 'cwd:new:' + path.join(server.workspace, 'site') }).waitFor({ timeout: 20000 });
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-site' }).waitFor({ timeout: 10000 });
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-next');
   for (const text of ['hello', 'again']) { await page.locator('#prompt').fill(text); await page.locator('#composer button[type=submit]').click(); await page.locator('#events', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); }
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'sent chat cannot change folder');
-  assert.equal(await page.locator('.chat-folder-readonly').innerText(), path.join(server.workspace, 'site'));
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-next' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('.chat-folder-readonly').innerText(), path.join(server.workspace, 'site') + ' · o12-next');
+  // The daemon sends a 'folder' event only when a turn end changed the folder or branch: a turn that changed nothing still
+  // ends on its own end event.
+  const say = async (text) => { await page.locator('#prompt').fill(text); await page.locator('#composer button[type=submit]').click(); await page.locator('#events', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); };
+  const newest = async () => (await call(server, '/chat/events?after=0&tail=1&only=' + id)).events.at(-1);
+  await say('same');
+  await until(async () => (await newest()).type === 'turn-end', 'the unchanged turn ends');
+  // A folder read that answers after a newer folder event does not win (#616): the page opens again with its read held,
+  // answering what the daemon said before the switch.
+  const before = (await newest()).cursor;
+  let release;
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { release = () => route.fulfill({ json: { folder: path.join(server.workspace, 'site'), workspace: server.workspace, branch: 'o12-next', cursor: before } }); }, { times: 1 });
+  await page.reload();
+  await until(async () => !!release, 'the held folder read');
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-new');
+  await say('new');
+  await until(async () => (await newest()).type === 'folder', 'the folder event after the switch');
+  await release();
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
+  const folders = (await call(server, '/chat/events?after=0&only=' + id)).events.filter((event) => event.type === 'folder');
+  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-next', 'o12-new'], 'one folder event per switch, none for the unchanged turns');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-folder-readonly ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.locator('#gap').isHidden(), true, 'the empty chat swap does not report a history gap');
   assert.notEqual(id, original);

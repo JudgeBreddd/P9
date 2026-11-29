@@ -775,7 +775,9 @@ function route(id: string) {
 function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
-const phoneFolders = new Map<string, { folder: string; workspace: string }>();
+const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean }>();
+// O12 piece 3: the daemon's newest 'folder' event for a chat (sent when a turn end changed its folder or branch).
+const folderMoves = perChat((events) => events.findLast((event) => event.type === 'folder'));
 const phoneFoldersLoading = new Set<string>();
 const phoneFolderLine = document.createElement('p');
 phoneFolderLine.className = 'chat-folder-readonly'; phoneFolderLine.hidden = true; one('#events').before(phoneFolderLine);
@@ -823,20 +825,24 @@ function render() {
   }
   patch(events, shown); watchShots(picked, events);
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
-  const info = phoneFolders.get(picked);
-  if (!info && !phoneFoldersLoading.has(picked)) {
-      phoneFoldersLoading.add(picked);
-      request('/chat/' + encodeURIComponent(picked) + '/folder').then(r => {
-        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace) });
-        if (openId === picked) render();
-      }).catch(() => {}).finally(() => phoneFoldersLoading.delete(picked));
+  const asked = phoneFolders.get(picked);
+  if (!asked && !phoneFoldersLoading.has(picked)) {
+      phoneFoldersLoading.add(picked); const after = state.cursor;
+      request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
+        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '', after: Number(r.cursor) || 0 });
+      }, () => { // shown as unavailable, asked again on a draw 5 s later
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after, unavailable: true }); setTimeout(() => phoneFolders.delete(picked), 5000);
+      }).finally(() => { phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
+  // A folder event newer than the read (its cursor: the newest event before it) wins over its answer.
+  const moved = asked && folderMoves(picked), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;
+  const info = asked && move ? { ...asked, folder: move.folder ? String(move.folder) : 'Folder unavailable', branch: move.branch ? String(move.branch) : '', unavailable: !move.folder } : asked;
   phoneFolderLine.hidden = !blocks.length || !info;
-  if (info) phoneFolderLine.textContent = info.folder;
+  if (info) phoneFolderLine.textContent = info.folder + (info.branch ? ' · ' + info.branch : '');
   if (!blocks.length) {
     const item = state.conversations.find(entry => entry.id === picked);
-    const folder = info?.folder ?? 'Loading folder…';
-    const canPick = !!info && !item?.project && !item?.sent;
+    const folder = info ? info.folder + (info.branch ? ' · ' + info.branch : '') : 'Loading folder…';
+    const canPick = !!info && !info.unavailable && !item?.project && !item?.sent;
     events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
   }
   if (stuck) body.scrollTop = body.scrollHeight;
@@ -879,7 +885,7 @@ one('#sheetBody').addEventListener('click', (event) => {
 });
 let pickChatAt = '', pickChatWhole = false, pickChatWorkspace = '';
 async function showChatFolders(at = '') {
-  const id = openId, info = phoneFolders.get(id); if (!info) return;
+  const id = openId, info = phoneFolders.get(id); if (!info || info.unavailable) return;
   pickChatWorkspace = info.workspace;
   try {
     let result: Json, dirs: { path: string; name: string }[], parent: string | null;
