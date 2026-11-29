@@ -385,7 +385,7 @@ async function chatDesktop(t, prompts, prepare) {
     assert.equal(await page.locator('#side .art').getAttribute('data-rendered'), 'rendered');
     return (await page.locator('#side .art-frame').elementHandle()).contentFrame();
   };
-  return { id, turn, page, shot, show, frame, app };
+  return { id, turn, page, shot, show, frame, app, instance };
 }
 
 test('artifacts: the chat files panel has an Artifacts tab and a Changes tab; an edited file shows its diff, read-only', { timeout: 120000 }, async (t) => {
@@ -459,6 +459,46 @@ test('O222: the Changes tab tells a v2 edited file from a created one, and shows
   const f = await frame();
   assert.deepEqual(await f.locator('.del').allTextContents(), ['- old line']);
   assert.deepEqual(await f.locator('.add').allTextContents(), ['+ new line']);
+});
+
+// F10 PR B: Changes > Open in Dev. The row's button asks the desktop (p9:open-in-dev, the same checks as p9 edit) to open the
+// file at its first changed line, and the shell goes to Dev. The editor itself needs the Linux editor host: test/cli.test.mjs
+// checks that a request reaches its tab at the line; here the page's request (path and line) and the desktop's answer.
+test('F10 B: a changed file opens in Dev at its first changed line; a missing file, an outside path, a folder and line 0 do not', { timeout: 120000 }, async (t) => {
+  const { page, show, shot, app, instance } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], proj => writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'));
+  const { button } = await show();
+  await button.click();
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  await page.locator('#side .cf-item[data-cf-file] .cf-sub', { hasText: 'Created · proj' }).waitFor({ timeout: 8000 });
+  const dev = name => page.locator('#side li', { hasText: name }).locator('[data-cf-dev]');
+  assert.equal(await dev('kept.md').textContent(), 'Open in Dev');
+  assert.equal(await dev('p9-outside.md').count(), 0, 'a file outside the workspace has no Open in Dev');
+  assert.equal(await page.locator('#side li', { hasText: 'p9-outside.md' }).count(), 1);
+  await shot('f10-open-in-dev');
+  const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
+  // kept.md is on disk: the shell goes to Dev.
+  await dev('kept.md').dispatchEvent('click'); // the notification cards cover the row's right end (pick above)
+  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
+  await page.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
+  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat', null, { timeout: 10000 });
+  // fresh.md was reported but never written: refused, said on the button, and the shell stays.
+  await dev('fresh.md').dispatchEvent('click');
+  await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].some(b => b.textContent === 'Could not open'), null, { timeout: 10000 });
+  assert.equal(await focus(), 'chat');
+  // The desktop refuses what p9 edit refuses: a path outside the workspace, a relative path, line 0.
+  for (const [p, line] of [['/etc/hostname', 1], ['proj/kept.md', 1], [path.join(instance.workspace, 'proj', 'kept.md'), 0], [path.join(instance.workspace, 'proj'), 1]]) {
+    const r = await page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
+    assert.deepEqual(r, { ok: false }, JSON.stringify([p, line]));
+  }
+  assert.equal(await focus(), 'chat');
+  // What the page asks for: the file's absolute path and its first changed line (the hunk starts at 3; one context row).
+  await app.evaluate(({ ipcMain }) => { globalThis.asked = []; ipcMain.removeHandler('p9:open-in-dev'); ipcMain.handle('p9:open-in-dev', (_e, a) => { globalThis.asked.push(a); return { ok: true }; }); });
+  await page.waitForFunction(() => [...document.querySelectorAll('#side [data-cf-dev]')].every(b => b.textContent === 'Open in Dev'), null, { timeout: 5000 });
+  await dev('kept.md').dispatchEvent('click'); // the notification cards cover the row's right end (pick above)
+  for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.asked.length)); i++) await page.waitForTimeout(100);
+  const asked = await app.evaluate(() => globalThis.asked);
+  assert.equal(asked.length, 1); assert.equal(asked[0].line, 4);
+  assert.ok(path.isAbsolute(asked[0].path) && asked[0].path.endsWith('/proj/kept.md'), asked[0].path);
 });
 
 // MC-15: a file the agent changed through the shell (no edit call) is in the Changes tab, with its diff (shell-edits.mjs).

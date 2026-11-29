@@ -33,8 +33,20 @@ export function linesOf(ws) {
   return { add, del };
 }
 
+// F10 PR B: where Open in Dev puts the cursor: the newest write's first changed line, counted from its first hunk's new-side
+// start ('@@ -3 +3 @@') over the context rows before the first + or -.
+// ponytail: a write with no hunks (old and new text only: the edited piece, not the whole file) opens at line 1.
+export function firstLine(rows = []) {
+  let n = 0;
+  for (const [k, l] of rows) {
+    if (k === 'hunk') n = +String(l).match(/\+(\d+)/)?.[1] || 0;
+    else if (k === 'add' || k === 'del') return Math.max(1, n);
+    else if (n) n++;
+  }
+  return 1;
+}
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
-  const b = outer.side.body, changes = CF.tab === 'changes';
+  const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev;
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
   const row = (it, i) => {
     if (it.type === 'artifact') return `<li><button type="button" class="cf-item" data-cf="${i}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[it.art.kind])}</span><span class="cf-name">${esc(it.art.title)}</span><span class="cf-sub">Artifact${it.versions.length > 1 ? ` · ${it.versions.length} versions` : ''}</span></button></li>`;
@@ -43,7 +55,9 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
     const ws = writes(s, it.path), { add, del } = linesOf(ws);
     const lines = add || del ? `<span class="cf-lines" title="${add} line${add === 1 ? '' : 's'} added, ${del} removed, over ${ws.length} write${ws.length === 1 ? '' : 's'} in this chat"><span class="cf-add">+${add}</span> <span class="cf-del">−${del}</span></span>` : '';
     return `<li><button type="button" data-cf="${i}" title="Show the changes to ${esc(shown)} (read-only)" class="cf-item" data-cf-file><span class="art-kind">Diff</span><span class="cf-name">${esc(shown.slice(cut + 1))}</span>${lines}<span class="cf-sub">${esc(kindOf(ws) + ' · ' + where)}</span></button>`
-      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button></li>`;
+      + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path))}">Copy path</button>`
+      // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again).
+      + (dev && CF.ws && rel !== null && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '') + '</li>';
   };
   const tab = (id, label, n) => `<button type="button" role="tab" ${GH} data-cf-tab="${id}" aria-selected="${CF.tab === id}">${label} <span class="cf-n">${n}</span></button>`;
   const html = `<div class="cf-tabs" role="tablist">${tab('artifacts', 'Artifacts', arts.length)}${tab('changes', 'Changes', files.length)}</div>`
@@ -57,6 +71,11 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
   CF.html = html; b.innerHTML = html;
   b.querySelectorAll('[data-cf-tab]').forEach(el => el.onclick = () => { CF.tab = el.dataset.cfTab; localStorage.setItem(cfKey(CF.sid), CF.tab); again(); });
   b.querySelectorAll('[data-cf]').forEach(el => el.onclick = () => { const it = items[+el.dataset.cf]; if (it.type === 'artifact') openArtifact({ ...it.art, sid: s.id, list: true, versions: it.versions.map(v => ({ ...v, sid: s.id })) }); else openChange(CF, s, it, openArtifact); });
+  b.querySelectorAll('[data-cf-dev]').forEach(el => el.onclick = async () => {
+    const it = items[+el.dataset.cfDev], r = await window.p9.openInDev(fwd(CF.ws).replace(/\/$/, '') + '/' + wsPath(CF, it.path, s.folder), firstLine(writes(s, it.path).at(-1)?.diff)).catch(() => null);
+    if (r?.ok) return;
+    const was = el.textContent; el.textContent = r?.error === 'server-mode' ? 'Not on a remote yet' : 'Could not open'; setTimeout(() => { el.textContent = was; }, 2000);
+  });
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call

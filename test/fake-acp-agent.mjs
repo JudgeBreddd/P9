@@ -857,10 +857,11 @@ const connection = acp.connectAgent(stream, {
       await say('mc13 done');
       return { stopReason: 'end_turn' };
     }
-    if (text === 'v2 diff') {
+    if (text === 'v2 diff' || text === 'v2 diff out') { // 'out' adds a file outside the workspace (F10 B: no Open in Dev for it)
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'edit-v2', title: 'Edit kept.md', kind: 'edit', status: 'completed', content: [
         { type: 'diff', path: 'kept.md', newText: '', _meta: { added: false, hunks: [{ old: 3, new: 3, rows: [['ctx', 'two'], ['del', 'old line'], ['add', 'new line']] }] } },
-        { type: 'diff', path: 'fresh.md', newText: '', _meta: { added: true, hunks: [{ old: 0, new: 1, rows: [['add', 'hello']] }] } }] } });
+        { type: 'diff', path: 'fresh.md', newText: '', _meta: { added: true, hunks: [{ old: 0, new: 1, rows: [['add', 'hello']] }] } },
+        ...(text === 'v2 diff out' ? [{ type: 'diff', path: '/etc/p9-outside.md', newText: '', _meta: { added: false, hunks: [{ old: 1, new: 1, rows: [['del', 'a'], ['add', 'b']] }] } }] : [])] } });
       await say('v2 edited');
       return { stopReason: 'end_turn' };
     }

@@ -76,7 +76,7 @@ export function devIpc(outer) {
   const deliver = () => { while (outer.devReady && outer.queued.length) outer.devView.webContents.send('p9dev:open', outer.queued.shift()); };
   const request = async data => {
     const checked = await checkOpen(data).catch(() => null);
-    if (!checked) return console.error('p9: open request refused');
+    if (!checked) { console.error('p9: open request refused'); return false; }
     outer.queued.push(checked);
     // Names are workspace-relative: a folder outside it goes back to the workspace first (the new page's open-ready delivers).
     if (outer.devFolder?.outside) { daemonRequest(outer.state, 'POST', '/dev/root', { path: null }).catch(() => null); outer.devToWorkspace(); }
@@ -85,8 +85,18 @@ export function devIpc(outer) {
     outer.window.focus();
     outer.window.webContents.send('p9:focus', 'dev');
     deliver();
+    return true;
   };
   app.on('second-instance', (_event, _argv, _cwd, data) => { if (data && Object.keys(data).length) request(data); });
+  // F10 PR B: Changes > Open in Dev, from the shell page, through the same checks as p9 edit (checkOpen: an absolute path whose
+  // real path is a regular file inside the workspace, a line from 1). Server mode: the files are on the server, and checkOpen
+  // reads this computer's disk, so it says so instead of opening.
+  ipcMain.handle('p9:open-in-dev', async (event, ...args) => {
+    const [input] = args;
+    if (!outer.fromApp(event) || args.length !== 1 || !input || typeof input !== 'object') throw new Error('ipc-sender-refused');
+    if (outer.serverHost) return { ok: false, error: 'server-mode' };
+    return { ok: await request({ open: 'edit', path: input.path, line: input.line }) };
+  });
   ipcMain.handle('p9dev:open-ready', (event, ...args) => {
     if (!outer.fromDev(event) || args.length) throw new Error('ipc-sender-refused');
     outer.devReady = true;
