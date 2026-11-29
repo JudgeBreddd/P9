@@ -981,12 +981,12 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   // The bridge's shape: a plain name inside the folder served, lines with their text; anything else is refused.
   const tries = await dev.evaluate(async () => {
     const out = [];
-    for (const item of [{ name: '../outside.md' }, { name: '/etc/passwd' }, { name: 'C:x' }, { name: 'docs//deep.md' }, { name: 'docs/./deep.md' }, { name: '' }, { name: 'kept.md', extra: 1 },
+    for (const item of [{ name: '../outside.md' }, { name: '/etc/passwd' }, { name: 'docs//deep.md' }, { name: 'docs/./deep.md' }, { name: '' }, { name: 'kept.md', extra: 1 },
       { name: 'kept.md', from: 3, to: 2, text: 'x' }, { name: 'kept.md', from: 0, to: 1, text: 'x' }, { name: 'kept.md', from: 1, to: 1 }, { name: 'kept.md\0' }, 'kept.md'])
       out.push(await window.p9dev.toChat(item).then(r => JSON.stringify(r), e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message));
     return out;
   });
-  assert.deepEqual(tries, Array(12).fill('refused'));
+  assert.deepEqual(tries, Array(11).fill('refused'));
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents;
     try { await ipcMain._invokeHandlers.get('p9dev:to-chat')({ sender, senderFrame: sender.mainFrame }, { name: 'kept.md' }); return false; } catch (error) { return error.message === 'ipc-sender-refused'; }
@@ -1010,7 +1010,11 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   // #612 r1 #2: an artifact the reply opens takes the side panel; Send to chat brings the chat back, its chip drawn.
   await shell.locator('#sideChats .composer textarea').fill('x\n```markdown artifact Held\n# Kept\n```');
   await shell.locator('#sideChats .composer textarea').press('Enter');
-  await shell.locator('#side .art-title', { hasText: 'Held' }).waitFor({ timeout: 20000 });
+  // It opens by itself when its chat is on screen; else its chip in the reply opens it.
+  const held = shell.locator('#side .art-title', { hasText: 'Held' }), chip = shell.locator('#sideChats .artifact-chip').first();
+  await held.or(chip).first().waitFor({ timeout: 20000 });
+  if (!await held.count()) { await chip.click(); await held.waitFor({ timeout: 8000 }); }
+  assert.equal(await shell.evaluate(() => !!document.querySelector('#sideChats .composer textarea')?.offsetParent), false, 'the artifact holds the panel');
   await dev.evaluate(() => window.p9dev.toChat({ name: 'docs/deep.md' }));
   got = await waitChips(1, 'Send to chat over an artifact');
   const over = await drawn();

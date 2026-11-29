@@ -1214,7 +1214,7 @@ export async function createDesktop({ state, open } = {}) {
         + "frame-src 'self' p9://webview; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'" };
       // workspace is the guard root (the folder saves are relative to); folder is the one the editor shows.
       if (devFolder?.outside && (await daemonRequest(state, 'POST', '/dev/root', { path: devFolder.path }).catch(() => null))?.status !== 200) devFolder = null;
-      next.serving = devFolder;
+      next.serving = { ...devFolder, root: devFolder?.outside ? devFolder.path : status.workspace }; // root: Send to chat's base (dev-ipc)
       config = { port: host.port, token: host.token, commit: host.commit, server: host.server, workspace: devFolder?.outside ? devFolder.path : status.workspace, folder: devFolder && (devFolder.outside ? devFolder.path : status.workspace + devFolder.tail), data: host.data };
     } catch (error) {
       if (serverHost && error.server === undefined) error.server = serverHost;

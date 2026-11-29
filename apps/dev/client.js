@@ -253,7 +253,7 @@ const sendToChat = async (uri, lines) => {
   const name = uri && relative(uri) !== null ? uri.path.slice(prefix.length) : null;
   if (!name) return v.window.showInformationMessage('Open a workspace file first.');
   const result = await window.p9dev.toChat(lines ? { name, ...lines } : { name }).catch(() => null);
-  if (!result?.ok) v.window.showErrorMessage('Could not put it in the chat.');
+  if (!result?.ok) v.window.showErrorMessage(result?.error === 'too-long' ? 'Selection too long for one message.' : 'Could not put it in the chat.');
 };
 v.commands.registerCommand('p9.sendToChat', uri => sendToChat(uri?.scheme ? uri : v.window.activeTextEditor?.document.uri));
 v.commands.registerCommand('p9.sendSelectionToChat', () => {
