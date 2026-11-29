@@ -191,6 +191,29 @@ test('Send to server: the laptop copy is stopped and marked moved, and a lost an
   assert.equal((await events(server, other.id)).filter((e) => e.type === 'moved-in').length, 1);
 });
 
+// #601 r1 (O293): the unused-chats check and a move. The chat goes with its old times and an archive the laptop's check
+// made (and the owner undid): on the server that archive is not a check (no auto mark, or a window would say the server
+// archived it). Its 'moved-in' event is use (protocol NOT_USE leaves it out), so the server's check leaves it however old
+// its history; the laptop copy's 'moved' event is use there too, so it goes only after the hours, from that sidebar only.
+test('Send to server: the unused-chats check leaves a chat just moved in and the copy moved away; a moved archive is not a check', { skip, timeout: 60000 }, async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { laptop, server, move } = await pair(t);
+  const db = new DatabaseSync(path.join(laptop.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const age = (id) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(100 * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(100 * 3600_000, id); };
+  const { id } = await chat(laptop, 'hello');
+  age(id);
+  assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  assert.equal((await call(laptop, '/chat/' + id + '/archive', 'POST', { archived: false })).status, 200);
+  age(id);
+  assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 0 })).status, 200);
+  assert.equal((await move(id)).status, 200);
+  const moved = (await events(server, id)).filter((e) => e.type === 'archived');
+  assert.equal(moved.length, 2, JSON.stringify(moved));
+  const checks = await Promise.all([server, laptop].map((instance) => call(instance, '/auto-archive', 'POST', { hours: 72 })));
+  assert.deepEqual({ auto: moved.some((e) => e.data.auto), server: [checks[0].archived, (await listed(server, id)).archived], laptop: [checks[1].archived, (await listed(laptop, id)).archived] },
+    { auto: false, server: [0, false], laptop: [0, false] });
+});
+
 test('Send to server: the server refuses crafted ids, pieces, paths and history, and writes nothing', { skip, timeout: 60000 }, async (t) => {
   const { server } = await pair(t);
   const id = randomUUID(), session = randomUUID(), b64 = (text) => Buffer.from(text).toString('base64');

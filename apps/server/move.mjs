@@ -276,6 +276,8 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
         let event;
         try { event = JSON.parse(line); } catch { return refused(400, 'events-refused'); }
         if (typeof event?.type !== 'string' || !/^[a-z][a-z-]{0,39}$/.test(event.type) || !Number.isSafeInteger(event.at) || !event.data || typeof event.data !== 'object') return refused(400, 'events-refused');
+        // #601 r1 (O293): the other computer's unused-chats check is its own; here it would read as a check that just ran.
+        if (event.type === 'archived') delete event.data.auto;
         events.push(event);
       }
       const cwd = path.isAbsolute(folder) ? folder : folder ? path.join(workspace, folder) : workspace;
