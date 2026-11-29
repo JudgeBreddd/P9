@@ -964,13 +964,14 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   assert.equal(got[2].title, path.join(instance.workspace, 'docs', 'deep.md'));
   // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
   // #side comes out empty on the CI runner although the chips pass this check.)
-  const seen = await shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
+  const drawn = () => shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
     const side = document.querySelector('#side'), sc = document.querySelector('#sideChats'), s = box(side);
     // On top at its centre (not covered), and no ancestor faded out: drawn, not only laid out.
     const op = e => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
     const top = c => { const r = c.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && (c.contains(at) ? 'chip' : at.tagName + '#' + at.id + '.' + String(at.className).slice(0, 40)); };
     const chips = [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ ...box(c), top: top(c), opacity: op(c), shown: !!c.offsetParent && getComputedStyle(c).visibility !== 'hidden' && op(c) > 0.5 && top(c) === 'chip' }));
     return { side: s, sideChats: box(sc), sideChatsShown: !!sc?.offsetParent, chips, inside: chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
+  const seen = await drawn();
   console.log('NOTE side chat seen: ' + JSON.stringify(seen));
   assert.equal(seen.inside, true, 'the three chips are drawn inside the side chat: ' + JSON.stringify(seen));
   // Nothing was sent: the chat has no user event.
@@ -992,6 +993,28 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   });
   assert.equal(refused, true, 'the shell page may not call it');
   assert.equal((await chips()).length, 3, 'no chip from a refused call');
+  const K = path.join(instance.workspace, 'kept.md');
+  // #612 r1 #3: two different picks on one line are two chips (same label, different text).
+  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('kept.md');
+    ed.selection = new v.Selection(1, 0, 1, 2); await v.commands.executeCommand('p9.sendSelectionToChat');
+    ed.selection = new v.Selection(1, 1, 1, 3); await v.commands.executeCommand('p9.sendSelectionToChat'); });
+  got = await waitChips(5, 'two picks on one line');
+  assert.deepEqual(got.slice(3), [{ title: K + ':2\ntw', label: 'kept.md:2' }, { title: K + ':2\nwo', label: 'kept.md:2' }]);
+  // #612 r1 #4: a pick the daemon could not send (over its 100,000 characters once quoted) is refused with a reason, no chip.
+  assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'x'.repeat(100000) })), { ok: false, error: 'too-long' });
+  // #612 r1 #5: on Linux a backslash is a name's own character, not a separator.
+  await writeFile(path.join(instance.workspace, '\\odd.md'), 'odd\n');
+  assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
+  got = await waitChips(6, 'a name with a leading backslash');
+  assert.equal(got[5].title, path.join(instance.workspace, '\\odd.md'));
+  // #612 r1 #2: an artifact the reply opens takes the side panel; Send to chat brings the chat back, its chip drawn.
+  await shell.locator('#sideChats .composer textarea').fill('x\n```markdown artifact Held\n# Kept\n```');
+  await shell.locator('#sideChats .composer textarea').press('Enter');
+  await shell.locator('#side .art-title', { hasText: 'Held' }).waitFor({ timeout: 20000 });
+  await dev.evaluate(() => window.p9dev.toChat({ name: 'docs/deep.md' }));
+  got = await waitChips(1, 'Send to chat over an artifact');
+  const over = await drawn();
+  assert.equal(over.inside, true, 'the chip is drawn in the side chat after an artifact had the panel: ' + JSON.stringify(over));
   assert.deepEqual(online(errors), []);
 }));
 
