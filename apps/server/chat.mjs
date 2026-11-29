@@ -520,6 +520,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         notes.set(body, noteCount += 1);
         if (typeof n.from === 'string') { senders.set(body, n.from); titles.set(body, 'fromTitle' in n ? n.fromTitle : titleOf(n.from)); }
         if (n.resent === true) resent.add(body); // its one resend is spent, restart or not
+        if (n.script === true) scripted.add(body); // #620 r1 #2
         return body;
       }));
     }
@@ -527,7 +528,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   const keepWaiting = (id) => {
     const list = parked.get(id) ?? [];
-    if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }) }))));
+    if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }), ...(scripted.has(n) && { script: true }) }))));
     else db.prepare('DELETE FROM prefs WHERE key = ?').run('parked:' + id);
   };
   const park = (id, body, quiet) => {
@@ -680,8 +681,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
         if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
-        const { repeat, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
+        const { repeat, script, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
+        if (script === true) scripted.add(body); // #620 r1 #2: prompt() refuses it if the chat was archived meanwhile
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
@@ -1654,7 +1656,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } }]);
+          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: true }) } }]);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
@@ -1686,6 +1688,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   }
   async function steerHeld(id, session, item) {
     if (!item.allowed()) return unheld(id, [item], 'session-ended');
+    if (scripted.has(item.body) && row(id)?.archived) return unheld(id, [item], 'chat-archived'); // #620 r1 #2
     const turn = session.turn;
     markKept(id, item.id, { trying: true }); // O109: a crash before its user event cannot tell whether the agent took it
     const result = await authority.run(item.allowed, () => steer(id, item.body, item.images, [item.id, ...(item.was ?? [])])).catch(() => refused(403, 'session-ended'));
@@ -1720,6 +1723,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const items = all.filter((item) => !notes.has(item.body));
     for (const item of all.filter((x) => notes.has(x.body))) {
       if (!item.allowed()) { unheld(id, [item], 'session-ended'); continue; }
+      if (scripted.has(item.body) && row(id)?.archived) { unheld(id, [item], 'chat-archived'); continue; } // #620 r1 #2
       emit(id, 'unheld', { id: item.id, text: item.body.text, why: 'noted' });
       park(id, item.body);
     }
@@ -1736,6 +1740,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const why = !api.askable(id) ? 'not-askable' : solos.get(item.body).still?.() === false ? 'not-a-peer' : null;
       if (why) { unheld(id, [item], why); gone.push(item); }
     }
+    // #620 r1 #2 (O293): a sprint script's message to a chat archived while it waited is not sent.
+    if (row(id)?.archived) for (const item of items.filter((x) => !gone.includes(x) && scripted.has(x.body))) { unheld(id, [item], 'chat-archived'); gone.push(item); }
     const send = [];
     let text = '', images = [], mode, model, config = {}, rest = false;
     const who = (b) => (mixed.has(b) ? b : senders.get(b));
@@ -1755,7 +1761,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         || (send.length > 0 && (repeats.has(item.body) || repeats.has(send[0].body) || nows.has(item.body) || nows.has(send[0].body)))
         // O246: nor messages from different senders, or one sender's message would run in another's mode or under its rules.
         // O274: a joined prompt kept from before O246 (mixed) is a sender of its own, so it neither joins nor loses its record.
-        || (send.length > 0 && who(item.body) !== who(send[0].body));
+        || (send.length > 0 && who(item.body) !== who(send[0].body))
+        // #620 r1 #2: nor a sprint script's with P9's own (both 'p9'), so dispatch's archived check hands back only the script's.
+        || (send.length > 0 && scripted.has(item.body) !== scripted.has(send[0].body));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
@@ -1769,6 +1777,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
+    if (scripted.has(send[0].body)) scripted.add(body);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
     const full = result.error === 'sprint-paused-full';
@@ -1996,7 +2005,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
+          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: true }) } };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after
         // it finds the message in one list, never both (sent twice) or neither.
@@ -2079,8 +2088,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // a newer prompt that claimed the chat after a Stop meanwhile has its own token.
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
-      // #620 r1 #2 (O293): a sprint script's prompt to a chat archived while the note was read starts nothing; the chat goes back as it was.
-      if (scripted.has(body) && mine && now === 'turn' && !stops.has(id) && row(id).archived) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
@@ -2185,7 +2192,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
       // answers another chat: they wait for the chat's own next message.
-      const told = solo || bare ? [] : waitingFor(id).splice(0);
+      const told = solo || bare ? [] : waitingFor(id).splice(0).filter((n) => !(scripted.has(n) && conversation.archived)); // #620 r1 #2
       if (told.length) keepWaiting(id);
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
@@ -2232,6 +2239,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
+        // #620 r1 #2 (O293): a sprint script's prompt to a chat the owner archived since it was taken (the note read, the
+        // connect, the snapshot) goes nowhere.
+        if (scripted.has(body) && row(id)?.archived) handBack('The chat was archived; the sprint script message was not sent.');
         session.heard?.forEach((m) => { m.copied = true; });
         return session.agent.prompt({ sessionId: session.sessionId, prompt });
       };
@@ -2503,9 +2513,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
-    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the chat,
-    // and a prompt again after the project note is read, where its turn starts (a chat archived meanwhile). Only a script's:
-    // ponytail: a prompt that waited for a running turn's end goes on as a new message (drain) without this check.
+    // #620 r1 #2 (O293): sprint-hooks say(). The body is marked (scripted), and the mark rides through the queue, a pause and a
+    // restart: an archived chat refuses it where prompt() takes it, and drops it where it would go to the agent (dispatch,
+    // steerHeld, drain, a parked note's next prompt). Only a script's: P9's own notices ('p9' too) still reach an archived chat.
     script(id, action, text) {
       if (action === 'note') return api.note(id, text, 'p9', undefined, true);
       const body = { text, when: 'queue' }; scripted.add(body);
