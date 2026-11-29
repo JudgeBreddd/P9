@@ -2,8 +2,7 @@
 // fails when a reader keeps its own copy again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 import os from 'node:os';
@@ -19,6 +18,13 @@ import { WIDGETS, SETTINGS, SECTION, RECORD, PAGE, CARD } from '../apps/server/m
 import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
+
+// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's files holds it, so moving code
+// between those files breaks no check. Only for wiring no test can reach by behaviour (each use says why).
+const webSource = async () => {
+  const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|ts)$/.test(n));
+  return (await Promise.all(names.map((n) => readFile(path.join(dir, n), 'utf8')))).join('\n');
+};
 
 test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and its start mode from GET /agents, a renamed one too', () => {
   const kept = new Map();
@@ -53,7 +59,7 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   console.log('PASS CAT-2 modes: modes, the loosest mode and the start mode come from GET /agents; a renamed mode is taken');
 });
 
-test('CAT-2 widgets: the space check, both pages and the guide read one widget list, and the guide names every widget', () => {
+test('CAT-2 widgets: the space check, both pages and the guide read one widget list, and the guide names every widget', async () => {
   assert.ok(Array.isArray(protocol.WIDGETS), 'packages/protocol lists the widgets');
   assert.deepEqual(WIDGETS, protocol.WIDGETS.map((w) => w.id), 'the space check takes exactly those ids');
   for (const w of protocol.WIDGETS) {
@@ -64,13 +70,11 @@ test('CAT-2 widgets: the space check, both pages and the guide read one widget l
   // Review 12 nit: the lines in each page that draw a widget's name hold none of the names themselves, so a copied label fails.
   const quoted = (line) => protocol.WIDGETS.filter((w) => line.includes(`'${w.label}'`) || line.includes(`>${w.label}<`)).map((w) => w.label);
   // Review 13: the four widget windows' titles too (the desktop's widget headings and windows).
-  const pages = { 'mission-view.mjs': ['const BUILTIN =', 'class="wdg"'], 'phone.ts': ['const PHONE_WIDGET', 'const widgetLabel', 'const widgetRow'],
-    'controller.mjs': ['  mprimary: {', '  mnotes: {', '  mlaunch: {', '  musage: {'] };
-  for (const [file, marks] of Object.entries(pages)) {
-    const lines = readFileSync(path.join(root, 'apps/web/src', file), 'utf8').split('\n');
-    for (const mark of marks) { const line = lines.find((l) => l.includes(mark));
-      assert.ok(line, `${file} still draws widgets at ${mark}`); assert.deepEqual(quoted(line), [], `${file} ${mark} copies no widget name`); }
-  }
+  // The marks are found in whichever web file holds them (Before F10 and O12: moving code between files breaks no check).
+  const marks = ['const BUILTIN =', 'class="wdg"', 'const PHONE_WIDGET', 'const widgetLabel', 'const widgetRow', '  mprimary: {', '  mnotes: {', '  mlaunch: {', '  musage: {'];
+  const lines = (await webSource()).split('\n');
+  for (const mark of marks) { const found = lines.filter((l) => l.includes(mark));
+    assert.ok(found.length, `the web page still draws widgets at ${mark}`); assert.deepEqual(found.flatMap(quoted), [], `${mark} copies no widget name`); }
   console.log('PASS CAT-2 widgets: one list, and the guide names all ' + protocol.WIDGETS.length);
 });
 
@@ -111,10 +115,9 @@ test('CAT-2 settings: the window starts from the desktop\'s DEFAULT_SETTINGS, pa
   const source = await readFile(path.join(root, 'apps/desktop/preload.cjs'), 'utf8');
   vm.runInNewContext(source, { require: (m) => m === 'electron' ? electron : {}, process: { argv: ['electron', '--p9-defaults=' + JSON.stringify(defaults)], platform: 'linux', env: {} }, console });
   assert.equal(JSON.stringify(exposed?.defaults), JSON.stringify(defaults), 'the preload hands the window main\'s defaults'); // its own realm's objects
-  const main = await readFile(path.join(root, 'apps/desktop/main.mjs'), 'utf8'), controller = await readFile(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
-  assert.match(main, /'--p9-defaults=' \+ JSON\.stringify\(DEFAULT_SETTINGS\)/, 'main.mjs passes DEFAULT_SETTINGS');
-  assert.match(controller, /let settings = structuredClone\(window\.p9\.defaults\)/, 'the window starts from them');
-  assert.doesNotMatch(controller, /fileMiB: \d/, 'and keeps no copy of the Send files limits');
+  // That main.mjs hands the window its DEFAULT_SETTINGS is checked in the real app (desktop.test.mjs Phase 4); the window
+  // starting from them is every shell test (without them it has no settings). Here: no web file keeps its own copy.
+  assert.doesNotMatch(await webSource(), /fileMiB: \d/, 'the web page keeps no copy of the Send files limits');
   console.log('PASS CAT-2 settings: the window\'s first settings are main.mjs DEFAULT_SETTINGS, over the preload');
 });
 
@@ -127,9 +130,11 @@ test('CAT-2 review 12: the desktop starts from its own catalog over the preload;
   const preload = await readFile(path.join(root, 'apps/desktop/preload.cjs'), 'utf8');
   vm.runInNewContext(preload, { require: (m) => m === 'electron' ? electron : {}, process: { argv: ['electron'], platform: 'linux', env: {} }, console });
   assert.equal(JSON.stringify(exposed?.agents), JSON.stringify({ agents, local: true }), 'the preload hands the window main\'s catalog');
-  const [main, controller, settings, phone] = await Promise.all(['apps/desktop/main.mjs', 'apps/web/src/controller.mjs', 'apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts'].map((f) => readFile(path.join(root, f), 'utf8')));
-  assert.match(main, /ipcMain\.on\('p9:agents', event => \{ event\.returnValue = event\.sender === window\.webContents \? \{ agents: publicAgents\(\)\.agents, local: !serverHost \} : \{ agents: \[\], local: false \}; \}\);/, 'main.mjs answers with publicAgents(), and whether the daemon in use is this computer\'s');
-  assert.match(controller, /\nfillAgents\(sampleView \? M\.agents : window\.p9\?\.agents\?\.agents \?\? \[\], sampleView \|\| window\.p9\?\.agents\?\.local === true\);/, 'the window takes it as it starts, as its daemon\'s own only when local');
+  const [settings, phone] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts'].map((f) => readFile(path.join(root, f), 'utf8')));
+  // main.mjs's answer (the window gets the catalog, any other sender none) is checked in the real app (desktop.test.mjs Phase 4).
+  // The window taking it as it starts cannot be seen there (the app's own daemon answers GET /agents at once), so the line is found by text.
+  const web = await webSource();
+  assert.match(web, /\bfillAgents\(sampleView \? M\.agents : window\.p9\?\.agents\?\.agents \?\? \[\], sampleView \|\| window\.p9\?\.agents\?\.local === true\);/, 'the window takes it as it starts, as its daemon\'s own only when local');
   // Unrestricted needs a loosest mode to switch to: none known locks it, whatever the lock and File protection say.
   security.fillAgents([]);
   assert.equal(security.freeLocked(false, true), true, 'no catalog: locked');
@@ -218,8 +223,9 @@ test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and
   security.fillAgents(agents, false);
   assert.equal(security.modesNote(), security.SECURITY.noModes, 'not the daemon\'s own yet: waiting');
   security.fillAgents(agents);
-  const [controller, chat, settings] = await Promise.all(['apps/web/src/controller.mjs', 'apps/web/src/chat-view.mjs', 'apps/web/src/settings-view.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
-  assert.match(controller, /body = \{ id: s\.id, text, mode: sentMode\(s\.agent, n\.mode\),/, 'a chat sends its mode through sentMode');
+  const [chat, settings] = await Promise.all(['apps/web/src/chat-view.mjs', 'apps/web/src/settings-view.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
+  // Found by text: a chat's stored mode is filtered by the catalog before it is shown, so no test can pick one sentMode would drop.
+  assert.match(await webSource(), /body = \{ id: s\.id, text, mode: sentMode\(s\.agent, n\.mode\),/, 'a chat sends its mode through sentMode');
   assert.match(chat, /  fillAgents\(agents\); if \(outer\.\$\('#setDlg'\)\?\.open\) outer\.refreshDefaults\(\);/, 'the catalog landing redraws Settings open');
   assert.match(settings, /if \(outer\.\$\('#setSecurity'\) && !outer\.\$\('#setBody'\)\.contains\(document\.activeElement\)\) return renderSettings\(\);/, 'and the redraw covers the security rows');
   console.log('PASS CAT-2 review 14: both settings or neither, failed put-backs named; only catalog modes sent; Settings follows the catalog');
