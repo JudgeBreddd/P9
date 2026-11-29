@@ -165,8 +165,10 @@ select option::checkmark{color:var(--primary)}
    the artifact bar), so Pin and Full screen stay clickable. ponytail: fixed heights; the artifacts test checks both themes. */
 .stage:has(>.side:not([hidden]) .art)>.cards{top:72px}
 /* F10 B1: a side panel docked right is beside the page, so the cards sit at the page's top right, left of the panel, as they do
-   with no panel; the panel's tabs and row buttons stay clickable. ponytail: a full-screen panel (narrow windows) is still under them. */
-.stage[data-side=right]:not([data-side-mode=full]):has(>.side:not([hidden]))>.cards{right:calc(var(--side-w) + 14px)}
+   with no panel; the panel's tabs and row buttons stay clickable. With less room than a card beside the panel (Dev's editor down to
+   its icon strip) they stop 14 px inside the stage, over the panel, so Dev's overlay is never placed off the window (round 1).
+   ponytail: a full-screen panel (narrow windows) is still under them. */
+.stage[data-side=right]:not([data-side-mode=full]):has(>.side:not([hidden]))>.cards{right:min(calc(var(--side-w) + 14px), calc(100% - var(--card-w) - 14px))}
 .shell[data-focus=dev] .cards{visibility:hidden} /* Dev Focus: the overlay view draws them above the editor */
 .card{position:relative;border-radius:11px;background:color-mix(in oklch,var(--popover) 95%,transparent);border:1px solid var(--border);backdrop-filter:blur(8px)}
 .card .open{display:grid;grid-template-columns:auto 1fr;gap:3px 9px;align-items:center;width:100%;padding:7px 28px 7px 10px;border:0;background:none;color:var(--foreground);font:inherit;font-size:12px;text-align:left;cursor:pointer;border-radius:inherit}
