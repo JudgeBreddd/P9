@@ -35,7 +35,7 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
   host.append(b);
   const place = () => { const rect = at(), v = view?.getBoundingClientRect();
     if ((!rect.width && !rect.height) || (v && (rect.bottom < v.top || rect.top > v.bottom))) return close(); // redrawn away, or scrolled out
-    b.style.left = Math.max(8, Math.min(rect.right - b.offsetWidth, innerWidth - b.offsetWidth - 8)) + 'px';
+    b.style.left = Math.max(8, Math.min(rect.left, innerWidth - b.offsetWidth - 8)) + 'px'; // O303: under the selection's left edge, where the comment box opens, not at the far end of a full-width line
     b.style.top = (rect.bottom + 4 + b.offsetHeight <= innerHeight - 8 ? rect.bottom + 4 : Math.max(8, rect.top - 4 - b.offsetHeight)) + 'px'; };
   b.onpointerdown = e => e.preventDefault(); // the selection stays while the button is pressed
   b.onclick = () => { close(); if (alive() && same()) pick(at()); };
