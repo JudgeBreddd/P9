@@ -166,9 +166,10 @@ select option::checkmark{color:var(--primary)}
 .stage:has(>.side:not([hidden]) .art)>.cards{top:72px}
 /* F10 B1: a side panel docked right is beside the page, so the cards sit at the page's top right, left of the panel, as they do
    with no panel; the panel's tabs and row buttons stay clickable. Only when a whole card fits beside the panel (data-cards-beside,
-   set by the side panel's resize hook in controller.mjs): else they keep their place over the panel, clear of Dev's editor strip.
-   ponytail: a full-screen panel (narrow windows) is still under them. */
-.stage[data-side=right][data-cards-beside]>.cards{right:calc(var(--side-w) + 14px)}
+   set by the side panel's resize hook in controller.mjs), and not in Dev Focus: there the overlay view would sit over the editor's
+   activity bar or title actions, so the cards keep their place over the panel (review round 1 of the redesign).
+   ponytail: a full-screen panel (narrow windows) and Dev's side chat are still under them, as before. */
+.shell:not([data-focus=dev]) .stage[data-side=right][data-cards-beside]>.cards{right:calc(var(--side-w) + 14px)}
 .shell[data-focus=dev] .cards{visibility:hidden} /* Dev Focus: the overlay view draws them above the editor */
 .card{position:relative;border-radius:11px;background:color-mix(in oklch,var(--popover) 95%,transparent);border:1px solid var(--border);backdrop-filter:blur(8px)}
 .card .open{display:grid;grid-template-columns:auto 1fr;gap:3px 9px;align-items:center;width:100%;padding:7px 28px 7px 10px;border:0;background:none;color:var(--foreground);font:inherit;font-size:12px;text-align:left;cursor:pointer;border-radius:inherit}
