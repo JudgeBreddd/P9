@@ -967,7 +967,10 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   console.log('NOTE side chat: ' + JSON.stringify(await shell.evaluate(() => ({ side: document.querySelector('#side').getBoundingClientRect().toJSON(), page: [innerWidth, innerHeight] }))));
   const seen = await shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
     const side = document.querySelector('#side'), sc = document.querySelector('#sideChats'), s = box(side);
-    const chips = [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ ...box(c), shown: !!c.offsetParent && getComputedStyle(c).visibility !== 'hidden' }));
+    // On top at its centre (not covered), and no ancestor faded out: drawn, not only laid out.
+    const op = e => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
+    const top = c => { const r = c.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && (c.contains(at) ? 'chip' : at.tagName + '#' + at.id + '.' + String(at.className).slice(0, 40)); };
+    const chips = [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ ...box(c), top: top(c), opacity: op(c), shown: !!c.offsetParent && getComputedStyle(c).visibility !== 'hidden' && op(c) > 0.5 && top(c) === 'chip' }));
     return { side: s, sideChats: box(sc), sideChatsShown: !!sc?.offsetParent, chips, inside: chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
   console.log('NOTE side chat seen: ' + JSON.stringify(seen));
   assert.equal(seen.inside, true, 'the three chips are drawn inside the side chat: ' + JSON.stringify(seen));
