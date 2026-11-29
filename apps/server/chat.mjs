@@ -507,6 +507,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
   const commands = new WeakSet();
+  const scripted = new WeakSet(); // #620 r1 #2 (O293): a sprint script's note or prompt (script, below)
   const goalSending = new Set(); // O265: chats with a goal-line press on its way (setGoal)
   let noteCount = 0;
   // A chat's waiting notes: from memory, or after a restart from prefs, each rebuilt as a note from its sender.
@@ -1955,6 +1956,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
+      if (scripted.has(body) && conversation.archived) { release(); return refused(409, 'chat-archived'); }
       let images = body?.images ?? [];
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
@@ -2077,6 +2079,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // a newer prompt that claimed the chat after a Stop meanwhile has its own token.
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
+      // #620 r1 #2 (O293): a sprint script's prompt to a chat archived while the note was read starts nothing; the chat goes back as it was.
+      if (scripted.has(body) && mine && now === 'turn' && !stops.has(id) && row(id).archived) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
@@ -2490,13 +2494,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     answering: (id) => !!live.get(id)?.solo,
     // A note for chat id from the chat `from` (notes, above). A running turn that cannot take it now leaves it parked.
     // title: the sender's name shown in the chat window, for a sender that is not a chat (the owner's note, server.mjs).
-    async note(id, text, from, title) {
+    async note(id, text, from, title, byScript) {
       const body = { text };
+      if (byScript) scripted.add(body);
       if (title) titles.set(body, title);
       waitingFor(id); // FIX1 (#241): notes kept over a restart are numbered first, so a new one sorts after them
       notes.set(body, noteCount += 1);
       const result = await api.prompt(id, body, undefined, from);
-      return result.status === 409 && !['moving', 'moved'].includes(result.error) ? park(id, body) : result;
+      return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
+    },
+    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the chat,
+    // and a prompt again after the project note is read, where its turn starts (a chat archived meanwhile). Only a script's:
+    // ponytail: a prompt that waited for a running turn's end goes on as a new message (drain) without this check.
+    script(id, action, text) {
+      if (action === 'note') return api.note(id, text, 'p9', undefined, true);
+      const body = { text, when: 'queue' }; scripted.add(body);
+      return api.prompt(id, body, undefined, 'p9');
     },
     // daemon-10: a slash command P9 chose (delegate.mjs compact_chat), alone in the prompt; refused during a turn.
     command(id, text, from) {
