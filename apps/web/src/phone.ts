@@ -373,7 +373,9 @@ async function jump() {
   flying.forEach(([id], i) => { if (ends[i].status === 'fulfilled') stubs.delete(id); });
   const old = { events: state.events, cursor: state.cursor, base: state.base, stubs, byChat: new Map(byChat), older: new Map(older) };
   state.events = []; byChat.clear(); older.clear(); state.cursor = 0;
-  try { await replay(); } catch (error) {
+  // The replay keeps only the newest blocks, so a chat's last 'folder' event may be gone: its folder is read again (#617 r1),
+  // and a read started before the replay is dropped when it answers (#617 r2).
+  try { await replay(); phoneFolders.clear(); phoneFoldersLoading.clear(); folderEra += 1; } catch (error) {
     Object.assign(state, { events: old.events, cursor: old.cursor, base: old.base, stubs: old.stubs });
     byChat.clear(); for (const [k, v] of old.byChat) byChat.set(k, v); older.clear(); for (const [k, v] of old.older) older.set(k, v);
     throw error;
@@ -775,8 +777,11 @@ function route(id: string) {
 function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
-const phoneFolders = new Map<string, { folder: string; workspace: string }>();
+const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean }>();
+// O12 piece 3: the daemon's newest 'folder' event for a chat (published by a folder read or a turn end that found a change).
+const folderMoves = perChat((events) => events.findLast((event) => event.type === 'folder'));
 const phoneFoldersLoading = new Set<string>();
+let folderEra = 0; // a catch-up (jump) starts a new one; a folder read from an older one is dropped
 const phoneFolderLine = document.createElement('p');
 phoneFolderLine.className = 'chat-folder-readonly'; phoneFolderLine.hidden = true; one('#events').before(phoneFolderLine);
 function render() {
@@ -823,20 +828,27 @@ function render() {
   }
   patch(events, shown); watchShots(picked, events);
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
-  const info = phoneFolders.get(picked);
-  if (!info && !phoneFoldersLoading.has(picked)) {
-      phoneFoldersLoading.add(picked);
-      request('/chat/' + encodeURIComponent(picked) + '/folder').then(r => {
-        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace) });
-        if (openId === picked) render();
-      }).catch(() => {}).finally(() => phoneFoldersLoading.delete(picked));
+  const asked = phoneFolders.get(picked);
+  if (!asked && !phoneFoldersLoading.has(picked)) {
+      phoneFoldersLoading.add(picked); const after = state.cursor, era = folderEra;
+      request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
+        if (era !== folderEra) return;
+        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '', after: Number(r.cursor) || 0 });
+      }, (error) => { // shown as unavailable, asked again on a draw 5 s later
+        if (era !== folderEra) return;
+        // A 404 that names the daemon's own 'folder' event keeps its cursor, so an older event the phone holds does not win (#618 r1).
+        const cursor = Number(error?.body?.cursor);
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
+      }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
+  const info = phoneFolder(picked);
   phoneFolderLine.hidden = !blocks.length || !info;
-  if (info) phoneFolderLine.textContent = info.folder;
+  if (info) phoneFolderLine.textContent = info.folder + (info.branch ? ' · ' + info.branch : '');
   if (!blocks.length) {
     const item = state.conversations.find(entry => entry.id === picked);
-    const folder = info?.folder ?? 'Loading folder…';
-    const canPick = !!info && !item?.project && !item?.sent;
+    const folder = info ? info.folder + (info.branch ? ' · ' + info.branch : '') : 'Loading folder…';
+    // The picker needs a read that answered (its workspace); the line may show a newer event meanwhile (#618 r2).
+    const canPick = !!asked && !asked.unavailable && !!info && !info.unavailable && !item?.project && !item?.sent;
     events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
   }
   if (stuck) body.scrollTop = body.scrollHeight;
@@ -878,9 +890,15 @@ one('#sheetBody').addEventListener('click', (event) => {
   if (one('#pinned').innerHTML) one('#sheetBody').innerHTML = one('#pinned').innerHTML; else sheet.close();
 });
 let pickChatAt = '', pickChatWhole = false, pickChatWorkspace = '';
+// The folder a chat shows (#618 r1): the read's answer, or a folder event newer than it. The picker also needs the read's own
+// answer to be available, for its workspace (#618 r2).
+function phoneFolder(id: string) {
+  const asked = phoneFolders.get(id), moved = asked && folderMoves(id), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;
+  return asked && move ? { ...asked, folder: move.folder ? String(move.folder) : 'Folder unavailable', branch: move.branch ? String(move.branch) : '', unavailable: !move.folder } : asked;
+}
 async function showChatFolders(at = '') {
-  const id = openId, info = phoneFolders.get(id); if (!info) return;
-  pickChatWorkspace = info.workspace;
+  const id = openId, asked = phoneFolders.get(id), info = phoneFolder(id); if (!asked || asked.unavailable || !info || info.unavailable) return;
+  pickChatWorkspace = asked.workspace;
   try {
     let result: Json, dirs: { path: string; name: string }[], parent: string | null;
     try {

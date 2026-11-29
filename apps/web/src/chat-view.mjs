@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pastedFiles, quoted, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept } from './helpers.mjs';
+import { pastedFiles, quoted, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
@@ -593,12 +593,19 @@ function chatFolder(s) {
   if (!s.live) return s.cwd;
   if (!s.folderAsked) {
     s.folderAsked = true;
+    // O12 piece 3: the read answers with a 'folder' event (its cursor, a 404 too); it and the events keep the newest
+    // (folderAt), and an answer without a cursor (the transport failed) never hides a folder already shown (#617 r2).
     outer.liveChat.call('chatFolder', { id: s.id }, { quiet: true }).then(r => {
-      s.cwd = r.status === 200 ? r.body.folder : 'Folder unavailable'; renderChats();
-    }).catch(() => { s.cwd = 'Folder unavailable'; renderChats(); });
+      const at = typeof r.body?.cursor === 'number' ? r.body.cursor : undefined;
+      if (!folderTakes(at, s.folderAt)) return;
+      s.cwd = r.status === 200 ? r.body.folder : 'Folder unavailable'; s.branch = r.status === 200 && r.body.branch || null;
+      if (at !== undefined) s.folderAt = at; renderChats();
+    }).catch(() => { if (folderTakes(undefined, s.folderAt)) { s.cwd = 'Folder unavailable'; renderChats(); } });
   }
   return s.cwd;
 }
+// O12 piece 3: the branch beside the folder, from the folder read or the newest 'folder' event.
+const branchOf = s => s.live && s.branch ? ` · <span class="chat-branch" title="Git branch of this folder">${esc(s.branch)}</span>` : '';
 
 function pillPick(item) {
   const s = sess(PM.sid); if (!s || item.getAttribute('aria-disabled') === 'true') return;
@@ -628,8 +635,8 @@ function pane(s, i, bare) {
   // D14: a chat on its way to the server, or gone there, takes no messages here.
   const away = s.state === 'moving' || s.state === 'moved', frozen = s.readonly || away || !!s.leaving;
   const stateLabel = { running: 'Running', stopped: s.readonly ? 'Read-only · history' : 'Stopped', idle: 'Not started', stopping: 'Stopping…', moving: 'Moving to the remote…', moved: 'Moved to ' + (s.movedTo || 'the remote') }[s.state];
-  const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
-    : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}</p>${shown(s)}${pending(s)}</div>`;
+  const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
+    : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
   return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">
     ${(sprintDoor(), sprintCard(s))}
     <div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
@@ -1357,6 +1364,7 @@ function applyChat(ev, into) {
     case 'error': s.events.push({ t: 'error', text: d.message }); s.working = false; if (d.ends && s.prompted && !into) { settle(); return s; } break;
     // N1: the daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
     case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
+    case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; } break;
     case 'renamed': s.title = d.title; s.named = true; break;
     case 'archived': s.archived = !!d.archived; break;
     case 'askable': s.askable = !!d.on; break;

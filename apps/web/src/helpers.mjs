@@ -305,3 +305,6 @@ export const setupShown = record => Object.entries(record).filter(([, v]) => v?.
 export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
   + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
     + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
+// O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
+// cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
+export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);

@@ -7,6 +7,7 @@ import { deflateSync, crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, openFiles } from './helpers.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
@@ -777,6 +778,9 @@ test('Agent images: a generated image and a reply\'s image show at their real si
 test('Chat folder: a new chat shows its folder and replaces only an unsent chat', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   await mkdir(path.join(instance.workspace, 'proj/sub'), { recursive: true });
+  // O12 piece 3: proj/sub is a git repository, so its branch shows beside the folder and follows a switch after a turn.
+  const gitSub = (...args) => execFileSync('git', args, { cwd: path.join(instance.workspace, 'proj/sub') });
+  gitSub('init', '-q', '-b', 'o12-sub');
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-folder-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
@@ -796,9 +800,21 @@ test('Chat folder: a new chat shows its folder and replaces only an unsent chat'
   const pane = page.locator('.pane[data-id="' + chats[0].id + '"]');
   await pane.locator('.composer textarea').fill('cwd'); await pane.locator('.composer textarea').press('Enter');
   await pane.locator('.hist', { hasText: 'cwd:new:' + path.join(instance.workspace, 'proj/sub') }).waitFor({ timeout: 20000 });
+  await pane.locator('.chat-folder-readonly', { hasText: ' · o12-sub' }).waitFor({ timeout: 10000 });
+  gitSub('symbolic-ref', 'HEAD', 'refs/heads/o12-next');
   for (const text of ['hello', 'again']) { await pane.locator('.composer textarea').fill(text); await pane.locator('.composer textarea').press('Enter'); await pane.locator('.hist', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); }
   assert.equal(await pane.locator('[data-chat-folder]').count(), 0, 'folder cannot change after sending');
-  assert.equal(await pane.locator('.chat-folder-readonly').innerText(), path.join(instance.workspace, 'proj/sub'));
+  await pane.locator('.chat-folder-readonly', { hasText: ' · o12-next' }).waitFor({ timeout: 10000 });
+  assert.equal(await pane.locator('.chat-folder-readonly').innerText(), path.join(instance.workspace, 'proj/sub') + ' · o12-next');
+  // A Stop (no turn end) is followed by the new branch too (#616 r1).
+  await call(instance, `/chat/${chats[0].id}/prompt`, 'POST', { text: 'slow' });
+  await pane.locator('.working').waitFor({ timeout: 15000 });
+  gitSub('symbolic-ref', 'HEAD', 'refs/heads/o12-stop');
+  await call(instance, `/chat/${chats[0].id}/stop`, 'POST', {});
+  await pane.locator('.chat-folder-readonly', { hasText: ' · o12-stop' }).waitFor({ timeout: 15000 });
+  // The first turn end records the branch, then one folder event per switch: 'again' changed nothing and sent none.
+  const folders = (await call(instance, `/chat/events?after=0&only=${chats[0].id}`)).events.filter((event) => event.type === 'folder');
+  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-sub', 'o12-next', 'o12-stop']);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT desktop-folder-readonly ' + (await page.screenshot()).toString('base64'));
   await page.click('#newBtn');
   await page.waitForFunction(async () => (await window.p9.chat('list')).body.conversations.length === 2, null, { timeout: 10000 });

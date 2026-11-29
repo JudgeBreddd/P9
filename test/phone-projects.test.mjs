@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, http, authenticated, root } from './helpers.mjs';
@@ -65,6 +66,9 @@ test('phone: the chat list groups by project (point 12)', { timeout: 180000 }, a
 test('phone: an empty chat shows and changes its starting folder', { timeout: 180000 }, async (t) => {
   const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
   await mkdir(path.join(server.workspace, 'site'), { recursive: true });
+  // O12 piece 3: the folder is a git repository, so its branch shows beside it and follows a switch after a turn.
+  const gitSite = (...args) => execFileSync('git', args, { cwd: path.join(server.workspace, 'site') });
+  gitSite('init', '-q', '-b', 'o12-site');
   await until(async () => (await call(server, '/chat?lists=fresh')).lists?.claude?.state === 'ok', 'the agent model list is available');
   const original = (await call(server, '/chat', { provider: 'claude' })).conversation;
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -75,8 +79,51 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
   await page.goto(server.origin + '/phone/'); await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf); await page.reload();
+  // #618 r1: a folder read whose 404 is newer than a folder event the phone already has: the line says unavailable and the
+  // empty chat offers no picker (the 404's cursor is kept; the line and the picker read one folder state).
+  await mkdir(path.join(server.workspace, 'o12-plain'), { recursive: true });
+  const plainChat = (await call(server, '/chat', { provider: 'claude', folder: 'o12-plain' })).conversation;
+  // A #chat= change names only a chat the phone already lists, so wait for the new chat before the hash change (CI race).
+  await until(() => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), plainChat), 'the phone lists the new chat');
+  let answer;
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
+  await page.goto(server.origin + '/phone/#chat=' + plainChat);
+  await until(async () => !!answer, 'the phone folder read, held');
+  // Every events read from the available event on is held, so the phone has that event and not the newer unavailable one.
+  let known, holdFrom, wakeEvents; const knownAt = new Promise((resolve) => { known = resolve; }), eventsAsleep = new Promise((resolve) => { wakeEvents = resolve; });
+  const eventReads = (url) => new URL(url).pathname.endsWith('/chat/events');
+  await page.route(eventReads, async (route) => {
+    const from = await knownAt, after = Number(new URL(route.request().url()).searchParams.get('after'));
+    if (after >= from) await eventsAsleep;
+    await route.continue().catch(() => {});
+  });
+  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && (await r.text().catch(() => '')).includes('"type":"folder"'), { timeout: 30000 });
+  const available = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(available.status, 200); holdFrom = available.cursor; known(holdFrom);
+  await gotFolder;
+  await rename(path.join(server.workspace, 'o12-plain'), path.join(server.workspace, 'o12-plain-gone'));
+  const gone = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
+  await answer({ error: 'folder-unavailable', cursor: gone.cursor }); const answered = Date.now();
+  await page.waitForTimeout(1000); // drawn, and well before its 5 s retry asks again
+  assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');
+  assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker for a folder the daemon says is gone');
+  // #618 r2 (cut): the folder comes back and its event reaches the phone before the read's 5 s retry. The line shows it, but
+  // the picker waits for a read that answered (a failed one has no workspace, so the root would be saved as an absolute path).
+  await rename(path.join(server.workspace, 'o12-plain-gone'), path.join(server.workspace, 'o12-plain'));
+  const back = await call(server, '/chat/' + plainChat + '/folder');
+  assert.equal(back.status, 200); assert.ok(back.cursor > gone.cursor, 'the folder is back as a newer event');
+  wakeEvents(); await page.unroute(eventReads);
+  await page.locator('#events .empty', { hasText: path.join(server.workspace, 'o12-plain') }).waitFor({ timeout: 2000 });
+  assert.ok(Date.now() - answered < 4500, 'checked before the retry reads again');
+  assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker until a read answers with the workspace');
+  assert.equal((await call(server, '/chat/' + plainChat + '/delete', {})).status, 200); // the steps below count one chat
+  await page.goto(server.origin + '/phone/');
+  // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => route.abort(), { times: 1 });
   await page.locator(`[data-chat="${original}"]`).click();
-  await page.locator('[data-chat-folder]').filter({ hasText: server.workspace }).waitFor();
+  await page.locator('#events', { hasText: 'Folder unavailable' }).waitFor({ timeout: 15000 });
+  await page.locator('[data-chat-folder]').filter({ hasText: server.workspace }).waitFor({ timeout: 15000 });
   assert.equal(await page.locator('#gap').isHidden(), true, 'no gap before swap');
   await page.waitForFunction(() => [...document.querySelectorAll('#model option')].some(o => o.value === 'haiku'), null, { timeout: 20000 });
   await page.click('#modePill'); await page.click('#sheet[open] [data-mode="Plan"]');
@@ -119,9 +166,51 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await page.locator('#events', { hasText: '[image image/png' }).waitFor({ timeout: 20000 });
   await page.locator('#prompt').fill('cwd'); await page.locator('#composer button[type=submit]').click();
   await page.locator('#events', { hasText: 'cwd:new:' + path.join(server.workspace, 'site') }).waitFor({ timeout: 20000 });
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-site' }).waitFor({ timeout: 10000 });
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-next');
   for (const text of ['hello', 'again']) { await page.locator('#prompt').fill(text); await page.locator('#composer button[type=submit]').click(); await page.locator('#events', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); }
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'sent chat cannot change folder');
-  assert.equal(await page.locator('.chat-folder-readonly').innerText(), path.join(server.workspace, 'site'));
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-next' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('.chat-folder-readonly').innerText(), path.join(server.workspace, 'site') + ' · o12-next');
+  // The daemon sends a 'folder' event only when a turn end changed the folder or branch: a turn that changed nothing still
+  // ends on its own end event.
+  const say = async (text) => { await page.locator('#prompt').fill(text); await page.locator('#composer button[type=submit]').click(); await page.locator('#events', { hasText: 'echo:' + text }).waitFor({ timeout: 20000 }); };
+  const newest = async () => (await call(server, '/chat/events?after=0&tail=1&only=' + id)).events.at(-1);
+  await say('same');
+  await until(async () => (await newest()).type === 'turn-end', 'the unchanged turn ends');
+  // A folder read that answers after a newer folder event does not win (#616): the page opens again with its read held,
+  // answering what the daemon said before the switch.
+  const before = (await newest()).cursor;
+  let release;
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { release = () => route.fulfill({ json: { folder: path.join(server.workspace, 'site'), workspace: server.workspace, branch: 'o12-next', cursor: before } }); }, { times: 1 });
+  await page.reload();
+  await until(async () => !!release, 'the held folder read');
+  gitSite('symbolic-ref', 'HEAD', 'refs/heads/o12-new');
+  await say('new');
+  await until(async () => (await newest()).type === 'folder', 'the folder event after the switch');
+  await release();
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
+  const folders = (await call(server, '/chat/events?after=0&only=' + id)).events.filter((event) => event.type === 'folder');
+  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-site', 'o12-next', 'o12-new'], 'the first turn end records the branch, then one event per switch, none for the unchanged turns');
+  // #617 r1: a catch-up (a full page behind) keeps only the newest blocks, which no longer hold the folder event; the line
+  // keeps the newest branch, not the held read's older one. #617 r2: a folder read started before the catch-up and answered
+  // after it (the older branch) is dropped, and the line reads again.
+  let late, asks = 0;
+  const folderReads = async (route) => { asks += 1; if (asks === 1) return route.abort(); late = () => route.fulfill({ json: { folder: path.join(server.workspace, 'site'), workspace: server.workspace, branch: 'o12-next', cursor: before } }); };
+  await page.route(/\/chat\/[^/]+\/folder$/, folderReads, { times: 2 });
+  await page.reload(); // its first folder read fails; the one 5 s later is held across the catch-up
+  await until(async () => !!late, 'the folder read held across the catch-up');
+  let wake; const asleep = new Promise((resolve) => { wake = resolve; });
+  const reads = (url) => new URL(url).pathname.endsWith('/chat/events');
+  await page.route(reads, async (route) => { await asleep; await route.continue().catch(() => {}); });
+  const mark = (await newest()).cursor;
+  await call(server, '/chat/' + id + '/prompt', { text: 'stream 600' });
+  await until(async () => { const last = await newest(); return last.type === 'turn-end' && last.cursor > mark + 500; }, 'the streamed turn ends, a full page behind');
+  wake();
+  await page.locator('text=step 600 done. >> visible=true').first().waitFor({ timeout: 60000 });
+  await page.unroute(reads);
+  await late();
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-folder-readonly ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.locator('#gap').isHidden(), true, 'the empty chat swap does not report a history gap');
   assert.notEqual(id, original);
