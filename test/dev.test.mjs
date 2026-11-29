@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron, chromium } from '@playwright/test';
+import { _electron } from '@playwright/test';
 import { root, daemon, shellReady, http, authenticated } from './helpers.mjs';
 import { sddl, userSid } from './win-acl.mjs';
 import { editorFor } from './editor-fixture.mjs';
@@ -962,15 +962,11 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   got = await chips();
   assert.deepEqual(got.map(c => c.label), ['kept.md', 'kept.md:2-3', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
   assert.equal(got[2].title, path.join(instance.workspace, 'docs', 'deep.md'));
-  // page.screenshot leaves out the Dev view (a native view over the shell): stack each view's picture at its bounds (desktop-c23).
-  const layers = await app.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0], out = [{ b: { x: 0, y: 0, ...win.getContentBounds() }, png: (await win.webContents.capturePage()).toPNG().toString('base64') }];
-    for (const c of win.contentView.children) if (c.getVisible()) out.push({ b: c.getBounds(), png: (await c.webContents.capturePage()).toPNG().toString('base64') });
-    return out;
-  });
-  const browser = await chromium.launch(), board = await browser.newPage({ viewport: { width: layers[0].b.width, height: layers[0].b.height } });
-  await board.setContent('<body style="margin:0;background:#000">' + layers.map(l => `<img style="position:absolute;left:${l.b.x}px;top:${l.b.y}px;width:${l.b.width}px;height:${l.b.height}px" src="data:image/png;base64,${l.png}">`).join(''));
-  await shot(board, 'f10-c2-dev-to-chat'); await browser.close();
+  // The side chat with its chips, and the Dev page beside it (each page's own picture: the shell's window picture leaves out
+  // the Dev view, which is a native view over it).
+  console.log('NOTE side chat: ' + JSON.stringify(await shell.evaluate(() => ({ side: document.querySelector('#side').getBoundingClientRect().toJSON(), page: [innerWidth, innerHeight] }))));
+  await shell.locator('#side').screenshot({ type: 'jpeg', quality: 80 }).then(png => console.log('SHOT f10-c2-side-chat ' + png.toString('base64')));
+  await shot(dev, 'f10-c2-dev');
   // Nothing was sent: the chat has no user event.
   const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!events.some(e => e.type === 'user'), 'nothing sent');
