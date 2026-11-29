@@ -51,7 +51,7 @@ async function events(credentials, match, after = 0) {
     seen.push(...result.body.events);
     after = result.body.cursor;
     const hit = result.body.events.find(match);
-    if (hit) return { hit, seen, cursor: after };
+    if (hit) return { hit, seen, cursor: hit.cursor }; // O278 (d): the hit's cursor, so a chained wait sees the rest of its batch
   }
   throw new Error('event-timeout');
 }

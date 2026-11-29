@@ -27,7 +27,7 @@ async function until(instance, match, after = 0) {
     const { body } = await call(instance, `/chat/events?after=${after}&wait=2000`);
     after = body.cursor;
     const hit = body.events.find(match);
-    if (hit) return { hit, cursor: after };
+    if (hit) return { hit, cursor: hit.cursor }; // O278 (d): the hit's cursor, so a later event in the same batch is not skipped
   }
   throw new Error('event-timeout');
 }

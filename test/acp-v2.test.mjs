@@ -20,7 +20,7 @@ async function until(instance, match, after = 0) {
     const { body } = await json(call(instance, `/chat/events?after=${after}&wait=2000`));
     seen.push(...body.events); after = body.cursor;
     const hit = body.events.find(match);
-    if (hit) return { hit, seen, cursor: after };
+    if (hit) return { hit, seen, cursor: hit.cursor }; // O278 (d): the hit's cursor, so a later event in the same batch is not skipped
   }
   throw new Error('event-timeout: ' + JSON.stringify(seen.slice(-6)));
 }

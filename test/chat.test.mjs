@@ -36,7 +36,10 @@ async function until(instance, match, after = 0) {
     seen.push(...body.events);
     after = body.cursor;
     const hit = body.events.find(match);
-    if (hit) return { hit, seen, cursor: after };
+    // O278 (d): the hit's own cursor, not the batch's: an event after the hit in the same batch (its turn-end, on a
+    // loaded runner) is then found by the next until() instead of skipped for good. end is the batch's: a watch for
+    // something that must NOT come starts there, with seen holding the rest of the batch (#611 r1).
+    if (hit) return { hit, seen, cursor: hit.cursor, end: after };
   }
   throw new Error('event-timeout: ' + JSON.stringify(seen.slice(-5)));
 }
@@ -160,7 +163,8 @@ test('O255: a send-now after Stop is refused, and the Stop hands the message bac
   assert.equal(now.status, 409, now.text);
   const back = await until(instance, (e) => e.conversation === id && e.type === 'unheld' && e.data.id === held.body.held, cursor);
   assert.equal(back.hit.data.why, 'cancelled');
-  const late = await json(call(instance, `/chat/events?after=${back.cursor}&wait=1500`));
+  const late = await json(call(instance, `/chat/events?after=${back.end}&wait=1500`));
+  assert.ok(!late.body.events.some((e) => back.seen.some((s) => s.cursor === e.cursor)), 'the watch re-read the poll it came from');
   assert.ok(![...back.seen, ...late.body.events].some((e) => e.conversation === id && e.type === 'user' && e.data.text === 'after the stop'), 'sent after the Stop');
   console.log('PASS O255 stop beats now: bolt after Stop 409, the message handed back cancelled, never sent');
 });
@@ -195,7 +199,12 @@ test('O267: Interrupt while the previous prompt is still setting its model waits
   assert.ok(now.body.held, 'held for the starting turn\'s end: ' + now.text);
   assert.equal((await first).status, 202, 'the first prompt still ran');
   await unlink(path.join(instance.workspace, 'slow-config'));
+  // O278 (d): let the held turn end first, so one poll gets its user event and its turn-end together (as on a loaded
+  // runner); the next until() must still find that turn-end.
+  const ended = (es) => { const u = es.findIndex((e) => e.type === 'user' && e.data.text === 'right after'); return u >= 0 && es.slice(u).some((e) => e.type === 'turn-end'); };
+  for (const end = Date.now() + 30000; !ended((await json(call(instance, `/chat/events?after=${warm.cursor}&only=${id}`))).body.events); await new Promise((r) => setTimeout(r, 100))) assert.ok(Date.now() < end, 'the held turn never ended');
   const user = await until(instance, (e) => e.conversation === id && e.type === 'user' && e.data.text === 'right after', warm.cursor);
+  assert.ok(ended(user.seen.filter((e) => e.conversation === id)), 'the held turn\'s end came in the same poll as its user event');
   const texts = user.seen.filter((e) => e.conversation === id && e.type === 'user').map((e) => e.data.text);
   assert.deepEqual(texts.slice(-2), ['first, on opus', 'right after'], 'after the turn it waited for: ' + JSON.stringify(texts));
   // Review 11: its own turn, after the first one's end (not steered into it).
@@ -203,8 +212,10 @@ test('O267: Interrupt while the previous prompt is still setting its model waits
   const firstEnd = at((e) => e.type === 'turn-end'), after = at((e) => e.type === 'user' && e.data.text === 'right after');
   assert.ok(firstEnd >= 0 && firstEnd < after, 'the first turn ended before it: ' + JSON.stringify(mine.map((e) => e.type)));
   assert.ok(!user.hit.data.steered, 'went as its own prompt, not steered');
-  const late = await json(call(instance, `/chat/events?after=${user.cursor}&wait=1500`));
-  assert.ok(!late.body.events.some((e) => e.conversation === id && e.type === 'user' && e.data.text === 'right after'), 'sent once');
+  const late = await json(call(instance, `/chat/events?after=${user.end}&wait=1500`));
+  // #611 r1: the watch waits for new events; one that re-reads the poll's own tail answers at once and watches nothing.
+  assert.ok(!late.body.events.some((e) => user.seen.some((s) => s.cursor === e.cursor)), 'the sent-once watch re-read the poll it came from');
+  assert.equal([...user.seen, ...late.body.events].filter((e) => e.conversation === id && e.type === 'user' && e.data.text === 'right after').length, 1, 'sent once');
   const done = await until(instance, (e) => e.conversation === id && e.type === 'turn-end', user.cursor);
 
   // Review 11: a start that then fails (the setting is refused) is that turn's end for the Interrupt: it goes at once,
