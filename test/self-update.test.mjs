@@ -18,7 +18,7 @@ import { newer } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
-import { updateServer, names } from '../apps/desktop/server-update.mjs';
+import { updateServer, updateAsker, slimOnce, names } from '../apps/desktop/server-update.mjs';
 import { rebuildStandIns } from '../apps/server/server.mjs';
 
 const skip = process.platform === 'win32' ? 'a server update is Linux only (systemd, a source checkout)' : false;
@@ -300,11 +300,6 @@ test('W1: every build kind asks with both versions before it changes the server;
   const { run } = laptop(instance, { version: NEXT, checkout, deadline: 1000, ask: async () => true });
   assert.notEqual((await run()).phase, 'gone');
   assert.equal((await call(instance, '/update/status')).job.version, NEXT);
-  // The app's dialog: both versions in it, "Not now" the cancel, and the connect passes it (main.mjs, Electron only).
-  const main = await readFile(path.join(root, 'apps/desktop/main.mjs'), 'utf8');
-  assert.match(main, /message: 'P9 on ' \+ host \+ ' is ' \+ there \+ '\. This app is ' \+ here \+ '\.'/);
-  assert.match(main, /buttons: \['Not now', 'Update to ' \+ here\], defaultId: 1, cancelId: 0/);
-  assert.match(main, /ask: askUpdate, tell:/);
 });
 
 // W1 in the window: the app itself, connected through the stand-in ssh to a server that says an older version, raises its
@@ -394,6 +389,21 @@ test('W1 in the window: the app raises the two-versions box on connect; Not now 
     assert.equal((await app.evaluate(() => globalThis.asked)).length, 1, 'asked again after Not now, ' + which + ' connect');
   }
   assert.deepEqual([(await call(remote, '/update/status')).job ?? null, await lines(remote.log.pnpm), await leftovers(remote)], [null, [], []]);
+});
+
+test('W1: the app\'s dialog names both versions, Not now is the cancel and is kept for that host and pair this launch', async () => {
+  // updateAsker (main.mjs's askUpdate, Electron's message box in a real app): both versions in it, "Not now" the cancel. Not now is kept for
+  // that host and pair until the next launch; another pair or host is asked.
+  const shown = [], answers = [0, 1, 1], askUpdate = updateAsker(async (options) => { shown.push(options); return { response: answers.shift() }; });
+  assert.equal(await askUpdate({ host: 'h', server: '0.1.5', app: NEXT }), false);
+  assert.deepEqual(shown[0], { type: 'question', title: 'Update P9 on h?', message: 'P9 on h is 0.1.5. This app is ' + NEXT + '.',
+    detail: 'Update the server to ' + NEXT + '? It waits for running turns to finish, then restarts. Not now leaves it on 0.1.5.',
+    buttons: ['Not now', 'Update to ' + NEXT], defaultId: 1, cancelId: 0, noLink: true });
+  assert.equal(await askUpdate({ host: 'h', server: '0.1.5', app: NEXT }), false);
+  assert.equal(shown.length, 1, 'Not now is not asked again this launch');
+  assert.equal(await askUpdate({ host: 'h', server: '0.1.4', app: NEXT }), true);
+  assert.equal(await askUpdate({ host: 'other', server: '0.1.5', app: NEXT }), true);
+  assert.equal(shown.length, 3);
 });
 
 // O95: W1's connect (#149) makes the switch again when a call's answer does not come back, so a second switch to the
@@ -604,17 +614,19 @@ test('update, laptop: a server with no /update routes (before 0.1.6) is too-old,
 });
 
 // Review 2 L2: a slim remote still on the old version after this launch reinstalled over it says so once (still-older),
-// instead of installing again on every connect. main.mjs keeps the version it reinstalled over, per host.
+// instead of installing again on every connect. main.mjs keeps the version it reinstalled over, per host (slimOnce).
 test('update, slim: one reinstall per old version; still older after it is said, not installed again', { timeout: 30000 }, async () => {
-  const seen = new Set(), events = [];
-  const reinstall = (old) => (seen.has(old) ? false : void seen.add(old));
+  const events = [], first = slimOnce();
+  // main.mjs's reinstall: false when this host and old version had its one reinstall, else it reinstalls (no answer).
+  const reinstall = (old) => (first('test', old) ? undefined : false);
   const run = () => updateServer({ state: null, check: async () => ({ version: '0.1.5' }), version: NEXT, checkout: null, host: 'test', reinstall, tell: (event) => { events.push(event); } });
   assert.equal((await run()).phase, 'reinstall');
   assert.deepEqual(events, []);
   assert.deepEqual(await run(), { phase: 'failed', host: 'test', version: NEXT, error: 'still-older' });
   assert.deepEqual(events, [{ phase: 'failed', host: 'test', version: NEXT, error: 'still-older' }]);
-  const main = await readFile(path.join(root, 'apps/desktop/main.mjs'), 'utf8');
-  assert.match(main, /if \(slimTried\.get\(serverHost\) === old\) return false;[^\n]*\n\s*slimTried\.set\(serverHost, old\); runInstall\(\);/);
+  const again = slimOnce();
+  assert.deepEqual([again('a', '0.1.5'), again('a', '0.1.5'), again('b', '0.1.5'), again('a', '0.1.4'), again('a', '0.1.5')], [true, false, true, true, true],
+    'one per host and old version: another host or version reinstalls');
   console.log('PASS L2: first connect reinstalls, the second with the same old version says still-older once');
 });
 

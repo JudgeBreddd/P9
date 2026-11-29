@@ -47,6 +47,28 @@ async function push(state, checkout, target) {
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 
+// W1 (ask first, one rule for every build kind): a dialog naming both versions before this app changes the server's P9.
+// box(options) shows it (main.mjs: the update window's message box, or the app's). Not now leaves it as it is, and that host
+// and pair are not asked again until the next launch.
+export function updateAsker(box) {
+  const declined = new Map();
+  return async ({ host, server: there, app: here }) => {
+    if (declined.get(host) === there + '>' + here) return false;
+    const options = { type: 'question', title: 'Update P9 on ' + host + '?', message: 'P9 on ' + host + ' is ' + there + '. This app is ' + here + '.',
+      detail: 'Update the server to ' + here + '? It waits for running turns to finish, then restarts. Not now leaves it on ' + there + '.',
+      buttons: ['Not now', 'Update to ' + here], defaultId: 1, cancelId: 0, noLink: true };
+    const { response } = await box(options);
+    if (response !== 1) declined.set(host, there + '>' + here);
+    return response === 1;
+  };
+}
+// Review 2 L2: a slim remote still on the old version after this launch reinstalled over it says still-older instead of
+// installing again on every connect. true: reinstall now (the first time for this host and old version, each launch).
+export function slimOnce() {
+  const tried = new Map();
+  return (host, old) => tried.get(host) === old ? false : (tried.set(host, old), true);
+}
+
 // tell(event): { phase, ... } for the window. live(): false once this connection is gone or replaced, which ends the follow.
 // check(): the tunnel's health check, which picks up the restarted daemon's new credentials (remote.mjs).
 // deadline: how long the follow waits for the server's end, then says so (timed-out) instead of waiting for ever.
