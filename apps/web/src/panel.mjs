@@ -338,8 +338,8 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // F10: the panel's two shortcuts, as registry entries (commands.mjs; the controller adds them and runs the keys).
   // Ctrl B collapses (the terminal and the editor keep their own Ctrl B: tmux's prefix, bold). Ctrl Tab flips to the chat
   // shown before this one (S.open keeps the last two, newest first). From the palette there is no key event (e undefined).
-  const commands = [['Collapse the panel', toggle, { keys: ['Ctrl B'], when: e => o.S.focus === 'chat' && !e?.target.closest?.('#dock, #devMain, .xterm, [contenteditable]') }],
-    ['Previous chat', () => openChat(o.S.open[1]), { keys: ['Ctrl Tab', 'Ctrl Shift Tab'], when: e => o.S.focus === 'chat' && !!o.S.open[1] && !e?.target.closest?.('#dock') }]];
+  const commands = [['Collapse the panel', toggle, { hint: 'Ctrl B', key: e => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === 'b', when: e => o.S.focus === 'chat' && !e?.target.closest?.('#dock, #devMain, .xterm, [contenteditable]') }],
+    ['Previous chat', () => openChat(o.S.open[1]), { hint: 'Ctrl Tab', key: e => e.ctrlKey && e.key === 'Tab', when: e => o.S.focus === 'chat' && !!o.S.open[1] && !e?.target.closest?.('#dock') }]];
   const api = { renderPanel, jumps, openChat, move, setOpen, loadProjects, closeMenu, openMenu, undoToast, commands, panel: P };
   // N1 points 9 and 10: the project page, New project, Archived, a chat's Rename, Archive and Delete (projects-view.mjs).
   // O261: not on the startup path. It loads once the window has loaded and is idle, as O118's terminal chunk, or at once

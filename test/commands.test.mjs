@@ -9,38 +9,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { matches, commands } from '../apps/web/src/commands.mjs';
+import { commands } from '../apps/web/src/commands.mjs';
 
 const ev = (code, key, mods = {}) => ({ code, key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods, prevented: 0, preventDefault() { this.prevented++; } });
 
-test('Commands: a key matches only with exactly its modifiers; letters by the key typed, digits and signs by place', () => {
-  assert.equal(matches('Ctrl K', ev('KeyK', 'k', { ctrlKey: true })), true);
-  assert.equal(matches('Ctrl K', ev('KeyV', 'k', { ctrlKey: true })), true, 'another layout: the K key is where V is');
-  assert.equal(matches('Ctrl K', ev('KeyK', 'k', { ctrlKey: true, shiftKey: true })), false, 'an extra Shift');
-  assert.equal(matches('Ctrl K', ev('KeyK', 'k')), false, 'no Ctrl');
-  assert.equal(matches('Cmd K', ev('KeyK', 'k', { metaKey: true })), true);
-  assert.equal(matches('Ctrl Shift N', ev('KeyN', 'N', { ctrlKey: true, shiftKey: true })), true);
-  assert.equal(matches('Ctrl 1', ev('Digit1', '1', { ctrlKey: true })), true);
-  assert.equal(matches('Alt 1', ev('Digit1', '¡', { altKey: true })), true, 'Alt changes the key typed, not the place');
-  assert.equal(matches('Ctrl 1', ev('Digit1', '1', { ctrlKey: true, altKey: true })), false, 'AltGr is Ctrl and Alt together');
-  assert.equal(matches('Ctrl `', ev('Backquote', '`', { ctrlKey: true })), true);
-  assert.equal(matches('Ctrl Shift =', ev('Equal', '+', { ctrlKey: true, shiftKey: true })), true);
-  assert.equal(matches('Ctrl -', ev('Minus', '-', { ctrlKey: true })), true);
-  assert.equal(matches('Ctrl 0', ev('Digit0', '0', { ctrlKey: true })), true);
-  assert.equal(matches('Ctrl Tab', ev('Tab', 'Tab', { ctrlKey: true })), true);
-  assert.equal(matches('Ctrl 0', ev('Numpad0', '0', { ctrlKey: true })), false);
-});
-
-test('Commands: palette rows show the first key, skip palette:false and a failing when(); a key runs the row\'s own run()', () => {
+test('Commands: rows show their hint, skip palette:false and a failing when(); a key runs its row\'s run() with the event', () => {
   const ran = [], cmds = commands(); let allowed = false;
-  const one = () => ran.push('one'), two = e => ran.push('two:' + !!e), hidden = () => ran.push('hidden');
-  cmds.add(['First thing', one, { keys: ['Ctrl 1', 'Alt 1'] }], ['Second thing', two, { keys: ['Ctrl 2'], when: () => allowed }],
-    ['Hidden', hidden, { keys: ['Ctrl K'], palette: false }], ['No key', () => ran.push('nokey')]);
+  const one = e => ran.push('one:' + !!e), two = () => ran.push('two'), hidden = () => ran.push('hidden');
+  cmds.add(['First thing', one, { hint: 'Ctrl 1', key: e => e.ctrlKey && e.code === 'Digit1' }],
+    ['Second thing', two, { hint: 'Ctrl 2', key: e => e.ctrlKey && e.code === 'Digit2', when: () => allowed }],
+    ['Hidden', hidden, { key: e => e.ctrlKey && e.key === 'k', palette: false }], ['No key', () => ran.push('nokey')]);
   assert.deepEqual(cmds.rows('').map(r => [r[0], r[3]]), [['First thing', 'Ctrl 1'], ['No key', undefined]]);
   assert.equal(cmds.rows('first')[0][1], one, 'the row runs the same function as the key');
-  assert.deepEqual(cmds.rows('THING'.toLowerCase()).map(r => r[0]), ['First thing']);
-  const e1 = ev('Digit1', '¡', { altKey: true });
-  assert.equal(cmds.key(e1), true); assert.equal(e1.prevented, 1);
+  assert.deepEqual(cmds.rows('thing').map(r => r[0]), ['First thing']);
+  const e1 = ev('Digit1', '1', { ctrlKey: true, shiftKey: true });
+  assert.equal(cmds.key(e1), true, 'the entry\'s own condition decides; extra modifiers are its business'); assert.equal(e1.prevented, 1);
   const e2 = ev('Digit2', '2', { ctrlKey: true });
   assert.equal(cmds.key(e2), false, 'when() fails: the key does nothing'); assert.equal(e2.prevented, 0, 'and leaves the key to the page');
   allowed = true;
@@ -48,7 +31,8 @@ test('Commands: palette rows show the first key, skip palette:false and a failin
   assert.deepEqual(cmds.rows('second').map(r => r[0]), ['Second thing']);
   assert.equal(cmds.key(ev('KeyK', 'k', { ctrlKey: true })), true, 'a palette:false entry still has its key');
   assert.equal(cmds.key(ev('KeyX', 'x', { ctrlKey: true })), false);
-  assert.deepEqual(ran, ['one', 'two:true', 'hidden']);
+  cmds.rows('first')[0][1]();
+  assert.deepEqual(ran, ['one:true', 'two', 'hidden', 'one:false'], 'a key passes its event; a row passes none');
 });
 
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -92,10 +76,20 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   assert.equal('Command palette' in shown, false); assert.equal('Previous chat' in shown, false);
   await page.keyboard.press('Control+k'); await until(async () => !await palOpen(), 'Ctrl K closes the palette again');
 
+  // #605 round 1: each key keeps main's own condition. Extra modifiers main let through still work.
+  await page.keyboard.press('Control+Shift+K'); await until(palOpen, 'Ctrl Shift K opens the palette, as on main');
+  await page.keyboard.press('Escape'); await until(async () => !await palOpen(), 'Escape closes it');
+  const dockShown = () => page.evaluate(() => !document.querySelector('#dock').hidden), was = await dockShown();
+  await page.keyboard.press('Control+Shift+Backquote'); await until(async () => await dockShown() !== was, 'Ctrl Shift ` toggles the terminal, as on main');
+  await page.keyboard.press('Control+Backquote'); await until(async () => await dockShown() === was, 'Ctrl ` toggles it back');
+  await page.evaluate(() => document.activeElement?.blur());
+
   // Zoom: the keys and the rows set the same zoom (the old listener's steps: 0.1, 0.5 to 3, Ctrl 0 back to 1).
   await page.keyboard.press('Control+Equal'); await zoomIs(1.1, 'Ctrl =');
   await page.keyboard.press('Control+Shift+Equal'); await zoomIs(1.2, 'Ctrl Shift =');
   await page.keyboard.press('Control+Minus'); await zoomIs(1.1, 'Ctrl -');
+  await page.keyboard.press('Control+Shift+Minus'); await zoomIs(1, 'Ctrl Shift -, as on main');
+  await page.keyboard.press('Control+Minus'); await zoomIs(0.9, 'Ctrl -');
   await page.keyboard.press('Control+Digit0'); await zoomIs(1, 'Ctrl 0');
   await pick('Zoom in'); await zoomIs(1.1, 'the Zoom in row');
   await pick('Reset zoom'); await zoomIs(1, 'the Reset zoom row');
@@ -110,6 +104,13 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   await page.keyboard.press('Control+Shift+N'); await until(async () => !await center(), 'and closes it');
   await pick('Notification Center'); await until(center, 'the row opens it');
   await page.keyboard.press('Control+Shift+N'); await until(async () => !await center(), 'its key closes what the row opened');
+  // Ctrl Shift N is the physical N key (main's e.code), whatever letter the layout types there.
+  await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyN', key: 'J', ctrlKey: true, shiftKey: true, bubbles: true })));
+  await until(center, 'Ctrl Shift N where the layout types J');
+  // The row only opens: picked over an open center, the center stays (main); only the key toggles.
+  await pick('Notification Center'); await page.waitForTimeout(300);
+  assert.equal(await center(), true, 'the Notification Center row leaves an open center open');
+  await page.keyboard.press('Control+Shift+N'); await until(async () => !await center(), 'its key closes it');
 
   // Focus keys and rows; in Dev focus the panel's Ctrl B is off (when), so neither its row nor its key acts.
   await page.keyboard.press('Control+2'); await until(() => focusOn('dev'), 'Ctrl 2 goes to Dev');
