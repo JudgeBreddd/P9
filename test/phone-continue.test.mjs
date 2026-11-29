@@ -472,8 +472,8 @@ for (const agent of ['claude', 'codex']) {
     await page.click('#sheet [data-open-plan="entries"]');
     const pf = page.frameLocator('#sheetBody .art-host iframe');
     await pf.locator('li', { hasText: 'Check it on the phone' }).waitFor({ timeout: 10000 });
-    assert.deepEqual(await pf.locator('li').evaluateAll((ls) => ls.map((l) => [l.textContent.trim(), getComputedStyle(l).textDecorationLine])),
-      [['Read the chat ledger', 'line-through'], ['Pin the plan above the composer (in progress)', 'none'], ['Check it on the phone', 'none']], 'O12: only the finished entry is struck through on the phone');
+    assert.deepEqual(await pf.locator('li').evaluateAll((ls) => ls.map((l) => [l.textContent.trim(), (l.querySelector(':scope > s, :scope > p > s')?.textContent ?? '').trim()])),
+      [['Read the chat ledger', 'Read the chat ledger'], ['Pin the plan above the composer (in progress)', ''], ['Check it on the phone', '']], 'O12: only the finished entry is struck through on the phone');
     await page.keyboard.press('Escape');
     // The agent's own MCP server (P9's) is how it pins; the fake agent hands over the command that starts it.
     await send('mcp');

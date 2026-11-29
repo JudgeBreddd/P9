@@ -29,12 +29,16 @@ const STYLE = '<style>:root{color-scheme:light dark}body{font:14px/1.55 system-u
 const page = (body, more = '') => `<!doctype html><html><head><meta charset="utf-8">${STYLE}</head><body>${body}${more}</body></html>`;
 const inline = value => JSON.stringify(value).replace(/</g, '\\u003c'); // a string literal that cannot close its <script>
 const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String(e && e.message || e).slice(0, 500) }, '*')";
+// O12: the Plan view (an artifact with plan: true) strikes a finished entry's own label, the inline text after a ticked box
+// up to the next block or the item's end, so a step nested under it is not struck. md escapes raw HTML, so an entry's text
+// cannot fake these tags. ponytail: a string pass over marked's checkbox markup; a marked upgrade that changes it shows in
+// artifacts.test's plan check.
+const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
+  (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
 export function frameDoc(a) {
   if (a.kind === 'html') return { html: a.src, runtimes: [] };
   if (a.kind === 'svg') return { html: page(a.src), runtimes: [] };
-  // O12: a ticked task item is struck through (the Plan panel's finished entries, on desktop and phone); the box sits in the
-  // item or, in a loose list, in its first paragraph. Only the item's own box counts, not a ticked item nested under it.
-  if (a.kind === 'markdown') return { html: page(md.parse(a.src), '<style>li:has(> input[type=checkbox]:checked, > p:first-child > input[type=checkbox]:checked) { text-decoration: line-through }</style>'), runtimes: [] };
+  if (a.kind === 'markdown') return { html: page(a.plan ? struck(md.parse(a.src)) : md.parse(a.src)), runtimes: [] };
   // A chat's file changes (controller.mjs openChange): text, its + and - lines tinted. P9 makes this kind; an agent cannot.
   if (a.kind === 'diff') return { html: page(`<pre>${String(a.src).split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>`,
     '<style>.add{background:#2ea0432e}.del{background:#f851492e}.hunk{opacity:.65}</style>'), runtimes: [] };

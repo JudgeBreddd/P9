@@ -3063,7 +3063,7 @@ function artOpen(art: Json) {
   dispatchEvent(new CustomEvent('p9-sheet', { detail: { title: String(art.title), html: '<div class="art-host"></div>', full: true } }));
   artifactView(one('#sheetBody .art-host'), ART.state, { page: '/frame/', base: '/frame/', send: artSend, modes: [] });
 }
-function artPlanOpen(src: string) { artOpen({ kind: 'markdown', lang: 'md', mode: 'full', title: 'Plan', src }); }
+function artPlanOpen(src: string) { artOpen({ kind: 'markdown', lang: 'md', mode: 'full', title: 'Plan', src, plan: true }); } // plan: finished entries struck (artifact.mjs)
 one('#events').addEventListener('click', (event) => {
   const target = event.target as Element, chip = target.closest<HTMLElement>('[data-artifact]'), plan = target.closest<HTMLElement>('[data-art-plan]');
   if (chip) artOpen(chipArtifact(chip));
