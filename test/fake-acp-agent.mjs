@@ -861,7 +861,13 @@ const connection = acp.connectAgent(stream, {
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'edit-v2', title: 'Edit kept.md', kind: 'edit', status: 'completed', content: [
         { type: 'diff', path: 'kept.md', newText: '', _meta: { added: false, hunks: [{ old: 3, new: 3, rows: [['ctx', 'two'], ['del', 'old line'], ['add', 'new line']] }] } },
         { type: 'diff', path: 'fresh.md', newText: '', _meta: { added: true, hunks: [{ old: 0, new: 1, rows: [['add', 'hello']] }] } },
-        ...(text === 'v2 diff out' ? [{ type: 'diff', path: '/etc/p9-outside.md', newText: '', _meta: { added: false, hunks: [{ old: 1, new: 1, rows: [['del', 'a'], ['add', 'b']] }] } }] : [])] } });
+        ...(text === 'v2 diff out' ? [{ type: 'diff', path: '/etc/p9-outside.md', newText: '', _meta: { added: false, hunks: [{ old: 1, new: 1, rows: [['del', 'a'], ['add', 'b']] }] } },
+          // F10 B round 1: a whole-file old and new text (no hunks; line 5 changed), an edited piece with the line the agent
+          // reports in locations (line 40, one unchanged row before the change), and a name with a backslash in it.
+          { type: 'diff', path: 'whole.md', oldText: 'a\nb\nc\nd\ne\n', newText: 'a\nb\nc\nd\nE\n' },
+          { type: 'diff', path: 'frag.md', oldText: 'x\ny\nz', newText: 'x\nY\nz' },
+          { type: 'diff', path: 'a\\b.md', newText: '', _meta: { added: false, hunks: [{ old: 1, new: 1, rows: [['del', 'p'], ['add', 'q']] }] } }] : [])],
+        ...(text === 'v2 diff out' && { locations: [{ path: 'frag.md', line: 40 }] }) } });
       await say('v2 edited');
       return { stopReason: 'end_turn' };
     }

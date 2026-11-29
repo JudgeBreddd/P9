@@ -499,6 +499,26 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   const asked = await app.evaluate(() => globalThis.asked);
   assert.equal(asked.length, 1); assert.equal(asked[0].line, 4);
   assert.ok(path.isAbsolute(asked[0].path) && asked[0].path.endsWith('/proj/kept.md'), asked[0].path);
+  // Round 1: the line of an edit with no hunks. A whole-file old and new text: its first changed line (5). An edited piece: the
+  // line the agent reported (40) plus the unchanged rows before the change (1). A backslash in a name is kept, not made a folder.
+  const ask = async name => {
+    const n = await app.evaluate(() => globalThis.asked.length);
+    await dev(name).dispatchEvent('click');
+    for (let i = 0; i < 50 && (await app.evaluate(() => globalThis.asked.length)) === n; i++) await page.waitForTimeout(100);
+    return app.evaluate(() => globalThis.asked.at(-1));
+  };
+  assert.equal((await ask('whole.md')).line, 5, 'whole-file text: the first changed line');
+  assert.equal((await ask('frag.md')).line, 41, 'an edited piece: the reported line plus the rows before the change');
+  const bs = await ask('b.md');
+  assert.ok(bs.path.endsWith('/proj/a\\b.md'), 'the name as the agent wrote it: ' + bs.path);
+  // Dev turned off in Settings: no Open in Dev, so nothing is asked for that would open later.
+  const before = await app.evaluate(() => globalThis.asked.length);
+  await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.uncheck('#setF-dev'); await page.click('#setClose');
+  await page.waitForFunction(() => document.querySelector('[data-focus-btn="dev"]')?.hidden, null, { timeout: 5000 });
+  await page.locator('#side .cf-tabs [role=tab]').nth(0).click(); await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  await page.locator('#side li', { hasText: 'kept.md' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#side [data-cf-dev]').count(), 0, 'Dev off: no Open in Dev');
+  assert.equal(await app.evaluate(() => globalThis.asked.length), before);
 });
 
 // MC-15: a file the agent changed through the shell (no edit call) is in the Changes tab, with its diff (shell-edits.mjs).

@@ -33,20 +33,9 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-// F10 PR B: where Open in Dev puts the cursor: the newest write's first changed line, counted from its first hunk's new-side
-// start ('@@ -3 +3 @@') over the context rows before the first + or -.
-// ponytail: a write with no hunks (old and new text only: the edited piece, not the whole file) opens at line 1.
-export function firstLine(rows = []) {
-  let n = 0;
-  for (const [k, l] of rows) {
-    if (k === 'hunk') n = +String(l).match(/\+(\d+)/)?.[1] || 0;
-    else if (k === 'add' || k === 'del') return Math.max(1, n);
-    else if (n) n++;
-  }
-  return 1;
-}
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
-  const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev;
+  // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
+  const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
   const row = (it, i) => {
     if (it.type === 'artifact') return `<li><button type="button" class="cf-item" data-cf="${i}" title="Open the artifact"><span class="art-kind">${esc(KIND_NAMES[it.art.kind])}</span><span class="cf-name">${esc(it.art.title)}</span><span class="cf-sub">Artifact${it.versions.length > 1 ? ` · ${it.versions.length} versions` : ''}</span></button></li>`;
@@ -71,10 +60,13 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
   CF.html = html; b.innerHTML = html;
   b.querySelectorAll('[data-cf-tab]').forEach(el => el.onclick = () => { CF.tab = el.dataset.cfTab; localStorage.setItem(cfKey(CF.sid), CF.tab); again(); });
   b.querySelectorAll('[data-cf]').forEach(el => el.onclick = () => { const it = items[+el.dataset.cf]; if (it.type === 'artifact') openArtifact({ ...it.art, sid: s.id, list: true, versions: it.versions.map(v => ({ ...v, sid: s.id })) }); else openChange(CF, s, it, openArtifact); });
+  // The path as the agent wrote it (a relative one from the chat's folder), not wsPath's: a backslash in a Linux name stays in the
+  // name. The line is the newest write's first changed line (editFiles, diffLine). The desktop checks the file, here or on the remote.
   b.querySelectorAll('[data-cf-dev]').forEach(el => el.onclick = async () => {
-    const it = items[+el.dataset.cfDev], r = await window.p9.openInDev(fwd(CF.ws).replace(/\/$/, '') + '/' + wsPath(CF, it.path, s.folder), firstLine(writes(s, it.path).at(-1)?.diff)).catch(() => null);
+    const it = items[+el.dataset.cfDev], abs = /^(\/|[A-Za-z]:[\\/])/.test(it.path) ? it.path : CF.ws.replace(/[\\/]$/, '') + '/' + (s.folder ? s.folder + '/' : '') + it.path;
+    const r = outer.focusOn('dev') ? await window.p9.openInDev(abs, writes(s, it.path).at(-1)?.line ?? 1).catch(() => null) : { error: 'dev-off' };
     if (r?.ok) return;
-    const was = el.textContent; el.textContent = r?.error === 'server-mode' ? 'Not on a remote yet' : 'Could not open'; setTimeout(() => { el.textContent = was; }, 2000);
+    el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }

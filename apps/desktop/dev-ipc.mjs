@@ -74,9 +74,20 @@ export function devIpc(outer) {
     return edit ? { open: 'edit', name: names[0], line: data.line } : { open: 'diff', a: names[0], b: names[1] };
   };
   const deliver = () => { while (outer.devReady && outer.queued.length) outer.devView.webContents.send('p9dev:open', outer.queued.shift()); };
-  const request = async data => {
-    const checked = await checkOpen(data).catch(() => null);
-    if (!checked) { console.error('p9: open request refused'); return false; }
+  // F10 PR B on a remote: the files are there, so its daemon is asked. The path must be in its workspace, and the folder listing
+  // there (its own checks: no .., no locked folder) must have the name as a file. Answers what checkOpen answers.
+  const checkRemote = async ({ path: file, line }) => {
+    if (typeof file !== 'string' || !Number.isSafeInteger(line) || line < 1 || line > 10000000) return null;
+    const ws = String((await health(outer.state)).workspace).replace(/\/$/, '');
+    if (!file.startsWith(ws + '/')) return null;
+    const name = file.slice(ws.length + 1), cut = name.lastIndexOf('/');
+    const listed = await daemonRequest(outer.state, 'GET', '/files/list?path=' + encodeURIComponent(cut < 0 ? '' : name.slice(0, cut)));
+    return listed.status === 200 && listed.body?.entries?.some(e => e.name === name.slice(cut + 1) && !e.dir) ? { open: 'edit', name, line } : null;
+  };
+  // The checked request, or null when refused.
+  const request = async (data, check = checkOpen) => {
+    const checked = await check(data).catch(() => null);
+    if (!checked) { console.error('p9: open request refused'); return null; }
     outer.queued.push(checked);
     // Names are workspace-relative: a folder outside it goes back to the workspace first (the new page's open-ready delivers).
     if (outer.devFolder?.outside) { daemonRequest(outer.state, 'POST', '/dev/root', { path: null }).catch(() => null); outer.devToWorkspace(); }
@@ -85,17 +96,16 @@ export function devIpc(outer) {
     outer.window.focus();
     outer.window.webContents.send('p9:focus', 'dev');
     deliver();
-    return true;
+    return checked;
   };
   app.on('second-instance', (_event, _argv, _cwd, data) => { if (data && Object.keys(data).length) request(data); });
   // F10 PR B: Changes > Open in Dev, from the shell page, through the same checks as p9 edit (checkOpen: an absolute path whose
-  // real path is a regular file inside the workspace, a line from 1). Server mode: the files are on the server, and checkOpen
-  // reads this computer's disk, so it says so instead of opening.
+  // real path is a regular file inside the workspace, a line from 1), or on a remote its daemon's (checkRemote).
   ipcMain.handle('p9:open-in-dev', async (event, ...args) => {
     const [input] = args;
     if (!outer.fromApp(event) || args.length !== 1 || !input || typeof input !== 'object') throw new Error('ipc-sender-refused');
-    if (outer.serverHost) return { ok: false, error: 'server-mode' };
-    return { ok: await request({ open: 'edit', path: input.path, line: input.line }) };
+    const checked = await request({ open: 'edit', path: input.path, line: input.line }, outer.serverHost ? checkRemote : checkOpen);
+    return checked ? { ok: true, name: checked.name, line: checked.line } : { ok: false };
   });
   ipcMain.handle('p9dev:open-ready', (event, ...args) => {
     if (!outer.fromDev(event) || args.length) throw new Error('ipc-sender-refused');
