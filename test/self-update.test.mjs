@@ -396,7 +396,9 @@ test('W1: the app\'s dialog names both versions, Not now is the cancel and is ke
   // that host and pair until the next launch; another pair or host is asked.
   const shown = [], answers = [0, 1, 1], askUpdate = updateAsker(async (options) => { shown.push(options); return { response: answers.shift() }; });
   assert.equal(await askUpdate({ host: 'h', server: '0.1.5', app: NEXT }), false);
-  assert.deepEqual([shown[0].message, shown[0].buttons, shown[0].defaultId, shown[0].cancelId], ['P9 on h is 0.1.5. This app is ' + NEXT + '.', ['Not now', 'Update to ' + NEXT], 1, 0]);
+  assert.deepEqual(shown[0], { type: 'question', title: 'Update P9 on h?', message: 'P9 on h is 0.1.5. This app is ' + NEXT + '.',
+    detail: 'Update the server to ' + NEXT + '? It waits for running turns to finish, then restarts. Not now leaves it on 0.1.5.',
+    buttons: ['Not now', 'Update to ' + NEXT], defaultId: 1, cancelId: 0, noLink: true });
   assert.equal(await askUpdate({ host: 'h', server: '0.1.5', app: NEXT }), false);
   assert.equal(shown.length, 1, 'Not now is not asked again this launch');
   assert.equal(await askUpdate({ host: 'h', server: '0.1.4', app: NEXT }), true);
