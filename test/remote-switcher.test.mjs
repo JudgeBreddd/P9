@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { daemon, http, authenticated, root, versionSeen, userBus } from './helpers.mjs';
 import { editorFor } from './editor-fixture.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh' : false;
@@ -27,7 +27,7 @@ const ended = (instance, id) => until(async () => (await call(instance, '/chat/e
 test('O248 the switcher opens at once on a remote over a slow link', { skip, timeout: 300000 }, async (t) => {
   // The remote runs Dev Focus's editor server when there is one here (the fixture, or the real one); without, the editor is not checked.
   const editor = await editorFor();
-  const local = await daemon(t), remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], ...(editor && { path: editor.path, env: { P9_EDITOR_HOST: editor.host } }) }));
+  const local = await daemon(t), remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], ...(editor && { path: editor.path, env: { ...userBus(), P9_EDITOR_HOST: editor.host } }) }));
   // A busy chat (MBs of screenshots) first, then small ones: its history comes down the link after the list (late()).
   const heavy = (await call(remote, '/chat', 'POST', { provider: 'claude', title: 'Busy' })).conversation;
   await call(remote, `/chat/${heavy}/prompt`, 'POST', { text: 'heavy 8' }); await ended(remote, heavy);
