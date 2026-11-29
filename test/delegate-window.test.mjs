@@ -100,7 +100,7 @@ test('Delegate window: workers indented under their chat and folded past three; 
   await page.click('#navList .row.subs'); await row(kids[1]).click();
   await page.locator(`.pane[data-id="${kids[1]}"]`).waitFor();
   // #619 r1 #2: the group is held open, so its Hide is disabled and says why; a click on it changes nothing.
-  assert.equal(await page.locator('#navList .row.subs').isDisabled(), true, 'the held Hide is enabled');
+  await until(() => page.locator('#navList .row.subs').isDisabled(), 'the held Hide is enabled'); // the sidebar redraws after the pane opens
   assert.match(await page.locator('#navList .row.subs').getAttribute('title'), /on screen/);
   await page.click('#navList .row.subs', { force: true });
   await page.waitForTimeout(500);
