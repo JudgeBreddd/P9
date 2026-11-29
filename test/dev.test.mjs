@@ -931,7 +931,14 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
   const { app, shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
   const chips = () => shell.evaluate(() => [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ title: c.title, label: c.querySelector('.truncate')?.textContent })));
-  const waitChips = async (n, what) => { for (let i = 0; i < 50; i++) { const got = await chips(); if (got.length >= n) return got; await sleep(100); } assert.fail(what + ': ' + JSON.stringify(await chips())); };
+  const said = []; shell.on('console', m => said.push(m.type() + ' ' + m.text()));
+  // On a miss, what each layer saw: the editor's notices, a direct call to the bridge, the shell's side panel and toasts.
+  const why = async () => JSON.stringify({ notices: await dev.evaluate(() => [...document.querySelectorAll('.notification-list-item-message')].map(e => e.textContent)),
+    direct: await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md' }).then(r => r, e => 'threw ' + e.message)),
+    shell: await shell.evaluate(() => ({ side: document.querySelector('#side')?.hidden, box: document.querySelector('#sideChats')?.innerHTML.slice(0, 400),
+      toasts: [...document.querySelectorAll('.toast, [data-toast]')].map(e => e.textContent.trim()).slice(-3), chat: localStorage.getItem('eh-dan-chat:dev') })),
+    chipsAfter: await chips(), said: said.slice(-8) });
+  const waitChips = async (n, what) => { for (let i = 0; i < 50; i++) { const got = await chips(); if (got.length >= n) return got; await sleep(100); } assert.fail(what + ': ' + JSON.stringify(await chips()) + ' ' + await why()); };
   assert.equal(await shell.evaluate(() => document.querySelector('#side').hidden || !document.querySelector('#sideChats .composer')), true, 'the side chat starts off');
   const pick = async label => { const item = dev.locator('.monaco-menu .action-item:not(.disabled) .action-label', { hasText: label }).first(); await item.waitFor({ timeout: 10000 }); await item.click(); };
 
