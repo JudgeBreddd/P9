@@ -34,7 +34,7 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
+export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, takes, again }) {
   // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
   const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
@@ -49,7 +49,9 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
       // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again). #606 review: and
       // only an absolute path (ACP's are): a relative one can't be placed once Setup may have changed the folder, so an old chat's
       // file never opens a same-named one in the new folder. ponytail: an agent that reports relative paths gets no Open in Dev.
-      + (dev && CF.ws && rel !== null && ABS.test(it.path) && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '') + '</li>';
+      + (dev && CF.ws && rel !== null && ABS.test(it.path) && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-dev="${i}" title="Open ${esc(shown)} in Dev at the first changed line">Open in Dev</button>` : '')
+      // F10 PR C: the file's path goes in this chat's box as a chip, the path as the agent wrote it (it resolves for that agent).
+      + (kindOf(ws) !== 'Deleted' && takes(s) ? `<button type="button" ${GH} data-cf-send="${i}" title="Add ${esc(shown)} to this chat's message">Send to chat</button>` : '') + '</li>';
   };
   const tab = (id, label, n) => `<button type="button" role="tab" ${GH} data-cf-tab="${id}" aria-selected="${CF.tab === id}">${label} <span class="cf-n">${n}</span></button>`;
   const html = `<div class="cf-tabs" role="tablist">${tab('artifacts', 'Artifacts', arts.length)}${tab('changes', 'Changes', files.length)}</div>`
@@ -71,6 +73,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, again }) {
     if (r?.ok) return;
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
+  b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call

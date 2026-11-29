@@ -829,7 +829,7 @@ test('Send to server in the window: the button, then Moved to the server', { ski
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body) }).then(result => JSON.parse(result.text));
   const id = (await call(local, '/chat', 'POST', { provider: 'claude' })).conversation;
-  await call(local, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  await call(local, '/chat/' + id + '/prompt', 'POST', { text: 'v2 diff out' }  /* #610: files changed, for its Changes tab once moved */);
   for (const end = Date.now() + 15000; !(await call(local, '/chat/events?after=0&only=' + id)).events.some(e => e.type === 'turn-end'); await new Promise(resolve => setTimeout(resolve, 100)))
     assert.ok(Date.now() < end, 'the first turn ended');
   const profile = path.join(s.directory, 'profile');
@@ -854,6 +854,12 @@ test('Send to server in the window: the button, then Moved to the server', { ski
   assert.equal(await pane.locator('[data-send]').isDisabled(), true);
   assert.equal(await pane.locator('[data-send-away]').count(), 0);
   await shot('send-to-server-moved');
+  // #610 round 1 finding 2: a moved chat takes no messages here, so its Changes rows offer no Send to chat (Copy path stays).
+  // A DOM click: the moved pane is still redrawing after the move (Playwright reads it as not stable).
+  await pane.locator('.ptool [data-chat-files]').evaluate(b => b.click());
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).evaluate(b => b.click());
+  await page.locator('#side li [data-cf-copy]').first().waitFor({ timeout: 8000 });
+  assert.equal(await page.locator('#side [data-cf-send]').count(), 0, 'no Send to chat on a moved chat');
   assert.equal((await call(remote, '/chat')).conversations.find(c => c.id === id)?.state, 'stopped');
 });
 

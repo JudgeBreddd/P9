@@ -549,6 +549,55 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   assert.equal(await dev('kept.md').count(), 0, 'a change that failed half-way on a third folder: no button');
 });
 
+// F10 PR C: Send to chat on a Changes row puts the file's path in that chat's box as a chip; it goes with the next message.
+test('F10 C: Send to chat on a changed file adds a chip of its path to the chat\'s box, sent with the next message', { timeout: 120000 }, async (t) => {
+  const { page, show, shot } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], proj => writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'));
+  const { pane, button } = await show();
+  await button.click();
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  const send = name => page.locator('#side li', { hasText: name }).locator('[data-cf-send]');
+  await send('kept.md').waitFor({ timeout: 8000 });
+  assert.equal(await send('kept.md').textContent(), 'Send to chat');
+  const chips = pane.locator('.attach .att-quote'), composer = pane.locator('.composer textarea');
+  await send('kept.md').click();
+  await chips.first().waitFor({ timeout: 5000 });
+  assert.equal(await chips.count(), 1);
+  assert.equal((await chips.first().locator('.truncate').textContent()).trim(), 'kept.md', 'the chip shows the file name');
+  assert.equal(await chips.first().locator('[data-quote-go]').count(), 0, 'a file chip has no reply to jump to');
+  assert.ok((await chips.first().getAttribute('title')).endsWith('kept.md'));
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('.composer textarea')), true, 'the box has focus');
+  await shot('f10-send-to-chat');
+  // Self-review: a second press on the same file adds no second chip.
+  await send('kept.md').click(); await page.waitForTimeout(300);
+  assert.equal(await chips.count(), 1, 'the same file is in the box once');
+  // #610 round 1 finding 1: put aside with Ctrl+S and taken back, it is still a file chip, so Send to chat adds no second one.
+  await composer.click(); await page.keyboard.press('Control+s');
+  for (let i = 0; i < 50 && await chips.count(); i++) await page.waitForTimeout(100);
+  assert.equal(await chips.count(), 0, 'Ctrl+S put the chip aside');
+  await composer.click(); await page.keyboard.press('Control+s');
+  const menu = page.locator('.drafts-menu'); await menu.waitFor({ timeout: 5000 });
+  await menu.locator('.draft-take').first().click();
+  await chips.first().waitFor({ timeout: 5000 });
+  assert.equal(await chips.first().locator('[data-quote-go]').count(), 0, 'taken back, still a file chip');
+  await send('kept.md').click(); await page.waitForTimeout(300);
+  assert.equal(await chips.count(), 1, 'taken back, the same file is in the box once');
+  // A second file, then × on it: one chip left.
+  await send('whole.md').click();
+  await chips.nth(1).waitFor({ timeout: 5000 });
+  await chips.nth(1).locator('[data-unquote]').click();
+  for (let i = 0; i < 50 && await chips.count() !== 1; i++) await page.waitForTimeout(100);
+  assert.equal(await chips.count(), 1, 'x removes its chip');
+  // Sent: the message carries the path as a quote, then what was typed; the box is empty after.
+  await composer.click(); await page.keyboard.type('look at it'); await page.keyboard.press('Enter');
+  const user = pane.locator('.msg.user').last();
+  for (let i = 0; i < 100 && !((await user.textContent().catch(() => '')).includes('look at it')); i++) await page.waitForTimeout(100);
+  const said = await user.textContent();
+  assert.ok(said.includes('kept.md') && said.includes('look at it'), said);
+  assert.ok(!said.includes('whole.md'), 'the removed chip is not sent');
+  for (let i = 0; i < 50 && await chips.count(); i++) await page.waitForTimeout(100);
+  assert.equal(await chips.count(), 0, 'the chip went with the message');
+});
+
 // MC-15: a file the agent changed through the shell (no edit call) is in the Changes tab, with its diff (shell-edits.mjs).
 test('MC-15 the Changes tab lists files a turn changed through the shell', { timeout: 120000 }, async (t) => {
   const repo = async (proj) => {
