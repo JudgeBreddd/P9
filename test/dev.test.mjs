@@ -928,6 +928,7 @@ test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad n
   await writeFile(path.join(instance.workspace, 'kept.md'), 'one\ntwo\nthree\nfour\n');
   await mkdir(path.join(instance.workspace, 'docs'), { recursive: true });
   await writeFile(path.join(instance.workspace, 'docs', 'deep.md'), 'deep\n');
+  await writeFile(path.join(instance.workspace, 'tab.md'), 'tab\n');
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
   const { app, shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
   const chips = () => shell.evaluate(() => [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ title: c.title, label: c.querySelector('.truncate')?.textContent })));
@@ -954,11 +955,17 @@ test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad n
   await dev.locator('.view-line', { hasText: 'deep' }).first().click({ button: 'right' });
   await pick('Send to chat');
   got = await waitChips(2, 'the editor\'s Send to chat');
-  // 3. A tab's command on files already there adds nothing.
+  // 3. #612 r1 #4 (O293): a tab's own menu (right-click on the tab) sends that tab's file.
+  await dev.evaluate(async () => { await window.devFocus.open('tab.md'); });
+  await dev.locator('.tabs-container .tab', { hasText: 'tab.md' }).first().click({ button: 'right' });
+  await pick('Send to chat');
+  got = await waitChips(3, 'the tab menu\'s Send to chat');
+  assert.equal(got[2].title, path.join(instance.workspace, 'tab.md'));
+  // The command again on files already there adds nothing.
   await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('docs/deep.md'); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); });
   await sleep(300);
   got = await chips();
-  assert.deepEqual(got.map(c => c.label), ['kept.md', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
+  assert.deepEqual(got.map(c => c.label), ['kept.md', 'deep.md', 'tab.md'], 'no chip twice: ' + JSON.stringify(got));
   assert.equal(got[1].title, path.join(instance.workspace, 'docs', 'deep.md'));
   assert.equal(await dev.locator('.monaco-menu .action-label', { hasText: 'Send selection' }).count(), 0);
   // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
@@ -973,6 +980,11 @@ test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad n
   const seen = await drawn();
   console.log('NOTE side chat seen: ' + JSON.stringify(seen));
   assert.equal(seen.inside, true, 'the chips are drawn inside the side chat: ' + JSON.stringify(seen));
+  // #612 r1 #4 (O293): the Dev view is a separate view drawn over the shell page, which the check above cannot see; no chip
+  // may lie under its place in the window.
+  const devAt = await app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
+  const under = devAt ? seen.chips.filter(c => c.x < devAt.x + devAt.width && c.x + c.w > devAt.x && c.y < devAt.y + devAt.height && c.y + c.h > devAt.y) : [];
+  assert.deepEqual(under, [], 'no chip under the Dev view ' + JSON.stringify(devAt));
   // Nothing was sent: the chat has no user event.
   const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!events.some(e => e.type === 'user'), 'nothing sent');
@@ -991,12 +1003,12 @@ test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad n
     try { await ipcMain._invokeHandlers.get('p9dev:to-chat')({ sender, senderFrame: sender.mainFrame }, { name: 'kept.md' }); return false; } catch (error) { return error.message === 'ipc-sender-refused'; }
   });
   assert.equal(refused, true, 'the shell page may not call it');
-  assert.equal((await chips()).length, 2, 'no chip from a refused call');
+  assert.equal((await chips()).length, 3, 'no chip from a refused call');
   // #612 r1 #5: on Linux a backslash is a name's own character, not a separator.
   await writeFile(path.join(instance.workspace, '\\odd.md'), 'odd\n');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
-  got = await waitChips(3, 'a name with a leading backslash');
-  assert.equal(got[2].title, path.join(instance.workspace, '\\odd.md'));
+  got = await waitChips(4, 'a name with a leading backslash');
+  assert.equal(got[3].title, path.join(instance.workspace, '\\odd.md'));
   // #612 r1 #2: an artifact opened in Chat Focus holds the one side slot, hidden in Dev Focus, so the side chat is not shown
   // there; Send to chat brings the chat back, its chip drawn. (In Dev Focus an artifact lies over the chat above its box.)
   await shell.keyboard.press('Control+1');
