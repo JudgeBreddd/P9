@@ -65,7 +65,7 @@ async function gate() {
     // auth-races already ran with phase 10 under --all.
     run(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', '--test-timeout=240000', 'test/adversarial.test.mjs', ...(phase10 ? [] : ['test/auth-races.test.mjs'])]);
   }
-  if (phase13) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/release-state.test.mjs', 'test/anymouse.test.mjs', 'test/teh-devices.test.mjs', 'test/release-install.test.mjs']);
+  if (phase13) run(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', 'test/release-state.test.mjs', 'test/anymouse.test.mjs', 'test/teh-devices.test.mjs', 'test/release-install.test.mjs', 'test/saved-workspace-window.test.mjs']);
 }
 
 export async function duwopPins(directory) {

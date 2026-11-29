@@ -230,10 +230,7 @@ test('v0.1.4 install-windows.ps1: stops the daemon before re-registering, surviv
   // which runs only in Electron: the hold Change the folder sets is local's, and the launch wake runs once local exists.
   assert.match(main, /hold: local\.hold,/, 'Change the folder holds wake() off');
   assert.ok(main.indexOf('health(localState).catch(local.wake)') > main.indexOf('const local = localService('), 'the launch wake runs once local exists');
-  // Fable review finding 1: the page names a saved folder that was not there at the daemon's start.
-  assert.match(main, /h\.savedWorkspace \? \{ savedWorkspace: h\.savedWorkspace, workspace: h\.workspace \}/);
-  assert.match(readFileSync(path.join(root, 'apps', 'web', 'src', 'shell-start.ts'), 'utf8'), /result\.savedWorkspace\) \{\s*label\.textContent = 'Workspace folder not found: ' \+ result\.savedWorkspace/);
-  console.log('PASS v0.1.4 (text): findings 1-3 and wake() during a change are wired (the change itself: workspace-change.test.mjs)');
+  console.log('PASS v0.1.4 (text): findings 2-3 and wake() during a change are wired (finding 1 in the window: saved-workspace-window.test.mjs; the change itself: workspace-change.test.mjs)');
 });
 
 // scripts/install.sh, the one-command Linux install, run against stand-in tools: a PATH that holds only the stubs
