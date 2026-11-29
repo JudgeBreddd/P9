@@ -311,5 +311,14 @@ test('O305 a pinned chat stays first when another chat is written in and after a
   // A pin set elsewhere (another window) reaches this one by its event.
   await call(instance, `/chat/${c}/pin`, 'POST', { on: true });
   await until(async () => (await rows()).join() === [c, b, a].join(), 'a pin from elsewhere moves the row here');
+  // #607 r2 #3: Ctrl K with nothing typed is the five chats written in last, pins ignored: pinned Gamma keeps its place
+  // (not first), and pinned Alpha, written in first, is not among them.
+  for (const name of ['Delta', 'Epsilon', 'Zeta']) await make(name);
+  await call(instance, `/chat/${a}/pin`, 'POST', { on: true });
+  await until(async () => (await rows()).slice(0, 2).sort().join() === [a, c].sort().join(), 'both pins are first in the list');
+  await page.keyboard.press('Control+k');
+  const five = () => page.locator('#palList li[data-i]:has(.dot)').evaluateAll((els) => els.map((el) => el.childNodes[1]?.textContent));
+  await until(async () => (await five()).join() === ['Zeta', 'Epsilon', 'Delta', 'Beta', 'Gamma'].join(), 'the five written in last');
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
 });

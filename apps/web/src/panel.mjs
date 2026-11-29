@@ -35,21 +35,23 @@ export const listedChats = sessions => sessions.filter(s => (s.sent || !s.hidden
 // parent is not in the rows stays where it would be without one.
 export const nested = (rows, opened = {}, cur = [], all = false) => { const ids = new Set(rows.map(s => s.id)), out = [];
   // #604 r2: a group also opens for a chat under it that waits on the owner (O304: a waiting chat is never hidden).
-  const waits = (s, d = 0) => d < 8 && rows.some(c => c.parent === s.id && c.id !== s.id && (c.pending || waits(c, d + 1)));
+  // #607 r1 #3 (the owner: a pin always keeps its chat visible): a pinned chat under it opens it the same way.
+  const waits = (s, d = 0) => d < 8 && rows.some(c => c.parent === s.id && c.id !== s.id && (c.pending || c.pinned || waits(c, d + 1)));
   const put = (s, depth) => { out.push({ s, depth }); const k = depth < 8 ? rows.filter(c => c.parent === s.id && c.id !== s.id) : []; if (!k.length) return;
-    const open = all || k.some(c => cur.includes(c.id)) || waits(s, depth) || (opened[s.id] ?? k.length <= 3);
+    // held: open whatever the owner chose, so its Hide cannot close it (#619 r1 #2): the fold row says why instead.
+    const held = k.some(c => cur.includes(c.id)) || waits(s, depth), open = all || held || (opened[s.id] ?? k.length <= 3);
     if (k.length > 3 && !all && !open) out.push({ fold: s.id, n: k.length, open, depth: depth + 1 });
     if (open) for (const c of k) put(c, depth + 1);
-    if (k.length > 3 && !all && open) out.push({ fold: s.id, n: k.length, open, depth: depth + 1 }); };
+    if (k.length > 3 && !all && open) out.push({ fold: s.id, n: k.length, open, held, depth: depth + 1 }); };
   for (const s of rows) if (!s.parent || s.parent === s.id || !ids.has(s.parent)) put(s, 0);
   return out; };
 export const cutTree = (ents, expanded) => {
   const count = ents.filter(e => e.s && e.depth === 0).length;
   let seen = 0, keep = true;
-  // O304: a chat waiting on the owner is never under the cut (the order no longer lifts it); more: the chats that are.
+  // O304: a chat waiting on the owner, or pinned (#607 r1 #3), is never under the cut (the order no longer lifts it); more: the chats that are.
   // #604 r2: nor is the top-level chat above one, so its rows up to the next top-level chat are read too.
   const top = e => e.s && e.depth === 0;
-  const rows = expanded ? ents : ents.filter((e, i) => { if (top(e)) { let j = i + 1; while (j < ents.length && !top(ents[j])) j++; keep = ++seen <= 5 || ents.slice(i, j).some(x => x.s?.pending); } return keep; });
+  const rows = expanded ? ents : ents.filter((e, i) => { if (top(e)) { let j = i + 1; while (j < ents.length && !top(ents[j])) j++; keep = ++seen <= 5 || ents.slice(i, j).some(x => x.s?.pending || x.s?.pinned); } return keep; });
   return { count, rows, more: count - rows.filter(e => e.s && e.depth === 0).length };
 };
 // A chat's project is the id the daemon gives it, never its folder (spec). An id no longer in the list puts it in Chats.
@@ -64,7 +66,7 @@ export const searcher = (call, apply) => { let n = 0;
   return async q => { const my = ++n; if (!q) return; const r = await Promise.resolve().then(() => call(q)).catch(() => null);
     if (my === n && r?.status === 200) apply(q, r.body.matches); }; };
 export function installPanel(o, { focus, stopChat, busy }) {
-  const $ = s => document.querySelector(s), nav = $('#nav'), list = $('#navList'), strip = $('#rBots'), body = nav.parentElement;
+  const $ = s => document.querySelector(s), nav = $('#nav'), list = $('#navList'), archEl = $('#navArch'), strip = $('#rBots'), body = nav.parentElement;
   const held = pressHold(nav, renderPanel, o.lifetime.signal);
   const key = (k, v) => { try { v === undefined ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
   // open: the projects shown open; null until one is toggled, when every project is open.
@@ -92,7 +94,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
       + `<button class="more" data-key="more" data-more="${esc(s.id)}" aria-haspopup="menu" aria-expanded="${menuFor === s.id}" title="More" aria-label="More for ${esc(title(s))}">${I.more}</button></div>`; };
   // A7: a zone's rows with each worker under the chat that started it (nested, above).
   const tree = (rows, q) => nested(rows, P.subs, shown(), !!q);
-  const treeRow = e => e.s ? chatRow(e.s, e.depth) : `<button class="row subs" data-key="subs:${esc(e.fold)}" data-subs="${esc(e.fold)}" data-depth="${Math.min(e.depth, 4)}" aria-expanded="${e.open}"><span class="chev">${svg.chev}</span><span class="t">${e.open ? 'Hide' : 'Show'} ${e.n} workers</span></button>`;
+  const treeRow = e => e.s ? chatRow(e.s, e.depth) : `<button class="row subs" data-key="subs:${esc(e.fold)}" data-subs="${esc(e.fold)}" data-depth="${Math.min(e.depth, 4)}" aria-expanded="${e.open}"${e.held ? ' disabled title="Stays open: a worker here is on screen, pinned or waiting on you"' : ''}><span class="chev">${svg.chev}</span><span class="t">${e.open ? 'Hide' : 'Show'} ${e.n} workers</span></button>`;
   function renderList() {
     const q = P.q.toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q), all = listedChats(o.S.sessions), ps = projects();
     const groups = ps.map(p => ({ p, kids: all.filter(s => s.project === p.id && (hit(s.title) || snip(s) || hit(p.name))) })).filter(g => hit(g.p.name) || g.kids.length);
@@ -110,13 +112,13 @@ export function installPanel(o, { focus, stopChat, busy }) {
     }).join('');
     if (!q || general.length) h += `<div data-zone="" data-key="z:"><div class="sh"><h3>Chats <span class="n">${general.length || ''}</span></h3></div>${tree(general, q).map(treeRow).join('')}</div>`;
     if (q && !groups.length && !general.length) h = `<p class="none">Nothing matches “${esc(P.q)}”.</p>`;
-    // Archived projects and chats: one row at the end, to their page (projects-view.mjs), where Unarchive puts one back.
+    // Archived projects and chats: one row at the panel's bottom (O307), to their page (projects-view.mjs), where Unarchive puts one back.
     const na = (o.S.projects || []).filter(p => p.archived).length + o.S.sessions.filter(s => s.archived && (s.sent || !s.hidden)).length;
-    if (!q && na && o.openArchived) h += `<button class="row arch" data-archived aria-current="${o.S.view?.kind === 'archived' && o.S.focus === 'chat'}"><span class="t">Archived</span><span class="n">${na}</span></button>`;
+    const arch = !q && na && o.openArchived ? `<button class="row arch" data-archived aria-current="${o.S.view?.kind === 'archived' && o.S.focus === 'chat'}"><span class="t">Archived</span><span class="n">${na}</span></button>` : '';
     // Each row, fold row and zone is keyed (data-key), and a row's Stop and More: morph keeps a row's node with its chat when
     // the order changes, and keyboard focus with it (a focused More never becomes the Stop drawn in front of it). A7: by position, a fold row ("Show 4 workers") in front of moved rows turned each kept row into
     // the next chat's, so a click or keyboard focus went to another chat.
-    o.morph(list, h);
+    o.morph(list, h); o.morph(archEl, arch); // O307: its own slot at the panel's bottom, above the footer
   }
   // Builder's build fix 2: the strip's marks are bigger than the mock's 12 px (panel.css .bm), so the hand and the cross read apart.
   function renderStrip() {

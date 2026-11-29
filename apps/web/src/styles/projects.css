@@ -144,7 +144,7 @@
 .lp-menu button.danger{color:var(--destructive)}
 .lp-menu button.danger svg{color:currentColor}
 .lp-menu>.sep:first-child{display:none}
-.lpanel .row.arch{margin-top:10px;color:var(--muted-foreground)}
+.lpanel .row.arch{margin:4px 0;color:var(--muted-foreground)}
 
 /* ---- Sprint scripts: the sprint's rows, the library's rows, one form ---- */
 dialog.pj-scripts{width:720px;max-width:calc(100vw - 40px);max-height:calc(100vh - 40px);overflow:auto}

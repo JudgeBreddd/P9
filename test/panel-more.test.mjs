@@ -220,3 +220,20 @@ test('O304 strip order and the cut: a stopped unseen chat keeps its place; a wai
   assert.deepEqual(held.rows.filter(e => e.s).map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4', 'chat6', 'w1', 'w2', 'w3', 'w4', 'deep']);
   assert.equal(held.more, 2);
 });
+
+// #607 r1 #3 (the owner: a pin always shows its chat) and #619 r1 #2: a pinned worker opens its folded group and keeps its
+// idle lead above the five-row cut, as a waiting one does; the fold row of a group held open says so (the Hide is disabled).
+test('a pinned worker opens its group past the cut; a held group\'s fold row is marked held', { timeout: 5000 }, async () => {
+  const { nested, cutTree } = await import('../apps/web/src/panel.mjs');
+  const idle = Array.from({ length: 8 }, (_, i) => ({ id: `chat${i}` }));
+  const kids = [1, 2, 3, 4].map(i => ({ id: `w${i}`, parent: 'chat6', ...(i === 3 && { pinned: true }) }));
+  const cut = cutTree(nested([...idle, ...kids], { chat6: false }), false);
+  assert.deepEqual(cut.rows.filter(e => e.s).map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4', 'chat6', 'w1', 'w2', 'w3', 'w4']);
+  assert.equal(cut.more, 2);
+  const fold = cut.rows.find(e => e.fold === 'chat6');
+  assert.equal(fold.open, true); assert.equal(fold.held, true);
+  // The same group with nothing pinned: closed when the owner closed it; opened by hand it is not held, so Hide works.
+  const plain = [...idle, ...kids.map(({ pinned, ...k }) => k)];
+  assert.deepEqual(cutTree(nested(plain, { chat6: false }), false).rows.filter(e => e.s).map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4']);
+  assert.equal(nested(plain, { chat6: true }).find(e => e.fold === 'chat6').held, false);
+});
