@@ -35,8 +35,10 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
   host.append(b);
   const place = () => { const rect = at(), v = view?.getBoundingClientRect();
     if ((!rect.width && !rect.height) || (v && (rect.bottom < v.top || rect.top > v.bottom))) return close(); // redrawn away, or scrolled out
-    b.style.left = Math.max(8, Math.min(rect.left, innerWidth - b.offsetWidth - 8)) + 'px'; // O303: under the selection's left edge, where the comment box opens, not at the far end of a full-width line
-    b.style.top = (rect.bottom + 4 + b.offsetHeight <= innerHeight - 8 ? rect.bottom + 4 : Math.max(8, rect.top - 4 - b.offsetHeight)) + 'px'; };
+    // #600 r1: inside what is visible (a phone keyboard or pinch zoom shrinks it), as quoteBox places itself.
+    const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, y0 = vv ? vv.offsetTop : 0, w = vv ? vv.width : innerWidth, h = vv ? vv.height : innerHeight;
+    b.style.left = Math.max(x0 + 8, Math.min(rect.left, x0 + w - b.offsetWidth - 8)) + 'px'; // O303: under the selection's left edge, where the comment box opens, not at the far end of a full-width line
+    b.style.top = (rect.bottom + 4 + b.offsetHeight <= y0 + h - 8 ? rect.bottom + 4 : Math.max(y0 + 8, rect.top - 4 - b.offsetHeight)) + 'px'; };
   b.onpointerdown = e => e.preventDefault(); // the selection stays while the button is pressed
   b.onclick = () => { close(); if (alive() && same()) pick(at()); };
   // Gone when the selection is or changes, on Esc, or a press elsewhere; moved with the text when the chat scrolls.

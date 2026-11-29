@@ -1750,6 +1750,16 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   assert.equal(await box.count(), 0, 'a selection does not open the box by itself');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'first sentence. The', 'and stays selected (Copy works)');
   await shot(page, 'a2-phone-comment-button');
+  // #600 r1 (O293): the button is placed in what is visible (window.visualViewport, as the quote box is). With a keyboard
+  // up that ends just under the selection, it goes above the selection, not under the keyboard.
+  await page.evaluate(() => { window.__realVV = window.visualViewport; const r = getSelection().getRangeAt(0).getBoundingClientRect();
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: { offsetLeft: 0, offsetTop: 0, width: innerWidth, height: r.bottom + 12, addEventListener() {}, removeEventListener() {} } });
+    getSelection().removeAllRanges(); });
+  await until(async () => await pop.count() === 0, 'the button goes with the selection', 5000);
+  await select(); await pop.waitFor({ timeout: 5000 });
+  const where = await page.evaluate(() => ({ pop: document.querySelector('.comment-pop').getBoundingClientRect().top, sel: getSelection().getRangeAt(0).getBoundingClientRect().top }));
+  assert.ok(where.pop < where.sel, 'above the selection with the keyboard up ' + JSON.stringify(where));
+  await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
   // A selection changed after the button showed takes it away (it never quotes the old words); selected again, it is back.
   await page.evaluate(() => getSelection().modify('extend', 'backward', 'character'));
   await until(async () => await pop.count() === 0, 'a changed selection takes the Comment button away', 5000);

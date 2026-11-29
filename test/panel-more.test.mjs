@@ -212,4 +212,11 @@ test('O304 strip order and the cut: a stopped unseen chat keeps its place; a wai
   assert.deepEqual(cut.rows.map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4', 'chat6', 'w']);
   assert.equal(cut.more, 2);
   assert.equal(cutTree(nested(chats, {}), true).more, 0);
+  // #604 r2 (O293): an idle lead past the first five whose worker waits stays above the cut, and a folded group of more
+  // than three workers opens for a waiting one (two levels down too).
+  const idle = Array.from({ length: 8 }, (_, i) => ({ id: `chat${i}` }));
+  const kids = [{ id: 'w1', parent: 'chat6' }, { id: 'w2', parent: 'chat6' }, { id: 'w3', parent: 'chat6' }, { id: 'w4', parent: 'chat6' }, { id: 'deep', parent: 'w4', pending: {} }];
+  const held = cutTree(nested([...idle, ...kids], {}), false);
+  assert.deepEqual(held.rows.filter(e => e.s).map(e => e.s.id), ['chat0', 'chat1', 'chat2', 'chat3', 'chat4', 'chat6', 'w1', 'w2', 'w3', 'w4', 'deep']);
+  assert.equal(held.more, 2);
 });

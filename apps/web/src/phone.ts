@@ -263,6 +263,8 @@ function fillPicker() {
   // fallback to its first (newest) option sent that chat's composer to another chat. On the list the newest is the default.
   if (openId) pickOpen(select, kept);
   else if ([...select.options].some((option) => option.value === was)) select.value = was;
+  if (linkWaits && [...select.options].some((option) => option.value === linkWaits)) { const id = linkWaits; linkWaits = '';
+    setTimeout(() => { if (new URLSearchParams(location.hash.slice(1)).get('chat') === id && applyLink()) { show('chat'); route(id); } }); } // the hash may have moved on
 }
 // O21: the open chat is always picked. A list without it (it reads moving, a refresh caught it between states, or a new
 // chat opened before the list has it) keeps its option as it read last, or 'This chat': set to a missing value, a select reads ''.
@@ -279,7 +281,9 @@ function applyLink() {
   select.value = id;
   return true;
 }
-addEventListener('hashchange', () => { if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else if (openId) route(''); });
+// #618 CI: a link to a chat not listed yet (made a moment ago elsewhere) waits, and opens when the list next has it.
+let linkWaits = '';
+addEventListener('hashchange', () => { linkWaits = ''; if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else { linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; if (openId) route(''); } });
 // Reads every event after state.cursor into state.events (the daemon pages 500 at a time); wait > 0 long-polls for the
 // first. `extra` narrows it to some chats (the first read, PH3). The page holds what it has read, so a reload or a second
 // visit shows each chat in full.
@@ -838,7 +842,7 @@ function render() {
         if (era !== folderEra) return;
         // A 404 that names the daemon's own 'folder' event keeps its cursor, so an older event the phone holds does not win (#618 r1).
         const cursor = Number(error?.body?.cursor);
-        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { if (era !== folderEra) return; phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
       }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
   const info = phoneFolder(picked);

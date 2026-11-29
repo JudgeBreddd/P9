@@ -588,7 +588,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
 
 // F10 PR C: Send to chat on a Changes row puts the file's path in that chat's box as a chip; it goes with the next message.
 test('F10 C: Send to chat on a changed file adds a chip of its path to the chat\'s box, sent with the next message', { timeout: 120000 }, async (t) => {
-  const { page, show, shot } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], proj => writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'));
+  const { page, show, shot } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], async proj => { await writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'); if (process.platform !== 'win32') await writeFile(path.join(proj, 'a\\b.md'), 'x\n'); });
   const { pane, button } = await show();
   await button.click();
   await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
@@ -624,6 +624,15 @@ test('F10 C: Send to chat on a changed file adds a chip of its path to the chat\
   await chips.nth(1).locator('[data-unquote]').click();
   for (let i = 0; i < 50 && await chips.count() !== 1; i++) await page.waitForTimeout(100);
   assert.equal(await chips.count(), 1, 'x removes its chip');
+  // #610 r1 (O293): a Linux file name with a backslash is labelled whole; only a Windows-shaped path splits on it.
+  if (process.platform !== 'win32') {
+    await send('b.md').click(); // its Changes row reads 'b.md' in 'a' (chat-files.mjs fwd, as in F10 B); the chip is the fix here
+    await chips.nth(1).waitFor({ timeout: 5000 });
+    assert.equal((await chips.nth(1).locator('.truncate').textContent()).trim(), 'a\\b.md', 'a backslash in a Linux name is part of the name');
+    await chips.nth(1).locator('[data-unquote]').click();
+    for (let i = 0; i < 50 && await chips.count() !== 1; i++) await page.waitForTimeout(100);
+    assert.equal(await chips.count(), 1);
+  }
   // Sent: the message carries the path as a quote, then what was typed; the box is empty after.
   await composer.click(); await page.keyboard.type('look at it'); await page.keyboard.press('Enter');
   const user = pane.locator('.msg.user').last();
