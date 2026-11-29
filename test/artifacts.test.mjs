@@ -570,6 +570,17 @@ test('F10 C: Send to chat on a changed file adds a chip of its path to the chat\
   // Self-review: a second press on the same file adds no second chip.
   await send('kept.md').click(); await page.waitForTimeout(300);
   assert.equal(await chips.count(), 1, 'the same file is in the box once');
+  // #610 round 1 finding 1: put aside with Ctrl+S and taken back, it is still a file chip, so Send to chat adds no second one.
+  await composer.click(); await page.keyboard.press('Control+s');
+  for (let i = 0; i < 50 && await chips.count(); i++) await page.waitForTimeout(100);
+  assert.equal(await chips.count(), 0, 'Ctrl+S put the chip aside');
+  await composer.click(); await page.keyboard.press('Control+s');
+  const menu = page.locator('.drafts-menu'); await menu.waitFor({ timeout: 5000 });
+  await menu.locator('.draft-take').first().click();
+  await chips.first().waitFor({ timeout: 5000 });
+  assert.equal(await chips.first().locator('[data-quote-go]').count(), 0, 'taken back, still a file chip');
+  await send('kept.md').click(); await page.waitForTimeout(300);
+  assert.equal(await chips.count(), 1, 'taken back, the same file is in the box once');
   // A second file, then × on it: one chip left.
   await send('whole.md').click();
   await chips.nth(1).waitFor({ timeout: 5000 });

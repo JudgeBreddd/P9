@@ -137,7 +137,7 @@ function renderChatFiles() {
   if (outer.side.current()?.slot !== 'chat-files') return;
   if (!CFM.render) { CFM.load ??= import('./chat-files.mjs').then(m => { CFM.render = m.render; renderChatFiles(); }, () => { CFM.load = null; if (outer.side.current()?.slot === 'chat-files') outer.side.body.textContent = 'The list could not be loaded. Open it again to retry.'; }); return; }
   const s = sess(CF.sid);
-  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, again: renderChatFiles });
+  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, takes, again: renderChatFiles });
 }
 // From renderChats, in Chat Focus: the open list follows its chat (another chat shown hides it, still remembered), and a
 // remembered one comes back when its chat is shown and the panel is free.
@@ -923,8 +923,11 @@ const aliveIn = (s, p) => () => p.isConnected && p.dataset.id === s.id && p.chec
 // was: the chip being edited, replaced in place; without it the quote is added.
 const src = (s, ev) => ({ ev, chat: s.id });
 // F10 PR C: Send to chat. A changed file goes in its chat's box as a quote chip of its path (file: the path, so the label is the
-// file's name and there is no reply to jump to); nothing is sent until Send; a file already there is not added twice. False when the chat is gone.
-const toChat = (s, path) => { if (!outer.S.sessions.includes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
+// file's name and there is no reply to jump to); nothing is sent until Send; a file already there is not added twice. False when the chat is gone or takes no messages.
+// #610 review: only into a box that can send (not read-only, leaving, moving or moved: the pane's frozen rule); takes() also
+// hides the button.
+const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
+const toChat = (s, path) => { if (!takes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
 const quote = (s, p, rect, text, raw, from, was) => { import('./quote.mjs').then(m => {
   const ta = () => p.querySelector('.composer textarea'), alive = aliveIn(s, p);
