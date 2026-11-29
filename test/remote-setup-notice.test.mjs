@@ -82,5 +82,14 @@ test('remote update: the toast has no command and is under 120 characters; the s
   for (const phase of ['dropped', 'failed', 'rolled-back']) await send({ phase, host: 'otherbox', version: '0.1.9-beta.19', error: 'x' });
   await page.waitForTimeout(300);
   assert.equal(await alerts(), 2, 'events with no list keep the alert a failed write could not store');
+  // A remote that did not start on the new version: went back, or could not, with both journal commands (the same hint
+  // install.sh prints, release-install.test.mjs).
+  const rolled = async (host, rolledBack) => {
+    await send({ phase: 'rolled-back', host, version: '0.1.9-beta.23', reason: 'start-failed', rolledBack });
+    await page.waitForFunction(h => window.__told.some(s => s.startsWith('P9 on ' + h + ' ')), host, { timeout: 5000 });
+    return page.evaluate(h => window.__told.find(s => s.startsWith('P9 on ' + h + ' ')), host);
+  };
+  assert.equal(await rolled('backbox', true), 'P9 on backbox did not start on 0.1.9-beta.23 and went back to its old copy (start-failed).');
+  assert.match(await rolled('stuckbox', false), /^P9 on stuckbox did not start on 0\.1\.9-beta\.23 and could not go back by itself \(start-failed\): see journalctl --user -u p9-foundation on the remote \(or journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service /);
   console.log('PASS O301 toasts', JSON.stringify(said));
 });
