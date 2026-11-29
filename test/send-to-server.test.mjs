@@ -126,6 +126,7 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.deepEqual(await transcripts(server, session), []);
   // The sync arrives; the move goes through.
   await copyFile(path.join(laptop.workspace, 'moved-notes.md'), path.join(server.workspace, 'moved-notes.md'));
+  assert.equal((await call(laptop, `/chat/${id}/pin`, 'POST', { on: true })).status, 200); // O305: a pin is this computer's, and stays here
   const moved = await move(id);
   assert.deepEqual(moved, { status: 200, body: { moved: true, host: 'test-host' } });
   // The transcript is in the server's Claude folder for the server's workspace, byte for byte; the chat keeps its ID.
@@ -135,6 +136,7 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.equal(there[0].text, here.text);
   const row = await listed(server, id);
   assert.equal(row.state, 'stopped');
+  assert.equal(row.pinned, undefined); assert.equal((await events(server, id)).some((e) => e.type === 'pinned'), false, 'the pin did not come along');
   // Its history came along with the original times; the move itself is the last event.
   const history = await events(server, id), before = await events(laptop, id);
   assert.deepEqual(history.filter((e) => e.type === 'user').map((e) => [e.data.text, e.at]), before.filter((e) => e.type === 'user').map((e) => [e.data.text, e.at]));

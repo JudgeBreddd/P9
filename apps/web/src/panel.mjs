@@ -306,11 +306,11 @@ export function installPanel(o, { focus, stopChat, busy }) {
   P.narrow = mq.matches;
   $('#collapse').innerHTML = I.panel; $('#stripSearch').innerHTML = svg.search;
 
-  // Ctrl K: every chat and project, as palette rows ([label, run, icon, hint]); with nothing typed, the 5 latest chats.
+  // Ctrl K: every chat and project, as palette rows ([label, run, icon, hint]); with nothing typed, the 5 chats written in last (pinned or not).
   const jumps = q => {
     const ps = projects(), chats = listedChats(o.S.sessions).filter(s => !q || s.title.toLowerCase().includes(q));
     return [...(q ? ps.filter(p => p.name.toLowerCase().includes(q)) : []).map(p => [p.name, () => { setOpen(p.id, true); o.openProject ? o.openProject(p.id) : (o.setFocus('chat'), renderPanel()); }, I.folder, 'Project']),
-      ...(q ? chats.slice(0, 20) : chats.slice(0, 5)).map(s => [title(s), () => openChat(s.id), `<span class="dot" data-agent="${esc(s.agent)}"></span>`, (projectOf(s, ps)?.name || 'Chats') + ' · ' + fmt(when(s))])];
+      ...(q ? chats.slice(0, 20) : chats.sort((a, b) => said(b) - said(a)).slice(0, 5)).map(s => [title(s), () => openChat(s.id), `<span class="dot" data-agent="${esc(s.agent)}"></span>`, (projectOf(s, ps)?.name || 'Chats') + ' · ' + fmt(when(s))])];
   };
   // The projects list (GET /projects through p9:chat). Read at launch and after an event that changes a project's chats;
   // an older daemon without the route leaves the list empty.

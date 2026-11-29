@@ -78,7 +78,7 @@
 .lpanel .row .n{font-size:11px;color:var(--muted-foreground);min-width:16px;text-align:right;font-variant-numeric:tabular-nums}
 /* The tail: the state mark in the time's place; the time on hover and focus (Builder's build fix 1). One width, so titles line up. */
 .lpanel .row .tail{flex:none;width:40px;display:flex;justify-content:flex-end;align-items:center}
-.lpanel .row .pin{flex:none;display:inline-flex;color:var(--muted-foreground)}.lpanel .row .pin svg{width:12px;height:12px}
+:is(.lpanel .row,.ppage .crow) .pin{flex:none;display:inline-flex;color:var(--muted-foreground)}:is(.lpanel .row,.ppage .crow) .pin svg{width:12px;height:12px}
 .lpanel .row .when{white-space:nowrap;font-size:11px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 .lpanel .tail[data-mark] .when{display:none}
 .lpanel .rowwrap:is(:hover,:focus-within) .tail[data-mark] .mk{display:none}

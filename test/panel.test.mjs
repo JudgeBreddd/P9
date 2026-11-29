@@ -308,5 +308,8 @@ test('O305 a pinned chat stays first when another chat is written in and after a
   await until(async () => (await rows()).join() === [b, c, a].join(), 'unpinned, Alpha is back in order');
   assert.equal(await page.locator('#navList .row .pin').count(), 0);
   assert.equal((await conv(instance, a)).pinned, undefined);
+  // A pin set elsewhere (another window) reaches this one by its event.
+  await call(instance, `/chat/${c}/pin`, 'POST', { on: true });
+  await until(async () => (await rows()).join() === [c, b, a].join(), 'a pin from elsewhere moves the row here');
   assert.deepEqual(errors, []);
 });
