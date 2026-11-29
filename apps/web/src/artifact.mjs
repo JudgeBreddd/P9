@@ -6,6 +6,7 @@ import { esc, md } from './helpers.mjs';
 // this (an older P9, a terminal) shows it as ordinary code. Desktop (controller.mjs) and phone (phone.ts) share this file.
 const KINDS = { html: 'html', svg: 'svg', mermaid: 'mermaid', jsx: 'react', tsx: 'react', react: 'react', md: 'markdown', markdown: 'markdown' };
 export const ART_MODES = ['panel', 'pinned', 'full'];
+export const noteKind = k => k === 'plan' ? 'markdown' : k; // #614: the Plan and a Markdown copy of it share one comment state (the reuse checks)
 export const KIND_NAMES = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', react: 'React', markdown: 'Markdown', plan: 'Markdown', code: 'Code', image: 'Image', diff: 'Diff' };
 export function artifactInfo(info) {
   const w = String(info ?? '').trim().split(/\s+/);

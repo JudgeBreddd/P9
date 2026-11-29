@@ -233,12 +233,20 @@ test('artifacts: comments go back as one message; Cancel sends nothing; the plan
       if (got === n) return; if (Date.now() - t0 > 10000) assert.fail(`the ${kind} view shows ${n} struck labels (got ${got}; ${JSON.stringify(await page.evaluate(() => [window.__artifact.state()?.art.kind, window.__artifact.state()?.art.title, window.__artifact.state()?.art.src?.slice(0, 40), document.querySelectorAll('#chats .artifact-chip').length, window.__artifact.events().at(-1)?.text?.slice(0, 60)]))})`);
     }
   };
+  // #614 r1 of the kind: an added comment and an unsent draft on the Plan survive a switch to that Markdown copy and back.
+  await select(ef, 's');
+  await page.waitForFunction(() => document.querySelector('#side .art-quote')?.textContent === 'Read the send path.', null, { timeout: 5000 });
+  await page.locator('#side .art-notes textarea').fill('Kept note.'); await page.click('#side [data-art-add]');
+  await page.locator('#side .art-notes textarea').fill('Kept draft.');
+  const kept = async where => assert.deepEqual([await page.locator('#side .art-list li').count(), await page.locator('#side .art-notes textarea').inputValue()], [1, 'Kept draft.'], 'the comment and the draft are kept ' + where);
   const planText = await page.evaluate(() => window.__artifact.state().art.src);
   await page.evaluate(text => window.__artifact.reply(text), '````markdown artifact panel Plan\n' + planText + '\n````');
   await page.locator('#chats .artifact-chip[data-title="Plan"]').last().click(); // the sample chat's own reply follows, so it does not open by itself
   await strikes('markdown', 0);
+  await kept('in the Markdown copy');
   await page.locator('#chats .open-plan[data-open-plan="entries"]').last().click();
   await strikes('plan', 4);
+  await kept('back in the Plan');
 });
 
 // Phone: an agent reply's chip opens the artifact in the full-screen sheet (the side panel's phone form); the frame is the
