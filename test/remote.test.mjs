@@ -1747,6 +1747,10 @@ test('O250 Dev Focus on a remote keeps its open files and file tree through Chat
   // PATH: this computer's editor (O258) starts through the same systemd-run as the remote's (a stand-in in the dev space).
   const env = { ...process.env, PATH: editor.path, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, HOME: s.directory, P9_EDITOR_HOST: editor.host };
   delete env.ELECTRON_RUN_AS_NODE;
+  // The desktop's runtime folder is the stand-in ssh's (s.local), where systemd-run --user looks for the user manager first:
+  // this computer's editor (O258) finds the real bus and manager there through links (CI; a desktop login has its own).
+  const runtime = userBus().XDG_RUNTIME_DIR;
+  for (const name of ['bus', 'systemd']) if (runtime && existsSync(path.join(runtime, name))) await symlink(path.join(runtime, name), path.join(s.local, name));
   let app, shell;
   // The port the remote's name picks is taken by something else at the first open, then freed: the restart below still
   // opens on the port the editor first got (review: a fallback port given back at the next start lost the place).
