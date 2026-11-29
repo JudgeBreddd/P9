@@ -105,7 +105,10 @@ function chatItems(s) {
   return out.filter(it => it.type !== 'artifact' || versions.get(it.art.title).at(-1) === it.art).map(it => it.type === 'artifact' ? { ...it, versions: versions.get(it.art.title) } : it).reverse();
 }
 // The daemon's workspace folder, once, from the setup read the welcome screen uses (the agents' paths are absolute under it).
-const loadWs = () => { if (CF.asked) return; CF.asked = true; outer.loadSetup().then(b => { CF.ws = b?.workspace ?? null; if (!CF.ws) CF.asked = false; renderChatFiles(); }, () => { CF.asked = false; }); };
+const loadWs = () => { if (CF.asked) return; const ask = CF.asked = {}; outer.loadSetup().then(b => { if (CF.asked !== ask) return; CF.ws = b?.workspace ?? null; if (!CF.ws) CF.asked = false; renderChatFiles(); }, () => { if (CF.asked === ask) CF.asked = false; }); };
+// #606 review: Setup changed the workspace in this window: it is read again, so the list's paths and Open in Dev use the new one.
+// CF.asked is the read in flight (an object); a read from before the change finds another one there and is dropped.
+const wsChanged = () => { CF.ws = null; CF.asked = false; CF.html = null; if (outer.side.current()?.slot === 'chat-files') loadWs(); };
 function openChatFiles(sid) {
   if (CF.sid !== sid && outer.side.current()?.slot === 'chat-files') localStorage.removeItem(cfKey(CF.sid)); // one list open at a time
   if (CF.sid !== sid) CF.tab = localStorage.getItem(cfKey(sid)) === 'changes' ? 'changes' : 'artifacts';
@@ -1533,5 +1536,5 @@ async function loadChat() {
     try { outer.renderTabs(); renderChats(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
   }
 }
-  return { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, loadChat, keepPlace, sentImgs, takenBack, turnsOf };
+  return { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, loadChat, keepPlace, sentImgs, takenBack, turnsOf, wsChanged };
 }

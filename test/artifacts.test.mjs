@@ -510,9 +510,22 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
     return app.evaluate(() => globalThis.asked.at(-1));
   };
   assert.equal((await ask('whole.md')).line, 5, 'whole-file text: the first changed line');
-  assert.equal((await ask('frag.md')).line, 41, 'an edited piece: the reported line plus the rows before the change');
+  // #606 round 1 (fresh): a reported line is a line of the file (ACP locations), so it is used as it is, never moved by the diff's text.
+  assert.equal((await ask('whole2.md')).line, 5, 'whole-file text with a reported line: that line');
+  assert.equal((await ask('frag.md')).line, 40, 'an edited piece: the reported line');
   const bs = await ask('b.md');
   assert.ok(bs.path.endsWith('/proj/a\\b.md'), 'the name as the agent wrote it: ' + bs.path);
+  // #606 round 1 (fresh): the workspace changed in Setup, in this window: the list reads it again, so a relative path goes under the new one.
+  const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
+  await app.evaluate(({ ipcMain }, wsB) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.setupAsked = 0;
+    ipcMain.handle('p9:chat', async (e, ...args) => { const r = await h(e, ...args); if (args[0] !== 'setup' || r?.status !== 200) return r; globalThis.setupAsked++; return { ...r, body: { ...r.body, workspace: wsB } }; });
+    ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => ({ workspace: wsB })); }, wsB);
+  await page.evaluate(() => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.act = 'change'; document.getElementById('welDlg').append(b); b.click(); b.remove(); });
+  for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.setupAsked)); i++) await page.waitForTimeout(100);
+  assert.ok(await app.evaluate(() => globalThis.setupAsked), 'the Changes list asks for the workspace again');
+  await page.waitForTimeout(300);
+  const moved = await ask('kept.md');
+  assert.equal(moved.path, path.join(wsB, 'proj', 'kept.md'), 'a relative path goes under the new workspace');
   // Dev turned off in Settings: no Open in Dev, so nothing is asked for that would open later.
   const before = await app.evaluate(() => globalThis.asked.length);
   await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.uncheck('#setF-dev'); await page.click('#setClose');

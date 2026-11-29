@@ -868,6 +868,8 @@ const connection = acp.connectAgent(stream, {
       if (text === 'v2 diff out') { // round 2: an edited piece whose line (40) comes with the call and its diff with the update that ends it
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'edit-frag', title: 'Edit frag.md', kind: 'edit', status: 'pending', locations: [{ path: 'frag.md', line: 40 }] } });
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'edit-frag', status: 'completed', content: [{ type: 'diff', path: 'frag.md', oldText: 'x\ny\nz', newText: 'x\nY\nz' }] } });
+        // #606 round 1 (fresh): a whole-file text whose call reports the changed line (5): the line is the agent's, not 5 + the shared top.
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'edit-whole2', title: 'Write whole2.md', kind: 'edit', status: 'completed', locations: [{ path: 'whole2.md', line: 5 }], content: [{ type: 'diff', path: 'whole2.md', oldText: 'a\nb\nc\nd\ne\n', newText: 'a\nb\nc\nd\nE\n' }] } });
       }
       await say('v2 edited');
       return { stopReason: 'end_turn' };

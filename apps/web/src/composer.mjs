@@ -63,14 +63,15 @@ export const diffDeleted = c => v2(c) && c._meta.deleted === true;
 const str = v => typeof v === 'string' && v;
 const marks = c => (v2(c) ? [diffDeleted(c) && 'Deleted', str(c._meta.from) && 'Renamed from ' + c._meta.from, c._meta.binary === true && 'Binary file: the change is not shown', str(c._meta.mode) && 'Mode ' + c._meta.mode].filter(Boolean).map(t => ['hunk', t]) : []);
 // F10 B: the first changed line of one diff, in the file as it is after the edit. A v2 diff: its first hunk's new-side start plus
-// the unchanged rows before its first + or -. Old and new text: where it starts (at, the line the agent reported in the call's
-// locations, else 1: the ACP diff is the whole file) plus the lines the two texts share at the top.
+// the unchanged rows before its first + or -. Old and new text: the line the agent reported in the call's locations (at), as it is:
+// ACP makes it a line of the file, not the start of the diff's text (#606 review). Else the ACP diff is the whole file: 1 plus the
+// lines the two texts share at the top.
 // ponytail: an edited piece with no reported line (an in-progress call kept as the newest) counts from line 1.
 export const diffLine = (c, at) => {
   if (v2(c)) { const h = c._meta.hunks.find(h => Array.isArray(h?.rows)); return h ? Math.max(1, line(h.new) + Math.max(0, h.rows.findIndex(r => r?.[0] !== 'ctx'))) : 1; }
   const a = textLines(c.oldText), b = textLines(c.newText); let k = 0;
   while (k < a.length && k < b.length && a[k] === b[k]) k++;
-  return (Number.isSafeInteger(at) && at >= 1 ? at : 1) + k;
+  return Number.isSafeInteger(at) && at >= 1 ? at : 1 + k;
 };
 export const diffRows = (content, max) => {
   const list = (content || []).filter(c => c?.type === 'diff'), many = list.some(c => c._meta?.hunks) && new Set(list.map(c => c.path)).size > 1;
