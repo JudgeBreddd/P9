@@ -6,9 +6,10 @@
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
 // a chat the owner pinned, with its workers (O305);
-// and a chat and its workers whole while their sprint is paused or one of them has reported ready and has no verdict yet
-// (a paused sprint's held messages and a report under review are not events, so "used" does not see them).
-// A check that archived anything is kept in prefs ('archive-last': { hours, at, count }) for a window that was not open.
+// and a chat and its workers whole while their sprint is paused (its held messages are not events, so "used" does not see
+// them). A report with no verdict yet counts as use at the time it was made, for the same reason.
+// Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window
+// that was not open, so it says each check once and counts each chat once (#601 r2).
 import { unsettled } from './delegate.mjs';
 
 export const ARCHIVE_HOURS = [0, 24, 48, 72, 168, 720, 2160]; // 0: never. The choices Settings offers, in hours.
@@ -22,7 +23,8 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   // The chat at the top of c's line of parents, and the newest use of any open chat under each.
   const top = (c) => { for (let i = 0; i < 20 && all.has(c.parent); i += 1) c = all.get(c.parent); return c.id; };
   const used = new Map(), held = new Set();
-  for (const c of open) { used.set(top(c), Math.max(used.get(top(c)) ?? 0, c.used)); if (c.paused || (c.ready && !c.verdict)) held.add(top(c)); }
+  // A report waiting on its review counts as use when it was made (#601 r2: one never reviewed held its group for good).
+  for (const c of open) { used.set(top(c), Math.max(used.get(top(c)) ?? 0, c.used, (!c.verdict && c.ready?.at) || 0)); if (c.paused) held.add(top(c)); }
   // An archived pinned chat still holds the open chats under it, at any depth (#620 r1); one with nothing open under it
   // holds nothing (#607 r2 #1).
   const above = new Set();
@@ -40,6 +42,7 @@ export function autoArchive({ chat, db, now = Date.now() }) {
     if (!info || unsettled(info)) continue;
     if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);
   }
-  if (done.length) db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ hours, at: now, count: done.length }));
+  // ponytail: the newest 20 checks; a window closed over more says the newest 20.
+  if (done.length) db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-checks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([...chat.archiveChecks(), { hours, at: now, ids: done }].slice(-20)));
   return done;
 }

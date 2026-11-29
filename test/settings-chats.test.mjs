@@ -1434,9 +1434,11 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
     db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, conversation);
     db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, conversation);
   };
+  t.after(() => db.close());
   await old(100); await old(60);
-  db.close();
-  // No window yet: the check takes the 100-hour chat.
+  // No window yet: the check takes the 100-hour chat; a second check, the next 100-hour one (#601 r2: both are said).
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  await old(100);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-archive-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
@@ -1449,10 +1451,10 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   const lines = (text) => page.locator('#mdlBody [data-i]', { hasText: text });
   const bell = async () => { await page.click('#rBell'); await page.locator('#mdlT:text-is("Notification Center")').waitFor(); };
   const shut = async () => { await page.keyboard.press('Escape'); await page.locator('#mdl').waitFor({ state: 'hidden', timeout: 5000 }); };
-  // B5: the window was not open for that check, and says it once now.
+  // B5: the window was not open for those checks, and says each once now.
   await bell();
-  await lines('Archived 1 chat unused for 72 hours').waitFor({ timeout: 10000 });
-  assert.equal(await lines('Archived 1 chat unused for 72 hours').count(), 1);
+  await lines('Archived 1 chat unused for 72 hours').nth(1).waitFor({ timeout: 10000 });
+  assert.equal(await lines('Archived 1 chat unused for 72 hours').count(), 2);
   await shut();
   await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
   await page.click('[data-set-page="Chat Focus"]');
@@ -1465,22 +1467,87 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   assert.equal(await note.textContent(), 'Archived 1 chat unused for 48 hours. They are on the Archived page.');
   assert.equal(await page.locator('#setArchive select').inputValue(), '48');
   assert.equal((await call(instance, '/auto-archive')).hours, 48, 'P9 did not keep the setting');
-  const shot = await page.locator('#setArchive').screenshot({ type: 'png' });
+  // Settings' open-time reads (controller.mjs setLoad) can draw it again mid-shot on a slow machine: "not attached".
+  let shot; for (let i = 0; !shot; i += 1) shot = await page.locator('#setArchive').screenshot({ type: 'png' }).catch((e) => { if (i >= 4 || !/not attached/.test(e.message)) throw e; });
   if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'o302-setting.png'), shot); else console.log('P9_SHOT o302-setting ' + shot.toString('base64'));
   await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
   await bell();
   await lines('Archived 1 chat unused for 48 hours').waitFor({ timeout: 10000 });
-  assert.equal(await lines('Archived 1 chat unused for').count(), 2, 'one line per check');
+  assert.equal(await lines('Archived 1 chat unused for').count(), 3, 'one line per check');
   assert.equal(await page.evaluate(() => window.__toasts), 0, 'the check raised a toast');
   // A reload: both checks were said, so neither is said again.
   await page.reload(); await page.locator('#rChat').waitFor(); await page.waitForTimeout(1500);
   await bell();
   assert.equal(await page.locator('#mdlBody', { hasText: 'Archived 1 chat' }).count(), 0, 'a check was said twice');
   await shut();
+  // #601 r2: a window that fell a full page behind jumps past the events, a check's too, and reads the daemon's checks
+  // after. A stand-in page of 500 events from no chat sets the jump off. First the jump goes past the check's events: its
+  // line comes from the read alone. Then the jump starts before them and the next page is held a moment, so the read's
+  // answer lands first and the check's own events after: each chat is counted once.
+  await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__jump = null;
+    const stand = Array.from({ length: 500 }, () => ({ type: 'noop', conversation: '00000000-0000-4000-8000-000000000000', data: {} }));
+    ipcMain.handle('p9:chat', async (e, action, body) => {
+      const r = await h(e, action, body), j = action === 'events' ? global.__jump : null; // after: a long poll may have started before the test set it
+      // The poll that brings the check's own events is held a moment (__hold, set with the stand-in page), so the read lands
+      // first; a chat's own history fetched meanwhile is not that page.
+      const held = action === 'events' && body?.wait && global.__hold && r?.body?.events?.some((ev) => ev.type === 'archived');
+      if (held) { global.__hold = false; await new Promise((resolve) => setTimeout(resolve, 1500)); }
+      // The window's read of the checks: held until the test lets it go (__holdRead), or as an older P9 answers (__old: no ids).
+      if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__failRead) { global.__failRead = false; return { status: 503, body: { error: 'unavailable' } }; }
+      if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__holdRead) { global.__holdRead = false; global.__readHeld = true; while (!global.__release) await new Promise((resolve) => setTimeout(resolve, 50)); }
+      if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__old) { const { checks, ...rest } = r.body; return { ...r, body: rest }; }
+      // ...and only one of the check's events comes live after it.
+      if (held && global.__old) { let one = false; return { ...r, body: { ...r.body, events: r.body.events.filter((ev) => ev.type !== 'archived' || (!one && (one = true))) } }; }
+      if (j?.startsWith('drop') && body?.wait && r?.body?.events?.some((ev) => ev.type === 'archived')) { global.__jump = j.replace('drop', 'head'); global.__hold = j === 'drop-back'; global.__from = body.after; return { ...r, body: { ...r.body, events: stand } }; }
+      if (j?.startsWith('head') && body?.after === 0) { global.__jump = null; return j === 'head-back' ? { ...r, body: { ...r.body, cursor: global.__from } } : r; }
+      return r;
+    }); });
+  const jumped = async (n, back) => {
+    for (let i = 0; i < n; i += 1) await old(100);
+    await page.waitForTimeout(1000); // the chats' own events in first, so the check's are the page the stand-in replaces
+    await app.evaluate((_, back) => { global.__jump = back ? 'drop-back' : 'drop'; global.__old = back === 'old'; }, back); // electron comes first
+    assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 48 })).archived, n);
+    for (let i = 0; i < 100 && await app.evaluate(() => global.__jump); i += 1) await page.waitForTimeout(100);
+    assert.equal(await app.evaluate(() => global.__jump), null, 'the stand-in page was not taken: ' + await app.evaluate(() => global.__jump));
+  };
+  // Review round 1 #1: the read's answer is held while a newer check comes live; the older check is still said.
+  await app.evaluate(() => { global.__holdRead = true; global.__release = false; });
+  await jumped(2, false);
+  for (let i = 0; i < 100 && !await app.evaluate(() => global.__readHeld); i += 1) await page.waitForTimeout(100);
+  await old(100);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 48 })).archived, 1);
+  await bell();
+  await lines('Archived 1 chat unused for 48 hours').waitFor({ timeout: 10000 });
+  await shut();
+  await app.evaluate(() => { global.__release = true; });
+  await bell();
+  await lines('Archived 2 chats unused for 48 hours').waitFor({ timeout: 10000 });
+  await shut();
+  await jumped(3, true);
+  await page.waitForTimeout(3000); // the held page, then its events
+  await bell();
+  await lines('Archived 3 chats unused for 48 hours').waitFor({ timeout: 10000 });
+  await shut();
+  // Review round 1 #2: an older P9 names no chats; its count stays when fewer of the check's events come after it.
+  await jumped(3, 'old');
+  await page.waitForTimeout(3000);
+  await bell();
+  await lines('Archived 3 chats unused for 48 hours').nth(1).waitFor({ timeout: 10000 });
+  assert.deepEqual([await lines('Archived 1 chat ').count(), await lines('Archived 2 chats').count(), await lines('Archived 3 chats').count(), await page.locator('#mdlBody', { hasText: /Archived [4-9] chats/ }).count()], [1, 1, 2, 0], 'a chat counted twice, or a count lost');
+  await shut();
+  // #623 r2: the read after a jump fails once (P9 busy): it is tried again, and the check is still said.
+  await app.evaluate(() => { global.__failRead = true; });
+  await jumped(1, false);
+  await bell();
+  await lines('Archived 1 chat ').nth(1).waitFor({ timeout: 15000 });
+  assert.equal(await app.evaluate(() => global.__failRead), false, 'the read did not fail first');
+  await shut();
   // B1: a P9 without the setting (an older remote) is asked once per opening of Settings, and the row says so.
   await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__asked = 0;
     ipcMain.handle('p9:chat', (e, action, body) => { if (action === 'autoArchive') { global.__asked += 1; return { status: 404, body: { error: 'not-found' } }; } return h(e, action, body); }); });
-  await page.reload(); await page.locator('#rChat').waitFor(); await page.waitForTimeout(1000);
+  await page.reload(); await page.locator('#rChat').waitFor();
+  for (let i = 0; i < 100 && !await app.evaluate(() => global.__asked); i += 1) await page.waitForTimeout(100); // the window's own read, once live
+  await page.waitForTimeout(1000);
   const before = await app.evaluate(() => global.__asked);
   await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
   await page.click('[data-set-page="Chat Focus"]');

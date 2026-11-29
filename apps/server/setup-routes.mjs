@@ -248,9 +248,11 @@ export function setupRoutes(outer) {
     return c.json(outer.chat.setNotices(set));
   });
   // Desktop only, Settings > Chats (O302): the hours a chat goes unused before it is archived, one of ARCHIVE_HOURS (0 never).
-  // A save runs the check at once and says how many chats it archived. last: the newest check that archived any
-  // ({ hours, at, count }, or null), which a window that was not open then says once.
-  outer.app.get('/auto-archive', (c) => c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, last: outer.chat.archiveLast() }));
+  // A save runs the check at once and says how many chats it archived. checks: the newest checks that archived any
+  // ([{ hours, at, ids, count? }], oldest first; count: an older P9's record, which names no chats), which a window that was not open then says once each; last: the newest as
+  // { hours, at, count } (or null), for a window from before checks.
+  outer.app.get('/auto-archive', (c) => { const checks = outer.chat.archiveChecks(), n = checks.at(-1);
+    return c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, checks, last: n ? { hours: n.hours, at: n.at, count: Math.max(n.ids.length, n.count ?? 0) } : null }); });
   outer.app.post('/auto-archive', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hours') || !ARCHIVE_HOURS.includes(body.hours)) return c.json({ error: 'bad-request' }, 400);

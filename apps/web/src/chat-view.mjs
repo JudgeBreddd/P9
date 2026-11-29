@@ -1452,6 +1452,7 @@ async function loadChat() {
     lastTwo();
     try { outer.renderTabs(); renderChats(); } catch (e) { console.error('chat paint', e); }
     if (again) late();
+    outer.readArchived?.(); // #601 r2: a check's events were skipped too
     return true;
   };
   // Review round 6: a chat's history callback (behind(), the launch drain) that comes while a jump is in flight waits for it.
@@ -1494,7 +1495,7 @@ async function loadChat() {
     // window-10: nor does the lead chat this window's Start sprint makes; the project page keeps the press's answer.
     if (created && !ev.data?.parent && !outer.pressedStart?.(ev.conversation) && !swapIn(ev.conversation)) show(ev.conversation, true); // not a navigation: a project click waiting for its code (O261) still runs
     if (!replaying) carry(ev);
-    if (!replaying && ev.type === 'archived' && ev.data?.archived && ev.data.auto) outer.autoArchived?.(ev.data.auto); // O302
+    if (!replaying && ev.type === 'archived' && ev.data?.archived && ev.data.auto) outer.autoArchived?.({ ...ev.data.auto, ids: [ev.conversation] }); // O302
     if (!replaying && (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project))) outer.loadProjects?.();
     if (ev.type === 'answered') answered_.push(ev.conversation);
     // Its x in any window takes the tab out of this one too (not on replay, which hides every stopped chat).
@@ -1532,7 +1533,7 @@ async function loadChat() {
     if (r.status === 400 && replaying && scope?.only) { scope = {}; continue; }
     // O259: the remote answering for the first time (p9:remote-up) asks again at once, not at the end of the wait.
     if (r.status !== 200) { if (!outer.liveChat.on && outer.sampleView) return; const ms = outer.liveChat.on ? 2000 : 5000; await new Promise(res => { outer.setTimeout(res, ms); addEventListener('p9:remote-up', res, { once: true, signal: AbortSignal.timeout(ms) }); }); continue; }
-    if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
+    if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); outer.readArchived?.(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
     // O251: a full page while live means this window fell behind (a sleep, a dropped link), and drawing every update since,
     // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
     if (!replaying && r.body.events.length >= 500 && await jump(r.body.events)) continue;

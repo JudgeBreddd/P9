@@ -2592,7 +2592,15 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // O302: Settings > Chats, "Archive unused chats after": the hours a chat goes unused before the check archives it
     // (auto-archive.mjs, which also names the choices); 0, the default, never. Kept in prefs under 'archive-after'.
     archiveAfter: () => { const n = Number(db.prepare("SELECT value FROM prefs WHERE key = 'archive-after'").get()?.value ?? 0); return Number.isInteger(n) && n > 0 && n <= 8760 ? n : 0; },
-    archiveLast: () => { try { const v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'archive-last'").get()?.value ?? 'null'); return v && Number.isInteger(v.hours) && Number.isInteger(v.at) && Number.isInteger(v.count) ? { hours: v.hours, at: v.at, count: v.count } : null; } catch { return null; } },
+    // The checks kept for a window that was not open (auto-archive.mjs); a record that does not parse reads as none. Before
+    // any, an older P9's one record ('archive-last': { hours, at, count }, no ids) is read as its check (#601 r2).
+    archiveChecks: () => { try {
+      const row = db.prepare("SELECT value FROM prefs WHERE key = 'archive-checks'").get(), v = JSON.parse(row?.value ?? '[]');
+      const old = !row && JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'archive-last'").get()?.value ?? 'null');
+      const list = old ? [{ ...old, ids: [] }] : Array.isArray(v) ? v : [];
+      return list.filter((c) => Number.isInteger(c?.hours) && Number.isInteger(c.at) && Array.isArray(c.ids) && c.ids.every((id) => typeof id === 'string') && (c.count === undefined || Number.isInteger(c.count)))
+        .map(({ hours, at, ids, count }) => ({ hours, at, ids, ...(count !== undefined && { count }) }));
+    } catch { return []; } },
     setArchiveAfter(hours) { db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(hours)); return this.archiveAfter(); },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
