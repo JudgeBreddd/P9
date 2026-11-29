@@ -219,8 +219,7 @@ test('O6b: a dev window\'s Windows task is its own: unit, task name, query, repa
   assert.match(wake, /const unit = unitOf\(localState\), task = await windowsTask\(unit\);[^]*&& !repaired && unit === 'p9-foundation'\) \{[^]*\['\/Run', '\/TN', windowsTaskName\(unit\)\]/);
   const service = main.slice(main.indexOf('const service = repair =>'), main.indexOf("ipcMain.handle('p9:restart-service'"));
   assert.match(service, /const unit = win && !serverHost \? unitOf\(state\) : 'p9-foundation';\s*if \(unit !== 'p9-foundation' && !await windowsTask\(unit\)\) return \{ error: 'dev-task-missing' \};[^]*showMessageBox[^]*restartWindowsTask\(state\)[^]*repairWindowsTask\(process\.resourcesPath, undefined, unit\)/);
-  const change = main.slice(main.indexOf("ipcMain.handle('p9:workspace-change'"), main.indexOf("ipcMain.handle('p9:pet-remove'"));
-  assert.match(change, /const task = win \? unitOf\(state\) : 'p9-foundation';\s*if \(task !== 'p9-foundation' && !await windowsTask\(task\)\) return \{ error: 'dev-task-missing', workspace: old \};[^]*showOpenDialog/);
+  // Change the folder's dev-task-missing before any dialog: test/workspace-change.test.mjs runs it.
   assert.match(await readFile(path.join(root, 'apps', 'web', 'src', 'settings-view.mjs'), 'utf8'), /'dev-task-missing': \["This window runs on a second \(dev\) P9/);
 });
 

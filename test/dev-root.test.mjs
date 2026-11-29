@@ -142,16 +142,7 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   console.log('PASS P15: the phone opened its own folder (home, workspace, inside-workspace and relative refused), listed, read and saved there; Dev Focus\'s folder untouched; Back to workspace unset it');
 });
 
-// A workspace change shows the new workspace in Dev Focus, whatever folder was open (the change itself runs the installed
-// service scripts, so this reads the wiring; the reset is the same one p9 edit uses, run for real in dev.test.mjs).
-test('dev root: a workspace change sends Dev Focus back to the new workspace', async () => {
-  const main = await readFile(path.join(import.meta.dirname, '..', 'apps', 'desktop', 'main.mjs'), 'utf8');
-  const change = main.slice(main.indexOf("ipcMain.handle('p9:workspace-change'"), main.indexOf("ipcMain.handle('p9:restart-service'"));
-  assert.equal(change.match(/\{ devToWorkspace\(\); return \{ workspace: folder \}; \}/g)?.length, 2, 'both the Windows and the Linux success');
-  assert.match(main, /const devToWorkspace = \(\) => \{ devFolder = null; reopenDev\(\); \};/);
-  assert.match(main, /const reopenDev = \(\) => \{\s*if \(!devView\) return;[^]*?dev = null;\s*openDev\(\)/);
-  console.log('PASS dev root: both workspace-change successes reset Dev Focus to the workspace');
-});
+// A workspace change sending Dev Focus back to the new workspace: test/workspace-change.test.mjs runs both successes.
 
 // v0.1.6 U1/U5: Unrestricted mode (agent lock off and File protection off) lets home be the root; saves and new files work
 // in it, never inside P9's state, recovery or ownership folder. Either switch back on refuses home again.
