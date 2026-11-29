@@ -34,9 +34,13 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-// O12: the PR is the files the list shows, as Send to chat's file chips (one per path, never twice: a name with ', ' stays one
-// file), and one fixed line pointing at them, so a second click adds only what is missing and the box holds one request (#613 r2).
-const PR_ASK = 'Open a pull request with only the files attached to this message, and leave every other change in the folder out. Put them on a new branch, commit, push it and create the PR with gh. Reply with the PR\'s link.';
+// O12: the PR is the files the list shows, named in the request itself, one path per line between a fixed first and last line
+// (#613 r2: a name with ', ' stays one file; redesign r1: chips would mix with files attached for another reason). A second click
+// replaces the block in place (PR_OLD), so the box holds one request with the current list. One PR per repository (redesign r1).
+// ponytail: a path with a newline in it reads as two lines; such names are not expected from an agent's edits.
+const PR_HEAD = 'Open a pull request with only the files listed below, one path per line up to "End of list.", and leave every other change and attachment out. Put them on a new branch, commit, push it and create the PR with gh. If they are in more than one git repository, open one PR in each. Reply with each PR\'s link.';
+const PR_OLD = /^Open a pull request with only the files listed below, [^\n]*\n(?:[^\n]*\n)*?End of list\.$/m;
+const prAsk = files => [PR_HEAD, ...files.map(it => it.path), 'End of list.'].join('\n');
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toBox, takes, again }) {
   // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
   const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
@@ -80,7 +84,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toB
   });
   b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
   // #613 r1: a slash command waiting in the box stays as typed (the prompt after it would make it a different command).
-  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { const no = /^\s*\//.test(s.draft ?? '') ? 'Send or clear the command first' : !(files.every(it => toChat(s, it.path)) && toBox(s, PR_ASK)) && 'This chat takes no messages';
+  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { const no = /^\s*\//.test(s.draft ?? '') ? 'Send or clear the command first' : !toBox(s, prAsk(files), PR_OLD) && 'This chat takes no messages';
     if (no) { pr.textContent = no; setTimeout(() => { pr.textContent = 'Create PR'; }, 2000); } };
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
