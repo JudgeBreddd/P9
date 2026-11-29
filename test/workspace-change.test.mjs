@@ -102,13 +102,13 @@ test('workspace change: refusals come before any dialog or any stop', async t =>
 
 test('workspace change, Windows: the script runs but the daemon never answers on the new folder: the old folder goes back', async t => {
   const w = await world(t, 'win32', { answers: false });
-  assert.equal((await changeWorkspace(w.io, fast)).workspace, w.old);
+  assert.deepEqual(await changeWorkspace(w.io, fast), { error: 'workspace-not-started', detail: 'daemon-not-answering', workspace: w.old });
   assert.deepEqual(w.log.slice(-3), ['repair next p9-foundation held=true', 'repair old p9-foundation held=true', 'hold false']);
   assert.ok(!w.log.includes('dev to workspace'));
 });
 
 test('workspace change, Windows dev window (p9-dev with its task): both script runs name the dev task', async t => {
   const w = await world(t, 'win32', { unit: 'p9-dev', starts: false });
-  assert.equal((await changeWorkspace(w.io, fast)).workspace, w.old);
+  assert.deepEqual(await changeWorkspace(w.io, fast), { error: 'workspace-not-started', detail: 'install-windows.ps1 failed (service-install.log)', workspace: w.old });
   assert.deepEqual(w.log, ['task p9-dev', 'pick from old', 'confirm next', 'POST /stop-all', 'hold true', 'repair next p9-dev held=true', 'repair old p9-dev held=true', 'hold false']);
 });
