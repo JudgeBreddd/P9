@@ -99,7 +99,10 @@ test('Delegate window: workers indented under their chat and folded past three; 
   // The chat on screen is never folded away: open a worker, and its row stays.
   await page.click('#navList .row.subs'); await row(kids[1]).click();
   await page.locator(`.pane[data-id="${kids[1]}"]`).waitFor();
-  await page.click('#navList .row.subs');
+  // #619 r1 #2: the group is held open, so its Hide is disabled and says why; a click on it changes nothing.
+  assert.equal(await page.locator('#navList .row.subs').isDisabled(), true, 'the held Hide is enabled');
+  assert.match(await page.locator('#navList .row.subs').getAttribute('title'), /on screen/);
+  await page.click('#navList .row.subs', { force: true });
   await page.waitForTimeout(500);
   assert.ok((await listed(page)).includes('1:' + kids[1]), 'the open worker was folded away');
 
