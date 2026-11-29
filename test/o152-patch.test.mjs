@@ -1,6 +1,6 @@
-// O152: setHTML (apps/web/src/controller.mjs) patches a changed string in place instead of rebuilding the element. Mission's
+// O152: setHTML (apps/web/src/morph.mjs, used by controller.mjs) patches a changed string in place instead of rebuilding the element. Mission's
 // tiles, windows and top row go through it every poll (20-30 s); a rebuild replaced the node under the pointer, so a click that
-// spanned a poll landed on the parent, and scroll and focus inside the patched element reset. The functions are read from the
+// spanned a poll landed on the parent, and scroll and focus inside the patched element reset. The module is read from the
 // shipped source and run in a plain page, so this checks the code that ships, not a copy.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,10 +9,10 @@ import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { root } from './helpers.mjs';
 
-const source = await readFile(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
-const from = source.indexOf('const written = new WeakMap();'), to = source.indexOf('\n', source.indexOf('const setHTML = '));
-assert.ok(from > 0 && to > from, 'controller.mjs still has written ... setHTML in one run');
-const code = source.slice(from, to) + '\nwindow.setHTML = setHTML;';
+// morph.mjs has no imports, so the whole module runs in the page as a plain script (its export keywords dropped).
+const source = await readFile(path.join(root, 'apps/web/src/morph.mjs'), 'utf8');
+assert.doesNotMatch(source, /^import /m, 'morph.mjs stays free of imports, so it loads alone');
+const code = source.replace(/^export /gm, '') + '\nwindow.setHTML = setHTML;';
 
 const tile = (count, label = 'Open') => `<p class="count">${count}</p><button id="b" style="width:120px;height:40px">${label}</button>`
   + `<div id="s" style="height:60px;overflow:auto"><div style="height:600px">rows</div></div><input id="i" value="">`;

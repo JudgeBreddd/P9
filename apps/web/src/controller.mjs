@@ -22,6 +22,7 @@ import { installPanel } from './panel.mjs';
 import { installSettings } from './settings-view.mjs';
 import { installCards } from './cards-modal.mjs';
 import { installFiles } from './files-view.mjs';
+import { written, morph, addHalos, sync, attrs, setHTML } from './morph.mjs'; // O152's patch-in-place writer (the blink and flash fixes)
 
 // The admin password window (shell-start.ts, row I2), for row 61 on a remote.
 let adminAsk = null;
@@ -121,62 +122,6 @@ const popover = (...args) => createPopover(args[0], args[1], args[2], lifetime.s
 DUWOP.init(); shareLook(lifetime.signal);
 
 const $ = s => document.querySelector(s);
-// Blink fix (the whole page blinked every few seconds): each event re-rendered the cards and the
-// Mission panels, restarting every halo. paint writes only when the HTML changed; callers still re-wire their handlers.
-const written = new WeakMap();
-// Brings el's children in line with html without rebuilding them (the flashing was still there after the blink fix: every
-// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched by data-key, else by position; kept
-// ones keep their animations, decoded images and scroll. Form values follow the new markup, as a rebuild did. Pets
-// (canvas.pet, added by tickPets) are left in place.
-function morph(el, html) { const t = document.createElement('template'); t.innerHTML = html; sync(el, addHalos(t.content)); return el; }
-// Every .fx-halo gets one ring child (builder-look.css turns it by transform, so the browser does not repaint the ring each
-// frame). Added here, on each path that writes markup, so the templates stay as they were. Not read by screen readers or clicks.
-function addHalos(root) {
-  for (const h of [root, ...root.querySelectorAll('.fx-halo')]) if (h.matches?.('.fx-halo') && !h.querySelector(':scope > .halo')) h.insertAdjacentHTML('beforeend', '<span class="halo" aria-hidden="true"><i></i></span>');
-  return root;
-}
-// WALL-SV-MORPH-KEY: a child with data-key is matched to the old child with the same key, so a row drawn above or removed
-// above a focused row leaves the focus (and its state) on the same row; children without one match by position among
-// themselves. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
-const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
-function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), free = [], used = new Set();
-  for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push(o); }
-  let at = null;
-  for (const n of [...b.childNodes]) {
-    const k = keyOf(n), m = k ? byKey.get(k) : free.shift();
-    if (k) byKey.delete(k);
-    const o = m && m.nodeType === n.nodeType && m.nodeName === n.nodeName ? m : n;
-    if (m && o !== m) m.remove();
-    let ref = at ? at.nextSibling : a.firstChild;
-    while (ref && pet(ref)) ref = ref.nextSibling;
-    if (o !== ref) a.moveBefore && o.parentNode === a ? a.moveBefore(o, ref) : a.insertBefore(o, ref);
-    if (o !== n) { used.add(o); patch(o, n); }
-    at = o;
-  }
-  olds.forEach(o => used.has(o) || o.remove());
-}
-function patch(o, n) {
-  if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
-  // F2: an unchanged subtree (most of a pane while one reply streams) is compared natively and left alone. Not when it holds
-  // a form control: those take their value from the markup below, which the attributes alone do not show.
-  if (o.isEqualNode(n) && !FORM.has(n.tagName) && !n.querySelector('input, textarea, select')) return;
-  attrs(o, n);
-  if (o.tagName !== 'TEXTAREA') sync(o, n); // rewriting a textarea's text resets its caret
-  // read from the markup: a template's own .value is not filled in
-  const v = o.tagName === 'TEXTAREA' ? n.defaultValue : o.tagName === 'INPUT' && !['checkbox', 'radio', 'file'].includes(o.type) ? n.getAttribute('value') ?? '' : null;
-  if (v !== null) { if (o.value !== v) o.value = v; }
-  else if (o.tagName === 'INPUT') o.checked = n.hasAttribute('checked');
-  else if (o.tagName === 'SELECT') o.selectedIndex = Math.max(0, [...n.options].findIndex(x => x.defaultSelected));
-}
-const FORM = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-function attrs(o, n) {
-  for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
-  for (const { name, value } of [...n.attributes]) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
-}
-// O152: a changed string is patched in (morph), not rebuilt: Mission's tiles and windows wrote innerHTML here, so a changed
-// tile answer or count replaced the node under the pointer (the click was lost) and reset scroll and focus every 30 s.
-const setHTML = (el, html) => { if (written.get(el) !== html) { written.set(el, html); morph(el, html); addHalos(el); } return el; };
 // note 7: every chat starts in Auto mode
 // Each agent's last model, picker and command lists, so a new chat has them before its own session starts.
 // O47: the model and picker lists are the daemon's (GET /chat's lists: what a running agent last reported there, read
