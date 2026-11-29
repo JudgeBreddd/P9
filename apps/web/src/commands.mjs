@@ -1,0 +1,16 @@
+// F10 (0.1.9): one command registry. Every command the palette lists and every shell shortcut is one entry:
+// [label, run, { hint, key, when, palette }]. The palette shows a row's hint, and a key press runs the same run() as its
+// row, so the two can't drift apart. No file access; the page has none.
+// key(e): the shortcut's own condition, kept as each one was before F10 (#605 round 1: one shared parser made some
+// stricter than they were). run(e) gets the key event, or nothing from the palette.
+export function commands() {
+  const list = [];
+  const ok = (c, e) => !c[2]?.when || c[2].when(e);
+  return {
+    add: (...entries) => { list.push(...entries); },
+    // Palette rows as the palette draws them: [label, run, icon, hint].
+    rows: q => list.filter(c => c[2]?.palette !== false && c[0].toLowerCase().includes(q) && ok(c)).map(c => [c[0], c[1], undefined, c[2]?.hint]),
+    // A key press: the first entry whose key(e) and when(e) pass runs; true if one ran.
+    key: e => { const c = list.find(c => c[2]?.key?.(e) && ok(c, e)); if (!c) return false; e.preventDefault(); c[1](e); return true; },
+  };
+}
