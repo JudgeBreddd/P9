@@ -957,7 +957,7 @@ const maintain = {
     if (r.error) toast({ kind: 'not rebuilt', txt: 'Could not rebuild P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')', level: 'bad' }, true);
   },
 };
-// F10: every palette row and shell shortcut, one entry each (commands.mjs): [label, run, { keys, when, palette }].
+// F10: every palette row and shell shortcut, one entry each (commands.mjs): [label, run, { hint, key, when, palette }].
 // Ctrl+1/2/3 is what Builder asked for; Chrome keeps Ctrl+1-8 for its own tabs, so Alt+1/2/3 works in a browser too.
 const focusKey = (e, code) => e.code === code && (e.ctrlKey || e.altKey) && !e.shiftKey, zoomKey = (e, code) => e.code === code && e.ctrlKey && !e.altKey;
 const zoomBy = z => saveSettings({ ...settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 }), zooms = () => !!window.p9?.setSettings;

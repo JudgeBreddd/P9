@@ -104,7 +104,9 @@ test('O12: a folder read and a turn end publish the same folder events, the firs
   await turn(instance, 'one'); // switched back during a turn: the second window shows o12-b and needs it
   await settled(instance, id, ['o12-a', 'o12-b', 'o12-a']);
   await turn(instance, 'two');
-  await settled(instance, id, ['o12-a', 'o12-b', 'o12-a']); // nothing changed: no event
+  // Nothing changed: no event. A read goes through the same ordered step, so it answers after the turn end's publish ran (#618 r1 #4).
+  assert.equal((await read(instance)).body.branch, 'o12-a');
+  assert.deepEqual((await events(instance, id)).map((event) => event.data.branch), ['o12-a', 'o12-b', 'o12-a'], 'nothing changed: no event');
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
   const second = await restart(t, instance, 'state-2');
   git('symbolic-ref', 'HEAD', 'refs/heads/o12-c');
