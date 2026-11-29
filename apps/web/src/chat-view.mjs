@@ -137,7 +137,7 @@ function renderChatFiles() {
   if (outer.side.current()?.slot !== 'chat-files') return;
   if (!CFM.render) { CFM.load ??= import('./chat-files.mjs').then(m => { CFM.render = m.render; renderChatFiles(); }, () => { CFM.load = null; if (outer.side.current()?.slot === 'chat-files') outer.side.body.textContent = 'The list could not be loaded. Open it again to retry.'; }); return; }
   const s = sess(CF.sid);
-  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, takes, again: renderChatFiles });
+  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, toBox: askInBox, takes, again: renderChatFiles });
 }
 // From renderChats, in Chat Focus: the open list follows its chat (another chat shown hides it, still remembered), and a
 // remembered one comes back when its chat is shown and the panel is free.
@@ -928,6 +928,9 @@ const src = (s, ev) => ({ ev, chat: s.id });
 // hides the button.
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
 const toChat = (s, path) => { if (!takes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
+  [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
+// O12 Create PR: the prompt goes in the box after what is typed (once); the user sends it, the chat's agent makes the PR.
+const askInBox = (s, text) => { if (!takes(s)) return false; const d = s.draft ?? ''; if (!d.includes(text)) { s.draft = d + (d ? '\n' : '') + text; s.recall = null; renderChats(); }
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
 const quote = (s, p, rect, text, raw, from, was) => { import('./quote.mjs').then(m => {
   const ta = () => p.querySelector('.composer textarea'), alive = aliveIn(s, p);

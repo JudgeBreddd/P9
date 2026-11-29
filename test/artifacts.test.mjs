@@ -659,6 +659,30 @@ test('MC-15 the Changes tab says files changed through the shell are listed only
   assert.equal(await foot.count(), 0, 'not on the Artifacts tab');
 });
 
+// O12 Create PR: the Changes tab's button puts a prompt in the chat's box (once, after what was typed); nothing is sent, the
+// chat's agent makes the PR with its own git and gh. The Artifacts tab has no button.
+test('O12 Create PR puts the pull request prompt in the chat\'s box once and sends nothing', { timeout: 120000 }, async (t) => {
+  const { page, show, shot } = await chatDesktop(t, [['mc13 writes', 'mc13 done']]);
+  const { button } = await show();
+  await button.click();
+  const tabs = page.locator('#side .cf-tabs [role=tab]'), pr = page.locator('#side [data-cf-pr]'), box = page.locator('.pane .composer textarea').first();
+  await tabs.nth(1).click();
+  await page.locator('#side .cf-item[data-cf-file]').first().waitFor({ timeout: 8000 });
+  await box.fill('first this');
+  await pr.click();
+  const ask = 'Open a pull request for the files this chat changed: put them on a new branch, commit, push it and create the PR with gh. Reply with the PR\'s link.';
+  assert.equal(await box.inputValue(), 'first this\n' + ask, 'after what was typed, on its own line');
+  await pr.click();
+  assert.equal(await box.inputValue(), 'first this\n' + ask, 'a second click adds nothing');
+  assert.ok(await box.evaluate(el => el === document.activeElement), 'the box has the focus, ready to send');
+  await shot('o12-create-pr');
+  await page.waitForTimeout(500);
+  assert.equal(await box.inputValue(), 'first this\n' + ask, 'not sent: the box still holds it');
+  await tabs.nth(0).click();
+  await page.locator('#side .cf-tabs [aria-selected=true]', { hasText: 'Artifacts' }).waitFor({ timeout: 8000 });
+  assert.equal(await pr.count(), 0, 'not on the Artifacts tab');
+});
+
 // MC-13: the list is a chunk loaded on the panel's first open. A load that fails after another panel took the side leaves
 // that panel alone (Reviewer, #495); one that fails while the list is shown says so, and the next open loads it.
 test('MC-13 a Changes list that failed to load comes back on the next open', { timeout: 120000 }, async (t) => {

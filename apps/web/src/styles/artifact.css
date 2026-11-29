@@ -48,3 +48,4 @@ button.cf-item:hover{border-color:var(--primary,var(--cyan))}
 .cf-tabs [role=tab]{border-radius:6px 6px 0 0}
 .cf-tabs [aria-selected=true]{background:var(--accent,var(--field));box-shadow:inset 0 -2px 0 var(--primary,var(--cyan))}
 .cf-tabs .cf-n{color:var(--muted-foreground,var(--muted));font-size:11px}
+.cf-actions{margin:8px 8px 0}
