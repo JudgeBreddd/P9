@@ -34,8 +34,10 @@ export const listedChats = sessions => sessions.filter(s => (s.sent || !s.hidden
 // user's own choice, all (a search) opens every one, and the chat on screen (cur) is never folded away. A worker whose
 // parent is not in the rows stays where it would be without one.
 export const nested = (rows, opened = {}, cur = [], all = false) => { const ids = new Set(rows.map(s => s.id)), out = [];
+  // #604 r2: a group also opens for a chat under it that waits on the owner (O304: a waiting chat is never hidden).
+  const waits = (s, d = 0) => d < 8 && rows.some(c => c.parent === s.id && c.id !== s.id && (c.pending || waits(c, d + 1)));
   const put = (s, depth) => { out.push({ s, depth }); const k = depth < 8 ? rows.filter(c => c.parent === s.id && c.id !== s.id) : []; if (!k.length) return;
-    const open = all || k.some(c => cur.includes(c.id)) || (opened[s.id] ?? k.length <= 3);
+    const open = all || k.some(c => cur.includes(c.id)) || waits(s, depth) || (opened[s.id] ?? k.length <= 3);
     if (k.length > 3 && !all && !open) out.push({ fold: s.id, n: k.length, open, depth: depth + 1 });
     if (open) for (const c of k) put(c, depth + 1);
     if (k.length > 3 && !all && open) out.push({ fold: s.id, n: k.length, open, depth: depth + 1 }); };
@@ -45,7 +47,9 @@ export const cutTree = (ents, expanded) => {
   const count = ents.filter(e => e.s && e.depth === 0).length;
   let seen = 0, keep = true;
   // O304: a chat waiting on the owner is never under the cut (the order no longer lifts it); more: the chats that are.
-  const rows = expanded ? ents : ents.filter(e => { if (e.s && e.depth === 0) keep = ++seen <= 5 || !!e.s.pending; return keep; });
+  // #604 r2: nor is the top-level chat above one, so its rows up to the next top-level chat are read too.
+  const top = e => e.s && e.depth === 0;
+  const rows = expanded ? ents : ents.filter((e, i) => { if (top(e)) { let j = i + 1; while (j < ents.length && !top(ents[j])) j++; keep = ++seen <= 5 || ents.slice(i, j).some(x => x.s?.pending); } return keep; });
   return { count, rows, more: count - rows.filter(e => e.s && e.depth === 0).length };
 };
 // A chat's project is the id the daemon gives it, never its folder (spec). An id no longer in the list puts it in Chats.

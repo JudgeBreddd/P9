@@ -104,8 +104,10 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await rename(path.join(server.workspace, 'o12-plain'), path.join(server.workspace, 'o12-plain-gone'));
   const gone = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
-  await answer({ error: 'folder-unavailable', cursor: gone.cursor }); const answered = Date.now();
-  await page.waitForTimeout(1000); // drawn, and well before its 5 s retry asks again
+  // The read's 5 s retry is held too, so nothing below depends on how fast the runner is (cut r1, O293).
+  let retry; await page.route(/\/chat\/[^/]+\/folder$/, (route) => { retry = route; }, { times: 1 });
+  await answer({ error: 'folder-unavailable', cursor: gone.cursor });
+  await page.locator('#events .empty', { hasText: 'Folder unavailable' }).waitFor({ timeout: 5000 });
   assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker for a folder the daemon says is gone');
   // #618 r2 (cut): the folder comes back and its event reaches the phone before the read's 5 s retry. The line shows it, but
@@ -114,9 +116,11 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   const back = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(back.status, 200); assert.ok(back.cursor > gone.cursor, 'the folder is back as a newer event');
   wakeEvents(); await page.unroute(eventReads);
-  await page.locator('#events .empty', { hasText: path.join(server.workspace, 'o12-plain') }).waitFor({ timeout: 2000 });
-  assert.ok(Date.now() - answered < 4500, 'checked before the retry reads again');
+  await page.locator('#events .empty', { hasText: path.join(server.workspace, 'o12-plain') }).waitFor({ timeout: 10000 });
+  await until(async () => !!retry, 'the retry read, held');
   assert.equal(await page.locator('[data-chat-folder]').count(), 0, 'no picker until a read answers with the workspace');
+  await retry.continue();
+  await page.locator('[data-chat-folder]').first().waitFor({ timeout: 10000 }); // the retry answered: the picker is back
   assert.equal((await call(server, '/chat/' + plainChat + '/delete', {})).status, 200); // the steps below count one chat
   await page.goto(server.origin + '/phone/');
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.

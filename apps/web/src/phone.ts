@@ -838,7 +838,7 @@ function render() {
         if (era !== folderEra) return;
         // A 404 that names the daemon's own 'folder' event keeps its cursor, so an older event the phone holds does not win (#618 r1).
         const cursor = Number(error?.body?.cursor);
-        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after: Number.isFinite(cursor) ? cursor : after, unavailable: true }); setTimeout(() => { if (era !== folderEra) return; phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
       }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
   const info = phoneFolder(picked);
