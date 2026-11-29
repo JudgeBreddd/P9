@@ -1,5 +1,5 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
-import { artifactView, artifactsIn, KIND_NAMES, chipArtifact } from './artifact.mjs';
+import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
 import { pastedFiles, quoted, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
@@ -30,7 +30,8 @@ function keepBox() { // the overlay ends where the side chat's text box starts
   if (over) over.style.bottom = b ? Math.max(0, outer.side.body.getBoundingClientRect().bottom - b.getBoundingClientRect().top) + 'px' : '0px';
 }
 function openArtifact(art) {
-  if (!ART.state || ['kind', 'src', 'sid'].some(k => ART.state.art[k] !== art[k])) ART.state = { art, sid: art.sid };
+  if (!ART.state || noteKind(ART.state.art.kind) !== noteKind(art.kind) || ['src', 'sid'].some(k => ART.state.art[k] !== art[k])) ART.state = { art, sid: art.sid };
+  else if (ART.state.art.kind !== art.kind) ART.state.art = art; // same text as Plan or Markdown: keep the comments, render the one opened
   ART.mode = ART.pins.has(pinKey(art)) ? 'pinned' : art.mode ?? 'panel';
   const full = { label: 'Full screen', on: () => outer.side.current()?.mode === 'full', go: () => outer.side.current()?.mode === 'full' ? outer.side.back() : outer.side.mode('full') };
   if (outer.S.focus === 'dev' && outer.side.current()?.slot === 'dan-chat') {
@@ -54,7 +55,7 @@ function openArtifact(art) {
 function openPlan(s, which) {
   const e = s.events[+which], entries = s.events.find(x => x.t === 'plan')?.entries ?? [];
   const src = e?.plan ?? entries.map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
-  openArtifact({ kind: 'markdown', lang: 'md', mode: 'panel', title: 'Plan', src, sid: s.id });
+  openArtifact({ kind: 'plan', lang: 'md', mode: 'panel', title: 'Plan', src, sid: s.id }); // kind plan: finished entries struck (artifact.mjs)
 }
 // A turn ended: the newest artifact of its reply opens by itself when that chat is on screen (else its chip waits).
 function autoArtifact(s) {

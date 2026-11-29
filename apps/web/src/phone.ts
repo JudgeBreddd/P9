@@ -3,7 +3,7 @@ import type { EditorView } from 'codemirror';
 import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
 import { pinned, applyCard, isReport, openReport, reportKey, SHUT } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
-import { artifactView, chipArtifact, mountCard } from './artifact.mjs';
+import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
@@ -3059,11 +3059,12 @@ async function artSend(text: string) {
   return !!sent;
 }
 function artOpen(art: Json) {
-  if (!ART.state || ['kind', 'src', 'title'].some((key) => ART.state!.art[key] !== art[key])) ART.state = { art };
+  if (!ART.state || noteKind(ART.state.art.kind) !== noteKind(art.kind) || ['src', 'title'].some((key) => ART.state!.art[key] !== art[key])) ART.state = { art };
+  else if (ART.state.art.kind !== art.kind) ART.state.art = art; // same text as Plan or Markdown: keep the comments, render the one opened
   dispatchEvent(new CustomEvent('p9-sheet', { detail: { title: String(art.title), html: '<div class="art-host"></div>', full: true } }));
   artifactView(one('#sheetBody .art-host'), ART.state, { page: '/frame/', base: '/frame/', send: artSend, modes: [] });
 }
-function artPlanOpen(src: string) { artOpen({ kind: 'markdown', lang: 'md', mode: 'full', title: 'Plan', src }); }
+function artPlanOpen(src: string) { artOpen({ kind: 'plan', lang: 'md', mode: 'full', title: 'Plan', src }); } // kind plan: finished entries struck (artifact.mjs)
 one('#events').addEventListener('click', (event) => {
   const target = event.target as Element, chip = target.closest<HTMLElement>('[data-artifact]'), plan = target.closest<HTMLElement>('[data-art-plan]');
   if (chip) artOpen(chipArtifact(chip));

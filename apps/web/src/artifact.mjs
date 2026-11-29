@@ -6,7 +6,8 @@ import { esc, md } from './helpers.mjs';
 // this (an older P9, a terminal) shows it as ordinary code. Desktop (controller.mjs) and phone (phone.ts) share this file.
 const KINDS = { html: 'html', svg: 'svg', mermaid: 'mermaid', jsx: 'react', tsx: 'react', react: 'react', md: 'markdown', markdown: 'markdown' };
 export const ART_MODES = ['panel', 'pinned', 'full'];
-export const KIND_NAMES = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', react: 'React', markdown: 'Markdown', code: 'Code', image: 'Image', diff: 'Diff' };
+export const noteKind = k => k === 'plan' ? 'markdown' : k; // #614: the Plan and a Markdown copy of it share one comment state (the reuse checks)
+export const KIND_NAMES = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', react: 'React', markdown: 'Markdown', plan: 'Markdown', code: 'Code', image: 'Image', diff: 'Diff' };
 export function artifactInfo(info) {
   const w = String(info ?? '').trim().split(/\s+/);
   if (w[1]?.toLowerCase() !== 'artifact' || !/^[\w+#.-]{1,32}$/.test(w[0])) return null;
@@ -29,10 +30,17 @@ const STYLE = '<style>:root{color-scheme:light dark}body{font:14px/1.55 system-u
 const page = (body, more = '') => `<!doctype html><html><head><meta charset="utf-8">${STYLE}</head><body>${body}${more}</body></html>`;
 const inline = value => JSON.stringify(value).replace(/</g, '\\u003c'); // a string literal that cannot close its <script>
 const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String(e && e.message || e).slice(0, 500) }, '*')";
+// O12: the Plan view (kind 'plan': Markdown that only P9 makes, as diff; a kind so every reuse key tells it apart) strikes a finished entry's own label, the inline text after a ticked box
+// up to the next block or the item's end, so a step nested under it is not struck. md escapes raw HTML, so an entry's text
+// cannot fake these tags. ponytail: a string pass over marked's checkbox markup; a marked upgrade that changes it shows in
+// artifacts.test's plan check.
+const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
+  (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
 export function frameDoc(a) {
   if (a.kind === 'html') return { html: a.src, runtimes: [] };
   if (a.kind === 'svg') return { html: page(a.src), runtimes: [] };
   if (a.kind === 'markdown') return { html: page(md.parse(a.src)), runtimes: [] };
+  if (a.kind === 'plan') return { html: page(struck(md.parse(a.src))), runtimes: [] };
   // A chat's file changes (controller.mjs openChange): text, its + and - lines tinted. P9 makes this kind; an agent cannot.
   if (a.kind === 'diff') return { html: page(`<pre>${String(a.src).split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>`,
     '<style>.add{background:#2ea0432e}.del{background:#f851492e}.hunk{opacity:.65}</style>'), runtimes: [] };
