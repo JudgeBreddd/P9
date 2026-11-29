@@ -515,17 +515,6 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   assert.equal((await ask('frag.md')).line, 40, 'an edited piece: the reported line');
   const bs = await ask('b.md');
   assert.ok(bs.path.endsWith('/proj/a\\b.md'), 'the name as the agent wrote it: ' + bs.path);
-  // #606 round 1 (fresh): the workspace changed in Setup, in this window: the list reads it again, so a relative path goes under the new one.
-  const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
-  await app.evaluate(({ ipcMain }, wsB) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.setupAsked = 0;
-    ipcMain.handle('p9:chat', async (e, ...args) => { const r = await h(e, ...args); if (args[0] !== 'setup' || r?.status !== 200) return r; globalThis.setupAsked++; return { ...r, body: { ...r.body, workspace: wsB } }; });
-    ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => ({ workspace: wsB })); }, wsB);
-  await page.evaluate(() => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.act = 'change'; document.getElementById('welDlg').append(b); b.click(); b.remove(); });
-  for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.setupAsked)); i++) await page.waitForTimeout(100);
-  assert.ok(await app.evaluate(() => globalThis.setupAsked), 'the Changes list asks for the workspace again');
-  await page.waitForTimeout(300);
-  const moved = await ask('kept.md');
-  assert.equal(moved.path, path.join(wsB, 'proj', 'kept.md'), 'a relative path goes under the new workspace');
   // Dev turned off in Settings: no Open in Dev, so nothing is asked for that would open later.
   const before = await app.evaluate(() => globalThis.asked.length);
   await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.uncheck('#setF-dev'); await page.click('#setClose');
@@ -533,6 +522,18 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await page.locator('#side .cf-tabs [role=tab]').nth(0).click(); await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
   await page.locator('#side li', { hasText: 'kept.md' }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator('#side [data-cf-dev]').count(), 0, 'Dev off: no Open in Dev');
+  assert.equal(await app.evaluate(() => globalThis.asked.length), before);
+  // #606 review (fresh round 1, round 2): the workspace changed in Setup, in this window. The page's folder is dropped and the list
+  // redrawn at once: no Open in Dev under the old folder, and none whose folder is still being read (a click there threw).
+  await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.check('#setF-dev'); await page.click('#setClose');
+  await page.locator('#side [data-cf-dev]').first().waitFor({ timeout: 5000 });
+  const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
+  await app.evaluate(({ ipcMain }, wsB) => { ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => ({ workspace: wsB })); }, wsB);
+  await page.evaluate(() => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.act = 'change'; document.getElementById('welDlg').append(b); b.click(); b.remove(); });
+  await page.waitForFunction(() => !document.querySelector('#side [data-cf-dev]'), null, { timeout: 3000 }).catch(() => assert.fail('Open in Dev still offered after the folder changed'));
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator('#side [data-cf-dev]').count(), 0, 'and none comes back under the old folder');
+  assert.ok(await page.locator('#side [data-cf-copy]').count() > 0, 'the list itself stays');
   assert.equal(await app.evaluate(() => globalThis.asked.length), before);
 });
 

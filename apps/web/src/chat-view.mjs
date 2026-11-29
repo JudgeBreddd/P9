@@ -106,9 +106,11 @@ function chatItems(s) {
 }
 // The daemon's workspace folder, once, from the setup read the welcome screen uses (the agents' paths are absolute under it).
 const loadWs = () => { if (CF.asked) return; const ask = CF.asked = {}; outer.loadSetup().then(b => { if (CF.asked !== ask) return; CF.ws = b?.workspace ?? null; if (!CF.ws) CF.asked = false; renderChatFiles(); }, () => { if (CF.asked === ask) CF.asked = false; }); };
-// #606 review: Setup changed the workspace in this window: it is read again, so the list's paths and Open in Dev use the new one.
-// CF.asked is the read in flight (an object); a read from before the change finds another one there and is dropped.
-const wsChanged = () => { CF.ws = null; CF.asked = false; CF.html = null; if (outer.side.current()?.slot === 'chat-files') loadWs(); };
+// #606 review: Setup changed the workspace in this window: the kept folder is dropped and the list redrawn at once, so no row
+// offers Open in Dev under the old folder or with none. CF.asked is the read in flight (an object): one from before the change is dropped.
+// ponytail: Open in Dev comes back at the next start, not at once; the fix is the desktop placing the agent's path in the folder it
+// has now, so the page keeps none (row F10).
+const wsChanged = () => { CF.ws = null; CF.asked = true; CF.html = null; if (outer.side.current()?.slot === 'chat-files') renderChatFiles(); };
 function openChatFiles(sid) {
   if (CF.sid !== sid && outer.side.current()?.slot === 'chat-files') localStorage.removeItem(cfKey(CF.sid)); // one list open at a time
   if (CF.sid !== sid) CF.tab = localStorage.getItem(cfKey(sid)) === 'changes' ? 'changes' : 'artifacts';
