@@ -96,7 +96,7 @@ export async function found(name, { platform = process.platform, env = process.e
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
 const LINUX = [
-  { id: 'tmux', program: 'tmux', why: 'tmux is a small program, not part of P9, that keeps a terminal running in the background. P9 runs each terminal inside it, so a terminal keeps going when its window closes. P9 cannot start without it.',
+  { id: 'tmux', program: 'tmux', why: 'tmux is a small program, not part of P9, that keeps a terminal running in the background. P9 runs each terminal inside it, so a terminal keeps going when its window closes. Without it, terminals do not open and P9 will not install.',
     packages: { apt: 'tmux', dnf: 'tmux', pacman: 'tmux', zypper: 'tmux' } },
   { id: 'ssh', program: 'ssh', why: 'SSH is a separate program, not part of P9, that connects to another computer securely. P9 uses it only for Remote mode and Send to remote; everything else works without it.',
     packages: { apt: 'openssh-client', dnf: 'openssh-clients', pacman: 'openssh', zypper: 'openssh-clients' } },
@@ -146,7 +146,7 @@ export async function sandboxDependency({ electron = cloneElectron(), read = (fi
   const ok = !restricted || setuid || (await read(PROFILE).then((current) => current === text, () => false)
     && (await loaded()).some((name) => name.replace(/\.\d+$/, '') === 'p9-electron'));
   return { id: 'sandbox', ok, admin: !ok,
-    why: "A sandbox walls off what P9's window can reach, as in every Chromium-based window. Ubuntu blocks that sandbox for programs it does not know, so P9's window cannot open on this computer until a rule names P9's own copy. Only a window opened on this computer needs it: P9 running in the background, and connecting to it from another computer, work without it.",
+    why: "An extra Ubuntu setting, not part of P9, that lets P9's window use its sandbox (the wall between web pages and the rest of the computer); without it, a P9 window opened on this computer does not open, and nothing else stops.",
     command: ok ? null : `printf '%s' ${shellQuote(text)} | sudo tee ${PROFILE} >/dev/null && sudo apparmor_parser -r ${PROFILE}` };
 }
 

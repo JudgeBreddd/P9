@@ -107,9 +107,11 @@ export async function updateServer({ state, check, version, checkout, host, tell
     // Through the restart nothing answers for a while; check() re-reads the new daemon's credentials once it is back.
     const now = await check().catch(() => null);
     const answer = await daemonRequest(state, 'GET', '/update/status').catch(() => null);
-    const { job, result } = answer?.status === 200 ? answer.body : {};
+    const { job, result, report } = answer?.status === 200 ? answer.body : {};
+    // O301: what the remote still lacks, from its dependency check, also when no poll saw a phase after that check.
+    const missing = report?.id === id && Array.isArray(report.missing) ? { missing: report.missing } : {};
     if (result?.id === id) {
-      const done = result.ok ? { phase: 'done', host, version: target.version } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
+      const done = result.ok ? { phase: 'done', host, version: target.version, ...missing } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
       tell(done);
       return done;
     }
@@ -122,7 +124,7 @@ export async function updateServer({ state, check, version, checkout, host, tell
       const event = { phase: job.phase, host, version: target.version, turns: job.turns, missing: job.missing };
       const key = JSON.stringify(event);
       if (key !== last) { last = key; tell(event); }
-    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version }); return { phase: 'done' }; }
+    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version, ...missing }); return { phase: 'done' }; }
   }
   return { phase: 'left' };
 }

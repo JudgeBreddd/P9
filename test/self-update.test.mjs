@@ -146,6 +146,8 @@ test('update: a newer version builds beside the checkout, waits for the turn, th
   assert.equal(waiting.turns, 1);
   assert.deepEqual(waiting.missing, [{ id: 'tmux', why: 'terminals', command: 'sudo apt install tmux' },
     { id: 'electron', why: path.join(instance.source, 'node_modules', 'electron', 'dist', 'electron'), command: '' }]);
+  // O301: the same list is kept beside the swap's result, so it outlives the restart that ends this job.
+  assert.deepEqual((await call(instance, '/update/status')).report, { id: pushed.id, missing: waiting.missing });
   const next = path.join(instance.share, 'source.new-' + pushed.id);
   assert.ok(existsSync(path.join(next, 'built-install')) && existsSync(path.join(next, 'built-build')), 'built in the new tree');
   assert.deepEqual((await lines(instance.log.pnpm)).map((l) => l.split(' ').slice(1).join(' ')), ['install --frozen-lockfile --ignore-scripts', 'build']);
@@ -248,6 +250,23 @@ test('update, laptop: a checkout one version ahead pushes its HEAD and follows t
   const commit = git('rev-parse', 'HEAD').toString().trim();
   assert.equal((await call(instance, '/update/status')).job.commit, commit);
   assert.match(await swapCall(instance), new RegExp(' --version ' + NEXT.replace(/\./g, '\\.') + ' '));
+});
+
+// O301: the laptop's last event says what the remote still lacks, read from the report beside the result, so a poll that
+// never saw a phase after the dependency check loses nothing; and a long command arrives whole (it was cut at 500).
+test('update, laptop: the done event carries the whole setup list from the report beside the result', { skip, timeout: 60000 }, async (t) => {
+  const instance = await server(t);
+  const checkout = await mkdtemp(path.join(os.tmpdir(), 'p9-upd-checkout-'));
+  const command = 'sudo tee /etc/apparmor.d/p9 <<EOF\n' + 'x'.repeat(900) + '\nEOF';
+  await tree(checkout, NEXT, { 'scripts/deps.mjs': 'export async function ensureDependencies() { return { placed: [], missing: [{ id: "sandbox", why: "window", command: ' + JSON.stringify(command) + ' }] }; }\n' });
+  const git = (...args) => execFileSync('git', ['-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'next');
+  const { events, run } = laptop(instance, { version: NEXT, checkout, live: () => true });
+  const following = run();
+  const restarting = await until(async () => { const j = await job(instance); return j?.phase === 'restarting' && j; }, 'the swap started', 30000);
+  await writeFile(path.join(updateFolder(instance), 'result.json'), JSON.stringify({ id: restarting.id, version: NEXT, from: VERSION, ok: true, steps: [] }));
+  assert.equal((await following).phase, 'done');
+  assert.deepEqual(events.at(-1), { phase: 'done', host: 'test', version: NEXT, missing: [{ id: 'sandbox', why: 'window', command }] }, JSON.stringify(events.at(-1)).slice(0, 300));
 });
 
 // W1: ask first, one rule for every build kind. ask names both versions; "Not now" leaves the server as

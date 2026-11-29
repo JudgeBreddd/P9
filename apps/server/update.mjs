@@ -114,7 +114,10 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
         const result = checked.ok ? (() => { try { return JSON.parse(checked.stdout.trim().split('\n').at(-1)); } catch { return null; } })() : null;
         if (!Array.isArray(result?.missing)) return fail('dependency-check-failed');
         job.missing = result.missing.filter((m) => m && typeof m.id === 'string').slice(0, 50)
-          .map((m) => ({ id: m.id.slice(0, 100), why: String(m.why ?? '').slice(0, 500), command: String(m.command ?? '').slice(0, 500) }));
+          // O301: a command is pasted as given, so it is never cut (the sandbox rule names the clone's path; a path is at most 4096).
+          .map((m) => ({ id: m.id.slice(0, 100), why: String(m.why ?? '').slice(0, 1000), command: String(m.command ?? '').slice(0, 8000) }));
+        // O301: kept beside the swap's result, so the end of the update still says what is missing after the restart ends this job.
+        await writeFile(path.join(folder, 'missing.json'), JSON.stringify({ id: job.id, missing: job.missing }));
       }
       // The turn wait: a restart now would cut a turn off. Hold new starts, then look again: a prompt admitted before the
       // hold is already 'turn' (chat.mjs sets it in the same tick as its lifecycle start), so this second look sees it.
@@ -205,8 +208,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     // The update under way in this run, or else the last swap's result (it outlives the restart; the job does not).
     async status() {
       const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
+      const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
       const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
-      return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}) };
+      return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
     },
     // For the phone's Mission tab: what it says while the server is updating.
     brief: () => (active() ? { phase: job.phase, version: job.version, turns: job.turns } : null),
