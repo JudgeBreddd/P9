@@ -1773,8 +1773,8 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   await page.evaluate(() => { window.__vv.height = getSelection().getRangeAt(0).getBoundingClientRect().bottom + 12; window.__vv.dispatchEvent(new Event('resize')); });
   at = await rects(); assert.ok(at.pop.top < at.sel.top, 'the keyboard opening moves it above ' + JSON.stringify(at));
   // #600 r1: a selection with room on neither side (it fills what is visible) gets the button at the bottom edge, not the top.
-  await fakeVV((r) => ({ offsetLeft: 0, offsetTop: r.top - 10, width: innerWidth, height: r.height + 20 })); await reselect();
-  at = await rects(); assert.ok(Math.abs(at.pop.top + 36 - (at.sel.bottom + 2)) < 2, 'at the bottom edge of what is visible ' + JSON.stringify(at));
+  await fakeVV((r) => ({ offsetLeft: 0, offsetTop: r.top - 30, width: innerWidth, height: r.height + 60 })); await reselect();
+  at = await rects(); assert.ok(Math.abs(at.pop.bottom - (at.sel.bottom + 22)) < 2, 'at the bottom edge of what is visible ' + JSON.stringify(at));
   // #600 r1: a selection at the history's bottom edge gets the button above it, not over the message box under the history.
   await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
   await page.evaluate(() => { const h = document.querySelector('#chatBody'), sel = getSelection().getRangeAt(0).getBoundingClientRect();
@@ -1782,6 +1782,13 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   await reselect();
   at = await rects(); assert.ok(at.hist.bottom - at.sel.bottom < 40, 'set up: no room under the selection inside the history ' + JSON.stringify(at));
   assert.ok(at.pop.bottom <= at.hist.bottom && at.pop.top < at.sel.top, 'above, inside the history ' + JSON.stringify(at));
+  // #621 r1: a keyboard or zoom leaving a strip of history shorter than the button keeps the button on screen.
+  await fakeVV(() => ({ offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight })); await reselect();
+  await page.evaluate(() => { const sel = getSelection().getRangeAt(0).getBoundingClientRect(); const h = document.querySelector('#chatBody'); h.style.height = (sel.bottom + 5 - h.getBoundingClientRect().top) + 'px';
+    window.__vv.offsetTop = sel.top - 5; window.__vv.height = innerHeight - sel.top + 5; window.__vv.dispatchEvent(new Event('resize')); });
+  at = await rects(); const vvNow = await page.evaluate(() => ({ top: window.__vv.offsetTop, bottom: window.__vv.offsetTop + window.__vv.height }));
+  assert.ok(at.pop.top >= vvNow.top && at.pop.bottom <= vvNow.bottom, 'on screen ' + JSON.stringify({ ...at, vvNow }));
+  await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
   await page.evaluate(() => { const h = document.querySelector('#chatBody'); h.style.flex = ''; h.style.height = ''; });
   // #600 r1: a selection over two lines starts the button where the selection starts, not at the lower line's left.
   await centre();

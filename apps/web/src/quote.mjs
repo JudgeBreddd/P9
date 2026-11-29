@@ -37,13 +37,13 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
     if ((!rect.width && !rect.height) || (v && (rect.bottom < v.top || rect.top > v.bottom))) return close(); // redrawn away, or scrolled out
     // #600 r1: inside what is visible (a phone keyboard or pinch zoom shrinks it), as quoteBox places itself; and inside the
     // history (view), so it is never over the message box under it (O293 batch 5).
-    const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : innerWidth;
+    const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : innerWidth, top0 = vv ? vv.offsetTop : 0;
     const y0 = Math.max(vv ? vv.offsetTop : 0, v ? v.top : -Infinity), y1 = Math.min(vv ? vv.offsetTop + vv.height : innerHeight, v ? v.bottom : Infinity);
     const bw = b.offsetWidth, bh = b.offsetHeight, start = [...range.getClientRects()].find(r => r.width) || rect;
     b.style.left = Math.max(x0 + 8, Math.min(start.left, x0 + w - bw - 8)) + 'px'; // O303: under where the selection starts (its first line, O293 batch 5), where the comment box opens
     // Under it, else over it; a selection with room on neither side fills the visible chat, so the button sits at its bottom
     // edge, where a drag to select ends, not at the top (#600 r1).
-    b.style.top = (rect.bottom + 4 + bh <= y1 - 8 ? rect.bottom + 4 : rect.top - 4 - bh >= y0 + 8 ? rect.top - 4 - bh : y1 - 8 - bh) + 'px'; };
+    b.style.top = (rect.bottom + 4 + bh <= y1 - 8 ? rect.bottom + 4 : rect.top - 4 - bh >= y0 + 8 ? rect.top - 4 - bh : Math.max(top0 + 8, y1 - 8 - bh)) + 'px'; }; // a history strip shorter than the button: still on screen (#621 r1)
   b.onpointerdown = e => e.preventDefault(); // the selection stays while the button is pressed
   b.onclick = () => { close(); if (alive() && same()) pick(at()); };
   // Gone when the selection is or changes, on Esc, or a press elsewhere; moved with the text when the chat scrolls.
