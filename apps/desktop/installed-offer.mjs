@@ -24,7 +24,7 @@ export async function offerInstalled(io, serviceResult) {
       if (!failed) return;
       io.updateLog('keep my setup not saved: ' + failed);
       if (io.destroyed()) return;
-      return guarded(() => io.box({ type: 'warning', title: 'Keep my setup', message: 'P9 could not save your choice to keep this setup.',
+      return await guarded(() => io.box({ type: 'warning', title: 'Keep my setup', message: 'P9 could not save your choice to keep this setup.',
         detail: failed + '\n\nThe service is unchanged. P9 will ask again at the next start. File: ' + keepFile, noLink: true }), io.updateLog, 'keep my setup warning failed');
     }
     if (response !== 2) return;

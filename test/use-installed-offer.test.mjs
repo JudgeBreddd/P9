@@ -81,9 +81,9 @@ async function offerWorld(t, { answers = [], unit = true, from, keep, destroyed 
 }
 
 test('O135 offer, the window: ask, then Not now, Keep my setup (kept on the next start) or nothing to ask', async (t) => {
-  for (const [why, opts] of [['no unit file', { unit: false }], ['already on the installed daemon', { from: 'HOME/.local/share/p9/daemon/5.0.0' }], ['the window closed', { destroyed: () => true }]]) {
+  for (const [why, opts, installed] of [['no unit file', { unit: false }], ['already on the installed daemon', {}, true], ['the window closed', { destroyed: () => true }]]) {
     const w = await offerWorld(t, opts);
-    if (opts.from) w.io.health = async () => ({ from: path.join(w.p9, 'daemon', '5.0.0') });
+    if (installed) w.io.health = async () => ({ from: path.join(w.p9, 'daemon', '5.0.0') });
     await w.run();
     assert.deepEqual([w.boxes.length, w.logs, w.moves], [0, [], []], why);
   }
@@ -97,7 +97,10 @@ test('O135 offer, the window: ask, then Not now, Keep my setup (kept on the next
   const kept = await offerWorld(t, { answers: [1] }); await kept.run();
   assert.equal(kept.boxes.length, 1, 'a kept setup is one dialog');
   assert.equal(fs.readFileSync(path.join(kept.p9, 'keep-my-setup.json'), 'utf8'), keepText(result.checkout));
-  assert.equal(fs.statSync(path.join(kept.p9, 'keep-my-setup.json')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') { // Windows has no POSIX modes
+    assert.equal(fs.statSync(path.join(kept.p9, 'keep-my-setup.json')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(kept.p9).mode & 0o777, 0o700);
+  }
   await kept.run(); assert.equal(kept.boxes.length, 1, 'the next start does not ask about the kept checkout');
   await kept.run({ ...result, checkout: '/usr/bin/node /other/main.mjs' }); assert.equal(kept.boxes.length, 2, 'another checkout is asked about');
   assert.deepEqual(kept.logs, []);
@@ -138,7 +141,7 @@ test('O135 offer, the window: Use the installed P9 moves the service and says ho
     const w = await offerWorld(t, { answers: [2], moved }); await w.run();
     assert.deepEqual([w.boxes[1].type, w.boxes[1].message, w.boxes[1].detail], ['warning', 'The background service was not moved (' + moved.error + ').', detail + ' Details: ' + path.join(w.p9, 'service-install.log')]);
   }
-  let open = true; const closed = await offerWorld(t, { answers: [2], destroyed: () => !open, moved: { done: true, version: '5.0.0', backup: 'b' } });
+  let open = true; const closed = await offerWorld(t, { answers: [2], destroyed: () => !open });
   closed.io.useInstalledDaemon = async () => { open = false; return { done: true }; };
   await closed.run(); assert.equal(closed.boxes.length, 1, 'the window closed while moving: no second dialog');
   // Each failure is the offer's one log line, never an unhandled rejection.
