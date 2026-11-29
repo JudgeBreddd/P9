@@ -641,6 +641,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Peer help (SECURITY.md § Delegate): only the user at the desktop opens a chat to other chats' questions.
   api.post('/chat/:id/goal', async (c) => reply(c, await chat.setGoal(c.req.param('id'), await json(c)))); // O265: the goal line's Set again and Clear
   api.post('/chat/:id/askable', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, chat.setAskable(c.req.param('id'), await json(c)))));
+  api.post('/chat/:id/pin', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, chat.setPinned(c.req.param('id'), await json(c))))); // O305
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));

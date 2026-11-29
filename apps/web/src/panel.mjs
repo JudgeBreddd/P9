@@ -24,7 +24,7 @@ export const stateOf = (s, busy) => s.pending ? 'needs' : s.failed ? 'failed' : 
 // whose result is not seen yet (unread or failed), in one order. A stopped chat leaves it when it is opened (renderChats clears done and failed).
 // The order (O304), here and in the list: the chat the owner wrote in last is first (said, the daemon's; a chat they never wrote
 // in counts from when it was made). The agent's work, a worker's notice or a stop never moves a row: its icon says those.
-const when = s => s.used || s.created || 0, said = s => s.said || s.created || 0, recent = (a, b) => said(b) - said(a);
+const when = s => s.used || s.created || 0, said = s => s.said || s.created || 0, recent = (a, b) => !!b.pinned - !!a.pinned || said(b) - said(a); // O305: pinned chats first
 export const stripChats = sessions => { const live = s => s.state !== 'stopped', ok = sessions.filter(s => !s.archived);
   return ok.filter(s => live(s) || s.done || s.failed).sort(recent); };
 // The list: the chats a message was sent in, and the ones still open (what the tab row and History showed together).
@@ -82,7 +82,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // Builder's build fix 1: a row's state mark takes the time's place; the time shows on hover and focus (panel.css).
   let menuFor = null; // the chat whose menu is open: its More (whichever node a redraw left) reads expanded, a click on it closes the menu
   const chatRow = (s, depth = 0) => { const st = stateOf(s, busy(s)), cur = shown().includes(s.id), m = mark(st, s);
-    return `<div class="rowwrap" data-key="${esc(s.id)}"${live(s) ? ' data-live' : ''}${depth ? ` data-depth="${Math.min(depth, 4)}"` : ''}><button class="row" data-chat="${esc(s.id)}" data-s="${st}" aria-current="${cur}" title="${esc(title(s))}${st ? ' · ' + LABEL[st] : ''}"${P.moved === s.id ? ' data-moved' : ''}><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${hl(title(s))}</span><span class="tail"${m ? ' data-mark' : ''}>${m}<span class="when">${fmt(when(s))}</span></span></button>`
+    return `<div class="rowwrap" data-key="${esc(s.id)}"${live(s) ? ' data-live' : ''}${depth ? ` data-depth="${Math.min(depth, 4)}"` : ''}><button class="row" data-chat="${esc(s.id)}" data-s="${st}" aria-current="${cur}" title="${esc(title(s))}${st ? ' · ' + LABEL[st] : ''}"${P.moved === s.id ? ' data-moved' : ''}><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${hl(title(s))}</span>${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}<span class="tail"${m ? ' data-mark' : ''}>${m}<span class="when">${fmt(when(s))}</span></span></button>`
       + (P.q && snip(s) && !s.title.toLowerCase().includes(P.q.toLowerCase()) ? `<div class="snip">${hl(snip(s))}</div>` : '')
       + (live(s) ? `<button class="rstop" data-key="stop" data-stop="${esc(s.id)}" title="Stop ${esc(o.names[s.agent] || s.agent)} in this chat" aria-label="Stop ${esc(title(s))}">${svg.stop}</button>` : '')
       + `<button class="more" data-key="more" data-more="${esc(s.id)}" aria-haspopup="menu" aria-expanded="${menuFor === s.id}" title="More" aria-label="More for ${esc(title(s))}">${I.more}</button></div>`; };

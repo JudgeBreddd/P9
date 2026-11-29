@@ -47,6 +47,7 @@ export const projectRoutes = (uuid) => {
     renameChat: ({ id, title, ...rest }) => uuid(id) && typeof title === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/rename`, { title }],
     archiveChat: ({ id, archived, ...rest }) => uuid(id) && typeof archived === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/archive`, { archived }],
     askableChat: ({ id, on, ...rest }) => uuid(id) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/askable`, { on }],
+    pinChat: ({ id, on, ...rest }) => uuid(id) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/pin`, { on }],
     deleteChat: ({ id, empty, ...rest }) => uuid(id) && (empty === undefined || empty === true) && !Object.keys(rest).length && ['POST', `/chat/${id}/delete`, empty ? { empty } : {}],
   };
 };
