@@ -1468,14 +1468,18 @@ function autoArchived({ hours, at, ids, count }) {
 // The daemon's checks this window has not said, or is saying now: read when the chat stream first answers (a remote that
 // had not answered yet is asked then), and after a jump, which skips the events in between (chat-view.mjs jumpNow).
 // p9-archived-seen: the newest check an older window said.
-function readArchived() {
-  window.p9?.chat?.('autoArchive', {}).then(r => {
-    if (r?.status !== 200) return;
+// A read with no answer, or a P9 that failed it (5xx), is tried again (#623 r2): the jump has already passed the events.
+// ponytail: 5 tries 3 s apart; a P9 down longer says it at the next jump or reload. A 4xx P9 (no setting) is not asked again.
+function readArchived(tries = 0) {
+  const again = () => { if (tries < 4) setTimeout(() => readArchived(tries + 1), 3000); };
+  const p = window.p9?.chat?.('autoArchive', {}); if (!p) return;
+  p.then(r => {
+    if (r?.status !== 200) { if (!r || r.status >= 500) again(); return; }
     let seen = 0; try { seen = +localStorage.getItem('p9-archived-seen') || 0; } catch { /* no storage */ }
     const said = archSaid();
     for (const c of Array.isArray(r.body?.checks) ? r.body.checks : r.body?.last ? [r.body.last] : [])
       if (archChecks.has(c.at) || (c.at > seen && !said.includes(c.at))) autoArchived(c);
-  }).catch(() => {});
+  }).catch(again);
 }
 function setupDraw(host, record, tell) {
   S.alerts = S.alerts.filter(x => !(x.kind === 'remote setup' && x.host === host));

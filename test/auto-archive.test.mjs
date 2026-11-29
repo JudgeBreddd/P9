@@ -108,6 +108,12 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   sprint(readyWorker, { ready: { commit: 'abc1234', at: Date.now() - 100 * 3600_000 }, verdict: null });
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 1);
   assert.deepEqual(await Promise.all([readyWorker, pausedWorker].map(archived)), [true, false], 'an old report with no verdict: readyWorker, pausedWorker');
+  // #623 r2: a message to the lead, still open, leaves its worker the check archived as it is. (Then the lead is made old
+  // again, for the next check.)
+  assert.ok([200, 202].includes((await call(instance, `/chat/${readyLead}/prompt`, 'POST', { text: 'still here' })).status));
+  for (let i = 0; i < 300 && (await events(instance, readyLead)).filter((e) => e.type === 'turn-end').length < 2; i += 1) await pause(100);
+  assert.equal(await archived(readyWorker), true, 'a message to the open lead brought its worker back');
+  age(readyLead);
   // Resumed: the paused sprint's worker goes at the next check, as any unused worker does; so does readyLead, its
   // worker gone in the last one.
   db.prepare('DELETE FROM prefs WHERE key = ?').run('paused:' + pausedLead);

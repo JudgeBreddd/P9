@@ -362,20 +362,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
       return { status: 200, archived: body.archived };
     },
-    // O302: the owner wrote in a chat the unused-chats check archived (it may still be open in a tab), or sent it a note:
-    // it comes back, with its lead and workers (#601 r2), as the check takes them as one. Their own archive is theirs, and stays.
+    // O302: the owner's message or note, once taken, to a chat the unused-chats check archived (it may still be open in a
+    // tab): it comes back, with its lead and workers (#601 r2), as the check takes them as one. Their own archive is theirs, and stays.
     used(id) {
-      if (!chat(id)) return;
+      // Only a chat the check archived brings its line back (#623 r2): a message to an open lead leaves its workers as they are.
+      const byCheck = (c) => { if (chat(c)?.archived !== 1) return false; try { return !!JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(c)?.data ?? '{}').auto; } catch { return false; } };
+      if (!byCheck(id)) return;
       // The line's top (a deleted parent ends it, as in the check), then every chat under it; seen: each once, a loop ends.
       const parent = db.prepare('SELECT parent FROM conversations WHERE id = ?'), under = db.prepare('SELECT id FROM conversations WHERE parent = ?');
       const seen = new Set([id]); let top = id;
       for (let up = parent.get(top)?.parent; up && chat(up) && !seen.has(up); up = parent.get(up)?.parent) { seen.add(up); top = up; }
       const group = new Set([id, top]); for (const c of group) for (const r of under.all(c)) group.add(r.id);
-      for (const c of group) {
-        if (chat(c)?.archived !== 1) continue;
-        let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(c)?.data ?? '{}').auto; } catch { /* not the check's */ }
-        if (auto) this.archive(c, { archived: false });
-      }
+      for (const c of group) if (byCheck(c)) this.archive(c, { archived: false });
     },
     // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are
     // content-addressed, so one may be in several chats). One 'deleted' event tells every window, and the watcher and

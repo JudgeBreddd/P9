@@ -1493,6 +1493,7 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
       const held = action === 'events' && body?.wait && global.__hold && r?.body?.events?.some((ev) => ev.type === 'archived');
       if (held) { global.__hold = false; await new Promise((resolve) => setTimeout(resolve, 1500)); }
       // The window's read of the checks: held until the test lets it go (__holdRead), or as an older P9 answers (__old: no ids).
+      if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__failRead) { global.__failRead = false; return { status: 503, body: { error: 'unavailable' } }; }
       if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__holdRead) { global.__holdRead = false; global.__readHeld = true; while (!global.__release) await new Promise((resolve) => setTimeout(resolve, 50)); }
       if (action === 'autoArchive' && !Object.keys(body || {}).length && global.__old) { const { checks, ...rest } = r.body; return { ...r, body: rest }; }
       // ...and only one of the check's events comes live after it.
@@ -1533,6 +1534,13 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await bell();
   await lines('Archived 3 chats unused for 48 hours').nth(1).waitFor({ timeout: 10000 });
   assert.deepEqual([await lines('Archived 1 chat ').count(), await lines('Archived 2 chats').count(), await lines('Archived 3 chats').count(), await page.locator('#mdlBody', { hasText: /Archived [4-9] chats/ }).count()], [1, 1, 2, 0], 'a chat counted twice, or a count lost');
+  await shut();
+  // #623 r2: the read after a jump fails once (P9 busy): it is tried again, and the check is still said.
+  await app.evaluate(() => { global.__failRead = true; });
+  await jumped(1, false);
+  await bell();
+  await lines('Archived 1 chat ').nth(1).waitFor({ timeout: 15000 });
+  assert.equal(await app.evaluate(() => global.__failRead), false, 'the read did not fail first');
   await shut();
   // B1: a P9 without the setting (an older remote) is asked once per opening of Settings, and the row says so.
   await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__asked = 0;
