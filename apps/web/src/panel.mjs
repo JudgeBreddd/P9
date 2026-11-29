@@ -45,13 +45,14 @@ export const nested = (rows, opened = {}, cur = [], all = false) => { const ids 
     if (k.length > 3 && !all && open) out.push({ fold: s.id, n: k.length, open, held, depth: depth + 1 }); };
   for (const s of rows) if (!s.parent || s.parent === s.id || !ids.has(s.parent)) put(s, 0);
   return out; };
-export const cutTree = (ents, expanded) => {
+// closed (#622 r1): a closed project keeps only the groups that hold a pinned chat (a pin always keeps its chat visible).
+export const cutTree = (ents, expanded, closed = false) => {
   const count = ents.filter(e => e.s && e.depth === 0).length;
   let seen = 0, keep = true;
   // O304: a chat waiting on the owner, or pinned (#607 r1 #3), is never under the cut (the order no longer lifts it); more: the chats that are.
   // #604 r2: nor is the top-level chat above one, so its rows up to the next top-level chat are read too.
   const top = e => e.s && e.depth === 0;
-  const rows = expanded ? ents : ents.filter((e, i) => { if (top(e)) { let j = i + 1; while (j < ents.length && !top(ents[j])) j++; keep = ++seen <= 5 || ents.slice(i, j).some(x => x.s?.pending || x.s?.pinned); } return keep; });
+  const rows = expanded ? ents : ents.filter((e, i) => { if (top(e)) { let j = i + 1; while (j < ents.length && !top(ents[j])) j++; const g = ents.slice(i, j); keep = closed ? g.some(x => x.s?.pinned) : ++seen <= 5 || g.some(x => x.s?.pending || x.s?.pinned); } return keep; });
   return { count, rows, more: count - rows.filter(e => e.s && e.depth === 0).length };
 };
 // A chat's project is the id the daemon gives it, never its folder (spec). An id no longer in the list puts it in Chats.
@@ -95,6 +96,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // A7: a zone's rows with each worker under the chat that started it (nested, above).
   const tree = (rows, q) => nested(rows, P.subs, shown(), !!q);
   const treeRow = e => e.s ? chatRow(e.s, e.depth) : `<button class="row subs" data-key="subs:${esc(e.fold)}" data-subs="${esc(e.fold)}" data-depth="${Math.min(e.depth, 4)}" aria-expanded="${e.open}"${e.held ? ' disabled title="Stays open: a worker here is on screen, pinned or waiting on you"' : ''}><span class="chev">${svg.chev}</span><span class="t">${e.open ? 'Hide' : 'Show'} ${e.n} workers</span></button>`;
+  const pinRows = ents => { const r = cutTree(ents, false, true).rows; return r.length ? `<div class="kids">${r.map(treeRow).join('')}</div>` : ''; };
   function renderList() {
     const q = P.q.toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q), all = listedChats(o.S.sessions), ps = projects();
     const groups = ps.map(p => ({ p, kids: all.filter(s => s.project === p.id && (hit(s.title) || snip(s) || hit(p.name))) })).filter(g => hit(g.p.name) || g.kids.length);
@@ -108,7 +110,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
       const open = isOpen(p.id) || !!q, ents = tree(kids, q), { count: roots, rows, more } = cutTree(ents, !!q || !!P.more[p.id]), cut = !q && roots > 5 && (more > 0 || !!P.more[p.id]), gone = p.found === false;
       return `<div data-zone="${esc(p.id)}" data-key="z:${esc(p.id)}"><div class="rowwrap"><button class="row proj" data-proj="${esc(p.id)}" aria-expanded="${open}" aria-current="${o.S.view?.kind === 'project' && o.S.view.id === p.id && o.S.focus === 'chat'}" title="${esc(p.name)}${gone ? ' · folder not found' : ''}"${gone ? ' data-missing' : ''}><span class="chev" data-toggle="${esc(p.id)}">${svg.chev}</span><span class="fold">${gone ? I.alert : I.folder}</span><span class="t">${hl(p.name)}</span><span class="n">${all.filter(s => s.project === p.id).length}</span></button>`
         + `<button class="padd" data-newin="${esc(p.id)}" title="New chat in ${esc(p.name)}" aria-label="New chat in ${esc(p.name)}">${svg.plus}</button></div>`
-        + (open ? `<div class="kids">${rows.map(treeRow).join('')}${cut ? `<button class="row showmore" data-showmore="${esc(p.id)}">${P.more[p.id] ? 'Show fewer' : `Show ${more} more`}</button>` : ''}${kids.length ? '' : '<p class="none">No chats yet.</p>'}</div>` : '') + '</div>';
+        + (open ? `<div class="kids">${rows.map(treeRow).join('')}${cut ? `<button class="row showmore" data-showmore="${esc(p.id)}">${P.more[p.id] ? 'Show fewer' : `Show ${more} more`}</button>` : ''}${kids.length ? '' : '<p class="none">No chats yet.</p>'}</div>` : pinRows(ents)) + '</div>';
     }).join('');
     if (!q || general.length) h += `<div data-zone="" data-key="z:"><div class="sh"><h3>Chats <span class="n">${general.length || ''}</span></h3></div>${tree(general, q).map(treeRow).join('')}</div>`;
     if (q && !groups.length && !general.length) h = `<p class="none">Nothing matches “${esc(P.q)}”.</p>`;
@@ -274,7 +276,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
     const st = t.closest('[data-stop]'); if (st) { const s = find(st.dataset.stop); return s && stopChat(s); } // keyed to its row, held while pressed
     const more = t.closest('[data-more]');
     if (more) { if (menuFor === more.dataset.more) return closeMenu(); const r = more.getBoundingClientRect(); return chatMenu(more.dataset.more, { x: r.right - 230, y: r.bottom + 4 }, more); }
-    const sub = t.closest('[data-subs]'); if (sub) { P.subs[sub.dataset.subs] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); }
+    const sub = t.closest('[data-subs]'); if (sub) { if (!sub.disabled) P.subs[sub.dataset.subs] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); } // held: a click on its label is not a toggle
     const sm = t.closest('[data-showmore]'); if (sm) { P.more[sm.dataset.showmore] = !P.more[sm.dataset.showmore]; return renderPanel(); }
     const tog = t.closest('[data-toggle]'), pr = t.closest('[data-proj]');
     if (tog || (pr && !o.openProject)) { const id = (tog || pr).dataset.toggle || pr.dataset.proj; setOpen(id, !isOpen(id)); return renderPanel(); }
