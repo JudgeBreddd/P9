@@ -158,8 +158,8 @@ test('U8 packaged: the AppImage\'s resources/daemon, laid out as electron-builde
   const daemonFolder = path.join(resources, 'daemon');
   // What a packaged app's slimSource (remote-install.mjs, main.mjs's U8 install) gives: resources/daemon when agents.json is there,
   // else null (the full install).
-  assert.deepEqual(await slimSource({ packaged: true, resources, temp: tmp }), { folder: daemonFolder });
-  assert.equal(await slimSource({ packaged: true, resources: path.join(tmp, 'no-resources'), temp: tmp }), null);
+  assert.deepEqual(await slimSource({ packaged: true, resources, temp: () => tmp }), { folder: daemonFolder });
+  assert.equal(await slimSource({ packaged: true, resources: path.join(tmp, 'no-resources'), temp: () => tmp }), null);
   assert.ok(existsSync(path.join(daemonFolder, 'agents.json')), 'resources/daemon/agents.json');
   for (const own of ['node', 'node_modules/@openai/codex-linux-x64', 'node_modules/@anthropic-ai/claude-agent-sdk-linux-x64', 'scripts/teh.mjs'])
     assert.ok(existsSync(path.join(daemonFolder, own)), own + ' is in resources/daemon (the AppImage\'s own)');

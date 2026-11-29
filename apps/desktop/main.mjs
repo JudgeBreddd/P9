@@ -945,7 +945,7 @@ export async function createDesktop({ state, open } = {}) {
     // A wrong password keeps what the window showed: the same list and command, asked again.
     const tell = e => { if (serverHost === host) remoteInstall = { ...(/^(wrong-password|not-allowed)$/.test(e.error ?? '') && { need: asked?.need, command: asked?.command }), ...e, started }; };
     const job = (async () => {
-      const slim = full || keep ? null : await slimSource({ packaged: app.isPackaged || process.env.P9_PACKAGED === '1', resources: process.resourcesPath, temp: app.getPath('temp') });
+      const slim = full || keep ? null : await slimSource({ packaged: app.isPackaged || process.env.P9_PACKAGED === '1', resources: process.resourcesPath, temp: () => app.getPath('temp') });
       try {
         const e = slim ? await installRemote({ host, ssh: sshCommand, version: ownVersion, archive: slimArchive(slim.folder), slim: true, admin, tell })
           : await installRemote({ host, ssh: sshCommand, version: ownVersion, keep, admin, tell,

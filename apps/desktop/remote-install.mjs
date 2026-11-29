@@ -136,13 +136,14 @@ const DOC = /\.(md|markdown)$/i, LEGAL = /(^|\/)(licen[cs]e|notice|copying)[^/]*
 // U8: the folder the slim archive is made from. A packaged app has it (resources/daemon, bundleDaemon's out, with agents.json);
 // an unpackaged one builds it from this checkout (bundle-daemon.mjs slimBundle; rolldown is a dev dependency) into temp, and
 // main.mjs removes it after (built). null: neither, so the full install runs, as before U8. main.mjs passes its app's facts:
-// packaged (app.isPackaged or P9_PACKAGED=1), resources (process.resourcesPath) and temp (app.getPath('temp')).
+// packaged (app.isPackaged or P9_PACKAGED=1), resources (process.resourcesPath) and temp, a function giving
+// app.getPath('temp'), read inside the try as before (a throw there means the full install).
 export async function slimSource({ packaged, resources, temp }) {
   const folder = path.join(resources ?? '', 'daemon');
   if (packaged) return await stat(path.join(folder, 'agents.json')).then(() => ({ folder }), () => null);
   try {
     const { slimBundle } = await import('../../scripts/bundle-daemon.mjs');
-    return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), temp), built: true };
+    return { folder: await slimBundle(fileURLToPath(new URL('../../', import.meta.url)), temp()), built: true };
   } catch { return null; }
 }
 export function slimArchive(folder) {
