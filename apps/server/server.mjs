@@ -601,7 +601,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/prompt', async (c) => reply(c, await chat.prompt(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/prompt', async (c) => { chat.projects.chats.used(c.req.param('id')); return reply(c, await chat.prompt(c.req.param('id'), await json(c))); }); // used: O302, back from the check's archive
   api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.

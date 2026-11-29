@@ -1439,13 +1439,18 @@ function setupApply(host, ev) {
 }
 // O302: the unused-chats check archived a chat (its live 'archived' event carries auto: { hours, at }). One quiet line
 // in the Notification Center for the whole check, counted up as its events arrive; never a toast.
-function autoArchived({ hours, at }) {
+// count: the daemon's record of its newest check, read once at load for a check this window was not open for; the
+// newest check said is kept on this machine (p9-archived-seen), so a reload does not say it again.
+function autoArchived({ hours, at, count }) {
   let a = S.alerts.find(x => x.kind === 'archived' && x.at === at);
+  if (a && count) return;
   if (!a) S.alerts.push(a = { kind: 'archived', level: 'ok', at, n: 0 });
-  a.n += 1;
+  a.n = count ?? a.n + 1;
+  try { if (!(+localStorage.getItem('p9-archived-seen') >= at)) localStorage.setItem('p9-archived-seen', at); } catch { /* no storage: said again after a reload */ }
   a.txt = `Archived ${a.n} chat${a.n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
   renderCards(); missionLive();
 }
+window.p9?.chat?.('autoArchive', {}).then(r => { const last = r?.status === 200 && r.body?.last; let seen = 0; try { seen = +localStorage.getItem('p9-archived-seen') || 0; } catch { /* no storage */ } if (last && last.at > seen) autoArchived(last); }).catch(() => {});
 function setupDraw(host, record, tell) {
   S.alerts = S.alerts.filter(x => !(x.kind === 'remote setup' && x.host === host));
   const items = setupShown(record), a = items.length && { kind: 'remote setup', txt: setupNotice(items).txt, level: 'ok', setup: items, host };

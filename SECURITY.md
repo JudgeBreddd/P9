@@ -744,8 +744,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   as `archive_chat`, so a chat that is working, waiting on an answer or not settled stays; so does
   one with a worker still listed, any chat whose parent or workers were used within the hours (a
   sprint in use loses no worker), one a scheduled prompt is from or to, one never sent to, and one
-  unarchived within the hours. Nothing is deleted, and no agent
-  can set it or start the check.
+  unarchived within the hours, and a sprint's chats while it is paused or a worker's ready report has
+  no verdict. A message from you to a chat the check archived brings it back (your own archive
+  stays). Nothing is deleted, and no agent can set it or start the check.
 - **Notices to a parent (O197).** P9's notices (a worker's ready report, approval, question, compacting or turn end, and a sprint's pause or resume) go as a note, which starts no turn, unless Settings > Notices sets that kind to message (by default approvals and questions); a notice set to message may start a turn only in an open parent, never a stopped or archived one. Only the desktop sets it.
 - **A worker is only what Settings > Delegation allows.** You set each worker's agent, model and
   effort in Settings > Delegation, one row per worker (a row left on "the parent's" allows the

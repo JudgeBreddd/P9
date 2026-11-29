@@ -362,6 +362,13 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
       return { status: 200, archived: body.archived };
     },
+    // O302: the owner wrote in a chat the unused-chats check archived (it may still be open in a tab): it comes back.
+    // Their own archive is theirs, and stays.
+    used(id) {
+      if (chat(id)?.archived !== 1) return;
+      let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? '{}').auto; } catch { /* not the check's */ }
+      if (auto) this.archive(id, { archived: false });
+    },
     // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are
     // content-addressed, so one may be in several chats). One 'deleted' event tells every window, and the watcher and
     // memory, which drop the chat's rows (O35); it carries what the chat had spent, which stays in the usage totals.
