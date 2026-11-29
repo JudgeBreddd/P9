@@ -1479,14 +1479,16 @@ function onServerUpdate(u) {
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
   // O301: setup the remote still lacks is its own short notice, never pasted into the update's text. One update reports
-  // the list up to three times (waiting, restarting, done): told once; a newer notice for the same remote replaces it.
+  // the list up to three times (waiting, restarting, done): told once, also when dismissed in between (in memory only, so
+  // a reload loses nothing stored); a newer notice for the same remote replaces it.
   if (!AFTER_CHECK.has(u.phase) || !Array.isArray(u.missing)) return;
-  const n = setupNotice(u.missing), ids = l => l.map(setupKey).join('\0');
-  const old = S.alerts.find(x => x.kind === 'remote setup' && x.host === u.host);
-  if (!n.fresh.length || (old && old.version === u.version && ids(old.setup) === ids(n.fresh))) return;
-  if (old) S.alerts = S.alerts.filter(x => x !== old);
-  toast({ kind: 'remote setup', txt: n.txt, level: 'ok', setup: n.fresh, host: u.host, version: u.version });
+  const n = setupNotice(u.missing), said = u.version + '\0' + n.fresh.map(setupKey).join('\0');
+  if (!n.fresh.length || toldSetup.get(u.host) === said) return;
+  toldSetup.set(u.host, said);
+  S.alerts = S.alerts.filter(x => !(x.kind === 'remote setup' && x.host === u.host));
+  toast({ kind: 'remote setup', txt: n.txt, level: 'ok', setup: n.fresh, host: u.host });
 }
+const toldSetup = new Map(); // O301: host -> the version and items last told
 window.p9?.onServerUpdate?.(onServerUpdate);
 window.p9?.whatsNew?.().then(w => { if (w) openModal({ kind: 'whats-new', w }); }, () => {});
 window.p9?.serverUpdate?.().then(onServerUpdate, () => {});

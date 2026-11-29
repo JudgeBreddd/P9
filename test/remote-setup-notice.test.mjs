@@ -52,7 +52,12 @@ test('remote update: the toast has no command and is under 120 characters; the s
   // list is empty, which tells nothing. The next update tells it again (once per item per remote is cut from this PR).
   const next = { ...update, version: '0.1.9-beta.20' };
   await after(1, { ...next, phase: 'building', missing: [] }, 'an early empty list tells nothing');
-  for (const phase of ['waiting-turns', 'restarting', 'done']) await after(2, { ...next, phase }, 'one notice for one update: ' + phase);
+  await after(2, { ...next, phase: 'waiting-turns' }, 'the next update tells it');
+  // Opened and dismissed in between: the same update's later reports still tell nothing.
+  await page.locator('#toasts .toast', { hasText: 'Optional setup' }).last().click();
+  await page.locator('#mdlFoot [data-dismiss]').click();
+  for (const phase of ['restarting', 'done']) await after(2, { ...next, phase }, 'one notice for one update: ' + phase);
+  await after(3, { ...next, version: '0.1.9-beta.21' }, 'a newer update tells it again');
   await page.keyboard.press('Control+Shift+N'); await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator('#mdlBody .mlist li', { hasText: 'remote setup' }).count(), 1, 'the newer notice replaced the older one');
   console.log('PASS O301 toasts', JSON.stringify(said));
