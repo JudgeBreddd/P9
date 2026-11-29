@@ -594,11 +594,14 @@ function chatFolder(s) {
   if (!s.folderAsked) {
     s.folderAsked = true;
     outer.liveChat.call('chatFolder', { id: s.id }, { quiet: true }).then(r => {
-      s.cwd = r.status === 200 ? r.body.folder : 'Folder unavailable'; renderChats();
+      s.cwd = r.status === 200 ? r.body.folder : 'Folder unavailable'; s.branch = r.status === 200 && r.body.branch || null; renderChats();
     }).catch(() => { s.cwd = 'Folder unavailable'; renderChats(); });
   }
   return s.cwd;
 }
+
+// O12 piece 3: the branch the chat's folder is on, beside the folder; asked again after every turn (chatFolder).
+const branchOf = s => s.branch ? ` · <span class="chat-branch" title="Git branch of this folder">${esc(s.branch)}</span>` : '';
 
 function pillPick(item) {
   const s = sess(PM.sid); if (!s || item.getAttribute('aria-disabled') === 'true') return;
@@ -628,8 +631,8 @@ function pane(s, i, bare) {
   // D14: a chat on its way to the server, or gone there, takes no messages here.
   const away = s.state === 'moving' || s.state === 'moved', frozen = s.readonly || away || !!s.leaving;
   const stateLabel = { running: 'Running', stopped: s.readonly ? 'Read-only · history' : 'Stopped', idle: 'Not started', stopping: 'Stopping…', moving: 'Moving to the remote…', moved: 'Moved to ' + (s.movedTo || 'the remote') }[s.state];
-  const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
-    : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}</p>${shown(s)}${pending(s)}</div>`;
+  const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${branchOf(s) && `<p class="chat-folder-readonly">Branch${branchOf(s)}</p>`}${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
+    : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
   return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">
     ${(sprintDoor(), sprintCard(s))}
     <div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
@@ -1350,7 +1353,7 @@ function applyChat(ev, into) {
     case 'lock-rejected': notice((d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
     case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // RS2: with a Restart button
     case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;
-    case 'turn-end': settle(); s.lastEnd = ev.at; outer.usageNow(); outer.queueSoon(); if (d.stopReason !== 'end_turn') notice('Turn ended: ' + d.stopReason); return s;
+    case 'turn-end': settle(); s.lastEnd = ev.at; s.folderAsked = false; outer.usageNow(); outer.queueSoon(); if (d.stopReason !== 'end_turn') notice('Turn ended: ' + d.stopReason); return s;
     // Review rounds 8-10: an error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
     // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
     // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.

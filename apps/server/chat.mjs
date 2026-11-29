@@ -26,6 +26,7 @@ import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey 
 import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
+import { git } from './folder-copy.mjs';
 import { AGENT_IDS, ADAPTER, SIGNED_OUT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -1880,7 +1881,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     async folder(id) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
-      try { return { status: 200, folder: await startOf(conversation), workspace }; }
+      // O12 piece 3: the folder's git branch, asked each time (an agent may switch it); null outside git or on a detached head.
+      try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
+        return { status: 200, folder, workspace, branch: b.code === 0 && b.out.trim() || null }; }
       catch { return refused(404, 'folder-unavailable'); }
     },
     // Delegate lineage is supplied internally.

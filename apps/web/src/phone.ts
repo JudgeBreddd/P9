@@ -775,8 +775,9 @@ function route(id: string) {
 function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
-const phoneFolders = new Map<string, { folder: string; workspace: string }>();
+const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string }>();
 const phoneFoldersLoading = new Set<string>();
+const phoneFoldersStale = new Set<string>(); // O12 piece 3: asked again after a turn (the agent may have switched branch); the old line stays meanwhile
 const phoneFolderLine = document.createElement('p');
 phoneFolderLine.className = 'chat-folder-readonly'; phoneFolderLine.hidden = true; one('#events').before(phoneFolderLine);
 function render() {
@@ -824,20 +825,20 @@ function render() {
   patch(events, shown); watchShots(picked, events);
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
   const info = phoneFolders.get(picked);
-  if (!info && !phoneFoldersLoading.has(picked)) {
-      phoneFoldersLoading.add(picked);
+  if ((!info || phoneFoldersStale.has(picked)) && !phoneFoldersLoading.has(picked)) {
+      phoneFoldersLoading.add(picked); phoneFoldersStale.delete(picked);
       request('/chat/' + encodeURIComponent(picked) + '/folder').then(r => {
-        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace) });
+        phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '' });
         if (openId === picked) render();
       }).catch(() => {}).finally(() => phoneFoldersLoading.delete(picked));
   }
   phoneFolderLine.hidden = !blocks.length || !info;
-  if (info) phoneFolderLine.textContent = info.folder;
+  if (info) phoneFolderLine.textContent = info.folder + (info.branch ? ' · ' + info.branch : ''); // O12 piece 3: and its git branch
   if (!blocks.length) {
     const item = state.conversations.find(entry => entry.id === picked);
     const folder = info?.folder ?? 'Loading folder…';
     const canPick = !!info && !item?.project && !item?.sent;
-    events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
+    events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}${info?.branch ? ' · ' + escape(info.branch) : ''}</p></div>`);
   }
   if (stuck) body.scrollTop = body.scrollHeight;
   else if (hold) { // older blocks inserted above, or one above that grew, keep the reader where they were
@@ -1100,7 +1101,7 @@ async function listen() {
       // Review 5: it wakes the queue itself (a redraw on the list or a loading chat does not), and counts the end (ends), so
       // a refusal answered after it does not wait out a new backoff.
       let woke = false;
-      for (const event of state.events.slice(held)) if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(String(event.type))) { const c = String(event.conversation); retryAt.delete(c); ends.set(c, (ends.get(c) ?? 0) + 1); woke = true; }
+      for (const event of state.events.slice(held)) if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(String(event.type))) { const c = String(event.conversation); retryAt.delete(c); ends.set(c, (ends.get(c) ?? 0) + 1); phoneFoldersStale.add(c); woke = true; }
       if (woke) void drain();
       // A chat made, used, stopped or closed anywhere moves in the picker.
       // A stub's row reads its state from the list, so a turn's end or a question asked or answered lists again too.
