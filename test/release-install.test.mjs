@@ -120,8 +120,7 @@ test('0.1.7 hotfix: a daemon that never answers names both journal commands, the
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /journalctl --user -u p9-foundation/);
   assert.match(result.stderr, /journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
-  // The same hint in the window's notice for a remote that could not roll back (read as text: that notice needs a remote).
-  assert.match(readFileSync(path.join(root, 'apps', 'web', 'src', 'controller.mjs'), 'utf8'), /could not go back by itself[^\n]*journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
+  // The same hint in the window's notice for a remote that could not roll back: remote-setup-notice.test.mjs shows it.
 });
 
 // Release r2 R2-1: every module the desktop app loads ships in app.asar, and the Job script it hands PowerShell
