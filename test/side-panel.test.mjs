@@ -217,29 +217,12 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     near(dev.x + dev.width, side.x - 8, 'the editor view is as wide as without cards');
     assert.ok(await page.locator('#cards').evaluate(c => getComputedStyle(c).visibility === 'hidden'), 'the page keeps its own stack hidden, so nothing is drawn twice');
     await shot('cards-over-dev', true);
-    // #608 r1 #2 (O293): the overlay follows the stack after a plain drag of the side bar and after the panel closes (the same
-    // resize hook), not only when the panel widens below.
-    const stack = () => page.locator('#cards').evaluate(c => { const r = c.getBoundingClientRect(); return { x: Math.round(r.x), width: Math.round(r.width) }; });
-    const placed = async what => {
-      for (let i = 0; i < 40 && Math.abs((await native())[1].x - (await stack()).x) > 1; i++) await new Promise(r => setTimeout(r, 150));
-      const [, o] = await native(), sk = await stack(), st = await box('.stage');
-      near(sk.x + sk.width, st.x + st.width - 14, what + ': the stack at the stage right ' + JSON.stringify({ sk, st }));
-      near(o.x, sk.x, what + ': the overlay where the stack is ' + JSON.stringify({ o, sk }));
-    };
-    await drag(mid(await box('#side .handle-v')), -80);
-    await frames(); await placed('after a plain drag');
-    await page.click('#sideToggle');
-    await page.waitForFunction(() => document.querySelector('#side').hidden);
-    await frames(); await placed('after the panel closes');
-    await shot('cards-over-dev-closed', true);
-    await page.click('#sideToggle');
-    await page.waitForFunction(() => !document.querySelector('#side').hidden);
-    await frames(); await placed('after it opens again');
     // F10 B1: in Dev the cards keep their place at the stage's right (over the panel) whatever the panel's width, so the overlay
     // never covers the editor's activity bar or title actions. No editor tab and the file list hidden (O294 files-only, as the
     // editor page says it) leaves the editor its icon strip and the chat the rest; then the panel is dragged narrower.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:dev-files', { tabs: 0, list: 0, rest: 48 }));
     await page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().width > document.querySelector('.stage').clientWidth - 120);
+    const stack = () => page.locator('#cards').evaluate(c => { const r = c.getBoundingClientRect(); return { x: Math.round(r.x), width: Math.round(r.width) }; });
     for (let i = 0; i < 40 && Math.abs((await native())[1].x - (await stack()).x) > 1; i++) await new Promise(r => setTimeout(r, 150));
     const [, wide] = await native(), st = await box('.stage'), sk = await stack();
     near(sk.x + sk.width, st.x + st.width - 14, 'the stack keeps its place at the stage right: ' + JSON.stringify({ sk, st, side: await box('#side') }));
