@@ -812,9 +812,9 @@ test('Chat folder: a new chat shows its folder and replaces only an unsent chat'
   gitSub('symbolic-ref', 'HEAD', 'refs/heads/o12-stop');
   await call(instance, `/chat/${chats[0].id}/stop`, 'POST', {});
   await pane.locator('.chat-folder-readonly', { hasText: ' · o12-stop' }).waitFor({ timeout: 15000 });
-  // One folder event per switch: 'again' changed nothing and sent none.
+  // The first turn end records the branch, then one folder event per switch: 'again' changed nothing and sent none.
   const folders = (await call(instance, `/chat/events?after=0&only=${chats[0].id}`)).events.filter((event) => event.type === 'folder');
-  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-next', 'o12-stop']);
+  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-sub', 'o12-next', 'o12-stop']);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT desktop-folder-readonly ' + (await page.screenshot()).toString('base64'));
   await page.click('#newBtn');
   await page.waitForFunction(async () => (await window.p9.chat('list')).body.conversations.length === 2, null, { timeout: 10000 });

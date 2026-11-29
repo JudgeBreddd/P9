@@ -956,13 +956,15 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
   // Where a chat starts, checked at every start (row 24). IN_P9 (N1b): its project's own files/, from the project id, never
   // a path a client sent; a chat no longer in an In P9 project starts in the workspace.
-  // O12 piece 3: the folder line's git branch. GET /chat/:id/folder reads it and remembers what it said; after each turn end
-  // the daemon reads it again and emits one 'folder' event ({ folder, branch }, folder null when it is gone) only when it
-  // changed, so every window follows in event order: no read per turn per window to race, fail or hang (#616), and a turn
-  // that changed nothing still ends on its own end event. A chat with nothing remembered (a daemon restart) is remembered
-  // quietly at its first turn end. ponytail: a branch switched by hand while the chat is idle, or during the first turn after
-  // a daemon restart with no window reading the folder again, shows after the next turn end or the next open.
-  const folderSaid = new Map(), folderQueue = new Map();
+  // O12 piece 3: the folder line's git branch. After each turn end, Stop, exit or interruption the daemon reads the folder and
+  // branch again and emits one 'folder' event ({ folder, branch }, folder null when it is gone) when it differs from the chat's
+  // last 'folder' event in the ledger, so every window follows in event order: no read per turn per window to race, fail or
+  // hang (#616), and a turn that changed nothing still ends on its own end event. The ledger is the only baseline (#617 r1):
+  // a GET /chat/:id/folder writes nothing, and a restart forgets nothing. A chat with no 'folder' event yet compares with its
+  // folder and no branch, so a git folder's first turn end records its branch once and a plain folder's records nothing.
+  // ponytail: a branch switched by hand while the chat is idle shows after the next turn end or the next open; one switched
+  // and switched back while idle, with a window opening between, shows the in-between branch there until the next change.
+  const folderSaid = new Map(), folderQueue = new Map(); // folderSaid: the ledger's last 'folder' event per chat, as read or emitted here
   const folderInfo = async (conversation) => {
     try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
@@ -970,8 +972,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   const folderChanged = (id) => folderQueue.set(id, (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
     const conversation = row(id); if (!conversation) return;
-    const now = await folderInfo(conversation), key = JSON.stringify(now), said = folderSaid.get(id);
-    folderSaid.set(id, key); if (said !== undefined && key !== said) emit(id, 'folder', now);
+    const now = await folderInfo(conversation), key = JSON.stringify(now);
+    const last = folderSaid.has(id) ? null : JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'folder' ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null');
+    const said = folderSaid.get(id) ?? JSON.stringify(last ? { folder: last.folder, branch: last.branch } : { folder: now.folder, branch: null });
+    folderSaid.set(id, key); if (key !== said) emit(id, 'folder', now);
   }).catch(() => {}));
   const startOf = async (conversation) => {
     if (conversation.folder === IN_P9) return await projects.filesStart(conversation.project) ?? (await folderCheck(''), folderPath(''));
@@ -1901,8 +1905,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!conversation) return refused(404, 'unknown-conversation');
       // cursor: the newest event before this read, so a window keeps whichever is newer, this answer or a 'folder' event.
       const cursor = db.prepare('SELECT MAX(cursor) AS c FROM events').get().c ?? 0, now = await folderInfo(conversation);
-      folderSaid.set(id, JSON.stringify(now));
-      return now.folder === null ? refused(404, 'folder-unavailable') : { status: 200, ...now, workspace, cursor };
+      return now.folder === null ? { ...refused(404, 'folder-unavailable'), cursor } : { status: 200, ...now, workspace, cursor };
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {

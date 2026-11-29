@@ -71,6 +71,45 @@ test('a turn streams through the event log; reconnecting from any cursor gives t
   console.log(`PASS chat events: ${cursors.length} events, reconnect from cursor ${middle} gave ${tail.length}, none twice; restart kept history and resumed`);
 });
 
+// O12 piece 3 (#617 r1): the daemon's 'folder' event compares with the ledger, so neither a window's read nor a restart can
+// swallow a switch another window is waiting for; a folder that is gone answers with its cursor too.
+test('O12: a branch switch is followed after a turn end, whatever a folder read or a restart said', async (t) => {
+  const instance = await start(t);
+  const repo = path.join(instance.workspace, 'o12'); await mkdir(repo, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: repo });
+  git('init', '-q', '-b', 'o12-a');
+  const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 'o12' }));
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation, read = async (inst) => json(call(inst, `/chat/${id}/folder`));
+  const branches = async (inst, want) => {
+    let got;
+    for (let i = 0; i < 40; i += 1) {
+      got = (await json(call(inst, `/chat/events?after=0&only=${id}`))).body.events.filter((event) => event.type === 'folder').map((event) => event.data.branch);
+      if (JSON.stringify(got) === JSON.stringify(want)) return;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.deepEqual(got, want);
+  };
+  const turn = async (inst, text) => { assert.equal((await call(inst, `/chat/${id}/prompt`, 'POST', { text })).status, 202); await until(inst, said(id, 'echo:' + text)); };
+  assert.equal((await read(instance)).body.branch, 'o12-a'); // the first window
+  git('symbolic-ref', 'HEAD', 'refs/heads/o12-b');
+  assert.equal((await read(instance)).body.branch, 'o12-b'); // a second window, opened after the switch
+  await turn(instance, 'one');
+  await branches(instance, ['o12-b']); // the first window still shows o12-a and needs it
+  await turn(instance, 'two');
+  await branches(instance, ['o12-b']); // nothing changed: no event
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  const second = await restart(t, instance, 'state-2');
+  git('symbolic-ref', 'HEAD', 'refs/heads/o12-c');
+  await turn(second, 'three'); // the first turn after a restart, no window reading again
+  await branches(second, ['o12-b', 'o12-c']);
+  await rename(repo, repo + '-gone');
+  const gone = await read(second);
+  assert.equal(gone.status, 404); assert.equal(gone.body.error, 'folder-unavailable');
+  assert.equal(typeof gone.body.cursor, 'number', 'a folder that is gone says how new its answer is');
+  console.log('PASS O12 folder events: a read and a restart left the switches to the ledger');
+});
+
 test('a reply the agent sends a second time in one piece is recorded once', async (t) => {
   const instance = await start(t);
   const id = await create(instance);

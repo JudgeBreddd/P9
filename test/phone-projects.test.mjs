@@ -79,8 +79,11 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
   await page.goto(server.origin + '/phone/'); await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf); await page.reload();
+  // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
+  await page.route(/\/chat\/[^/]+\/folder$/, (route) => route.abort(), { times: 1 });
   await page.locator(`[data-chat="${original}"]`).click();
-  await page.locator('[data-chat-folder]').filter({ hasText: server.workspace }).waitFor();
+  await page.locator('#events', { hasText: 'Folder unavailable' }).waitFor({ timeout: 15000 });
+  await page.locator('[data-chat-folder]').filter({ hasText: server.workspace }).waitFor({ timeout: 15000 });
   assert.equal(await page.locator('#gap').isHidden(), true, 'no gap before swap');
   await page.waitForFunction(() => [...document.querySelectorAll('#model option')].some(o => o.value === 'haiku'), null, { timeout: 20000 });
   await page.click('#modePill'); await page.click('#sheet[open] [data-mode="Plan"]');
@@ -148,7 +151,19 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   await release();
   await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
   const folders = (await call(server, '/chat/events?after=0&only=' + id)).events.filter((event) => event.type === 'folder');
-  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-next', 'o12-new'], 'one folder event per switch, none for the unchanged turns');
+  assert.deepEqual(folders.map((event) => event.data.branch), ['o12-site', 'o12-next', 'o12-new'], 'the first turn end records the branch, then one event per switch, none for the unchanged turns');
+  // #617 r1: a catch-up (a full page behind) keeps only the newest blocks, which no longer hold the folder event; the line
+  // keeps the newest branch, not the held read's older one.
+  let wake; const asleep = new Promise((resolve) => { wake = resolve; });
+  const reads = (url) => new URL(url).pathname.endsWith('/chat/events');
+  await page.route(reads, async (route) => { await asleep; await route.continue().catch(() => {}); });
+  const mark = (await newest()).cursor;
+  await call(server, '/chat/' + id + '/prompt', { text: 'stream 600' });
+  await until(async () => { const last = await newest(); return last.type === 'turn-end' && last.cursor > mark + 500; }, 'the streamed turn ends, a full page behind');
+  wake();
+  await page.locator('text=step 600 done. >> visible=true').first().waitFor({ timeout: 60000 });
+  await page.unroute(reads);
+  await page.locator('.chat-folder-readonly', { hasText: ' · o12-new' }).waitFor({ timeout: 15000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-folder-readonly ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.locator('#gap').isHidden(), true, 'the empty chat swap does not report a history gap');
   assert.notEqual(id, original);

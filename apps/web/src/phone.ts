@@ -373,7 +373,8 @@ async function jump() {
   flying.forEach(([id], i) => { if (ends[i].status === 'fulfilled') stubs.delete(id); });
   const old = { events: state.events, cursor: state.cursor, base: state.base, stubs, byChat: new Map(byChat), older: new Map(older) };
   state.events = []; byChat.clear(); older.clear(); state.cursor = 0;
-  try { await replay(); } catch (error) {
+  // The replay keeps only the newest blocks, so a chat's last 'folder' event may be gone: its folder is read again (#617 r1).
+  try { await replay(); phoneFolders.clear(); } catch (error) {
     Object.assign(state, { events: old.events, cursor: old.cursor, base: old.base, stubs: old.stubs });
     byChat.clear(); for (const [k, v] of old.byChat) byChat.set(k, v); older.clear(); for (const [k, v] of old.older) older.set(k, v);
     throw error;
@@ -831,7 +832,7 @@ function render() {
       request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
         phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '', after: Number(r.cursor) || 0 });
       }, () => { // shown as unavailable, asked again on a draw 5 s later
-        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after, unavailable: true }); setTimeout(() => phoneFolders.delete(picked), 5000);
+        phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
       }).finally(() => { phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
   // A folder event newer than the read (its cursor: the newest event before it) wins over its answer.

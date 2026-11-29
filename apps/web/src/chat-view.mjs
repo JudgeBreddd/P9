@@ -595,9 +595,11 @@ function chatFolder(s) {
     s.folderAsked = true;
     // O12 piece 3: a 'folder' event newer than this read's cursor (folderAt) wins over its answer, either way round.
     outer.liveChat.call('chatFolder', { id: s.id }, { quiet: true }).then(r => {
-      if (r.status === 200 && r.body.cursor < (s.folderAt ?? -1)) return;
+      // A 404 carries its cursor too (#617 r1): a late 'folder unavailable' does not hide a newer event's folder.
+      const at = typeof r.body?.cursor === 'number' ? r.body.cursor : undefined;
+      if (at !== undefined && at < (s.folderAt ?? -1)) return;
       s.cwd = r.status === 200 ? r.body.folder : 'Folder unavailable'; s.branch = r.status === 200 && r.body.branch || null;
-      if (r.status === 200) s.folderAt = r.body.cursor; renderChats();
+      if (at !== undefined) s.folderAt = at; renderChats();
     }).catch(() => { if (s.folderAt === undefined) { s.cwd = 'Folder unavailable'; renderChats(); } });
   }
   return s.cwd;
