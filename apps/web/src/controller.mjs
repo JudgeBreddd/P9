@@ -483,8 +483,6 @@ function renderModal() {
     const a = m.a; $('#mdlT').textContent = a.kind;
     body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
     body.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
-    // O301: opened is told: each item counts as seen with this command, and the notice no longer comes back after a reload.
-    if (a.setup) a.opened = true, setupSave(a.host, { seen: { ...setupLoad(a.host).seen, ...Object.fromEntries(a.setup.map(x => [x.id, x.command ?? ''])) }, open: [] });
     $('#mdlFoot').innerHTML = `<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
     $('#mdlFoot [data-dismiss]').onclick = () => { S.alerts = S.alerts.filter(x => x !== a); renderCards(); missionLive(); m.back ? openModal(m.back) : closeModal(); };
   } else missionModal(m, body, row);
@@ -1480,20 +1478,15 @@ function onServerUpdate(u) {
   const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}) };
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
-  // O301: setup the remote still lacks is its own short notice, never pasted into the update's text. An item is told until
-  // its dialog is opened, and again when its command changes or it was fixed and is missing again. One update reports
-  // the list up to three times (waiting, restarting, done): the same list as the open notice is not told twice.
+  // O301: setup the remote still lacks is its own short notice, never pasted into the update's text. One update reports
+  // the list up to three times (waiting, restarting, done): told once; a newer notice for the same remote replaces it.
   if (!AFTER_CHECK.has(u.phase) || !Array.isArray(u.missing)) return;
-  const n = setupNotice(u.missing, setupLoad(u.host)), ids = l => l.map(setupKey).join('\0');
-  setupSave(u.host, { seen: n.seen, open: n.fresh });
+  const n = setupNotice(u.missing), ids = l => l.map(setupKey).join('\0');
   const old = S.alerts.find(x => x.kind === 'remote setup' && x.host === u.host);
-  if (!n.fresh.length || (old && !old.opened && ids(old.setup) === ids(n.fresh))) return;
+  if (!n.fresh.length || (old && old.version === u.version && ids(old.setup) === ids(n.fresh))) return;
   if (old) S.alerts = S.alerts.filter(x => x !== old);
-  toast({ kind: 'remote setup', txt: n.txt, level: 'ok', setup: n.fresh, host: u.host });
+  toast({ kind: 'remote setup', txt: n.txt, level: 'ok', setup: n.fresh, host: u.host, version: u.version });
 }
-// O301: per remote, { seen: { id: command opened }, open: [items told and not opened yet] } (setupNotice).
-const setupLoad = host => { try { const r = JSON.parse(localStorage.getItem('eh-setup:' + host)); return r && typeof r === 'object' ? r : {}; } catch { return {}; } };
-const setupSave = (host, r) => { try { localStorage.setItem('eh-setup:' + host, JSON.stringify(r)); } catch {} };
 window.p9?.onServerUpdate?.(onServerUpdate);
 window.p9?.whatsNew?.().then(w => { if (w) openModal({ kind: 'whats-new', w }); }, () => {});
 window.p9?.serverUpdate?.().then(onServerUpdate, () => {});
@@ -1544,9 +1537,6 @@ function renderServerMenu() {
   $('#serverAdd').onclick = async () => { serverPop.close(); await $('#setBtn').onclick(); settingsAt($('#setRemote')); $('#setRemoteName')?.focus(); };
 }
 if (chatOn()) side.open('dan-chat', danChat);
-// O301: a setup notice not opened before a reload is back in the Notification Center (no toast again).
-try { Object.keys(localStorage).filter(k => k.startsWith('eh-setup:')).forEach(k => { const host = k.slice(9), open = setupLoad(host).open;
-  if (Array.isArray(open) && open.length) S.alerts.push({ kind: 'remote setup', txt: setupNotice(open).txt, level: 'ok', setup: open, host }); }); } catch {}
 renderMission(); renderTabs(); renderChats(); renderTree(); renderDev(); setFocus('chat'); loadMission().then(() => setTimeout(pollMission, 20000)); pollUsage(); loadChat(); checkSetup();
 addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') { e.preventDefault(); mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }); } });
 // mock: the hub's two open alerts arrive a few seconds after load. Sample view only: on the daemon they filled the
