@@ -1627,7 +1627,7 @@ test('ssh-missing, and a dropped connection is a notification', { timeout: 10000
 // The same in the real app. No ssh program is not tried again on a timer: an ssh that appears later runs only on Try again.
 // A tunnel that drops and comes back at once says nothing (D20); one still down 30 s later is an alert, kept in the
 // Notification Center. The test shortens main's 30 s timer to 8 s (the delay main asks for is checked).
-test('Server mode in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert', { skip, timeout: 120000 }, async (t) => {
+test('Server mode in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert', { skip, timeout: 180000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   const profile = path.join(s.directory, 'profile'), ssh = path.join(s.directory, 'ssh-later'), down = path.join(s.directory, 'down'), q = (v) => "'" + v + "'";
   await mkdir(profile);
@@ -1647,7 +1647,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await until(status, (u) => u?.error === 'ssh-missing');
   await writeFile(ssh, '#!/bin/sh\n[ -e ' + q(down) + ' ] && exit 255\nexec ' + q(s.ssh) + ' "$@"\n');
   await chmod(ssh, 0o755);
-  await new Promise((resolve) => setTimeout(resolve, 5000)); // a timed retry runs 1 s, then 2 s later
+  await new Promise((resolve) => setTimeout(resolve, 31000)); // timed retries double up to 30 s apart, so one would run in any 31 s
   assert.deepEqual(await s.calls(), [], 'no timed retry');
   const loaded = page.waitForEvent('load', { timeout: 20000 });
   await page.evaluate(() => window.p9.server('test-host')); // Try again (the window reloads onto the remote)
@@ -1656,10 +1656,16 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   const drops = async () => {
     await page.keyboard.press('Control+Shift+N');
     await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 });
-    const said = await page.locator('#mdlBody .mlist li', { hasText: 'Lost the connection to test-host' }).allInnerTexts();
+    // Each row's text, and whether its level dot says bad.
+    const said = await page.locator('#mdlBody .mlist li', { hasText: 'Lost the connection to test-host' }).evaluateAll((rows) => rows.map((row) => [row.innerText, !!row.querySelector('.lvl[data-l="bad"]')]));
     await page.keyboard.press('Escape');
     return said;
   };
+  // main's dropped events to the window, counted (the window reloads on a switch; its webContents stays).
+  await app.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents, send = wc.send.bind(wc);
+    globalThis.__dropped = 0; wc.send = (channel, u, ...rest) => { if (channel === 'p9:server-update' && u?.phase === 'dropped') globalThis.__dropped++; return send(channel, u, ...rest); };
+  });
   await app.evaluate(() => { const set = globalThis.setTimeout; globalThis.__asked = 0; globalThis.setTimeout = (f, ms, ...a) => { if (ms === 30000) { globalThis.__asked++; ms = 8000; } return set(f, ms, ...a); }; });
   const tunnel = async () => (await s.calls()).findLast((c) => c.argv.includes('-L')).pid;
   // A blip: the tunnel ends and the next one connects at once. Nothing is said, also after the 30 s.
@@ -1673,7 +1679,18 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await writeFile(down, '');
   process.kill(await tunnel(), 'SIGTERM');
   const said = await until(drops, (d) => d?.length === 1);
-  assert.ok(said[0].includes('Lost the connection to test-host for 30 seconds. P9 keeps trying to connect again.'), said[0]);
+  assert.ok(said[0][0].includes('Lost the connection to test-host for 30 seconds. P9 keeps trying to connect again.') && said[0][1], JSON.stringify(said));
+  // Back up, down again, and a switch to This computer before the 30 s: that drop is not told (the switch starts a new attempt).
+  await rm(down);
+  await until(status, (u) => u?.status === 'ok', 40000);
+  await writeFile(down, '');
+  process.kill(await tunnel(), 'SIGTERM');
+  await until(status, (u) => u?.status !== 'ok');
+  const back = page.waitForEvent('load', { timeout: 20000 });
+  await page.evaluate(() => window.p9.server(null));
+  await back;
+  await new Promise((resolve) => setTimeout(resolve, 9000));
+  assert.equal(await app.evaluate(() => globalThis.__dropped), 1, 'one dropped event for the drop, none later, none after the switch');
   console.log('PASS drop in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert');
 });
 
