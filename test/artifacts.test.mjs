@@ -210,6 +210,18 @@ test('artifacts: comments go back as one message; Cancel sends nothing; the plan
   await page.click('#side [data-art-send]');
   await page.waitForFunction(() => window.__artifact.events().filter(e => e.t === 'user').at(-1)?.text.startsWith('Comments on "Plan"'), null, { timeout: 5000 });
   assert.equal((await userTexts()).at(-1), 'Comments on "Plan":\n\n> Build the frame.\n\nDo this first.');
+  // O12 Plan: the agent's plan entries open in the panel with the finished ones struck through, as in the pinned plan.
+  // A chat keeps one plan, updated in place (chat-view.mjs, sessionUpdate 'plan'); the sample chat has one already.
+  await page.evaluate(() => { const ev = window.__artifact.events(), entries = [['completed', 'Read the send path.'], ['in_progress', 'Build the frame.'], ['pending', 'Ship it.']], p = ev.find(e => e.t === 'plan');
+    if (p) p.entries = entries; else ev.push({ t: 'plan', entries }); window.__artifact.render(); });
+  await page.locator('#chats .open-plan[data-open-plan="entries"]').last().click();
+  let ef; // the plan-mode plan's frame is still there until the new one replaces it
+  for (const t0 = Date.now(); !(ef && await ef.locator('li', { hasText: 'Ship it.' }).count().catch(() => 0)); await page.waitForTimeout(200)) {
+    assert.ok(Date.now() - t0 < 8000, 'the entries plan opens in the panel'); ef = await rendered();
+  }
+  assert.deepEqual(await ef.locator('li').evaluateAll(ls => ls.map(l => [l.textContent.trim(), !!l.querySelector('del'), getComputedStyle(l.querySelector('del') ?? l).textDecorationLine])),
+    [['Read the send path.', true, 'line-through'], ['Build the frame. (in progress)', false, 'none'], ['Ship it.', false, 'none']], 'only the finished entry is struck through');
+  await shot('o12-plan-struck');
 });
 
 // Phone: an agent reply's chip opens the artifact in the full-screen sheet (the side panel's phone form); the frame is the
