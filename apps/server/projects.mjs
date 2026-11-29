@@ -354,12 +354,20 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'renamed', { title });
       return { status: 200, title };
     },
-    archive(id, body) {
+    // auto (O302): set only by the unused-chats check (auto-archive.mjs), never from a request: { hours, at } of that check.
+    archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
-      emit(id, 'archived', { archived: body.archived });
+      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
       return { status: 200, archived: body.archived };
+    },
+    // O302: the owner wrote in a chat the unused-chats check archived (it may still be open in a tab): it comes back.
+    // Their own archive is theirs, and stays.
+    used(id) {
+      if (chat(id)?.archived !== 1) return;
+      let auto; try { auto = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? '{}').auto; } catch { /* not the check's */ }
+      if (auto) this.archive(id, { archived: false });
     },
     // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are
     // content-addressed, so one may be in several chats). One 'deleted' event tells every window, and the watcher and

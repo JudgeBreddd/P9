@@ -181,6 +181,16 @@ export const DELEGATE_TOOLS = (input) => {
   ].map(([name, description, schema]) => [name, description + (notFor[name] ? ' ' + notFor[name] : ''), schema]);
 };
 
+// Module level (O302), so the unused-chats check (auto-archive.mjs) archives by archive_chat's own rule.
+export const stateOf = (info) => info.state === 'turn' || info.busy || info.compacting ? 'working' : ['idle', 'running'].includes(info.state) ? 'idle' : ['stopped', 'stopping', 'moving', 'moved'].includes(info.state) ? 'stopped' : 'failed';
+// archive_chat's state rule: a chat that is working, waiting on an answer, still stopping or moving, or whose stop P9
+// could not confirm may yet run, so it stays where the user sees it. null when it may be archived.
+export const unsettled = (info) => {
+  if (stateOf(info) === 'working' || info.asks?.length) return { error: 'chat-working', detail: 'Stop it first (stop_chat), or wait for its turn to end.' };
+  if (['stopping', 'moving'].includes(info.state) || stateOf(info) === 'failed') return { error: 'chat-not-settled', state: info.state, detail: 'Only an idle or stopped chat is archived.' };
+  return null;
+};
+
 export function createDelegate({ chat, allowed, usage }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -205,7 +215,6 @@ export function createDelegate({ chat, allowed, usage }) {
     return mine || (!own && me.project && me.project === it.project) ? { mine, family } : null;
   };
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
-  const stateOf = (info) => info.state === 'turn' || info.busy || info.compacting ? 'working' : ['idle', 'running'].includes(info.state) ? 'idle' : ['stopped', 'stopping', 'moving', 'moved'].includes(info.state) ? 'stopped' : 'failed';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
   const modeFor = (caller, target, asked) => {
     const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode);
@@ -1171,13 +1180,6 @@ export function createDelegate({ chat, allowed, usage }) {
     return { guidance: CROSS_CHAT, chat: args.chat, ...(goal && { goal }), messages: messages.filter((m) => m.role !== 'break'), next, more: more || page.events.length >= 500 };
   }
 
-  // archive_chat's state rule: a chat that is working, waiting on an answer, still stopping or moving, or whose stop P9
-  // could not confirm may yet run, so it stays where the user sees it. null when it may be archived.
-  const unsettled = (info) => {
-    if (stateOf(info) === 'working' || info.asks?.length) return { error: 'chat-working', detail: 'Stop it first (stop_chat), or wait for its turn to end.' };
-    if (['stopping', 'moving'].includes(info.state) || stateOf(info) === 'failed') return { error: 'chat-not-settled', state: info.state, detail: 'Only an idle or stopped chat is archived.' };
-    return null;
-  };
   // #255 FIX1: a close archives each chat it stopped under archive_chat's rule, read again at the moment of archiving (the
   // read and the archive are synchronous, nothing runs between them): one stopped early may have started again while a
   // later stop was awaited, and stays. The chats archived, and the ones kept with the reason.

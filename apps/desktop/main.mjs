@@ -794,6 +794,8 @@ export async function createDesktop({ state, open } = {}) {
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
     // Settings > Notices (O197): {} reads them, anything else saves them (the daemon checks the shape).
     notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
+    // Settings > Chats (O302): {} reads the hours, anything else saves them (the daemon checks the shape).
+    autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
   };
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {

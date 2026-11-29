@@ -21,6 +21,7 @@ import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createChat } from './chat.mjs';
+import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -123,7 +124,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get agentsFetching() { return agentsFetching; }, set agentsFetching(v) { agentsFetching = v; }, get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -144,6 +145,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const loose = () => chat.loose();
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose });
   const chat = createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
+  const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
@@ -599,7 +601,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/prompt', async (c) => reply(c, await chat.prompt(c.req.param('id'), await json(c))));
+  api.post('/chat/:id/prompt', async (c) => { chat.projects.chats.used(c.req.param('id')); return reply(c, await chat.prompt(c.req.param('id'), await json(c))); }); // used: O302, back from the check's archive
   api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
@@ -966,6 +968,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   Object.assign(server, { chat, mission, terminals, lifecycle, auth });
   if (history) server.on('close', () => history.close());
+  // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
+  const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
+    setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
+  archiveTimers.forEach((timer) => timer.unref());
+  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); });
   if (auth) server.remote = remoteListener();
   server.editor = editor;
   return server;

@@ -9,6 +9,7 @@ import { constants as fsConstants, existsSync } from 'node:fs';
 import { found as onPath, wizardDependencies, placeAgents, AGENTS, adminCommand } from './deps.mjs';
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
+import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { childEnv, FETCH_NAMES } from './child-env.mjs';
@@ -245,6 +246,18 @@ export function setupRoutes(outer) {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'set') || !set || typeof set !== 'object' || Array.isArray(set)
         || !Object.keys(set).length || !Object.entries(set).every(([k, x]) => kinds.includes(k) && (x === 'note' || x === 'message'))) return c.json({ error: 'bad-request' }, 400);
     return c.json(outer.chat.setNotices(set));
+  });
+  // Desktop only, Settings > Chats (O302): the hours a chat goes unused before it is archived, one of ARCHIVE_HOURS (0 never).
+  // A save runs the check at once and says how many chats it archived. last: the newest check that archived any
+  // ({ hours, at, count }, or null), which a window that was not open then says once.
+  outer.app.get('/auto-archive', (c) => c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, last: outer.chat.archiveLast() }));
+  outer.app.post('/auto-archive', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hours') || !ARCHIVE_HOURS.includes(body.hours)) return c.json({ error: 'bad-request' }, 400);
+    const hours = outer.chat.setArchiveAfter(body.hours);
+    let archived = 0;
+    try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
+    return c.json({ hours, choices: ARCHIVE_HOURS, archived });
   });
   // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or

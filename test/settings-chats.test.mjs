@@ -1402,3 +1402,74 @@ test('Settings > Notices (O197 gap b): three or more held saves across different
   assert.deepEqual(await shown(), kept3, 'the rows do not show what P9 keeps after a row saved twice around another');
   console.log('PASS O197 gap b: one row twice around another');
 });
+
+// O302: the window's half of test/auto-archive.test.mjs. Two chats are made and made old before the window opens; one
+// is archived by a check that runs while no window is open (review B5), the other by the window's own save.
+test('Settings > Chats (O302): Archive unused chats after is read from P9 and saved to it; a check the window missed and the save\'s own each get one Notification Center line, no toast, and neither is said again', { timeout: 150000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  const old = async (hours) => {
+    const { conversation } = await call(instance, '/chat', 'POST', { provider: 'claude' });
+    await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'hello' });
+    const ended = async () => (await call(instance, '/chat/events?after=0&only=' + conversation)).events.some((e) => e.type === 'turn-end');
+    for (let i = 0; i < 300 && !(await ended()); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(await ended(), 'the chat\'s turn did not end');
+    db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, conversation);
+    db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, conversation);
+  };
+  await old(100); await old(60);
+  db.close();
+  // No window yet: the check takes the 100-hour chat.
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-archive-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#rChat').waitFor();
+  await page.evaluate(() => { window.__toasts = 0; new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.classList?.contains('toast')) window.__toasts += 1; }).observe(document.body, { childList: true, subtree: true }); });
+  const lines = (text) => page.locator('#mdlBody [data-i]', { hasText: text });
+  const bell = async () => { await page.click('#rBell'); await page.locator('#mdlT:text-is("Notification Center")').waitFor(); };
+  const shut = async () => { await page.keyboard.press('Escape'); await page.locator('#mdl').waitFor({ state: 'hidden', timeout: 5000 }); };
+  // B5: the window was not open for that check, and says it once now.
+  await bell();
+  await lines('Archived 1 chat unused for 72 hours').waitFor({ timeout: 10000 });
+  assert.equal(await lines('Archived 1 chat unused for 72 hours').count(), 1);
+  await shut();
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
+  await page.click('[data-set-page="Chat Focus"]');
+  const pick = page.locator('#setBody > [data-page="Chat Focus"] #setArchive select:not([disabled])');
+  await pick.waitFor({ timeout: 10000 });
+  assert.deepEqual(await pick.evaluate((s) => [s.value, [...s.options].map((o) => o.textContent)]), ['72', ['Never', '24 hours', '48 hours', '72 hours', '7 days', '30 days', '90 days']]);
+  await pick.selectOption('48');
+  const note = page.locator('#setArchive [data-archive-note]');
+  await note.waitFor({ timeout: 10000 });
+  assert.equal(await note.textContent(), 'Archived 1 chat unused for 48 hours. They are on the Archived page.');
+  assert.equal(await page.locator('#setArchive select').inputValue(), '48');
+  assert.equal((await call(instance, '/auto-archive')).hours, 48, 'P9 did not keep the setting');
+  const shot = await page.locator('#setArchive').screenshot({ type: 'png' });
+  if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'o302-setting.png'), shot); else console.log('P9_SHOT o302-setting ' + shot.toString('base64'));
+  await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  await bell();
+  await lines('Archived 1 chat unused for 48 hours').waitFor({ timeout: 10000 });
+  assert.equal(await lines('Archived 1 chat unused for').count(), 2, 'one line per check');
+  assert.equal(await page.evaluate(() => window.__toasts), 0, 'the check raised a toast');
+  // A reload: both checks were said, so neither is said again.
+  await page.reload(); await page.locator('#rChat').waitFor(); await page.waitForTimeout(1500);
+  await bell();
+  assert.equal(await page.locator('#mdlBody', { hasText: 'Archived 1 chat' }).count(), 0, 'a check was said twice');
+  await shut();
+  // B1: a P9 without the setting (an older remote) is asked once per opening of Settings, and the row says so.
+  await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__asked = 0;
+    ipcMain.handle('p9:chat', (e, action, body) => { if (action === 'autoArchive') { global.__asked += 1; return { status: 404, body: { error: 'not-found' } }; } return h(e, action, body); }); });
+  await page.reload(); await page.locator('#rChat').waitFor(); await page.waitForTimeout(1000);
+  const before = await app.evaluate(() => global.__asked);
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
+  await page.click('[data-set-page="Chat Focus"]');
+  await page.locator('#setArchive [data-archive-wait]', { hasText: 'does not have this setting yet' }).waitFor({ timeout: 10000 });
+  await page.waitForTimeout(2000);
+  assert.equal(await app.evaluate(() => global.__asked) - before, 1, 'Settings asked a P9 without the setting more than once');
+  console.log('PASS O302: the setting saved from the window; a missed check and the save each got one line, no toast, none twice; a P9 without the route asked once');
+});
