@@ -35,15 +35,22 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
   host.append(b);
   const place = () => { const rect = at(), v = view?.getBoundingClientRect();
     if ((!rect.width && !rect.height) || (v && (rect.bottom < v.top || rect.top > v.bottom))) return close(); // redrawn away, or scrolled out
-    // #600 r1: inside what is visible (a phone keyboard or pinch zoom shrinks it), as quoteBox places itself.
-    const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, y0 = vv ? vv.offsetTop : 0, w = vv ? vv.width : innerWidth, h = vv ? vv.height : innerHeight;
-    b.style.left = Math.max(x0 + 8, Math.min(rect.left, x0 + w - b.offsetWidth - 8)) + 'px'; // O303: under the selection's left edge, where the comment box opens, not at the far end of a full-width line
-    b.style.top = (rect.bottom + 4 + b.offsetHeight <= y0 + h - 8 ? rect.bottom + 4 : Math.max(y0 + 8, rect.top - 4 - b.offsetHeight)) + 'px'; };
+    // #600 r1: inside what is visible (a phone keyboard or pinch zoom shrinks it), as quoteBox places itself; and inside the
+    // history (view), so it is never over the message box under it (O293 batch 5).
+    const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : innerWidth;
+    const y0 = Math.max(vv ? vv.offsetTop : 0, v ? v.top : -Infinity), y1 = Math.min(vv ? vv.offsetTop + vv.height : innerHeight, v ? v.bottom : Infinity);
+    const bw = b.offsetWidth, bh = b.offsetHeight, start = [...range.getClientRects()].find(r => r.width) || rect;
+    b.style.left = Math.max(x0 + 8, Math.min(start.left, x0 + w - bw - 8)) + 'px'; // O303: under where the selection starts (its first line, O293 batch 5), where the comment box opens
+    // Under it, else over it; a selection with room on neither side fills the visible chat, so the button sits at its bottom
+    // edge, where a drag to select ends, not at the top (#600 r1).
+    b.style.top = (rect.bottom + 4 + bh <= y1 - 8 ? rect.bottom + 4 : rect.top - 4 - bh >= y0 + 8 ? rect.top - 4 - bh : y1 - 8 - bh) + 'px'; };
   b.onpointerdown = e => e.preventDefault(); // the selection stays while the button is pressed
   b.onclick = () => { close(); if (alive() && same()) pick(at()); };
   // Gone when the selection is or changes, on Esc, or a press elsewhere; moved with the text when the chat scrolls.
   document.addEventListener('selectionchange', () => same() || close(), { signal: ac.signal });
   document.addEventListener('scroll', place, { capture: true, passive: true, signal: ac.signal });
+  // #619 r1 #3: a keyboard opening or a pinch zoom after it showed moves it too.
+  window.visualViewport?.addEventListener('resize', place, { signal: ac.signal }); window.visualViewport?.addEventListener('scroll', place, { signal: ac.signal });
   document.addEventListener('keydown', e => e.key === 'Escape' && close(), { capture: true, signal: ac.signal });
   document.addEventListener('pointerdown', e => e.target !== b && close(), { capture: true, signal: ac.signal });
   const watch = setInterval(() => alive() || close(), 200); ac.signal.addEventListener('abort', () => clearInterval(watch));
