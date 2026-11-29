@@ -104,6 +104,19 @@ test('PH1: the link carries the chat id, the QR is drawn in the window, and the 
   assert.notEqual(await page.inputValue('#conversation'), fresh, 'not listed yet, so not open yet');
   wake(); await page.unroute(events);
   await until(async () => (await page.inputValue('#conversation')) === fresh, 'the linked chat opens once the list has it');
+  // #619 r1: a waiting link is dropped once the owner goes elsewhere; it does not pull them back to the chat later.
+  let wake2, held2 = false; const asleep2 = new Promise((resolve) => { wake2 = resolve; });
+  await page.route(events, async (route) => { held2 = true; await asleep2; await route.continue().catch(() => {}); });
+  await call(server, '/chat', { provider: 'claude' });
+  await until(async () => held2, 'an events read is held again');
+  const later = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  await page.evaluate((id) => { location.hash = '#chat=' + id; }, later);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.querySelector('[data-nav="files"]').click()); // the nav's own handler (hidden in a chat)
+  wake2(); await page.unroute(events);
+  await until(async () => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), later), 'the list has the later chat');
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files', 'Files stays open');
 });
 
 // Correction 7: a link that meets sign-in still opens its chat. The server's redirect to /login keeps the fragment (the
