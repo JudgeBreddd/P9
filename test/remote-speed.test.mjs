@@ -24,8 +24,9 @@ const until = async (check, what, ms = 15000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await check()) return;
   throw new Error('timed out: ' + what);
 };
-// The chat's newest event is a turn's end (any turn-end in the first page would match the turn before).
-const ended = (instance, id) => until(async () => (await call(instance, '/chat/events?after=0&tail=1&only=' + id)).events.at(-1)?.type === 'turn-end', id + ' answered');
+// The chat's newest event is a turn's end (any turn-end in the first page would match the turn before). O12: a chat's first
+// 'folder' event may follow it, so the newest two are read and that one is skipped.
+const ended = (instance, id) => until(async () => (await call(instance, '/chat/events?after=0&tail=2&only=' + id)).events.filter((event) => event.type !== 'folder').at(-1)?.type === 'turn-end', id + ' answered');
 
 // A socket that forwards to `to` with `rtt` ms of round trip: half before each chunk each way, in order, and one round trip to connect.
 async function slowLink(to, at, rtt, t) {
@@ -273,7 +274,7 @@ test('O251 phone back after time away: the phone draws the current state in one 
   const server = await remoteDaemon(t, { args: ['--acp-override', fake] });
   const { page } = await phone(t, server);
   const id = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Worker' })).body.conversation;
-  const last = async () => (await server.desk('/chat/events?after=0&tail=1&only=' + id)).body.events.at(-1)?.type;
+  const last = async () => (await server.desk('/chat/events?after=0&tail=2&only=' + id)).body.events.filter((event) => event.type !== 'folder').at(-1)?.type; // O12: skips its first 'folder' event
   const done = () => until(async () => (await last()) === 'turn-end', id + ' answered');
   assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello' })).status, 202); await done();
   await page.goto(server.origin + '/phone/#chat=' + id);

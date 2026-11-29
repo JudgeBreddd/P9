@@ -373,8 +373,9 @@ async function jump() {
   flying.forEach(([id], i) => { if (ends[i].status === 'fulfilled') stubs.delete(id); });
   const old = { events: state.events, cursor: state.cursor, base: state.base, stubs, byChat: new Map(byChat), older: new Map(older) };
   state.events = []; byChat.clear(); older.clear(); state.cursor = 0;
-  // The replay keeps only the newest blocks, so a chat's last 'folder' event may be gone: its folder is read again (#617 r1).
-  try { await replay(); phoneFolders.clear(); } catch (error) {
+  // The replay keeps only the newest blocks, so a chat's last 'folder' event may be gone: its folder is read again (#617 r1),
+  // and a read started before the replay is dropped when it answers (#617 r2).
+  try { await replay(); phoneFolders.clear(); phoneFoldersLoading.clear(); folderEra += 1; } catch (error) {
     Object.assign(state, { events: old.events, cursor: old.cursor, base: old.base, stubs: old.stubs });
     byChat.clear(); for (const [k, v] of old.byChat) byChat.set(k, v); older.clear(); for (const [k, v] of old.older) older.set(k, v);
     throw error;
@@ -777,9 +778,10 @@ function openChat(id: string) { window.history.pushState(null, '', '#chat=' + en
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
 const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean }>();
-// O12 piece 3: the daemon's newest 'folder' event for a chat (sent when a turn end changed its folder or branch).
+// O12 piece 3: the daemon's newest 'folder' event for a chat (published by a folder read or a turn end that found a change).
 const folderMoves = perChat((events) => events.findLast((event) => event.type === 'folder'));
 const phoneFoldersLoading = new Set<string>();
+let folderEra = 0; // a catch-up (jump) starts a new one; a folder read from an older one is dropped
 const phoneFolderLine = document.createElement('p');
 phoneFolderLine.className = 'chat-folder-readonly'; phoneFolderLine.hidden = true; one('#events').before(phoneFolderLine);
 function render() {
@@ -828,12 +830,14 @@ function render() {
   if (mark) keyed(mark.key)?.classList.add('quote-src'); // A2 step 6b: the jump's mark through a redraw
   const asked = phoneFolders.get(picked);
   if (!asked && !phoneFoldersLoading.has(picked)) {
-      phoneFoldersLoading.add(picked); const after = state.cursor;
+      phoneFoldersLoading.add(picked); const after = state.cursor, era = folderEra;
       request('/chat/' + encodeURIComponent(picked) + '/folder', deadline(10000)).then(r => {
+        if (era !== folderEra) return;
         phoneFolders.set(picked, { folder: String(r.folder), workspace: String(r.workspace), branch: r.branch ? String(r.branch) : '', after: Number(r.cursor) || 0 });
       }, () => { // shown as unavailable, asked again on a draw 5 s later
+        if (era !== folderEra) return;
         phoneFolders.set(picked, { folder: 'Folder unavailable', workspace: '', branch: '', after, unavailable: true }); setTimeout(() => { phoneFolders.delete(picked); if (openId === picked) render(); }, 5000); // the redraw asks again (#617 r1)
-      }).finally(() => { phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
+      }).finally(() => { if (era !== folderEra) return; phoneFoldersLoading.delete(picked); if (openId === picked) render(); });
   }
   // A folder event newer than the read (its cursor: the newest event before it) wins over its answer.
   const moved = asked && folderMoves(picked), move = moved && Number(moved.cursor) > asked.after ? (moved.data ?? {}) as Json : null;

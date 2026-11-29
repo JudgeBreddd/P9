@@ -22,7 +22,7 @@ const until = async (check, what, ms = 15000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await check()) return;
   throw new Error('timed out: ' + what);
 };
-const ended = (instance, id) => until(async () => (await call(instance, '/chat/events?after=0&tail=1&only=' + id)).events.at(-1)?.type === 'turn-end', id + ' answered');
+const ended = (instance, id) => until(async () => (await call(instance, '/chat/events?after=0&tail=2&only=' + id)).events.filter((event) => event.type !== 'folder').at(-1)?.type === 'turn-end', id + ' answered');
 
 test('O248 the switcher opens at once on a remote over a slow link', { skip, timeout: 300000 }, async (t) => {
   // The remote runs Dev Focus's editor server when there is one here (the fixture, or the real one); without, the editor is not checked.

@@ -71,43 +71,55 @@ test('a turn streams through the event log; reconnecting from any cursor gives t
   console.log(`PASS chat events: ${cursors.length} events, reconnect from cursor ${middle} gave ${tail.length}, none twice; restart kept history and resumed`);
 });
 
-// O12 piece 3 (#617 r1): the daemon's 'folder' event compares with the ledger, so neither a window's read nor a restart can
-// swallow a switch another window is waiting for; a folder that is gone answers with its cursor too.
-test('O12: a branch switch is followed after a turn end, whatever a folder read or a restart said', async (t) => {
+// O12 piece 3 (#617 r2): a folder read and a turn end publish through one ordered step, the first snapshot included, so
+// whatever a window was shown is in the ledger and a later change is told to every window; a read answers with that event.
+test('O12: a folder read and a turn end publish the same folder events, the first one included', async (t) => {
   const instance = await start(t);
-  const repo = path.join(instance.workspace, 'o12'); await mkdir(repo, { recursive: true });
+  const repo = path.join(instance.workspace, 'o12'), plain = path.join(instance.workspace, 'o12-plain');
+  await mkdir(repo, { recursive: true }); await mkdir(plain, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: repo });
   git('init', '-q', '-b', 'o12-a');
-  const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 'o12' }));
-  assert.equal(made.status, 201, made.text);
-  const id = made.body.conversation, read = async (inst) => json(call(inst, `/chat/${id}/folder`));
-  const branches = async (inst, want) => {
+  const chat = async (folder) => { const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder })); assert.equal(made.status, 201, made.text); return made.body.conversation; };
+  const id = await chat('o12'), flat = await chat('o12-plain');
+  const read = async (inst, which = id) => json(call(inst, `/chat/${which}/folder`));
+  const events = async (inst, which) => (await json(call(inst, `/chat/events?after=0&only=${which}`))).body.events.filter((event) => event.type === 'folder');
+  const settled = async (inst, which, want, pick = (event) => event.data.branch) => {
     let got;
     for (let i = 0; i < 40; i += 1) {
-      got = (await json(call(inst, `/chat/events?after=0&only=${id}`))).body.events.filter((event) => event.type === 'folder').map((event) => event.data.branch);
+      got = (await events(inst, which)).map(pick);
       if (JSON.stringify(got) === JSON.stringify(want)) return;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     assert.deepEqual(got, want);
   };
-  const turn = async (inst, text) => { assert.equal((await call(inst, `/chat/${id}/prompt`, 'POST', { text })).status, 202); await until(inst, said(id, 'echo:' + text)); };
-  assert.equal((await read(instance)).body.branch, 'o12-a'); // the first window
+  const turn = async (inst, text, which = id) => { assert.equal((await call(inst, `/chat/${which}/prompt`, 'POST', { text })).status, 202); await until(inst, said(which, 'echo:' + text)); };
+  const first = await read(instance);
+  assert.equal(first.body.branch, 'o12-a');
+  await settled(instance, id, ['o12-a']); // the first window's read is the first snapshot
+  assert.equal(first.body.cursor, (await events(instance, id)).at(-1).cursor, 'a read answers with the event it is');
   git('symbolic-ref', 'HEAD', 'refs/heads/o12-b');
-  assert.equal((await read(instance)).body.branch, 'o12-b'); // a second window, opened after the switch
-  await turn(instance, 'one');
-  await branches(instance, ['o12-b']); // the first window still shows o12-a and needs it
+  assert.equal((await read(instance)).body.branch, 'o12-b'); // a second window, opened while idle after a switch
+  await settled(instance, id, ['o12-a', 'o12-b']); // ...is told to the first window too
+  git('symbolic-ref', 'HEAD', 'refs/heads/o12-a');
+  await turn(instance, 'one'); // switched back during a turn: the second window shows o12-b and needs it
+  await settled(instance, id, ['o12-a', 'o12-b', 'o12-a']);
   await turn(instance, 'two');
-  await branches(instance, ['o12-b']); // nothing changed: no event
+  await settled(instance, id, ['o12-a', 'o12-b', 'o12-a']); // nothing changed: no event
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
   const second = await restart(t, instance, 'state-2');
   git('symbolic-ref', 'HEAD', 'refs/heads/o12-c');
   await turn(second, 'three'); // the first turn after a restart, no window reading again
-  await branches(second, ['o12-b', 'o12-c']);
-  await rename(repo, repo + '-gone');
-  const gone = await read(second);
+  await settled(second, id, ['o12-a', 'o12-b', 'o12-a', 'o12-c']);
+  // A plain folder: its first turn end records it (no branch), and its going away is told before any window reads it.
+  await turn(second, 'flat', flat);
+  await settled(second, flat, [plain], (event) => event.data.folder);
+  await rename(plain, plain + '-gone');
+  await turn(second, 'gone', flat);
+  await settled(second, flat, [plain, null], (event) => event.data.folder);
+  const gone = await read(second, flat);
   assert.equal(gone.status, 404); assert.equal(gone.body.error, 'folder-unavailable');
-  assert.equal(typeof gone.body.cursor, 'number', 'a folder that is gone says how new its answer is');
-  console.log('PASS O12 folder events: a read and a restart left the switches to the ledger');
+  assert.equal(gone.body.cursor, (await events(second, flat)).at(-1).cursor, 'a folder that is gone answers with its event');
+  console.log('PASS O12 folder events: reads and turn ends published one ordered list per chat, the first snapshot included');
 });
 
 test('a reply the agent sends a second time in one piece is recorded once', async (t) => {
@@ -980,7 +992,7 @@ test('operation IDs: required, replayed once finished, refused when reused, outc
   assert.equal(unknown.body.error, 'outcome-unknown');
   const events = (await json(call(second, '/chat/events?after=0'))).body.events;
   assert.equal(events.filter((event) => event.type === 'user').length, 1);
-  assert.equal(events.at(-1).type, 'interrupted');
+  assert.equal(events.filter((event) => event.type !== 'folder').at(-1).type, 'interrupted'); // O12: a chat's first 'folder' event may follow
   console.log('PASS operation IDs: 428 without, replay with x-p9-replayed, reuse 409, lost reply replayed once, SIGKILL mid-prompt gives outcome-unknown and interrupted');
 });
 
@@ -1127,7 +1139,7 @@ test('Stop refuses a prompt sent while it runs, so no replacement adapter outliv
   assert.equal((await stopping).body.result, 'stopped');
   assert.equal((await second).body.result, 'stopped');
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const after = (await json(call(instance, `/chat/events?after=${cursor}`))).body.events.map((event) => event.type);
+  const after = (await json(call(instance, `/chat/events?after=${cursor}`))).body.events.map((event) => event.type).filter((type) => type !== 'folder'); // O12: its first 'folder' event
   assert.deepEqual(after, ['stopped'], after.join(','));
   assert.equal((await json(call(instance, '/chat'))).body.conversations[0].state, 'stopped');
   console.log('PASS stop race: a second Stop shared the first; prompt during Stop got 409 stopping; one stopped event; no replacement adapter');
@@ -1318,7 +1330,7 @@ test('an adapter that never answers the handshake fails its start and cannot hol
   assert.equal((await prompt).status, 502);
   assert.equal((await stop).status, 200);
   assert.ok(Date.now() - began < 55_000, 'start held the barrier past its limit');
-  const mine = (await json(call(instance, '/chat/events?after=0'))).body.events.filter((event) => event.conversation === id).map((event) => event.type);
+  const mine = (await json(call(instance, '/chat/events?after=0'))).body.events.filter((event) => event.conversation === id && event.type !== 'folder').map((event) => event.type); // O12: its first 'folder' event
   assert.deepEqual(mine.slice(mine.lastIndexOf('error') + 1), ['stopped'], 'PD-1 (d): a start that timed out says the chat stopped: ' + mine.join(','));
   console.log('PASS hung adapter handshake: start refused 502 after the limit, Stop All finished');
 });

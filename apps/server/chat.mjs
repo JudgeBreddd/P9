@@ -560,7 +560,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
     wakeAll(type, conversation);
-    if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderChanged(conversation));
+    if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderPublish(conversation).catch(() => {}));
   };
   // A resumed message that went into a running turn's queue (202 held) stays in resuming:<lead> as queued: <held id>
   // until a 'user' event carries that id (it reached the agent) or an 'unheld' names it (refused, replaced, cancelled):
@@ -956,27 +956,29 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
   // Where a chat starts, checked at every start (row 24). IN_P9 (N1b): its project's own files/, from the project id, never
   // a path a client sent; a chat no longer in an In P9 project starts in the workspace.
-  // O12 piece 3: the folder line's git branch. After each turn end, Stop, exit or interruption the daemon reads the folder and
-  // branch again and emits one 'folder' event ({ folder, branch }, folder null when it is gone) when it differs from the chat's
-  // last 'folder' event in the ledger, so every window follows in event order: no read per turn per window to race, fail or
-  // hang (#616), and a turn that changed nothing still ends on its own end event. The ledger is the only baseline (#617 r1):
-  // a GET /chat/:id/folder writes nothing, and a restart forgets nothing. A chat with no 'folder' event yet compares with its
-  // folder and no branch, so a git folder's first turn end records its branch once and a plain folder's records nothing.
-  // ponytail: a branch switched by hand while the chat is idle shows after the next turn end or the next open; one switched
-  // and switched back while idle, with a window opening between, shows the in-between branch there until the next change.
-  const folderSaid = new Map(), folderQueue = new Map(); // folderSaid: the ledger's last 'folder' event per chat, as read or emitted here
+  // O12 piece 3: the folder line's git branch. The chat's 'folder' events ({ folder, branch }, folder null when it is gone)
+  // are the only record of what a window was shown. folderPublish reads the folder and branch and emits one when they
+  // differ from the chat's last one, or when it has none yet. It runs after each turn end, Stop, exit or interruption and
+  // for each GET /chat/:id/folder, one at a time per chat, so a read and a turn end never race, and whatever one window was
+  // shown every window is told, in event order (#616, #617 r1 and r2). It gives back the chat's newest 'folder' event.
+  // ponytail: a branch switched by hand while the chat is idle shows after the next turn end or the next folder read.
+  const folderQueue = new Map();
   const folderInfo = async (conversation) => {
     try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
     catch { return { folder: null, branch: null }; }
   };
-  const folderChanged = (id) => folderQueue.set(id, (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
-    const conversation = row(id); if (!conversation) return;
-    const now = await folderInfo(conversation), key = JSON.stringify(now);
-    const last = folderSaid.has(id) ? null : JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'folder' ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null');
-    const said = folderSaid.get(id) ?? JSON.stringify(last ? { folder: last.folder, branch: last.branch } : { folder: now.folder, branch: null });
-    folderSaid.set(id, key); if (key !== said) emit(id, 'folder', now);
-  }).catch(() => {}));
+  const lastFolder = (id) => { const r = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'folder' ORDER BY cursor DESC LIMIT 1").get(id); return r ? { ...JSON.parse(r.data), cursor: r.cursor } : null; };
+  const folderPublish = (id) => {
+    const step = (folderQueue.get(id) ?? Promise.resolve()).then(async () => {
+      const conversation = row(id); if (!conversation) return null;
+      const now = await folderInfo(conversation), last = lastFolder(id);
+      if (!last || last.folder !== now.folder || last.branch !== now.branch) emit(id, 'folder', now);
+      return lastFolder(id);
+    });
+    folderQueue.set(id, step.catch(() => {}));
+    return step;
+  };
   const startOf = async (conversation) => {
     if (conversation.folder === IN_P9) return await projects.filesStart(conversation.project) ?? (await folderCheck(''), folderPath(''));
     // A worker folder (SECURITY.md § Worker folders): found from the chat's parent and key, never a path a client sent.
@@ -1903,9 +1905,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     async folder(id) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
-      // cursor: the newest event before this read, so a window keeps whichever is newer, this answer or a 'folder' event.
-      const cursor = db.prepare('SELECT MAX(cursor) AS c FROM events').get().c ?? 0, now = await folderInfo(conversation);
-      return now.folder === null ? { ...refused(404, 'folder-unavailable'), cursor } : { status: 200, ...now, workspace, cursor };
+      // The read is published like a turn end (#617 r2) and answers with the chat's newest 'folder' event and its cursor, so a
+      // window keeps whichever is newer, this answer or a later event.
+      const last = await folderPublish(id).catch(() => null);
+      if (!last?.folder) return { ...refused(404, 'folder-unavailable'), ...(last && { cursor: last.cursor }) };
+      return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {
