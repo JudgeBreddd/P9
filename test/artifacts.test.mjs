@@ -661,7 +661,7 @@ test('MC-15 the Changes tab says files changed through the shell are listed only
 
 // O12 Create PR: the Changes tab's button puts a prompt in the chat's box (once, after what was typed); nothing is sent, the
 // chat's agent makes the PR with its own git and gh. The Artifacts tab has no button.
-test('O12 Create PR puts one pull request block listing the files, one per line, in the chat\'s box, once, and sends nothing', { timeout: 120000 }, async (t) => {
+test('O12 Create PR fills only an empty box with one pull request request naming the files as a JSON list, and sends nothing', { timeout: 120000 }, async (t) => {
   const { page, show, shot } = await chatDesktop(t, [['mc13 writes', 'mc13 done']]);
   const { button } = await show();
   await button.click();
@@ -669,33 +669,35 @@ test('O12 Create PR puts one pull request block listing the files, one per line,
   const box = pane.locator('.composer textarea'), chips = () => pane.locator('.att-quote .truncate').allTextContents();
   await tabs.nth(1).click();
   await page.locator('#side .cf-item[data-cf-file]').first().waitFor({ timeout: 8000 });
-  // #613 r1: a slash command waiting in the box is left alone (the prompt would turn it into a different command).
+  // #613 cut (R2 after redesign r2): the request is never merged into what the box holds, so nothing typed, pasted or attached is
+  // changed, doubled or swept into the PR. A waiting command, typed text or a chip: the button says so and leaves the box alone.
+  const refused = async (text, chipsWant, why) => {
+    await pr.click();
+    assert.equal(await box.inputValue(), text, why);
+    assert.deepEqual(await chips(), chipsWant, why + ': chips untouched');
+    assert.equal(await pr.textContent(), 'Send or clear the box first');
+    await page.waitForTimeout(2100);
+  };
   await box.fill('/compact');
-  await pr.click();
-  assert.equal(await box.inputValue(), '/compact', 'a waiting slash command is not changed');
-  assert.equal(await pr.textContent(), 'Send or clear the command first');
-  // #613 redesign r1: a file the user attached for another reason stays a plain attachment; the request names its own files.
-  await page.locator('#side [data-cf-send]').nth(1).click();
-  assert.deepEqual(await chips(), ['notes.md']);
+  await refused('/compact', [], 'a waiting slash command is not changed');
   await box.fill('first this');
-  await page.waitForTimeout(2100);
+  await refused('first this', [], 'typed text is not changed');
+  await box.fill('');
+  await page.locator('#side [data-cf-send]').nth(1).click();
+  await refused('', ['notes.md'], 'a file attached for another reason is not taken into the request');
+  await pane.locator('.att-quote', { hasText: 'notes.md' }).locator('[data-unquote]').click();
   await pr.click();
-  // #613 r2: one path per line (a name with ', ' stays one file) between a fixed first line and a fixed last line; one PR per
-  // repository (redesign r1 #2).
-  const ask = 'Open a pull request with only the files listed below, one path per line up to "End of list.", and leave every other change and attachment out. Put them on a new branch, commit, push it and create the PR with gh. If they are in more than one git repository, open one PR in each. Reply with each PR\'s link.\nredo.md\nnotes.md\nnew.md\nEnd of list.';
-  assert.equal(await box.inputValue(), 'first this\n' + ask, 'after what was typed, on its own line');
-  assert.deepEqual(await chips(), ['notes.md'], 'no chip added or taken');
-  await pr.click();
-  assert.equal(await box.inputValue(), 'first this\n' + ask, 'a second click adds no second request');
-  // #613 r2: the block changed since the first click (here a line taken out by hand): the next click puts back the current list,
-  // still one request, and what was typed after it stays.
-  await box.fill('first this\n' + ask.replace('\nnotes.md', '') + '\nthen this');
-  await pr.click();
-  assert.equal(await box.inputValue(), 'first this\n' + ask + '\nthen this', 'the block is replaced in place, once');
+  // #613 redesign r2 #2: the paths as one JSON list (a newline or any line in a name stays inside its string); #3: a rename's old
+  // path goes with it; redesign r1 #2: one PR per repository.
+  const ask = 'Open a pull request with only these files, a JSON list of the paths as this chat wrote them: ["redo.md","notes.md","new.md"]. A renamed file\'s old path goes with it. Leave every other change out. Put them on a new branch, commit, push it and create the PR with gh. If they are in more than one git repository, open one PR in each. Reply with each PR\'s link.';
+  assert.equal(await box.inputValue(), ask, 'the request, alone in the box');
+  assert.deepEqual(await chips(), [], 'no chips');
   assert.ok(await box.evaluate(el => el === document.activeElement), 'the box has the focus, ready to send');
   await shot('o12-create-pr');
+  await page.waitForTimeout(2100);
+  await refused(ask, [], 'a second click adds no second request');
   await page.waitForTimeout(500);
-  assert.equal(await box.inputValue(), 'first this\n' + ask + '\nthen this', 'not sent: the box still holds it');
+  assert.equal(await box.inputValue(), ask, 'not sent: the box still holds it');
   await tabs.nth(0).click();
   await page.locator('#side .cf-tabs [aria-selected=true]', { hasText: 'Artifacts' }).waitFor({ timeout: 8000 });
   assert.equal(await pr.count(), 0, 'not on the Artifacts tab');

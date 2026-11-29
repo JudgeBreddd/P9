@@ -929,10 +929,8 @@ const src = (s, ev) => ({ ev, chat: s.id });
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
 const toChat = (s, path) => { if (!takes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
-// O12 Create PR: the prompt goes in the box after what is typed (once; an older one matching old is replaced where it is); the
-// user sends it, the chat's agent makes the PR.
-const askInBox = (s, text, old) => { if (!takes(s)) return false; const d = s.draft ?? '', n = old?.test(d) ? d.replace(old, () => text) : d.includes(text) ? d : d + (d ? '\n' : '') + text;
-  if (n !== d) { s.draft = n; s.recall = null; renderChats(); }
+// O12 Create PR: the prompt goes in the empty box (chat-files checks it is empty); the user sends it, the chat's agent makes the PR.
+const askInBox = (s, text) => { if (!takes(s)) return false; s.draft = text; s.recall = null; renderChats();
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
 const quote = (s, p, rect, text, raw, from, was) => { import('./quote.mjs').then(m => {
   const ta = () => p.querySelector('.composer textarea'), alive = aliveIn(s, p);

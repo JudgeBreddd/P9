@@ -34,13 +34,9 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-// O12: the PR is the files the list shows, named in the request itself, one path per line between a fixed first and last line
-// (#613 r2: a name with ', ' stays one file; redesign r1: chips would mix with files attached for another reason). A second click
-// replaces the block in place (PR_OLD), so the box holds one request with the current list. One PR per repository (redesign r1).
-// ponytail: a path with a newline in it reads as two lines; such names are not expected from an agent's edits.
-const PR_HEAD = 'Open a pull request with only the files listed below, one path per line up to "End of list.", and leave every other change and attachment out. Put them on a new branch, commit, push it and create the PR with gh. If they are in more than one git repository, open one PR in each. Reply with each PR\'s link.';
-const PR_OLD = /^Open a pull request with only the files listed below, [^\n]*\n(?:[^\n]*\n)*?End of list\.$/m;
-const prAsk = files => [PR_HEAD, ...files.map(it => it.path), 'End of list.'].join('\n');
+// O12: the PR is the files the list shows, named in the request as one JSON list of paths (#613 redesign r2: a newline or any
+// line in a name stays inside its string). A rename's old path goes with it (the list keeps only the new one); one PR per repository.
+const prAsk = files => `Open a pull request with only these files, a JSON list of the paths as this chat wrote them: ${JSON.stringify(files.map(it => it.path))}. A renamed file's old path goes with it. Leave every other change out. Put them on a new branch, commit, push it and create the PR with gh. If they are in more than one git repository, open one PR in each. Reply with each PR's link.`;
 export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toBox, takes, again }) {
   // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
   const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
@@ -68,7 +64,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toB
     // folders are in git, so the line says it for both. A linked worktree or submodule (.git is a file) adds nothing yet:
     // following its pointer would take a path from the repo (#496).
     // O12: P9 pushes nothing and holds no credentials; the chat's own agent commits, pushes and opens the PR with gh.
-    + (changes && files.length && takes(s) ? `<p class="cf-actions"><button type="button" ${GH} data-cf-pr title="Put a prompt in this chat's box asking its agent to open a pull request for these files. Nothing is sent until you press Send.">Create PR</button></p>` : '')
+    + (changes && files.length && takes(s) ? `<p class="cf-actions"><button type="button" ${GH} data-cf-pr title="Put a prompt in this chat's empty box asking its agent to open a pull request for these files. Nothing is sent until you press Send.">Create PR</button></p>` : '')
     + (changes ? '<p class="muted sm cf-foot">Files changed through the shell are listed only when this chat\'s folder is in a normal git repository, not a linked worktree or submodule.</p>' : '');
   if (CF.html === html) return; // called on every chat change: the DOM is left alone when nothing in it changed
   CF.html = html; b.innerHTML = html;
@@ -83,8 +79,9 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, toB
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
   b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
-  // #613 r1: a slash command waiting in the box stays as typed (the prompt after it would make it a different command).
-  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { const no = /^\s*\//.test(s.draft ?? '') ? 'Send or clear the command first' : !toBox(s, prAsk(files), PR_OLD) && 'This chat takes no messages';
+  // #613 cut (R2 after redesign r2): only an empty box (no text, no chips) takes the request; it is never merged into what the box
+  // holds, so nothing typed, pasted or attached is changed, doubled or swept into the PR.
+  const pr = b.querySelector('[data-cf-pr]'); if (pr) pr.onclick = () => { const no = (s.draft ?? '').trim() || s.quotes?.length ? 'Send or clear the box first' : !toBox(s, prAsk(files)) && 'This chat takes no messages';
     if (no) { pr.textContent = no; setTimeout(() => { pr.textContent = 'Create PR'; }, 2000); } };
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path), el));
 }
