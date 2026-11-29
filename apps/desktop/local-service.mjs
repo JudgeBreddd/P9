@@ -1,5 +1,5 @@
 // This machine's background service from the window: wake() starts a Windows task that does not answer, service(repair) is
-// Restart and Repair. Split out of main.mjs (Before F10 and O12, PR 9) with no change in behaviour, so its tests run it
+// Restart and Repair. Split out of main.mjs (Before F10 and O12) with no change in behaviour, so its tests run it
 // instead of reading main.mjs as text. io carries what main owns: the platform, isPackaged, the resources folder, this
 // machine's state folder (localState), getters for serverHost, server and state (they change on a switch), the service
 // helpers (teh.mjs, windows.mjs), execFile, the daemon calls, restartServer(host) and ask(options), the native message box.
