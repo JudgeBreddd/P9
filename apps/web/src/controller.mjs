@@ -31,7 +31,7 @@ export function mountShell({ askAdmin } = {}) {
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
     get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
-    get addHalos() { return addHalos; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
+    get addHalos() { return addHalos; }, get autoArchived() { return autoArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
     get bottoms() { return bottoms; }, get busy() { return busy; }, get applyMode() { return applyMode; }, get modeShown() { return modeShown; }, get cardList() { return cardList; }, get chatImgs() { return chatImgs; },
     get chatOn() { return chatOn; }, get closeModal() { return closeModal; }, get closedChats() { return closedChats; },
     get danChat() { return danChat; }, get dataNote() { return dataNote; }, get defaultMode() { return defaultMode; }, get dirty() { return dirty; },
@@ -1436,6 +1436,15 @@ function setupApply(host, ev) {
   const was = setupRead(host), { record, told } = setupStep(was, ev);
   if (JSON.stringify(record) !== JSON.stringify(was)) try { localStorage.setItem('eh-setup:' + host, JSON.stringify(record)); } catch {}
   setupDraw(host, record, told.length > 0);
+}
+// O302: the unused-chats check archived a chat (its live 'archived' event carries auto: { hours, at }). One quiet line
+// in the Notification Center for the whole check, counted up as its events arrive; never a toast.
+function autoArchived({ hours, at }) {
+  let a = S.alerts.find(x => x.kind === 'archived' && x.at === at);
+  if (!a) S.alerts.push(a = { kind: 'archived', level: 'ok', at, n: 0 });
+  a.n += 1;
+  a.txt = `Archived ${a.n} chat${a.n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
+  renderCards(); missionLive();
 }
 function setupDraw(host, record, tell) {
   S.alerts = S.alerts.filter(x => !(x.kind === 'remote setup' && x.host === host));

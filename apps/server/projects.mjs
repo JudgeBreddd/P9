@@ -354,11 +354,12 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       emit(id, 'renamed', { title });
       return { status: 200, title };
     },
-    archive(id, body) {
+    // auto (O302): set only by the unused-chats check (auto-archive.mjs), never from a request: { hours, at } of that check.
+    archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
-      emit(id, 'archived', { archived: body.archived });
+      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
       return { status: 200, archived: body.archived };
     },
     // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are

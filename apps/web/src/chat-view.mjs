@@ -1466,6 +1466,7 @@ async function loadChat() {
     // window-10: nor does the lead chat this window's Start sprint makes; the project page keeps the press's answer.
     if (created && !ev.data?.parent && !outer.pressedStart?.(ev.conversation) && !swapIn(ev.conversation)) show(ev.conversation, true); // not a navigation: a project click waiting for its code (O261) still runs
     if (!replaying) carry(ev);
+    if (!replaying && ev.type === 'archived' && ev.data?.archived && ev.data.auto) outer.autoArchived?.(ev.data.auto); // O302
     if (!replaying && (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project))) outer.loadProjects?.();
     if (ev.type === 'answered') answered_.push(ev.conversation);
     // Its x in any window takes the tab out of this one too (not on replay, which hides every stopped chat).

@@ -1402,3 +1402,51 @@ test('Settings > Notices (O197 gap b): three or more held saves across different
   assert.deepEqual(await shown(), kept3, 'the rows do not show what P9 keeps after a row saved twice around another');
   console.log('PASS O197 gap b: one row twice around another');
 });
+
+// O302: the window's half of test/auto-archive.test.mjs. The chat is made and made old before the window opens, so the
+// only notice in play is the check's own.
+test('Settings > Chats (O302): Archive unused chats after is read from P9 and saved to it; the save says how many went, and the Notification Center has one line, no toast', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const { conversation } = await call(instance, '/chat', 'POST', { provider: 'claude' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'hello' });
+  const ended = async () => (await call(instance, '/chat/events?after=0&only=' + conversation)).events.some((e) => e.type === 'turn-end');
+  for (let i = 0; i < 300 && !(await ended()); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(await ended(), 'the chat\'s turn did not end');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(100 * 3600_000, conversation);
+  db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(100 * 3600_000, conversation);
+  db.close();
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-archive-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#rChat').waitFor();
+  await page.evaluate(() => { window.__toasts = 0; new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.classList?.contains('toast')) window.__toasts += 1; }).observe(document.body, { childList: true, subtree: true }); });
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
+  await page.click('[data-set-page="Chat Focus"]');
+  const pick = page.locator('#setBody > [data-page="Chat Focus"] #setArchive select:not([disabled])');
+  await pick.waitFor({ timeout: 10000 });
+  assert.deepEqual(await pick.evaluate((s) => [s.value, [...s.options].map((o) => o.textContent)]), ['0', ['Never', '24 hours', '48 hours', '72 hours', '7 days', '30 days', '90 days']]);
+  await pick.selectOption('72');
+  const note = page.locator('#setArchive [data-archive-note]');
+  await note.waitFor({ timeout: 10000 });
+  assert.equal(await note.textContent(), 'Archived 1 chat unused for 72 hours. They are on the Archived page.');
+  assert.equal(await page.locator('#setArchive select').inputValue(), '72');
+  assert.equal((await call(instance, '/auto-archive')).hours, 72, 'P9 did not keep the setting');
+  const shot = await page.locator('#setArchive').screenshot({ type: 'png' });
+  if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'o302-setting.png'), shot); else console.log('P9_SHOT o302-setting ' + shot.toString('base64'));
+  await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  await page.click('#rBell');
+  const line = page.locator('#mdlBody [data-i]', { hasText: 'Archived 1 chat unused for 72 hours' });
+  await line.waitFor({ timeout: 10000 });
+  assert.equal(await line.count(), 1, 'the check made more than one line');
+  assert.equal(await page.evaluate(() => window.__toasts), 0, 'the check raised a toast');
+  // A reload replays the archived event: it is not said again.
+  await page.reload(); await page.locator('#rChat').waitFor(); await page.waitForTimeout(1500);
+  await page.click('#rBell'); await page.locator('#mdlT:text-is("Notification Center")').waitFor();
+  assert.equal(await page.locator('#mdlBody', { hasText: 'Archived 1 chat' }).count(), 0, 'a replayed archive was said again');
+  console.log('PASS O302: the setting saved from the window, one Notification Center line, no toast, none on replay');
+});
