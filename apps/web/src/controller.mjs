@@ -274,13 +274,13 @@ function devFilesSaid(state) {
   if (state && side.current()) side.apply();
 }
 window.p9?.onDevFiles?.(devFilesSaid);
-// F10 PR C2: Dev's Send to chat. The file, or the lines picked, goes in the side chat's box as a chip (nothing is sent); the
+// F10 PR C2: Dev's Send to chat. The file goes in the side chat's box as a chip (nothing is sent); the
 // side chat opens first if it was off or an artifact holds the panel (#612 r1), so the chip is seen.
 window.p9?.onToChat?.(item => {
   const s = sideSession();
   if (!s) return toast({ kind: 'to-chat', txt: 'No chat yet. Start one in Chat Focus.', level: 'warn' }, true);
   if (S.focus === 'dev' && side.current()?.slot !== 'dan-chat') setSideChat(true);
-  if (!toChat(s, item.path, item.lines ? item : undefined)) toast({ kind: 'to-chat', txt: 'This chat takes no messages', level: 'warn' }, true);
+  if (!toChat(s, item.path)) toast({ kind: 'to-chat', txt: 'This chat takes no messages', level: 'warn' }, true);
 });
 // The real editor is a view laid over this pane, 8 px short of the side panel. The sample explorer and editor under it are not
 // drawn in the desktop: the sample's "Open a file from the explorer." showed through that gap beside the file list (O294).

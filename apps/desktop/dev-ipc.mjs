@@ -128,21 +128,16 @@ export function devIpc(outer) {
   // with their text); main makes the path whole from that folder, as the agent reads it, and hands it to the shell, which puts
   // it in the side chat's box as a chip. Nothing is sent from here.
   ipcMain.handle('p9dev:to-chat', async (event, ...args) => {
-    const x = args[0], keys = x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().join(',') : '';
-    const line = n => Number.isSafeInteger(n) && n >= 1 && n <= 10000000, name = x?.name;
-    // #612 r1: the folder the Dev page was served from, known here (no wait, so the chip goes to the chat picked when Send to
-    // chat was), and its own platform's rules: a Windows folder (a drive or a \\server share) splits names on both slashes, any other on /.
-    const base = outer.devServing?.root, win = typeof base === 'string' && /^([a-zA-Z]:[\\/]|\\\\)/.test(base);
+    const x = args[0], keys = x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().join(',') : '', name = x?.name;
+    // #612 r1: the folder the Dev page was served from, kept by main when it served it (no wait, so the chip goes to the chat
+    // picked when Send to chat was), and that folder's own platform's rules: a Windows folder (a drive or a \\server share)
+    // splits names on both slashes and refuses a drive, any other splits on / only (a backslash is part of a name).
+    const base = outer.devRoot, win = typeof base === 'string' && /^([a-zA-Z]:[\\/]|\\\\)/.test(base);
     const plain = typeof name === 'string' && name && name.length <= 4096 && !name.includes('\0') && !(win ? /^([\\/]|[a-zA-Z]:)/ : /^\//).test(name)
       && !name.split(win ? /[\\/]/ : '/').some(part => part === '' || part === '.' || part === '..');
-    const lines = keys === 'from,name,text,to' && typeof x.text === 'string' && x.text.length <= 200000 && line(x.from) && line(x.to) && x.from <= x.to;
-    if (!outer.fromDev(event) || args.length !== 1 || !plain || !(keys === 'name' || lines)) throw new Error('ipc-sender-refused');
+    if (!outer.fromDev(event) || args.length !== 1 || !plain || keys !== 'name') throw new Error('ipc-sender-refused');
     if (!base) return { ok: false, error: 'no-workspace' };
-    const file = (win ? path.win32 : path.posix).join(base, name);
-    // The daemon takes a message of up to 100,000 characters once quoted (server/chat.mjs MAX_TEXT): a pick that alone is over it
-    // could never be sent, so it is refused here, with a reason Dev shows.
-    if (lines && file.length + x.text.length + 32 > 100000) return { ok: false, error: 'too-long' };
-    outer.window.webContents.send('p9:to-chat', lines ? { path: file, lines: x.from === x.to ? String(x.from) : x.from + '-' + x.to, text: x.text } : { path: file });
+    outer.window.webContents.send('p9:to-chat', { path: (win ? path.win32 : path.posix).join(base, name) });
     return { ok: true };
   });
   return { request };

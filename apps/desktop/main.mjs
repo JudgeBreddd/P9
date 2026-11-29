@@ -117,7 +117,7 @@ export async function createDesktop({ state, open } = {}) {
   const outer = { devFiles: null, devOnly: false, get APP_URL() { return APP_URL; }, get cardsHide() { return cardsHide; }, set cardsHide(v) { cardsHide = v; },
     get cardsItems() { return cardsItems; }, set cardsItems(v) { cardsItems = v; },
     get cardsView() { return cardsView; }, set cardsView(v) { cardsView = v; }, get devFolder() { return devFolder; },
-    get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; },
+    get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; }, get devRoot() { return devRoot; },
     get devToWorkspace() { return devToWorkspace; }, get devView() { return devView; }, get editorHost() { return editorHost; },
     get fromApp() { return fromApp; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
     get openDev() { return openDev; }, get petsFolder() { return petsFolder; }, get queued() { return queued; }, get serve() { return serve; },
@@ -852,7 +852,7 @@ export async function createDesktop({ state, open } = {}) {
     if (stopping.has(args[0])) { await stopping.get(args[0]); if (mine !== intent) return { ok: true, superseded: true }; }
     await useServer(args[0]);
     // Dev Focus follows: the next show asks the new daemon (its own editor, or the server's). Open Folder's choice was this computer's.
-    devFolder = null; devServing = null;
+    devFolder = null; devServing = null; devRoot = null;
     if (devView) reopenDev();
     setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
     return { ok: true };
@@ -867,7 +867,7 @@ export async function createDesktop({ state, open } = {}) {
     ++intent;
     endDock();
     await useServer(null);
-    devFolder = null; devServing = null;
+    devFolder = null; devServing = null; devRoot = null;
     if (devView) reopenDev();
     setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); });
     for (let busy; busy !== remoteBusy.get(host);) await (busy = remoteBusy.get(host)); // a full-there install hands on to a second one
@@ -1077,7 +1077,7 @@ export async function createDesktop({ state, open } = {}) {
   // devFolder: Open Folder's choice ({ path, outside }), null for the workspace; kept until restart or Back to the workspace.
   // devServing: the folder the loaded page was given (its saves go there).
   let cardsView = null, cardsItems = [], cardsHide = null;
-  let devToken = null, devFailed = false, devGen = 0, devOpening = new Set(), dev = null, devView = null, editorHost = null, look = null, devReady = false, queued = [], devFolder = null, devServing = null;
+  let devToken = null, devFailed = false, devGen = 0, devOpening = new Set(), dev = null, devView = null, editorHost = null, look = null, devReady = false, queued = [], devFolder = null, devServing = null, devRoot = null;
   // The editor page's build (about 18 MB; review item 22), kept while its index.html keeps the same mtime: every Dev Focus open
   // and reopen used to read it all again. Any build (Rebuild or a hand-run pnpm build:dev, which empties and rewrites dist)
   // writes a new index.html, so the next open reads the new build. A failed stat or read is tried again on the next open.
@@ -1214,7 +1214,7 @@ export async function createDesktop({ state, open } = {}) {
         + "frame-src 'self' p9://webview; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'" };
       // workspace is the guard root (the folder saves are relative to); folder is the one the editor shows.
       if (devFolder?.outside && (await daemonRequest(state, 'POST', '/dev/root', { path: devFolder.path }).catch(() => null))?.status !== 200) devFolder = null;
-      next.serving = { ...devFolder, root: devFolder?.outside ? devFolder.path : status.workspace }; // root: Send to chat's base (dev-ipc)
+      next.serving = devFolder; next.root = devFolder?.outside ? devFolder.path : status.workspace; // root: Send to chat's base (dev-ipc)
       config = { port: host.port, token: host.token, commit: host.commit, server: host.server, workspace: devFolder?.outside ? devFolder.path : status.workspace, folder: devFolder && (devFolder.outside ? devFolder.path : status.workspace + devFolder.tail), data: host.data };
     } catch (error) {
       if (serverHost && error.server === undefined) error.server = serverHost;
@@ -1222,7 +1222,7 @@ export async function createDesktop({ state, open } = {}) {
       config = { error: error.message };
     }
     if (mine !== devGen) return config;
-    if ('serving' in next) { devServing = next.serving; delete next.serving; }
+    if ('serving' in next) { devServing = next.serving; devRoot = next.root; delete next.serving; delete next.root; }
     Object.assign(sites, next);
     // A newer open closes this page's view; that load's rejection is not this open's to report.
     await devView.webContents.loadURL(DEV_URL).catch(error => { if (mine === devGen) throw error; });

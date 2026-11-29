@@ -918,7 +918,7 @@ test('Dev Focus: a light look turns the editor light', { skip: process.platform 
 // F10 PR C2: Send to chat from Dev. A file from the file list's menu, the lines picked from the editor's menu and a tab's file
 // go in the side chat's box as chips (the side chat opens if it was off); nothing is sent. The bridge takes only a plain name
 // inside the folder served, in its exact shape, and only from the Dev page.
-test('F10 C2: Send to chat from Dev puts the file or the lines picked in the side chat\'s box; bad names and other pages are refused', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
+test('F10 C2: Send to chat from Dev puts the file in the side chat\'s box; bad names and other pages are refused', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
@@ -949,19 +949,18 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   await pick('Send to chat');
   let got = await waitChips(1, 'the file list\'s Send to chat');
   assert.deepEqual(got, [{ title: path.join(instance.workspace, 'kept.md'), label: 'kept.md' }]);
-  // 2. Lines 2 and 3 picked (the pick ends at the start of line 4, which it does not take): the editor's own menu.
-  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('kept.md'); ed.selection = new v.Selection(1, 0, 3, 0); });
-  await dev.locator('.view-line', { hasText: 'two' }).first().click({ button: 'right' });
-  await pick('Send selection to chat');
-  got = await waitChips(2, 'the editor\'s Send selection to chat');
-  assert.deepEqual(got[1], { title: path.join(instance.workspace, 'kept.md') + ':2-3\ntwo\nthree\n', label: 'kept.md:2-3' });
-  // 3. A tab's file in a folder; the same file again adds nothing.
+  // 2. The editor's own menu, with lines picked: the whole file (#612 cut: Send selection to chat is not in this PR).
+  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('docs/deep.md'); ed.selection = new v.Selection(0, 0, 0, 2); });
+  await dev.locator('.view-line', { hasText: 'deep' }).first().click({ button: 'right' });
+  await pick('Send to chat');
+  got = await waitChips(2, 'the editor\'s Send to chat');
+  // 3. A tab's command on files already there adds nothing.
   await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('docs/deep.md'); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); await v.commands.executeCommand('p9.sendToChat', ed.document.uri); });
-  got = await waitChips(3, 'a tab\'s Send to chat');
   await sleep(300);
   got = await chips();
-  assert.deepEqual(got.map(c => c.label), ['kept.md', 'kept.md:2-3', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
-  assert.equal(got[2].title, path.join(instance.workspace, 'docs', 'deep.md'));
+  assert.deepEqual(got.map(c => c.label), ['kept.md', 'deep.md'], 'no chip twice: ' + JSON.stringify(got));
+  assert.equal(got[1].title, path.join(instance.workspace, 'docs', 'deep.md'));
+  assert.equal(await dev.locator('.monaco-menu .action-label', { hasText: 'Send selection' }).count(), 0);
   // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
   // #side comes out empty on the CI runner although the chips pass this check.)
   const drawn = () => shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
@@ -973,7 +972,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
     return { side: s, sideChats: box(sc), sideChatsShown: !!sc?.offsetParent, chips, inside: chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
   const seen = await drawn();
   console.log('NOTE side chat seen: ' + JSON.stringify(seen));
-  assert.equal(seen.inside, true, 'the three chips are drawn inside the side chat: ' + JSON.stringify(seen));
+  assert.equal(seen.inside, true, 'the chips are drawn inside the side chat: ' + JSON.stringify(seen));
   // Nothing was sent: the chat has no user event.
   const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!events.some(e => e.type === 'user'), 'nothing sent');
@@ -992,21 +991,12 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
     try { await ipcMain._invokeHandlers.get('p9dev:to-chat')({ sender, senderFrame: sender.mainFrame }, { name: 'kept.md' }); return false; } catch (error) { return error.message === 'ipc-sender-refused'; }
   });
   assert.equal(refused, true, 'the shell page may not call it');
-  assert.equal((await chips()).length, 3, 'no chip from a refused call');
-  const K = path.join(instance.workspace, 'kept.md');
-  // #612 r1 #3: two different picks on one line are two chips (same label, different text).
-  await dev.evaluate(async () => { const { v, open } = window.devFocus, ed = await open('kept.md');
-    ed.selection = new v.Selection(1, 0, 1, 2); await v.commands.executeCommand('p9.sendSelectionToChat');
-    ed.selection = new v.Selection(1, 1, 1, 3); await v.commands.executeCommand('p9.sendSelectionToChat'); });
-  got = await waitChips(5, 'two picks on one line');
-  assert.deepEqual(got.slice(3), [{ title: K + ':2\ntw', label: 'kept.md:2' }, { title: K + ':2\nwo', label: 'kept.md:2' }]);
-  // #612 r1 #4: a pick the daemon could not send (over its 100,000 characters once quoted) is refused with a reason, no chip.
-  assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'x'.repeat(100000) })), { ok: false, error: 'too-long' });
+  assert.equal((await chips()).length, 2, 'no chip from a refused call');
   // #612 r1 #5: on Linux a backslash is a name's own character, not a separator.
   await writeFile(path.join(instance.workspace, '\\odd.md'), 'odd\n');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
-  got = await waitChips(6, 'a name with a leading backslash');
-  assert.equal(got[5].title, path.join(instance.workspace, '\\odd.md'));
+  got = await waitChips(3, 'a name with a leading backslash');
+  assert.equal(got[2].title, path.join(instance.workspace, '\\odd.md'));
   // #612 r1 #2: an artifact opened in Chat Focus holds the one side slot, hidden in Dev Focus, so the side chat is not shown
   // there; Send to chat brings the chat back, its chip drawn. (In Dev Focus an artifact lies over the chat above its box.)
   await shell.keyboard.press('Control+1');

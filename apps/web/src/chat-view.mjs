@@ -927,11 +927,7 @@ const src = (s, ev) => ({ ev, chat: s.id });
 // #610 review: only into a box that can send (not read-only, leaving, moving or moved: the pane's frozen rule); takes() also
 // hides the button.
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
-// C2: from Dev, lines picked come as { lines: '2-3', text }: the chip quotes them under 'path:2-3' and is named for it (file:
-// 'path:2-3'), so the file's own chip and other lines of it can sit beside it; the same quote again (name and text) is not
-// added twice (#612 r1: two picks on one line, or a file named 'x:2' and line 2 of x, are two chips).
-const toChat = (s, path, sel) => { if (!takes(s)) return false; const qs = s.quotes ||= [], file = sel ? path + ':' + sel.lines : path, text = sel ? file + '\n' + sel.text : path;
-  if (!qs.some(q => q.file === file && q.text === text)) { qs.push({ text, comment: '', file }); renderChats(); }
+const toChat = (s, path) => { if (!takes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
 const quote = (s, p, rect, text, raw, from, was) => { import('./quote.mjs').then(m => {
   const ta = () => p.querySelector('.composer textarea'), alive = aliveIn(s, p);
