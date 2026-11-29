@@ -19,6 +19,7 @@ import { artifactView, artifactsIn, chipArtifact, mountCard, KIND_NAMES } from '
 import { installMission } from './mission-view.mjs';
 import { installChat, askKey } from './chat-view.mjs';
 import { installPanel } from './panel.mjs';
+import { commands } from './commands.mjs';
 import { installSettings } from './settings-view.mjs';
 import { installCards } from './cards-modal.mjs';
 import { installFiles } from './files-view.mjs';
@@ -799,12 +800,6 @@ observe(placeDev).observe($('#fDev'));
 observe(cardsOverlay).observe($('.stage'));
 window.p9?.onFocus?.(f => { if (Object.hasOwn(focusNames, f)) setFocus(f); });
 document.querySelectorAll('[data-focus-btn]').forEach(b => b.onclick = () => setFocus(b.dataset.focusBtn));
-// Ctrl+1/2/3 is what Builder asked for; Chrome keeps Ctrl+1-8 for its own tabs, so Alt+1/2/3 works in a browser too.
-addEventListener('keydown', e => {
-  const f = { Digit1: 'chat', Digit2: 'dev', Digit3: 'mission' }[e.code];
-  if (f && (e.ctrlKey || e.altKey) && !e.shiftKey) { e.preventDefault(); setFocus(f); }
-  if (e.code === 'Backquote' && e.ctrlKey) { e.preventDefault(); toggleTerm(); }
-});
 $('#term').innerHTML = M.terminal.map(l => `<span class="${l.startsWith('user@') ? 'cmd' : l.startsWith('✔') ? 'ok' : ''}">${esc(l)}</span>`).join('\n') + '<span class="caret"></span>';
 // Live, the dock is a real shell: one of P9's own tmux sessions, the same ones the phone's
 // Terminal tab lists. terminal.mjs is the phone's code; main holds the socket and relays its frames to this stand-in.
@@ -949,13 +944,20 @@ const maintain = {
     if (r.error) toast({ kind: 'not rebuilt', txt: 'Could not rebuild P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')', level: 'bad' }, true);
   },
 };
-const cmds = [['Notification Center', () => openModal({ kind: 'center' })], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat')], ['Dev Focus', () => setFocus('dev')], ['Mission Control', () => setFocus('mission')], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')], ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id]])];
+// F10: every palette row and shell shortcut, one entry each (commands.mjs): [label, run, { keys, when, palette }].
+// Ctrl+1/2/3 is what Builder asked for; Chrome keeps Ctrl+1-8 for its own tabs, so Alt+1/2/3 works in a browser too.
+const zoomBy = z => saveSettings({ ...settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 }), zooms = () => !!window.p9?.setSettings;
+const cmds = commands();
+cmds.add(['Command palette', () => $('#palette').open ? $('#palette').close() : openPal(), { keys: ['Ctrl K', 'Cmd K'], palette: false }],
+  ['Notification Center', () => mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { keys: ['Ctrl Shift N'] }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { keys: ['Ctrl 1', 'Alt 1'] }], ['Dev Focus', () => setFocus('dev'), { keys: ['Ctrl 2', 'Alt 2'] }], ['Mission Control', () => setFocus('mission'), { keys: ['Ctrl 3', 'Alt 3'] }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { keys: ['Ctrl `'] }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
+  ['Zoom in', () => zoomBy(settings.zoom + 0.1), { keys: ['Ctrl =', 'Ctrl Shift ='], when: zooms }], ['Zoom out', () => zoomBy(settings.zoom - 0.1), { keys: ['Ctrl -'], when: zooms }], ['Reset zoom', () => zoomBy(1), { keys: ['Ctrl 0'], when: zooms }],
+  ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id]]));
 let palSel = 0;
 // U8: no Mission commands on a slim Temporary remote, which has no Mission Control, or while Mission is off in Settings.
 const MISSION_CMDS = new Set(['Mission Control', 'Refresh Mission']);
 // N1 point 5: Ctrl K also jumps to a chat or a project (panel.jumps: [label, run, icon, hint]); run() indexes this list.
 let palRows = [];
-function renderPal() { const q = $('#palIn').value.toLowerCase(); palRows = [...cmds.filter(c => c[0].toLowerCase().includes(q) && ((!serverInfo?.slim && settings.focus.mission !== false) || !MISSION_CMDS.has(c[0]))), ...panel.jumps(q)]; palSel = Math.min(palSel, Math.max(0, palRows.length - 1)); $('#palList').innerHTML = palRows.map((c, i) => `<li role="option" aria-selected="${i === palSel}" data-i="${i}">${c[2] || svg.bolt.replace('<svg', '<svg width="14" height="14"')}${esc(c[0])}${c[3] ? `<small>${esc(c[3])}</small>` : ''}${i === palSel ? '<kbd>↵</kbd>' : ''}</li>`).join('') || '<li class="muted">Nothing matches</li>'; $('#palList').querySelectorAll('li[data-i]').forEach(li => li.onclick = () => run(+li.dataset.i)); }
+function renderPal() { const q = $('#palIn').value.toLowerCase(); palRows = [...cmds.rows(q).filter(c => ((!serverInfo?.slim && settings.focus.mission !== false) || !MISSION_CMDS.has(c[0]))), ...panel.jumps(q)]; palSel = Math.min(palSel, Math.max(0, palRows.length - 1)); $('#palList').innerHTML = palRows.map((c, i) => `<li role="option" aria-selected="${i === palSel}" data-i="${i}">${c[2] || svg.bolt.replace('<svg', '<svg width="14" height="14"')}${esc(c[0])}${c[3] ? `<small>${esc(c[3])}</small>` : ''}${i === palSel ? '<kbd>↵</kbd>' : ''}</li>`).join('') || '<li class="muted">Nothing matches</li>'; $('#palList').querySelectorAll('li[data-i]').forEach(li => li.onclick = () => run(+li.dataset.i)); }
 function run(i) { $('#palette').close(); palRows[i][1](); }
 function openPal() { $('#palIn').value = ''; palSel = 0; renderPal(); $('#palette').showModal(); $('#palIn').focus(); }
 $('#rCmd').onclick = openPal;
@@ -964,7 +966,8 @@ const openUsage = () => { openModal({ kind: 'win', id: 'musage', any: true }); l
 $('#rUsage').onclick = openUsage;
 $('#palIn').oninput = () => { palSel = 0; renderPal(); };
 $('#palIn').onkeydown = e => { const n = $('#palList').querySelectorAll('li[data-i]').length; if (e.key === 'ArrowDown') { palSel = (palSel + 1) % n; renderPal(); } if (e.key === 'ArrowUp') { palSel = (palSel - 1 + n) % n; renderPal(); } if (e.key === 'Enter') { e.preventDefault(); const li = $('#palList').querySelector('li[aria-selected="true"]'); if (li) run(+li.dataset.i); } };
-addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#palette').open ? $('#palette').close() : openPal(); } });
+// F10: one keydown listener for every shell shortcut in the registry (commands.mjs); Ctrl S stays with the editor.
+addEventListener('keydown', e => cmds.key(e));
 
 /* ---------- settings (phase 18) ---------- */
 // The desktop keeps them in its profile folder (main.mjs checks the shape); a browser preview keeps them in localStorage.
@@ -1004,11 +1007,6 @@ $('#setBtn').onclick = async () => {
   petMode = null; renderSettings(); $('#setDlg').showModal();
 };
 $('#setClose').onclick = () => $('#setDlg').close();
-addEventListener('keydown', e => {
-  const z = { Equal: settings.zoom + 0.1, Minus: settings.zoom - 0.1, Digit0: 1 }[e.code];
-  if (!e.ctrlKey || e.altKey || z === undefined || !window.p9?.setSettings) return;
-  e.preventDefault(); saveSettings({ ...settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 });
-});
 (async () => {
   const start = settings;
   try { settings = window.p9?.getSettings ? await window.p9.getSettings() : JSON.parse(localStorage.getItem('p9-settings')) || settings; } catch {}
@@ -1511,7 +1509,6 @@ function renderServerMenu() {
 }
 if (chatOn()) side.open('dan-chat', danChat);
 renderMission(); renderTabs(); renderChats(); renderTree(); renderDev(); setFocus('chat'); loadMission().then(() => setTimeout(pollMission, 20000)); pollUsage(); loadChat(); checkSetup();
-addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') { e.preventDefault(); mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }); } });
 // mock: the hub's two open alerts arrive a few seconds after load. Sample view only: on the daemon they filled the
 // bell with test data; live notices are P9's own alerts.
 if (!window.p9?.mission) M.notifications.forEach((n, i) => setTimeout(() => toast({ ...n }), 2500 + i * 3000));
