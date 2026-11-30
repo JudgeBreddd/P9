@@ -60,8 +60,15 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
     assert.equal(await strip.locator('.plan summary .eyebrow').textContent(), count, 'desktop count at step ' + n);
     // The phone's Plan chip is its folded line; its sheet, opened at step 1, shows each later update while it stays open.
     assert.equal(await page.locator('#chips .plan-chip').textContent(), count + ' · ' + now.slice(1) + ' ▸', 'phone chip at step ' + n);
-    if (n === 1) { await page.click('#chips .plan-chip'); await page.waitForSelector('#sheet[open] .plan li'); }
+    if (n === 1) {
+      await page.click('#chips .plan-chip'); await page.waitForSelector('#sheet[open] .plan li');
+      // r2: an update patches the open sheet in place: a reader scrolled down and focused on Open keeps both. The list is
+      // made short here so three rows scroll; the Open button gets a JS property (not an attribute, which would make it differ) to see it is the same node after.
+      await page.addStyleTag({ content: '#sheetBody .pinned{max-height:48px}' });
+      await page.evaluate(() => { const box = document.querySelector('#sheetBody .pinned'); box.scrollTop = 20; const open = document.querySelector('#sheetBody [data-open-plan]'); open.mark = '1'; open.focus(); });
+    }
     await until(async () => JSON.stringify(await lines(page.locator('#sheet[open] #sheetBody .plan li'))) === JSON.stringify(shown(n)), 'the open phone sheet at step ' + n);
+    if (n > 1) assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheetBody .pinned').scrollTop, document.activeElement?.mark]), [20, '1'], 'the update kept the sheet\'s scroll and focus at step ' + n);
     if (n === 1) {
       assert.equal(await strip.locator('.plan li').first().isVisible(), false, 'the list starts folded');
       await strip.locator('.plan summary').click();
@@ -75,6 +82,16 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
   assert.deepEqual(kept.map((e) => e.data.entries.map((entry) => entry.status)),
     [['in_progress', 'pending', 'pending'], ['completed', 'in_progress', 'pending'], ['completed', 'completed', 'completed']]);
   assert.ok(kept[0].cursor < kept[1].cursor && kept[1].cursor < kept[2].cursor);
+
+  // r2: another sheet with the same title (an artifact's title is the chat's words) is not the plan sheet: an update leaves it.
+  await page.evaluate(() => dispatchEvent(new CustomEvent('p9-sheet', { detail: { title: 'Plan and pinned', html: '<div class="art-host" data-mark="x"></div>', full: true } })));
+  await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'plan step 2' });
+  await until(async () => JSON.stringify(await lines(page.locator('#pinned .plan li'))) === JSON.stringify(shown(2)), 'phone strip back at step 2');
+  await wait(500);
+  assert.equal(await page.locator('#sheet[open] #sheetBody .art-host[data-mark="x"]').count(), 1, 'a plan update replaced another sheet titled like the plan sheet');
+  await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'plan step 3' });
+  await until(async () => JSON.stringify(await lines(page.locator('#pinned .plan li'))) === JSON.stringify(shown(3)), 'phone strip back at step 3');
+  await page.evaluate(() => document.querySelector('#sheet').close());
 
   // A reload reads the chat again from the ledger: the latest plan, once.
   await page.reload();
