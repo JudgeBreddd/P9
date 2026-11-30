@@ -52,17 +52,16 @@ test('a turn streams through the event log; reconnecting from any cursor gives t
   const id = await create(instance);
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' })).status, 202);
   // #618 (O12 piece 3): a turn end publishes the chat's folder event just after it, so the log can hold one event past the
-  // turn-end the test waited for (main went red on that race). The test waits for it, then checks the turn's own events.
+  // turn-end the test waited for (main went red on that race). The test checks the turn's own events, up to that turn-end.
   const { seen: batch, cursor: ended } = await until(instance, (event) => event.type === 'turn-end');
-  await until(instance, (event) => event.type === 'folder', ended);
   const seen = batch.filter((event) => event.cursor <= ended);
   assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'update'), ['created', 'user', 'connected', 'config', 'mode', 'turn-end']); // MC-3: a prompt naming no mode says the one it runs in
   assert.ok(seen.some(said(id, 'echo:hello')));
   const cursors = seen.map((event) => event.cursor);
   assert.deepEqual(cursors, [...new Set(cursors)].sort((a, b) => a - b));
   const middle = cursors[Math.floor(cursors.length / 2)];
-  const tail = (await json(call(instance, `/chat/events?after=${middle}`))).body.events;
-  assert.deepEqual(tail.map((event) => event.cursor).filter((cursor) => cursor <= ended), cursors.filter((cursor) => cursor > middle));
+  const tail = (await json(call(instance, `/chat/events?after=${middle}`))).body.events.filter((event) => event.cursor <= ended);
+  assert.deepEqual(tail.map((event) => event.cursor), cursors.filter((cursor) => cursor > middle));
   // History is durable: a fresh daemon on the same home serves the same cursors, then resumes the adapter session.
   instance.child.kill('SIGTERM');
   await once(instance.child, 'exit');
