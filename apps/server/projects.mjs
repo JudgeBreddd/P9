@@ -24,7 +24,7 @@ const partOk = (name) => typeof name === 'string' && name.length > 0 && name.isW
 const only = (body, keys) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((key) => keys.includes(key));
 
 // The record lands whole: a temp file in the same folder, synced, renamed over the old one.
-async function replace(file, content) {
+export async function replace(file, content) {
   const temporary = file + '.p9-tmp-' + randomUUID();
   const handle = await open(temporary, 'wx', 0o600);
   try { await handle.writeFile(content); await handle.sync(); } finally { await handle.close(); }
