@@ -23,7 +23,9 @@ const PETDEX_URL = 'https://petdex.dev';
 const pillOf = (pane, kind) => pane.locator(`[data-pill="${kind}"]`);
 const pillValue = async (pane, kind) => (await pillOf(pane, kind).getAttribute('aria-label')).replace(kind + ': ', '');
 const menuItem = (page, label) => page.locator('#pillMenu .item').filter({ has: page.locator(`.truncate:text-is("${label}")`) });
-const pillItems = async (page, pane, kind) => { await pillOf(pane, kind).click(); await page.locator('#pillMenu:not([hidden])').waitFor(); const items = await page.locator('#pillMenu .item').evaluateAll((l) => l.map((b) => b.firstElementChild.textContent + (b.getAttribute('aria-checked') === 'true' ? ' ✓' : ''))); await page.keyboard.press('Escape'); return items; };
+// O278: the menu as drawn when it was read, so a red run shows what a wrong list really was.
+let menuSeen = '';
+const pillItems = async (page, pane, kind) => { await pillOf(pane, kind).click(); await page.locator('#pillMenu:not([hidden])').waitFor(); const items = await page.locator('#pillMenu .item').evaluateAll((l) => l.map((b) => b.firstElementChild.textContent + (b.getAttribute('aria-checked') === 'true' ? ' ✓' : ''))); menuSeen = await page.locator('#pillMenu').evaluate((m) => m.outerHTML.replace(/\s+/g, ' ')); await page.keyboard.press('Escape'); return items; };
 const choose = async (page, pane, kind, ...labels) => { await pillOf(pane, kind).click(); for (const label of labels) await menuItem(page, label).click(); };
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -672,7 +674,7 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   // The default mark needs the daemon's own read of the agent's lists, which may land after the chat's first turn: wait for it.
   await pane.locator('[data-pill="Effort"][aria-label="Effort: Medium (Default)"]').waitFor({ timeout: 20000 });
   assert.deepEqual(await pillItems(page, pane, 'Effort'), ['Low', 'Medium (Default) ✓', 'High']);
-  assert.deepEqual(await pillItems(page, pane, 'Model'), ['Default (recommended)', 'Opus ✓', 'Haiku', 'On', 'Off ✓']);
+  assert.deepEqual(await pillItems(page, pane, 'Model'), ['Default (recommended)', 'Opus ✓', 'Haiku', 'On', 'Off ✓'], 'Model menu: ' + menuSeen);
   // O71: the Effort default can show while the daemon's one fresh read of the lists still says loading (its agent is being
   // stopped). When the read ends, the open Model menu drops its "Reading…" note and morph, which matches rows by position,
   // relabels the row a click had found as On to Off: the pick sent was Off. Pick only once the read is over.
