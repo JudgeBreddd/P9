@@ -100,6 +100,10 @@ const REPEAT = '[P9: P9 restarted while this message was being sent, so it may h
 // is the user's stop, so the agent's next text says what cut it: a steer carries STEERED, and the next prompt after a cut
 // P9 made carries CUT (cut-by:<chat> in prefs, so a restart keeps it until then; the user's own Stop leaves none).
 const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
+// O310: a /goal line the owner types (it waits out a turn and goes alone), and the ones that only ask about the goal (sent as a bare /goal).
+// One line only: the adapter takes the whole first block as the objective, so a pasted /goal line with more after it goes
+// as an ordinary message (r2 #3). The queue's split (drain) and prompt() both read this one rule.
+const GOAL_LINE = /^\/goal(?:[ \t][^\r\n]*)?\s*$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
 const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
@@ -290,7 +294,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // followed live. Only the objective and its status are given out, cut to size; anything else is not a goal.
   const goals = new Map(); // conversation -> { objective, status } | null
   const goalOf = (g) => (g === null ? null : g && typeof g === 'object' && typeof g.objective === 'string' && g.objective.trim()
-    ? { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active' } : undefined);
+    ? { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active',
+      // O310: the agent's own check of the goal (its runtime's active_goal): how many times it found it not met, and why.
+      ...(Number.isInteger(g.iterations) && g.iterations > 0 && { iterations: g.iterations }),
+      ...(typeof g.lastReason === 'string' && g.lastReason.trim() && { lastReason: g.lastReason.trim().slice(0, 500) }) } : undefined);
   const goalSaid = (update) => {
     const air = update?.sessionUpdate === 'session_info_update' ? update._meta?.jetbrains?.air : undefined;
     return air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? goalOf(air.goal) : undefined;
@@ -1755,7 +1762,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         || (send.length > 0 && (repeats.has(item.body) || repeats.has(send[0].body) || nows.has(item.body) || nows.has(send[0].body)))
         // O246: nor messages from different senders, or one sender's message would run in another's mode or under its rules.
         // O274: a joined prompt kept from before O246 (mixed) is a sender of its own, so it neither joins nor loses its record.
-        || (send.length > 0 && who(item.body) !== who(send[0].body));
+        || (send.length > 0 && who(item.body) !== who(send[0].body))
+        // O310: a /goal line waits for a turn of its own, so it goes alone, as a command (prompt()).
+        || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
@@ -1989,6 +1998,15 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // A lead's own id is its sprint's key, so it is checked only for a chat that leads no sprint.
       const pausedAt = (from || mixed.has(body)) && !notes.has(body) ? [conversation.parent, !sprintFiles.exists(id) && id].find((k) => k && pausedOf(k)) : undefined;
       const pausing = pausedAt && pausedOf(pausedAt);
+      // O310: a /goal line the owner types is not steered into a running turn: the adapter publishes a goal only from a
+      // prompt's first text block, and a steer went in under P9's label, so the agent changed its goal with P9 never told.
+      // It waits for the turn's end (repicks, below) and goes as the next prompt. "/goal status" (show, ?) only asks: sent
+      // as is, the agent took it as a new goal named "status", so it goes as a bare /goal, which the agent answers.
+      // ponytail: it still goes the ordinary way, so a note P9 puts in front of it (project instructions, a move note, a
+      // repeat or cut label) hides it from the adapter as on main; sending those apart from the /goal is the O308 line.
+      // A body P9 sends itself (api.command: Set again's saved objective) is not typed: it goes as it is (cut review).
+      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
+      if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
       const bare = commands.has(body);
       if (pausing) {
         release();
@@ -2029,7 +2047,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           // mid-turn was steered in and the chat stayed on Sonnet, with no config event). A mode other than the session's too.
           // O133 mode half: a mode is set by the next prompt too (want below), so one other than the session's waits the same
           // way. Under the agent lock every prompt runs narrow whatever it picks, so there a mode pick changes nothing.
-          const repicks = session && ((body.model !== undefined && body.model !== session.models?.current)
+          const repicks = session && (goalLine || (body.model !== undefined && body.model !== session.models?.current)
             || (Array.isArray(picks) && picks.some(([k, v]) => { const p = session.pickers?.find((x) => x.id === k); return p?.current !== v && !(body.next && p?.category === 'collaboration_mode'); }))
             || (!locked && !body.next && body.mode !== undefined && MODES[conversation.provider][body.mode] !== (session.back ?? session.mode)));
           // #540 review 10: also while the previous prompt is still starting (its mode or model being set: the chat reads as in a turn,

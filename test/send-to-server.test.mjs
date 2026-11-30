@@ -154,6 +154,18 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.ok((await said(server, id)).at(-1).startsWith('recall:') && !(await said(server, id)).at(-1).endsWith('+note'));
 });
 
+test('O310: the first message after a move may be a typed /goal: it goes the ordinary way, with the move note, not refused', { skip, timeout: 60000 }, async (t) => {
+  const { laptop, server, move } = await pair(t);
+  const { id } = await chat(laptop, 'hello');
+  assert.equal((await move(id)).status, 200);
+  // A command cannot carry the move note, so a /goal typed first goes as an ordinary message (as before O310) and the note with it.
+  await turn(server, id, '/goal ship C');
+  const first = (await events(server, id)).filter((e) => e.type === 'user').at(-1);
+  assert.equal(first.data.text, '/goal ship C');
+  assert.ok(!first.data.command, 'it went as a command, which carries no move note');
+  assert.match(first.data.note ?? '', /moved here from another computer/, 'the move note did not go with it');
+});
+
 test('Send to server: the laptop copy is stopped and marked moved, and a lost answer never makes two', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
