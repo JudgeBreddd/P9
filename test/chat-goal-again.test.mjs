@@ -74,5 +74,17 @@ test('O265: Set again sends a stored active goal back once after a restart; a st
   assert.equal(await goalOf(), null, 'a restart brought back a cleared goal');
   const none = await goal('set');
   assert.deepEqual([none.status, none.body?.error ?? none.error], [409, 'no-goal'], 'a stored clear was set again');
+  // O310 cut review: Set again sends a saved goal named "status" as it is; only a typed "/goal status" is the status ask.
+  from = await now();
+  await call(instance, `/chat/${kid}/prompt`, 'POST', { text: 'goal {"objective":"status","status":"active"}' });
+  await until(instance, (e) => e.conversation === kid && e.type === 'turn-end', from);
+  assert.deepEqual(await goalOf(), { objective: 'status', status: 'active' });
+  await again('state-4');
+  from = await now();
+  assert.equal((await goal('set')).status, 200);
+  await until(instance, (e) => e.conversation === kid && e.type === 'turn-end', from);
+  const user3 = (await call(instance, `/chat/events?after=${from}&only=${kid}`)).body.events.find((e) => e.type === 'user');
+  assert.equal(user3?.data?.text, '/goal status', 'Set again sent a saved goal named "status" as the status ask');
+  assert.ok((await agentSaid('status', from)).hit, 'the agent did not report the goal named "status"');
   console.log('PASS O265: set again once after a restart, the agent reports it; a clear is kept and not set again');
 });

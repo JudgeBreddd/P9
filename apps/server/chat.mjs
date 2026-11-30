@@ -2002,7 +2002,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // as is, the agent took it as a new goal named "status", so it goes as a bare /goal, which the agent answers.
       // ponytail: it still goes the ordinary way, so a note P9 puts in front of it (project instructions, a move note, a
       // repeat or cut label) hides it from the adapter as on main; sending those apart from the /goal is the O308 line.
-      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && GOAL_LINE.test(body.text);
+      // A body P9 sends itself (api.command: Set again's saved objective) is not typed: it goes as it is (cut review).
+      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
       if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
       const bare = commands.has(body);
       if (pausing) {
