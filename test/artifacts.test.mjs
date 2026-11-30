@@ -685,7 +685,7 @@ test('MC-15 the Changes tab lists files a turn changed through the shell', { tim
 // O12 piece 1, Create PR (design on the O12 row, after #613's four rounds): the button in the Changes tab sends its own message,
 // the Changes list as one JSON array, and never touches the box: its text, quote chips and attachments stay for the user's own
 // send. A name with a quote and a newline survives, a git rename names its old path, a deleted file says so. While the chat
-// works it waits in the queue. The same list is asked once; the box says so under itself.
+// works it is not asked (#638 r1), and the box says why under itself; a double click asks once.
 test('O12 Create PR sends the Changes list as its own message and leaves the box alone', { timeout: 150000 }, async (t) => {
   const repo = async (proj) => {
     const git = (...args) => execFileSync('git', ['-C', proj, ...args]);
@@ -726,11 +726,15 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   assert.ok(by('o"dd\nfilter.evil.clean=x.txt'), 'a name with a quote and a newline comes through whole');
   assert.equal(await box.inputValue(), 'my own words', 'the box keeps its text');
   assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and its chip');
-  await create.click(); // the same list again: the box says it was asked, nothing is sent
-  await pane.locator('[data-box-say]', { hasText: 'Already asked' }).waitFor({ timeout: 8000 });
+  // #638 r1: a working chat is not asked (a queued request would join the next queued message, and Stop would put it in the box).
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'long work' });
+  await pane.getByText('Step 2').first().waitFor({ timeout: 15000 });
+  await create.click();
+  await pane.locator('[data-box-say]', { hasText: 'the chat is working' }).waitFor({ timeout: 8000 });
   await new Promise(r => setTimeout(r, 1500));
-  assert.equal((await users()).length, 1, 'the same list is asked once');
+  assert.equal((await users()).length, 1, 'a working chat is not asked');
   assert.equal(await box.inputValue(), 'my own words', 'the box still keeps its text');
+  assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and its chip');
   await shot('o12-create-pr-sent');
 });
 
