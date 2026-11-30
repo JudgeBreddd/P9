@@ -5,9 +5,14 @@ import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, 
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 
 export function installSettings(outer) {
+// O312: the change counts at once, so the next one (a second Ctrl = before the first save is back) builds on it, not on
+// the saved copy still on its way. Only the newest save's answer is kept; a refused one puts back what was there before it.
+let saves = 0;
 async function saveSettings(next) {
-  try { outer.settings = window.p9?.setSettings ? await window.p9.setSettings(next) : (localStorage.setItem('p9-settings', JSON.stringify(next)), next); }
-  catch { outer.toast({ kind: 'settings', txt: 'Settings not saved', level: 'bad' }, true); }
+  const mine = ++saves, was = outer.settings;
+  outer.settings = next;
+  try { const saved = window.p9?.setSettings ? await window.p9.setSettings(next) : (localStorage.setItem('p9-settings', JSON.stringify(next)), next); if (mine === saves) outer.settings = saved; }
+  catch { if (mine === saves) outer.settings = was; outer.toast({ kind: 'settings', txt: 'Settings not saved', level: 'bad' }, true); }
   applySettings();
 }
 function applySettings() {
