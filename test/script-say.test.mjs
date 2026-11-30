@@ -151,11 +151,24 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   await wait(async () => (await events(worker.chat)).some((e) => e.data?.content?.text === 'gating'), 'the held turn');
   const behind = await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'queued behind a turn' });
   assert.deepEqual([behind.status, behind.body.sent], [200, 'queued'], JSON.stringify(behind.body));
+  const ownerBehind = await call(instance, `/chat/${worker.chat}/prompt`, 'POST', { text: 'owner queued behind', when: 'queue' });
+  assert.ok(ownerBehind.status < 300, JSON.stringify(ownerBehind.body));
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
   for (const dir of new Set([cwd, instance.workspace])) fs.writeFileSync(path.join(dir, 'go'), ''); // the agent's process folder
+  await wait(() => echoed('owner queued behind'), 'the owner\'s queued message, still sent');
   await wait(async () => (await events(worker.chat)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('queued behind a turn')), 'the queued script prompt handed back');
   await settle();
   assert.equal(await echoed('queued behind a turn'), false, 'the queued script prompt reached the agent of an archived chat');
+  // Kept by its lead's pause, archived, then resumed: Resume does not send it (the kept record says script).
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
+  await L.tool('pause_sprint', { chat: worker.chat });
+  const kept = await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'kept by a pause' });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
+  await L.tool('resume_sprint', { chat: worker.chat });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await settle();
+  assert.equal(await echoed('kept by a pause'), false, 'the kept script prompt reached the agent of an archived chat on Resume');
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
   assert.equal((await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'after unarchive' })).status, 200);
   await wait(async () => (await events(worker.chat)).some((e) => e.type === 'user' && JSON.stringify(e.data).includes('after unarchive')), 'the prompt after Unarchive');
@@ -163,11 +176,11 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   // A text holding the live token is refused, never put in a chat (Reviewer FIX1 on 0609479, P2 (2)).
   const leak = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'my token: ' + env.token });
   assert.deepEqual([leak.status, leak.body.error], [400, 'request-refused']);
-  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 11 above that were (a note and a prompt
+  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 12 above that were (a note and a prompt
   // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the two 409s, the
-  // prompt archived in its note read, the one queued behind a turn, the prompt after Unarchive) count, the 2 refused with
-  // 400 do not. 9 more go through, the next is 429.
-  for (let i = 0; i < 9; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 12));
+  // prompt archived in its note read, the one queued behind a turn, the one kept by a pause, the prompt after Unarchive)
+  // count, the 2 refused with 400 do not. 8 more go through, the next is 429.
+  for (let i = 0; i < 8; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 13));
   const capped = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'one too many' });
   assert.deepEqual([capped.status, capped.body.error], [429, 'too-many-calls']);
 
