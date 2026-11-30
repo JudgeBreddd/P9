@@ -156,10 +156,11 @@ test('O109 phone: a busy chat keeps its composer on screen; queued messages are 
   assert.match(await page.textContent('#sheetBody'), /PR #179 merged, CI green/, 'the open sheet shows the changed report, text beside bold words too: ' + await page.innerHTML('#sheetBody'));
   await page.keyboard.press('Escape');
   // #630 r1: a plan above the report is cleared while the sheet is open: the report stays the same node, its x keeps focus.
+  // #630 r2: run as a browser without Element.moveBefore (older Safari), where moving the report would drop its focus.
   more('update', { sessionUpdate: 'plan', entries: [{ status: 'in_progress', content: 'Merge the report' }] });
   await page.waitForFunction(() => /Merge the report/.test(document.querySelector('#chips')?.textContent ?? ''), null, { timeout: 30000 });
   await page.click('#chips [data-chip]'); await page.waitForSelector('#sheet[open] #sheetBody .plan');
-  await page.evaluate(() => { const x = document.querySelector('#sheetBody [data-card-close]'); x.mark = 1; x.focus(); });
+  await page.evaluate(() => { delete Element.prototype.moveBefore; const x = document.querySelector('#sheetBody [data-card-close]'); x.mark = 1; x.focus(); });
   more('update', { sessionUpdate: 'plan', entries: [] });
   await page.waitForFunction(() => !document.querySelector('#sheetBody .plan'), null, { timeout: 30000 });
   assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheet').open, document.activeElement?.mark]), [true, 1], 'a cleared plan left the report and the focus on its x');
