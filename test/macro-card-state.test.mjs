@@ -38,10 +38,19 @@ test('#645 B6: one loader: a failed first read is read again, a catch-up reset d
   load('p2'); loader.reset(); load('p2');
   calls[3].resolve({ status: 200, body: 'new' }); calls[2].resolve({ status: 200, body: 'old' }); await flush();
   assert.deepEqual(put, ['list', 'new'], 'a read from before the catch-up landed');
-  // No answer is read again too; a 4xx is the daemon's answer and is not.
+  // No answer is read again too, and (#645 R2-3) so is any refusal, after the backoff.
   load('p3'); calls[4].reject(new Error('gone')); await flush();
   load('p4'); calls[5].resolve({ status: 404, body: { error: 'unknown-project' } }); await flush();
-  assert.equal(timers.length, 2, 'a 404 is read again and again');
-  timers[1](); load('p3'); load('p4');
-  assert.deepEqual(calls.map((c) => c.payload.id), ['p1', 'p1', 'p2', 'p2', 'p3', 'p4', 'p3']);
+  timers[1](); timers[2](); load('p3'); load('p4');
+  assert.deepEqual(calls.map((c) => c.payload.id), ['p1', 'p1', 'p2', 'p2', 'p3', 'p4', 'p3', 'p4']);
+});
+
+test('#645 R2-3: a card read that timed out (409 outcome-unknown) is read again on a later draw, each failure in a row waiting twice as long', async () => {
+  const calls = [], timers = [], waits = [], runs = [];
+  const loader = cardLoader((action, payload) => new Promise((resolve) => calls.push({ action, payload, resolve })), (fn, ms) => { timers.push(fn); waits.push(ms); });
+  const load = () => loader.load('runs:c1', 'macroRuns', { id: 'c1' }, (body) => runs.push(body));
+  load(); calls[0].resolve({ status: 409, body: { error: 'outcome-unknown' } }); await flush();
+  timers[0]?.(); load(); calls[1]?.resolve({ status: 409, body: { error: 'outcome-unknown' } }); await flush();
+  timers[1]?.(); load(); calls[2]?.resolve({ status: 200, body: 'runs' }); await flush();
+  assert.deepEqual([calls.length, runs, waits[1] / waits[0]], [3, ['runs'], 2], 'the card stayed stuck after a timed-out read');
 });

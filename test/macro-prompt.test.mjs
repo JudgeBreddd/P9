@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { daemon, http, authenticated } from './helpers.mjs';
+import { once } from 'node:events';
+import { daemon, http, authenticated, restart } from './helpers.mjs';
 import { fake, until, pause } from './delegate-helpers.mjs';
 
 const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
@@ -13,7 +14,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
   body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, body: r.text ? JSON.parse(r.text) : {} }));
 
 test('#645 prompt macros on the real daemon: revision checks, a turn of their own, the last-run mark, malformed ids', { timeout: 240000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  let instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
   const ids = { a: randomUUID(), b: randomUUID(), c: randomUUID(), d: randomUUID() };
@@ -84,6 +85,33 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
     go();
     await ended(from);
     assert.equal((await list()).last, ids.a, 'a held send taken back became the last run');
+  });
+
+  // The chat's user and unheld events after from (the gate's left out), as [type, macro or why].
+  const trail = async (from) => (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.filter((e) => ['user', 'unheld'].includes(e.type) && e.data.text !== 'gate').map((e) => [e.type, e.data.macro ?? e.data.why]);
+
+  await t.test('#645 R2-1: a queued prompt macro is checked where it gets its turn: its chat moved project meanwhile, it is refused there and no Last run moves', async () => {
+    const other = (await call(instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
+    const from = await gate(), before = (await list()).last;
+    assert.equal((await send('a', { when: 'queue' })).status, 202);
+    assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project: other })).status, 200);
+    go();
+    let got = [];
+    try {
+      for (const end = Date.now() + 15000; Date.now() < end && !got.some(([type]) => type === 'unheld'); await pause(200)) got = await trail(from);
+      await pause(1000); got = await trail(from);
+      assert.deepEqual([got.filter(([, m]) => m !== undefined), (await call(instance, `/projects/${other}/macros`)).body.last ?? null, (await list()).last],
+        [[['unheld', 'macro-changed']], null, before], 'the macro ran under the project it moved to, or marked a Last run');
+    } finally { assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project })).status, 200); } // back, so R2-6 runs in Shop either way
+  });
+
+  await t.test('#645 R2-6: a queued prompt macro keeps its id across a restart: it runs as that macro after it and is the Last run', async () => {
+    const from = await gate();
+    assert.equal((await send('c', { when: 'queue' })).status, 202);
+    instance.child.kill('SIGTERM'); await once(instance.child, 'exit'); instance = await restart(t, instance, 'state-2');
+    let got = [];
+    for (const end = Date.now() + 30000; Date.now() < end && !got.some(([type]) => type === 'user'); await pause(200)) got = await trail(from);
+    assert.deepEqual([got.filter(([type]) => type === 'user'), (await list()).last], [[['user', ids.c]], ids.c], 'after the restart it went as plain text, or not as the Last run');
   });
 
   await t.test('#645 B2: a macro id that is not a string is refused, and Stop All still answers', async () => {

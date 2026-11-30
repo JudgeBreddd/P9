@@ -378,9 +378,23 @@ function setMacros(pid, list) {
   renderChats();
 }
 const macroFail = (r, what) => { const why = MACRO_WHY[r.body?.error]; outer.toast({ kind: 'macro', txt: what + (why ? ': ' + why : ' (' + (r.body?.error || r.status) + ').'), level: 'warn' }, true); };
+// The goal line's save. #645 B7: the edit stays (goalDraft) until the daemon has it; a refused save keeps it in the box to fix
+// or retry (Enter saves again). #645 R2-4: one save at a time per chat, and the newest text always goes: an edit made while
+// one is on its way is sent after it, and only the reply to the newest send counts.
+const GOALS = new Map();
+async function saveGoal(s, value) {
+  const id = s.id, g = GOALS.get(id) ?? { busy: false }; g.want = value.trim(); GOALS.set(id, g);
+  if (g.busy) return; g.busy = true;
+  let r, text;
+  try { do { text = g.want; r = s.live ? await outer.liveChat.call('goalLine', { id, text }, { quiet: true }) : { status: 200, body: { goal: text } }; } while (text !== g.want); }
+  finally { g.busy = false; }
+  const now = sess(id) ?? s;
+  if (r.status === 200) { now.goalLine = r.body.goal; if (now.goalDraft?.trim() === text) now.goalDraft = null; } else macroFail(r.status === 400 ? { body: { error: 'goal-refused' } } : r, 'The goal line was not saved');
+  renderChats();
+}
 // "Last run" is the daemon's (#645 B4): a started run or a recorded macro message marks it, and the list is read again.
 async function runMacro(s, m) {
-  if (m.kind === 'prompt') { if (s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }) === 'macro-changed') reloadList(s); return; }
+  if (m.kind === 'prompt') { const sent = s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }); if (['macro-changed', 'unknown-macro'].includes(sent)) reloadList(s); return; } // #645 R2-2: any refusal of the shown macro
   if (!s.live) return;
   const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
   if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); }
@@ -926,11 +940,8 @@ function paint(root, ss, only) {
     p.querySelectorAll('[data-pc-check]').forEach(b => b.onclick = () => macroMenu(s, b));
     p.querySelectorAll('[data-pc-move]').forEach(b => b.onclick = () => { const r = b.getBoundingClientRect(); outer.chatMenu(s.id, { x: r.left, y: r.bottom + 4 }, b); });
     const goal = p.querySelector('[name=pcGoal]');
-    if (goal) { goal.oninput = () => { s.goalDraft = goal.value; }; goal.onkeydown = e => { if (e.key === 'Enter') goal.blur(); if (e.key === 'Escape') { s.goalDraft = null; goal.value = s.goalLine ?? ''; goal.blur(); } };
-      // #645 B7: the edit stays (goalDraft) until the daemon has it; a refused save keeps it in the box to fix or retry.
-      goal.onchange = async () => { const text = goal.value.trim(); if (text === (s.goalLine ?? '')) { s.goalDraft = null; return; }
-        const r = s.live ? await outer.liveChat.call('goalLine', { id: s.id, text }, { quiet: true }) : { status: 200, body: { goal: text } };
-        if (r.status === 200) { s.goalLine = r.body.goal; if (s.goalDraft?.trim() === text) s.goalDraft = null; } else macroFail(r.status === 400 ? { body: { error: 'goal-refused' } } : r, 'The goal line was not saved'); renderChats(); }; }
+    if (goal) { goal.oninput = () => { s.goalDraft = goal.value; }; goal.onkeydown = e => { if (e.key === 'Enter') { saveGoal(s, goal.value); goal.blur(); } if (e.key === 'Escape') { s.goalDraft = null; goal.value = s.goalLine ?? ''; goal.blur(); } };
+      goal.onchange = () => saveGoal(s, goal.value); }
     p.querySelectorAll('[data-sprint-fold]').forEach(b => b.onclick = () => { PCARD.folded.set(s.id, b.getAttribute('aria-expanded') === 'true'); renderChats(); });
     p.querySelectorAll('[data-sprint-files]').forEach(b => b.onclick = () => outer.openProject?.(s.project, s.id));
     // 712: clearing a worker archives its chat (the daemon's archive, so every window and the sidebar agree; Archived view undoes it).

@@ -325,17 +325,19 @@ export function mergeRun(list, run) {
 // The card's rows: one per macro (its newest run), live ones first.
 export const cardRows = list => { const seen = new Set(), rows = list.filter(r => !seen.has(r.macro) && seen.add(r.macro)); return [...rows.filter(runLive), ...rows.filter(r => !runLive(r))]; };
 // The card's one loader: one read per key in flight or done; only a key's newest read lands (forget or reset drops the
-// older one). A read with no answer or a 5xx is forgotten after wait ms, so the next draw reads again (later redraws).
-export function cardLoader(call, later, wait = 5000) {
-  const reads = new Map();
+// older one). Any failed read (#645 R2-3: a 409 outcome-unknown too) is forgotten after a backoff, wait ms doubling per
+// failure in a row up to a minute, so the next draw reads again (later redraws).
+export function cardLoader(call, later, wait = 2000) {
+  const reads = new Map(), tries = new Map();
   return {
     load(key, action, payload, put, fail) {
       if (reads.has(key)) return;
       const me = {}; reads.set(key, me);
-      const failed = r => { if (reads.get(key) !== me) return; fail?.(r); if (!r?.status || r.status >= 500) later(() => { if (reads.get(key) === me) reads.delete(key); }, wait); };
-      call(action, payload).then(r => { if (reads.get(key) === me) r.status === 200 ? put(r.body) : failed(r); }, () => failed(null));
+      const failed = r => { if (reads.get(key) !== me) return; fail?.(r); const n = tries.get(key) ?? 0; tries.set(key, n + 1);
+        later(() => { if (reads.get(key) === me) reads.delete(key); }, Math.min(wait * 2 ** n, 60000)); };
+      call(action, payload).then(r => { if (reads.get(key) !== me) return; if (r.status === 200) { tries.delete(key); put(r.body); } else failed(r); }, () => failed(null));
     },
     forget: key => reads.delete(key),
-    reset: () => reads.clear(),
+    reset: () => { reads.clear(); tries.clear(); },
   };
 }

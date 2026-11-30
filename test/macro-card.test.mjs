@@ -30,7 +30,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await page.evaluate(() => window.__setup({ writable: false }));
   await page.addStyleTag({ content: '#toasts{display:none!important}' });
   const shot = name => shotAt(page, app, name);
-  const card = page.locator('.pane[data-id="s-claude-1"] > .pcard');
+  const card = page.locator('#chats .pane[data-id="s-claude-1"] > .pcard'); // #chats: the Dev side chat (R2-8) draws its own
   const set = patch => page.evaluate(p => window.__sprint.set('s-claude-1', p), patch);
   const open = async () => assert.equal(await card.getAttribute('data-folded'), 'false', 'the card folded itself at 2000 px');
   const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); // placement runs a frame after a resize
@@ -129,6 +129,18 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
     assert.equal(await menu.count(), 0);
     assert.deepEqual(await card.locator('[data-pc-menu]').evaluate(b => [b.getAttribute('aria-expanded'), document.activeElement === b]), ['false', true], 'the opener was left expanded or lost focus');
   });
+  await t.test('#645 R2-8: Escape from the card menu in the Dev side chat focuses that card\'s button, not the hidden main pane\'s copy', async () => {
+    await reset(); await page.click('#rDev');
+    if (!(await page.locator('#sideChats').isVisible())) await page.click('#sideToggle');
+    await page.locator('#sidePick').waitFor({ state: 'attached' });
+    if (await page.locator('#sidePick').isVisible()) await page.selectOption('#sidePick', 's-claude-1');
+    const side = page.locator('#sideChats .pane[data-id="s-claude-1"] > .pcard [data-pc-menu]');
+    await side.click(); await menu.waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    const got = await side.evaluate(b => [document.activeElement === b, document.activeElement?.checkVisibility() ?? false]);
+    await page.click('#rChat');
+    assert.deepEqual(got, [true, true], 'focus went to a button that is not shown');
+  });
   await reset();
 
   // Running: the split button is Stop with its time; the run row has Stop and Output.
@@ -203,7 +215,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
   body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, body: r.text ? JSON.parse(r.text) : {} }));
 
-test('U11 card on the real daemon: a prompt macro sent from the card carries its id and becomes the last run; the goal line is kept, never sent', { timeout: 90000 }, async (t) => {
+test('U11 card on the real daemon: a prompt macro sent from the card carries its id and becomes the last run; the goal line is kept, never sent', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
@@ -267,6 +279,26 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
     for (const end = Date.now() + 10000; (await call(instance, `/chat/${chat}/macro-runs`)).body.goal !== 'Ship it'; await new Promise(r => setTimeout(r, 200)))
       assert.ok(Date.now() < end, 'the retry was not saved');
   });
+  const goalNow = async () => (await call(instance, `/chat/${chat}/macro-runs`)).body.goal;
+  await t.test('#645 R2-4: goal saves keep the last edit: an edit back to the saved line while another save is on its way wins', async () => {
+    const goal = card.locator('input[name=pcGoal]');
+    await goal.fill('Order A'); await goal.press('Enter');
+    for (const end = Date.now() + 10000; await goalNow() !== 'Order A'; await new Promise(r => setTimeout(r, 200))) assert.ok(Date.now() < end, 'Order A was not saved');
+    await goal.evaluate(i => { for (const v of ['Order B', 'Order A']) { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); } });
+    await new Promise(r => setTimeout(r, 2500));
+    assert.deepEqual([await goalNow(), await goal.inputValue()], ['Order A', 'Order A'], 'the edit made while Order B was on its way was lost');
+  });
+  await t.test('#645 R2-4: Enter saves an unchanged draft again after a refusal', async () => {
+    const goal = card.locator('input[name=pcGoal]');
+    await page.evaluate(() => { window.__goalToasts = 0; new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.textContent?.includes('The goal line was not saved')) window.__goalToasts += 1; }).observe(document.querySelector('#toasts'), { childList: true }); });
+    await goal.evaluate(i => { i.focus(); i.value = 'Order\u0007C'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => window.__goalToasts >= 1, null, { timeout: 10000 });
+    await goal.focus(); await goal.press('Enter');
+    await page.waitForFunction(() => window.__goalToasts >= 2, null, { timeout: 10000 }).catch(() => {});
+    assert.equal(await page.evaluate(() => window.__goalToasts), 2, 'Enter on the refused draft sent nothing');
+    await goal.fill('Ship it'); await goal.press('Enter');
+    for (const end = Date.now() + 10000; await goalNow() !== 'Ship it'; await new Promise(r => setTimeout(r, 200))) assert.ok(Date.now() < end, 'Ship it was not saved again');
+  });
 
   await card.locator('.pc-main[data-pc-run]').click();
   let user;
@@ -295,6 +327,28 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
     await menu.waitFor({ timeout: 5000 });
     assert.match(await menu.locator(`[data-pc-item="${ask}"]`).innerText(), /Review diff\s*Changed outside P9\s*Review every file/);
     await shotAt(page, app, 'macro-card-live-untrusted');
+    await page.keyboard.press('Escape');
+  });
+  await t.test('#645 R2-2: a prompt macro deleted outside P9 and sent from the split button refreshes the list and the button', async () => {
+    assert.equal((await call(instance, `/projects/${project}/macros/${ask}`, 'PUT', { name: 'Review diff', kind: 'prompt', text: 'Review the open diff' })).status, 200);
+    await page.reload(); await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 }); await openChat();
+    await card.locator('.pc-main[data-pc-run]', { hasText: 'Review diff' }).waitFor({ timeout: 15000 });
+    await writeFile(file, JSON.stringify(JSON.parse(await readFile(file, 'utf8')).filter(m => m.id !== ask), null, 2) + '\n');
+    await card.locator('.pc-main[data-pc-run]').click();
+    await card.locator('.pc-main', { hasText: 'Build' }).waitFor({ timeout: 10000 }).catch(() => {});
+    assert.equal(await card.locator('.pc-main').innerText(), 'Build', 'the deleted macro stayed on the split button');
+  });
+  await t.test('#645 R2-5: Sprint Setup in a project with no sprint opens the script library, which is for any project', async () => {
+    const garden = (await call(instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
+    assert.equal((await call(instance, `/projects/${garden}/macros/${randomUUID()}`, 'PUT', { name: 'Water', kind: 'prompt', text: 'Water the beds' })).status, 200);
+    assert.equal((await call(instance, '/sprint-scripts', 'POST', { save: { name: 'nightly-check', command: '/usr/bin/true', point: 'after-close' } })).status, 200);
+    assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project: garden })).status, 200);
+    await card.locator('.pc-main', { hasText: 'Water' }).waitFor({ timeout: 15000 });
+    await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
+    await menu.locator('[data-pc-setup]').click();
+    await page.locator('#pjScripts [data-ss-sec="library"]', { hasText: 'nightly-check' }).waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('#pjScripts h2').innerText(), 'Your script library');
+    await shotAt(page, app, 'macro-card-live-library');
     await page.keyboard.press('Escape');
   });
   assert.deepEqual(errors, []);

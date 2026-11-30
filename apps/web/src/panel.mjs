@@ -162,13 +162,17 @@ export function installPanel(o, { focus, stopChat, busy }) {
 
   // ---- Row menu: Stop first on a live chat, then Move to project and Remove from project. ----
   // The opener wherever it is: a sidebar row's More, or a chat pane's (the macro card's, #645 N11), by its data-more.
-  function closeMenu(back) { const sel = menuFor && `[data-more="${CSS.escape(menuFor)}"]`, a = sel && (nav.querySelector(sel) ?? document.querySelector(sel)); document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; }
+  // #645 R2-8: back to the opener itself (menuAt); a redraw replaced it, then its copy that shows (the main pane and the Dev
+  // side chat draw the same key), the sidebar's first.
+  let menuAt = null;
+  function closeMenu(back) { const sel = menuFor && `[data-more="${CSS.escape(menuFor)}"]`, a = menuAt?.isConnected ? menuAt : sel && [...nav.querySelectorAll(sel), ...document.querySelectorAll(sel)].find(x => x.checkVisibility());
+    document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; menuAt = null; }
   function openMenu(html, at, anchor) {
     closeMenu();
     const m = document.createElement('div'); m.className = 'lp-menu'; m.setAttribute('role', 'menu'); m.innerHTML = html; document.body.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(at.x, innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) + 'px';
-    menuFor = anchor?.dataset.more ?? null; anchor?.setAttribute('aria-expanded', 'true');
+    menuFor = anchor?.dataset.more ?? null; menuAt = anchor ?? null; anchor?.setAttribute('aria-expanded', 'true');
     m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
   }
   function chatMenu(id, at, anchor) {
