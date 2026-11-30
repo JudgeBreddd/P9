@@ -54,7 +54,7 @@ async function setup(t) {
     record: (id, type, data) => db.prepare('INSERT INTO said VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)),
     park: (id, text) => { db.prepare("INSERT INTO said VALUES (?, 'note', ?)").run(id, text); return () => {}; }, publish: () => {},
   };
-  return { dir, tmux, socketFile, unit: unitOf(socket, tmux), project, chat, db, chats, link };
+  return { dir, tmux, socket, socketFile, unit: unitOf(socket, tmux), project, chat, db, chats, link };
 }
 const lifecycle = { begin: () => () => {}, refusal: () => 'stopping' };
 const make = (s, extra = {}) => createMacros({ db: s.db, home: path.join(s.dir, 'projects'), record: async (id) => id === s.project, link: s.link, lifecycle, tmux: s.tmux, ...s.unit, ...extra });
@@ -694,6 +694,47 @@ test('a daemon restart: starting is lost and its session killed, a dead pane end
   assert.deepEqual(await sessions(s), ['p9m-' + alive]);
   assert.equal(await macros.stopAll(), 'stopped');
   assert.deepEqual(state(alive), ['stopped', null]);
+});
+
+// #645 B9: a long run is never cut from the list by newer runs of other macros (the card's Stop and Output stay).
+test('#645 B9: every live run is listed with the newest run of each macro, however many runs ended since', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const serve = await saved(s, macros, { name: 'Serve', command: 'sleep 30' }), build = await saved(s, macros, { name: 'Build', command: 'true' });
+  const live = (await go(s, macros, serve)).run.id;
+  const row = s.db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(live), cols = Object.keys(row);
+  const add = s.db.prepare(`INSERT INTO macro_runs (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+  for (let i = 1; i <= 50; i++) { const done = { ...row, id: randomUUID(), macro: build.id, name: 'Build', state: 'exited', code: 0, started: row.started + i, ended: row.started + i }; add.run(...cols.map((k) => done[k])); }
+  const listed = macros.runs(s.chat).runs;
+  assert.deepEqual(listed.filter((r) => r.state === 'running').map((r) => r.id), [live], 'the live run was cut by 50 newer ones');
+  assert.deepEqual(listed.filter((r) => r.macro === build.id).map((r) => r.started), [row.started + 50], 'not just the newest run of Build');
+});
+
+// #645 N10: a card that still shows an ended run (a second window started the macro again) never stops the new run.
+test('#645 N10: Stop and Output name the run; a stale run id never reaches the run started since', async (t) => {
+  const s = await setup(t), macros = make(s), m = await saved(s, macros, { name: 'Serve', command: 'sleep 30' });
+  const first = (await go(s, macros, m)).run.id;
+  assert.equal((await macros.stop(s.chat, m.id, first)).status, 200);
+  await ended(s, macros, first);
+  const second = (await go(s, macros, m)).run.id, state = (id) => s.db.prepare('SELECT state, session FROM macro_runs WHERE id = ?').get(id);
+  const stale = await macros.stop(s.chat, m.id, first);
+  assert.deepEqual([stale.status, stale.run?.id, state(second).state], [200, first, 'running'], 'a stale Stop stopped the run started since');
+  assert.deepEqual([macros.output(s.chat, m.id, first).status, macros.output(s.chat, m.id, second).session], [409, state(second).session]);
+  assert.deepEqual([(await macros.stop(s.chat, m.id, 'not-a-run')).status, (await macros.stop(s.chat, m.id, randomUUID())).status], [400, 404]);
+});
+
+// #645 N12: Output's line (server.mjs) on a tmux server with an unrelated terminal and a session whose name starts with
+// the run's: the client it starts is attached to the run's own session.
+test('#645 N12: Output attaches to the running run\'s own session, with an unrelated terminal and a look-alike present', async (t) => {
+  const { attachLine } = await import('../apps/server/macros.mjs'); // a missing export fails this test only
+  const s = await setup(t), macros = make(s), m = await saved(s, macros, { name: 'Serve', command: 'sleep 30' });
+  const id = (await go(s, macros, m)).run.id, out = macros.output(s.chat, m.id, id);
+  assert.equal(out.status, 200, JSON.stringify(out));
+  await s.tmux(['new-session', '-d', '-s', 'terminal-1', 'sleep 30']);
+  await s.tmux(['new-session', '-d', '-s', out.session + '-x', 'sleep 30']);
+  await s.tmux(['new-session', '-d', '-s', 'viewer', '-x', '80', '-y', '24', attachLine(s.socket, out.session)]);
+  let clients = [];
+  for (let i = 0; i < 50 && !clients.length; i++, await wait(100)) clients = (await s.tmux(['list-clients', '-F', '#{client_session}'])).stdout.split('\n').filter(Boolean);
+  assert.deepEqual(clients, [out.session]);
 });
 
 test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phone, Stop All ends it before the terminals; no user bus refuses the run', { timeout: 60000 }, async (t) => {

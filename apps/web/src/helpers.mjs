@@ -91,6 +91,7 @@ export function chatFailed(action, body, ms) {
   if (action === 'prompt' && /too-large$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + '. It is back in the box; check the chat before sending it again.';
+  if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
   if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return 'Not sent: the agent is busy; it is back in the box.';
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
@@ -312,3 +313,29 @@ export const setupHtml = a => `<p>P9 never runs an admin command by itself. To a
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);
+// U11 macro card (#645 rules 7 to 9; chat-view.mjs). A run row is replaced only by the same run at the same or a later
+// state, so a late snapshot never undoes a newer one. Kept: every live run and the newest run of each macro.
+const RUN_ORDER = { starting: 0, running: 1, ending: 2 }, runOrder = r => RUN_ORDER[r.state] ?? 3, runLive = r => runOrder(r) < 3;
+export function mergeRun(list, run) {
+  const old = list.find(r => r.id === run.id);
+  if (old && runOrder(run) < runOrder(old)) return list;
+  const seen = new Set();
+  return [...list.filter(r => r.id !== run.id), run].sort((a, b) => b.started - a.started).filter(r => runLive(r) || !seen.has(r.macro) && seen.add(r.macro));
+}
+// The card's rows: one per macro (its newest run), live ones first.
+export const cardRows = list => { const seen = new Set(), rows = list.filter(r => !seen.has(r.macro) && seen.add(r.macro)); return [...rows.filter(runLive), ...rows.filter(r => !runLive(r))]; };
+// The card's one loader: one read per key in flight or done; only a key's newest read lands (forget or reset drops the
+// older one). A read with no answer or a 5xx is forgotten after wait ms, so the next draw reads again (later redraws).
+export function cardLoader(call, later, wait = 5000) {
+  const reads = new Map();
+  return {
+    load(key, action, payload, put, fail) {
+      if (reads.has(key)) return;
+      const me = {}; reads.set(key, me);
+      const failed = r => { if (reads.get(key) !== me) return; fail?.(r); if (!r?.status || r.status >= 500) later(() => { if (reads.get(key) === me) reads.delete(key); }, wait); };
+      call(action, payload).then(r => { if (reads.get(key) === me) r.status === 200 ? put(r.body) : failed(r); }, () => failed(null));
+    },
+    forget: key => reads.delete(key),
+    reset: () => reads.clear(),
+  };
+}

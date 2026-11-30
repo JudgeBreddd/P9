@@ -161,7 +161,8 @@ export function installPanel(o, { focus, stopChat, busy }) {
     if (o.S.focus !== 'chat') o.setFocus('chat'); focus(id); };
 
   // ---- Row menu: Stop first on a live chat, then Move to project and Remove from project. ----
-  function closeMenu(back) { const a = menuFor && nav.querySelector(`[data-more="${CSS.escape(menuFor)}"]`); document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; }
+  // The opener wherever it is: a sidebar row's More, or a chat pane's (the macro card's, #645 N11), by its data-more.
+  function closeMenu(back) { const sel = menuFor && `[data-more="${CSS.escape(menuFor)}"]`, a = sel && (nav.querySelector(sel) ?? document.querySelector(sel)); document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; }
   function openMenu(html, at, anchor) {
     closeMenu();
     const m = document.createElement('div'); m.className = 'lp-menu'; m.setAttribute('role', 'menu'); m.innerHTML = html; document.body.append(m);
@@ -343,7 +344,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // A click made while it loads runs once it arrives, unless a chat, a mode or another of these was opened after it
   // (S.nav, which show() and setFocus() advance too); a failed load says so.
   const failed = () => o.toast({ kind: 'project', txt: 'Projects did not load. Try again.', level: 'warn' }, true);
-  for (const k of ['openProject', 'newProject', 'openArchived']) o[k] = (...a) => { const n = ++o.S.nav; return pages().then(() => { if (o.S.nav === n) o[k](...a); }, failed); };
+  for (const k of ['openProject', 'newProject', 'openArchived', 'openSprintScripts']) o[k] = (...a) => { const n = ++o.S.nav; return pages().then(() => { if (o.S.nav === n) o[k](...a); }, failed); };
   o.renderPage = () => { if (o.S.view) pages().then(() => o.renderPage()); };
   const idle = () => requestIdleCallback(() => pages().catch(() => {}), { timeout: 2000 });
   if (document.readyState === 'complete') idle(); else addEventListener('load', idle, { once: true, signal: o.lifetime.signal });

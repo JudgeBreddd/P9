@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes } from './helpers.mjs';
+import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cardRows, cardLoader } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
@@ -347,82 +347,100 @@ const ring = (status, done, total) => { const R = 10, C = +(2 * Math.PI * R).toF
 const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e && { k, e, kind: k.pending, at: e.at ?? null }; };
 // U11 Macros: the card at the top right of every chat pane (the sprint card, generalized). Its head is the split button
 // (the project's last-run macro, or Stop with its time while that runs) and its menu; its body the goal line, why nothing
-// can run, the last run of each macro, then the sprint section while the chat has workers. It draws the project's list
-// (read once per project, again when the menu opens), the chat's runs (its macro events, plus one read for a run still
-// starting, the refused reason and the goal line) and the workers; it keeps only what is folded and which tails are open.
+// can run, the last run of each macro, then the sprint section while the chat has workers. Its state is the daemon's
+// records only (#645 rules, u11-card-rules): the project's list (read once per project, again when the menu opens or a
+// run or a macro's message is recorded), the chat's runs (its macro events, plus one read) and the workers. A click
+// changes nothing until the daemon answers. It keeps only what is folded and which tails are open.
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
-const PCARD = { folded: new Map(), macros: new Map(), read: new Set(), tails: new Set() };
+const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
+const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
 const RUN_LABEL = { starting: 'Starting', running: 'Running', ending: 'Stopping', exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
 const NEED_TMUX = 'Command macros need P9\'s terminal service, which runs only on Linux and is not running here. Prompt macros still work.';
-const MACRO_WHY = { 'macros-need-tmux': NEED_TMUX, 'too-many-runs': 'P9 is already running 8 macros. Stop one first.', 'macro-changed': 'This macro changed since the card read it. Try again.',
+const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such as a tab. Your text is still in the box.', 'macros-need-tmux': NEED_TMUX, 'too-many-runs': 'P9 is already running 8 macros. Stop one first.', 'macro-changed': 'This macro changed since the card read it. Try again.',
   'unknown-macro': 'This macro is gone from the project. Try again.', 'folder-unavailable': 'This chat\'s folder is not there now.', 'chat-moving': 'This chat is moving to another computer.',
   'no-project': 'This chat has no project.', starting: 'It is still starting.', running: 'It is already running.', ending: 'It is still stopping.', 'not-running': 'It is not running now.' };
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
-const mergeRun = (s, run) => { const list = s.mruns ||= [], i = list.findIndex(r => r.id === run.id); // an ended run never goes back to live (an older read)
-  if (i < 0) list.push(run); else if (!(run.ended == null && list[i].ended != null)) list[i] = run;
-  list.sort((a, b) => b.started - a.started); list.length = Math.min(list.length, 50); };
+const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
+// The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {
   if (!s.live) return;
-  const once = (key, action, payload, put) => { if (PCARD.read.has(key)) return; PCARD.read.add(key);
-    outer.liveChat.call(action, payload, { quiet: true }).then(r => { if (r.status === 200) put(r.body); else if (action === 'macros') PCARD.macros.set(payload.id, { macros: [], failed: true }); renderChats(); }, () => {}); };
-  once('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; });
-  if (project) once('macros:' + project.id, 'macros', { id: project.id }, b => PCARD.macros.set(project.id, b));
+  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; renderChats(); });
+  if (project) reads.load('macros:' + project.id, 'macros', { id: project.id }, b => setMacros(project.id, b), () => setMacros(project.id, { ...PCARD.macros.get(project.id), macros: PCARD.macros.get(project.id)?.macros ?? [], failed: true }));
 }
-const macroFail = (r, what) => { const why = MACRO_WHY[r.body?.error]; outer.toast({ kind: 'macro', txt: what + (why ? ': ' + why : ' (' + (r.body?.error || r.status) + ').'), level: 'warn' }, true); };
-async function runMacro(s, m) {
-  const list = PCARD.macros.get(s.project); if (list) list.last = m.id;
-  if (m.kind === 'prompt') return outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, m.id);
-  if (!s.live) return renderChats();
-  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
-  if (r.status === 201) mergeRun(s, r.body.run);
-  else if (r.body?.error === 'macros-need-tmux') s.mrefused = r.body.error;
-  else { if (r.body?.error === 'macro-changed') { PCARD.read.delete('macros:' + s.project); } macroFail(r, m.name + ' did not start'); }
+// The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
+const reloadList = (s) => { const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (project) { reads.forget('macros:' + project.id); loadCard(s, project); } };
+// A list landing redraws the card and, open, the menu too (#645 B5): its rows are the list now, never the one it opened with.
+function setMacros(pid, list) {
+  PCARD.macros.set(pid, list);
+  const menu = document.querySelector('.lp-menu.pc-menu'), s = menu && sess(menu.dataset.chat);
+  if (s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid) { const f = document.activeElement?.closest?.('[data-pc-item]')?.dataset.pcItem; fillMenu(menu, s); if (f) menu.querySelector(`[data-pc-item="${CSS.escape(f)}"]`)?.focus({ preventScroll: true }); }
   renderChats();
 }
-async function stopMacro(s, mid, b) {
-  if (!s.live) return; b.disabled = true;
-  const r = await outer.liveChat.call('stopMacro', { id: s.id, macro: mid }, { quiet: true });
+const macroFail = (r, what) => { const why = MACRO_WHY[r.body?.error]; outer.toast({ kind: 'macro', txt: what + (why ? ': ' + why : ' (' + (r.body?.error || r.status) + ').'), level: 'warn' }, true); };
+// "Last run" is the daemon's (#645 B4): a started run or a recorded macro message marks it, and the list is read again.
+async function runMacro(s, m) {
+  if (m.kind === 'prompt') { if (s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }) === 'macro-changed') reloadList(s); return; }
+  if (!s.live) return;
+  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
+  if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); }
+  else if (r.body?.error === 'macros-need-tmux') s.mrefused = r.body.error;
+  else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }
+  renderChats();
+}
+// Stop and Output name the run the card shows (#645 N10), so a stale card never reaches a run started since.
+async function stopMacro(s, run, b) {
+  if (!s.live || !run) return; b.disabled = true;
+  const r = await outer.liveChat.call('stopMacro', { id: s.id, macro: run.macro, run: run.id }, { quiet: true });
   if (r.status === 200) { if (r.body.run) mergeRun(s, r.body.run); } else macroFail(r, 'Not stopped');
   renderChats();
 }
 // Output: a running macro's own session in a P9 terminal; a finished one shows the tail its end kept.
 // ponytail: no full log (S6 not built); a finished run keeps its last 40 lines, 4,000 characters at most.
-async function macroOutput(s, mid) {
-  const r = await outer.liveChat.call('macroOutput', { id: s.id, macro: mid }, { quiet: true });
+async function macroOutput(s, run) {
+  if (!run) return;
+  const r = await outer.liveChat.call('macroOutput', { id: s.id, macro: run.macro, run: run.id }, { quiet: true });
   if (r.body?.terminal) outer.showTerminal(r.body.terminal); else macroFail(r, 'Output did not open');
 }
-// The card's menu buttons carry data-more="pcard": the panel's window click leaves open a menu a [data-more] opened (panel.mjs),
-// and a non-empty value, as closeMenu reads an empty one as a node.
+// The card's menu button carries data-more="pcard-<chat>": the panel's window click leaves open a menu a [data-more] opened,
+// and closeMenu finds its opener by it wherever it is (panel.mjs, #645 N11).
 // ponytail: no key hint in the menu until PR3 binds macro keys; a hint for a key that does nothing reads as live.
-function macroMenu(s, b) {
-  if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu();
+// Each row shows what it runs or sends (#645 B1, S3): a hand-edited entry (trusted false) says so.
+function fillMenu(menu, s) {
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)), list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
-  if (project && s.live) { PCARD.read.delete('macros:' + project.id); loadCard(s, project); } // the list again, for edits made since
   const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
-  const r = b.getBoundingClientRect();
-  outer.openMenu(`<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
-    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" title="${esc(off ? NEED_TMUX : m.kind === 'prompt' ? 'Sends: ' + m.text : 'Runs: ' + m.command)}"${off ? ' disabled' : ''}>${macroIcon(m)}<span>${esc(m.name)}</span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
-    + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. Open this menu again to try again.' : 'No macros in this project yet.'}</div>` : '')
+  const dev = outer.focusOn?.('dev');
+  menu.innerHTML = `<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
+    + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
     + `<button role="menuitem" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
-    + `<button role="menuitem" data-pc-setup${project ? '' : ' disabled'}>${svg.gear}<span>Sprint Setup</span></button>`
-    + `<button role="menuitem" data-pc-dev title="Dev Focus opens on its own folder; Open Folder there picks this one">${svg.files}<span>Open in Dev Focus</span></button>`
-    + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`, { x: r.right - 240, y: r.bottom + 4 }, b);
-  const menu = document.querySelector('.lp-menu'); menu.classList.add('pc-menu');
+    + `<button role="menuitem" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
+    + `<button role="menuitem" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
+    + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`;
+  const done = fn => () => { outer.closeMenu(true); fn(); };
+  // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
+  menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
+  menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
+  menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
+}
+function macroMenu(s, b) {
+  if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu(true);
+  const r = b.getBoundingClientRect();
+  outer.openMenu('', { x: r.right - 240, y: r.bottom + 4 }, b);
+  const menu = document.querySelector('.lp-menu'); menu.classList.add('pc-menu'); menu.dataset.chat = s.id; fillMenu(menu, s);
+  menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
   const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
   if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
-  const done = fn => () => { outer.closeMenu(); fn(); };
-  menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = macros.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
-  menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openProject?.(s.project, s.id));
-  menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
+  else { const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - 240, innerWidth - m.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.height - 8)) + 'px'; }
+  if (s.live) reloadList(s); // the list again, for edits made since; it redraws this menu when it lands
 }
 function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
   const code = r.state === 'failed' && r.code != null ? ' · exit ' + r.code : '', open = PCARD.tails.has(r.id);
   const out = ended ? `<button type="button" class="pc-act" data-pc-tail="${esc(r.id)}" aria-expanded="${open}"${r.tail ? '' : ' disabled title="No output was kept"'}>Output</button>`
-    : `<button type="button" class="pc-act" data-pc-out="${esc(r.macro)}"${r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
-  const stop = ended ? '' : `<button type="button" class="pc-act" data-pc-stop="${esc(r.macro)}"${r.state === 'running' ? '' : ` disabled title="${r.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>Stop</button>`;
+    : `<button type="button" class="pc-act" data-pc-out="${esc(r.id)}"${r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
+  const stop = ended ? '' : `<button type="button" class="pc-act" data-pc-stop="${esc(r.id)}"${r.state === 'running' ? '' : ` disabled title="${r.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>Stop</button>`;
   return `<li class="pc-run" data-state="${esc(r.state)}"><span class="pc-dot" data-state="${esc(r.state)}"></span><span class="sp-main"><b class="truncate">${esc(r.name)}</b><span class="sp-item">${label}${code} · ${since(r.ended ?? r.started)}</span></span><span class="pc-acts">${stop}${out}</span>${open && r.tail ? `<pre class="pc-tail" aria-label="Last lines of its output">${esc(r.tail)}</pre>` : ''}</li>`;
 }
 function sprintSection(s, workers, project) {
@@ -442,30 +460,32 @@ function macroCard(s, bare) {
   if (!s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); loadCard(s, project);
   const list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
-  const last = new Map(); for (const r of s.mruns || []) if (!last.has(r.macro)) last.set(r.macro, r); // newest first: one row per macro
+  const rows = cardRows(s.mruns || []), last = new Map(rows.map(r => [r.macro, r])); // one row per macro, live first (#645 B9)
   const main = macros.find(m => m.id === list?.last) ?? macros[0], live = main && last.get(main.id), on = live && LIVE.includes(live.state);
   const refusedMain = main?.kind === 'command' && s.mrefused;
   const head = !project ? `<button type="button" class="pc-main" disabled title="This chat has no project">${svg.play}<span>No project</span></button>`
     : !main ? `<button type="button" class="pc-main" disabled title="Adding macros is not in this version yet">${svg.plus}<span>${list ? 'Add macro' : 'Macros'}</span></button>`
-    : on ? `<button type="button" class="pc-main" data-pc-stop="${esc(main.id)}" data-state="${live.state}"${live.state === 'running' ? ` title="Stop ${esc(main.name)}"` : ` disabled title="${live.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>${svg.stop}<span>${esc(main.name)}</span>${since(live.started)}</button>`
-    : `<button type="button" class="pc-main" data-pc-run="${esc(main.id)}"${refusedMain ? ` disabled title="${NEED_TMUX}"` : ` title="${esc(main.kind === 'prompt' ? 'Send ' + main.name : 'Run ' + main.name)}"`}>${macroIcon(main)}<span>${esc(main.name)}</span></button>`;
+    : on ? `<button type="button" class="pc-main" data-pc-stop="${esc(live.id)}" data-state="${live.state}"${live.state === 'running' ? ` title="Stop ${esc(main.name)}"` : ` disabled title="${live.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>${svg.stop}<span>${esc(main.name)}</span>${since(live.started)}</button>`
+    // #645 B1: one changed outside P9 never runs from here; the button opens the menu, which shows what it runs.
+    : main.trusted === false ? `<button type="button" class="pc-main" data-pc-check data-more="pccheck-${esc(s.id)}" aria-haspopup="menu" title="${esc(main.name)} was changed outside P9: check what it runs in the menu">${macroIcon(main)}<span>${esc(main.name)}</span><em class="pc-edited">Check</em></button>`
+    : `<button type="button" class="pc-main" data-pc-run="${esc(main.id)}"${refusedMain ? ` disabled title="${NEED_TMUX}"` : ` title="${esc((main.kind === 'prompt' ? 'Sends: ' + main.text : 'Runs: ' + main.command).slice(0, 300))}"`}>${macroIcon(main)}<span>${esc(main.name)}</span></button>`;
   const asks = workers.filter(k => k.pending && k.state === 'running').length, ready = workers.filter(k => workerStatus(k)[0] === 'ready').length;
-  const running = [...last.values()].filter(r => LIVE.includes(r.state)).length;
+  const running = rows.filter(r => LIVE.includes(r.state)).length;
   const sum = workers.length ? [workers.length + (workers.length === 1 ? ' worker' : ' workers'), asks && asks + ' need you', ready && ready + ' ready'].filter(Boolean).join(' · ')
     : s.sprintClosed ? 'Sprint closed' : running ? running + ' running' : project?.name ?? 'Macros';
-  const why = !project ? `<p class="pc-why">Macros belong to a project; this chat has none. <button type="button" class="sp-files" data-pc-move data-more="pcard" aria-haspopup="menu">Move to a project…</button></p>`
-    : list?.failed ? '<p class="pc-why">The macros did not load. Open the menu to try again.</p>'
+  const why = !project ? `<p class="pc-why">Macros belong to a project; this chat has none. <button type="button" class="sp-files" data-pc-move data-more="pcmove-${esc(s.id)}" aria-haspopup="menu">Move to a project…</button></p>`
+    : list?.failed ? '<p class="pc-why">The macros did not load. P9 tries again in a few seconds.</p>'
     : list && !macros.length ? '<p class="pc-why">No macros yet. A macro is a project command or prompt you run from here.</p>' : '';
   const choice = PCARD.folded.get(s.id), folded = choice ?? false;
   return `<aside class="pcard" data-pcard data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks}" aria-label="Macros">
-    <div class="sp-headbar"><span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard" data-pc-menu aria-haspopup="menu" aria-expanded="false" aria-label="Macros and Project Controls">${svg.chev}</button></span><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
+    <div class="sp-headbar"><span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
     <div class="sp-body">${s.live || outer.sampleView ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
-    ${last.size ? `<ul class="sp-rows pc-runs">${[...last.values()].map(r => runRow(s, r)).join('')}</ul>` : ''}${sprintSection(s, workers, project)}</div>
+    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
 const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats(),
-  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => { PCARD.macros.set(project, list); renderChats(); } }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
+  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => setMacros(project, list) }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
 // centered text column.
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
@@ -898,16 +918,19 @@ function paint(root, ss, only) {
     // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
     const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
     p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });
-    p.querySelectorAll('[data-pc-stop]').forEach(b => b.onclick = () => stopMacro(s, b.dataset.pcStop, b));
-    p.querySelectorAll('[data-pc-out]').forEach(b => b.onclick = () => macroOutput(s, b.dataset.pcOut));
+    const runOf = id => s.mruns?.find(r => r.id === id);
+    p.querySelectorAll('[data-pc-stop]').forEach(b => b.onclick = () => stopMacro(s, runOf(b.dataset.pcStop), b));
+    p.querySelectorAll('[data-pc-out]').forEach(b => b.onclick = () => macroOutput(s, runOf(b.dataset.pcOut)));
     p.querySelectorAll('[data-pc-tail]').forEach(b => b.onclick = () => { PCARD.tails.has(b.dataset.pcTail) ? PCARD.tails.delete(b.dataset.pcTail) : PCARD.tails.add(b.dataset.pcTail); renderChats(); });
     p.querySelectorAll('[data-pc-menu]').forEach(b => b.onclick = () => macroMenu(s, b));
+    p.querySelectorAll('[data-pc-check]').forEach(b => b.onclick = () => macroMenu(s, b));
     p.querySelectorAll('[data-pc-move]').forEach(b => b.onclick = () => { const r = b.getBoundingClientRect(); outer.chatMenu(s.id, { x: r.left, y: r.bottom + 4 }, b); });
     const goal = p.querySelector('[name=pcGoal]');
     if (goal) { goal.oninput = () => { s.goalDraft = goal.value; }; goal.onkeydown = e => { if (e.key === 'Enter') goal.blur(); if (e.key === 'Escape') { s.goalDraft = null; goal.value = s.goalLine ?? ''; goal.blur(); } };
-      goal.onchange = async () => { const text = goal.value.trim(); s.goalDraft = null; if (text === (s.goalLine ?? '')) return;
+      // #645 B7: the edit stays (goalDraft) until the daemon has it; a refused save keeps it in the box to fix or retry.
+      goal.onchange = async () => { const text = goal.value.trim(); if (text === (s.goalLine ?? '')) { s.goalDraft = null; return; }
         const r = s.live ? await outer.liveChat.call('goalLine', { id: s.id, text }, { quiet: true }) : { status: 200, body: { goal: text } };
-        if (r.status === 200) s.goalLine = r.body.goal; else macroFail(r, 'The goal line was not saved'); renderChats(); }; }
+        if (r.status === 200) { s.goalLine = r.body.goal; if (s.goalDraft?.trim() === text) s.goalDraft = null; } else macroFail(r.status === 400 ? { body: { error: 'goal-refused' } } : r, 'The goal line was not saved'); renderChats(); }; }
     p.querySelectorAll('[data-sprint-fold]').forEach(b => b.onclick = () => { PCARD.folded.set(s.id, b.getAttribute('aria-expanded') === 'true'); renderChats(); });
     p.querySelectorAll('[data-sprint-files]').forEach(b => b.onclick = () => outer.openProject?.(s.project, s.id));
     // 712: clearing a worker archives its chat (the daemon's archive, so every window and the sidebar agree; Archived view undoes it).
@@ -1424,11 +1447,11 @@ function applyChat(ev, into) {
   const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, when: new Date(ev.at).toTimeString().slice(0, 5), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) turnsOf.set(s.id, (turnsOf.get(s.id) || 0) + 1);
-      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); break;
+      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') reloadList(s); break; // U11: a macro's message recorded marks the last run
     // CP1: a message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;
-    case 'macro': if (d?.run?.id) mergeRun(s, d.run); break; // U11: a run's start and its end (the card's rows)
+    case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') reloadList(s); } break; // U11: a run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
@@ -1584,10 +1607,11 @@ async function loadChat() {
     // Gone from the list (deleted in the gap): dropped, as a launch would. The others go back to stubs with the list's state.
     outer.S.sessions = outer.S.sessions.filter(s => by.has(s.id));
     for (const s of outer.S.sessions) {
-      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
+      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
       for (const k of Object.keys(s)) delete s[k];
       Object.assign(s, stubOf(c), keep);
     }
+    reads.reset(); // #645 B6: the card's runs and lists went with the chats' state, so every card reads them again
     outer.liveChat.cursor = head.body.cursor; outer.keepUnseen();
     // New chats, fields, closed tabs (a stopped chat is hidden) and kept messages for a chat whose turn ended in the gap.
     caughtUp(listed);

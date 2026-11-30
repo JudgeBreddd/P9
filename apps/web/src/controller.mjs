@@ -1347,7 +1347,7 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   // A mode picked mid-turn goes as the next turn will set it (setMode: Codex's Plan is a pick, and any other mode turns it off), marked next:
   // a steer still goes into the running turn, which keeps its mode; what waits runs in this one.
   const n = { ...s, pick: { ...s.pick } }, keep = () => s.images = [...images, ...(s.images || [])]; s.modeNext && setMode(n, s.modeNext);
-  const stops = s.stops, body = { id: s.id, text, mode: sentMode(s.agent, n.mode), next: !!s.modeNext, ...(when && { when }), ...(s.modelPick && { model: s.modelPick }), ...(Object.keys(n.pick).length && { config: n.pick }), ...(macro && { macro }) };
+  const stops = s.stops, body = { id: s.id, text, mode: sentMode(s.agent, n.mode), next: !!s.modeNext, ...(when && { when }), ...(s.modelPick && { model: s.modelPick }), ...(Object.keys(n.pick).length && { config: n.pick }), ...(macro && { macro: macro.id, rev: macro.rev }) }; // macro: { id, rev } (U11), sent only as that entry is now
   // Review 9: Interrupt and send ('now') goes at once, not behind a send still waiting for its answer (up to SEND_CAP): the
   // daemon holds it, stops the running turn and sends it at that end. A send made after it still waits for both.
   // ponytail: an earlier send that has not reached the daemon yet (dropped links only, no outcome-unknown) may land after it.
@@ -1368,7 +1368,7 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   // Each as it is now (quoteNow), in the order sent, before the chips added since: one edited meanwhile comes back once, as
   // edited; one removed meanwhile stays gone; one a later send took (quoteSent) is that send's to give back.
   if (from) { const now = s.quotes || [], back = from.quotes.map(quoteNow).filter((q) => q && (now.includes(q) || (quoteSent.get(q) ?? from) === from)); s.quotes = [...new Set([...back, ...now])]; }
-  const back = from ? from.draft : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); return r.body?.error; }; // #638: the refusal's reason. O267: a turn that ran, or started meanwhile, stays shown
+  const back = from ? from.draft : macro ? '' : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); return r.body?.error; }; // #638: the refusal's reason. O267: a turn that ran, or started meanwhile, stays shown
 liveChat.approve = (s, optionId) => { const a = s.events.find(e => e.t === 'approval'); if (a) liveChat.call('answer', { id: s.id, request: a.request, answer: { optionId } }); };
 liveChat.answer = (s, vals) => {
   const q = s.events.find(e => e.t === 'question'); if (!q || q.unsupported) return;

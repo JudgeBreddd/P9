@@ -14,6 +14,8 @@ import { hasUserBus } from './process-tree.mjs';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 4000, live: 8, lines: 40, tail: 4000 };
 const refused = (status, error) => ({ status, error });
+// Output's line (server.mjs): a P9 terminal attached to one run's own session, by its exact name (=), never another's.
+export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
 
 const BOOLS = ['setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'];
 const FIELDS = ['name', 'icon', 'kind', 'command', 'text', 'key', 'url', ...BOOLS];
@@ -331,9 +333,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
 
   // Stop asks: running -> ending (stop), then settle. A starting run is refused, as a second click is; a kill that fails
   // answers 500 and leaves the row ending for the next Stop or poll.
-  async function stop(chat, mid) {
+  // run: the run the card showed (#645 N10). One that has ended answers as it ended; a run started since is never touched.
+  async function stop(chat, mid, run) {
+    if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
     await ready().catch(() => {});
     const live = db.prepare("SELECT * FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
+    if (run !== undefined && live?.id !== run) { const was = get(run); return was?.chat === chat && was.macro === mid ? { status: 200, run: view(was) } : refused(404, 'unknown-run'); }
     if (!live) return { status: 200, run: null };
     stillAuthorized();
     if (live.state === 'starting' && launching.has(live.id)) return refused(409, 'starting');
@@ -349,14 +354,30 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     stop,
     // refused: why no command can run here, known without starting anything (no tmux, off Linux, or no user bus, so P9's
     // tmux unit cannot be asked). A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
-    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC LIMIT 50').all(chat).map(view),
+    // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
+    // ponytail: at most 100 rows, live ones first (8 at most run at once); past 100 macros ever run here, the oldest ended drop.
+    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (state IN ('starting', 'running', 'ending')
+      OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
       ...((!tmux || !hasUserBus()) && { refused: 'macros-need-tmux' }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
-    // Output: the session of this chat's running run of that macro, for a P9 terminal to attach to (server.mjs).
-    output: (chat, mid) => { const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running'").get(chat, mid);
+    // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
+    output: (chat, mid, run) => { if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
+      const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
       return row ? { status: 200, session: row.session } : refused(409, 'not-running'); },
-    // A prompt macro the chat took (server.mjs, after the prompt route's answer): it becomes the project's last-run macro.
-    sent: (chat, mid) => { const at = link.row(chat); if (at?.project && ID.test(mid ?? '')) try { put('macro-last:' + at.project, mid); } catch {} },
+    // A prompt macro's send (the prompt route, before chat.prompt): it goes only as the entry the card showed (#645 B5), its
+    // rev and its text, else 409 macro-changed. rev is taken off the body. null: send it. The last-run mark is chat.mjs's.
+    async promptCheck(chat, body) {
+      if (!body || typeof body !== 'object' || body.macro === undefined) return null;
+      const { rev } = body; delete body.rev;
+      if (typeof body.macro !== 'string' || !ID.test(body.macro) || typeof rev !== 'string') return refused(400, 'request-refused');
+      const at = link.row(chat);
+      if (!at) return refused(404, 'unknown-conversation');
+      if (!at.project || !home) return refused(409, 'no-project');
+      let macros; try { ({ macros } = await read(at.project)); } catch { return refused(500, 'macros-unreadable'); }
+      const same = macros.filter((m) => m.id === body.macro);
+      if (!same.length) return refused(404, 'unknown-macro');
+      return same.some((m) => revOf(m) === rev && m.kind === 'prompt' && m.text === body.text) ? null : refused(409, 'macro-changed');
+    },
     // The card's goal line: the owner's note to themself, one line of at most 500 characters, never sent to the agent. Empty removes it.
     goalLine(chat, text) {
       if (!link.row(chat)) return refused(404, 'unknown-conversation');
