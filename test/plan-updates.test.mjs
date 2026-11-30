@@ -95,7 +95,7 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
   // #630 r1: the open Plan sheet belongs to its chat: moving to another chat (by link) closes it, not fills it with that chat's plan.
   const other = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'hello' });
-  await until(async () => (await events(other)).some((e) => e.type === 'connected'), 'the other chat connected');
+  await until(async () => (await events(other)).some((e) => e.type === 'turn-end'), 'the other chat answered hello'); // its next prompt isn't sent into a running turn
   await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'plan step 1' });
   await until(async () => (await plans(other)).length === 1, 'the other chat has a plan');
   await until(async () => page.evaluate((o) => [...document.querySelectorAll('#conversation option')].some((x) => x.value === o), other), 'the phone lists the other chat');
