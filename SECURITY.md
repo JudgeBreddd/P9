@@ -1401,7 +1401,8 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   sprint's lead, its chats, the lead's parent and the row's named chat, at most 20 messages, each marked as not from you.
 - **The library.** Scripts you want in more than one sprint are kept in a library: rows of the same four fields, at
   most 100, held in P9's database (the `prefs` table, key `sprint-scripts`), not in a file, so no agent's file tools
-  reach it and one library serves every project. It is the same list the Macro card will read. The Sprint scripts
+  reach it and one library serves every project. It stays its own list: the Macro card's Sprint Setup entry opens
+  it, and macros (§ Macros) never read it. The Sprint scripts
   window on the project page lists three things for a sprint: the scripts approved at Start, the rows of its
   `hooks.json`, and the library; it makes, edits and removes a row in either place, saves a sprint's row to the
   library and adds a library row to the sprint. The agent's tools do the same, checked by the same code:
@@ -1638,6 +1639,45 @@ daemon finds the folder from the chat's project at every request; another projec
 `state/` are asked as before. Writes, edits and commands (a shell command that reads a file included) are asked as
 before, the agent lock still refuses everything, and taking the chat out of the project ends it. Each such answer is
 kept as an `auto-allowed` event in the chat. Codex is unchanged: its sandbox reads without asking in every mode.
+
+## Macros
+
+A macro (U11) is a command or a prompt saved on a project, run in a chat's folder by a click, a key, an agent tool or
+the phone. This section covers the daemon core: the store, command runs, stop, Stop All and a restart. Prompt macros are
+stored but sent by the ordinary send path; the hooks that run a macro without a click come later and are not in it.
+
+- **Where macros live (S2).** Only in P9's own folder, `projects/<id>/macros.json` beside the project's record, written
+  whole (a temp file renamed over the old one). Never from the work folder or a repository, so a cloned repository
+  cannot plant one. A route's project id must be a project's UUID; an entry the form would refuse (a hand edit) is left
+  out of the list and never runs.
+- **What runs, and who asked (S1).** A command runs only when you click it or press its key on the desktop, or run it
+  from the phone (an agent's tool for it comes with its approval, later); each run records which. A run of a macro that
+  is already live in that chat is refused (409, quietly for a key). The
+  command runs as the pane's own process, `$SHELL -c <command>`, never typed into a shell. The phone may list, run and
+  stop macros; saving and deleting one are desktop-only (403 on the phone listener, S10).
+- **A file changed outside P9 (S3).** P9 keeps a hash of the file as it last wrote it in its database (`prefs`,
+  `macros-hash:<project>`), not in the file, so an agent's file tools cannot forge it. The list says `trusted: false`
+  when the file no longer matches; a save in P9 trusts it again. The hash is written after the file, so a crash between
+  the two leaves it untrusted, never the reverse. Hooks (later) run only from a trusted file; a click shows the command
+  it runs, so clicks still work.
+- **Its environment (S5).** A run gets `childEnv` (no P9 token, no key from the daemon's own environment) plus
+  `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER`. On Linux each run is a session in P9's own tmux server (the terminals' one,
+  so Stop All and the server's limits cover it), named `p9-macro-<run id>`; a stop kills only that session, and the
+  poll and a restart look only at sessions with that prefix. A folder that ends in `;` (tmux's own separator) is
+  refused. Elsewhere a run is a child of the daemon and a restart finds it lost.
+- **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60, one live run per chat and
+  macro, 8 live runs per daemon (429 past that). Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
+  http(s) on localhost, 127.0.0.1 or [::1] with a port. Prompt macros refuse the hook and preview switches.
+- **A failed run's output (S7).** When a command ends with a code other than 0, the last 40 lines of its output (at most
+  4000 characters) are parked in the chat once, as a note from P9 itself: labeled as the command's output and not
+  instructions, fenced with a fence longer than any in the output, and with `[P9:` in it changed so it cannot pass as
+  P9's own line. The run's end, the note and the chat's `macro` event are one database transaction, so a crash parks
+  it once or not at all. A run that ends 0 parks nothing.
+- **A run's record.** Each run is a row in the ledger's `macro_runs` (starting, running, stopping, then ok, failed,
+  stopped or lost). A poll every 2 s, only while a run is live, ends a run whose pane has exited; it never ends a run
+  still starting. The session keeps its pane after the command exits (set in the same tmux call that makes it), so a command that ends at once still leaves its exit code. Server Stop All stops macro runs before the
+  terminals, so they end stopped, not lost. A daemon restart ends a run whose pane exited with its code, keeps one
+  still running and marks one with no session lost.
 
 ## Repository checks
 

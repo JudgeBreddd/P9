@@ -2455,6 +2455,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // S13 (delegate.mjs pause_sprint / resume_sprint and the project page's buttons). pause: false when already paused.
     paused: (lead) => pausedOf(lead) !== null,
     closing: () => closing, // shutdown has begun (sprint-hooks.mjs: the every timer stops and launches nothing more)
+    // U11 Macros (macros.mjs): what a run needs of its chat. park: a note from P9 the chat shows and its agent gets with
+    // its next prompt (a failed run's output), kept over a restart like every parked note.
+    macroLink: {
+      row: (id) => (ID.test(id ?? '') ? row(id) : null), emit, cwd: (conversation) => startOf(conversation),
+      project: (id) => projects.record(id), projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null,
+      park: (id, text) => { waitingFor(id); const body = { text }; notes.set(body, noteCount += 1); senders.set(body, 'p9'); return park(id, body); },
+    },
     lastMode,
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
