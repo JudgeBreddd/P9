@@ -154,7 +154,9 @@ test('test 4: Stop while starting is refused; a poll leaves it; a failed launch 
   assert.deepEqual(await sessions(s), []);
 });
 
-test('test 4b: Locate moves the chats before saving, refuses runs meanwhile, and puts the chats back when the save fails', async (t) => {
+// A linked project and a chat on the real chat.mjs and projects.mjs, with the project record's save (replace: a temp file,
+// then rename) held or failed through `hold`.
+async function located(t) {
   const { createChat } = await import('../apps/server/chat.mjs');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-locate-'));
   for (const name of ['site', 'site2', 'site3']) await mkdir(path.join(dir, name));
@@ -163,37 +165,61 @@ test('test 4b: Locate moves the chats before saving, refuses runs meanwhile, and
   t.after(() => chat.shutdown());
   const project = (await chat.projects.create({ name: 'Site', work: { kind: 'linked', folder: 'site' } })).project.id;
   const id = (await chat.create({ provider: 'claude', project })).conversation;
+  const rename = fsp.rename, l = { dir, ledger, chat, project, id, hold: null };
+  fsp.rename = async (from, to) => { if (to.endsWith('project.json') && l.hold) await l.hold(); return rename(from, to); };
+  syncBuiltinESMExports();
+  t.after(() => { fsp.rename = rename; syncBuiltinESMExports(); });
+  l.folderOf = (chatId) => ledger.db.prepare('SELECT folder FROM conversations WHERE id = ?').get(chatId).folder;
+  l.recorded = async () => (await chat.projects.record(project)).work.folder;
+  return l;
+}
+const diskFull = () => Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+
+test('test 4b: a failed Locate never starts an agent or a run in the new folder; a Locate that saves moves the chats', async (t) => {
+  const l = await located(t), { dir, ledger, chat, project, id } = l, gate = held();
   const s = { db: ledger.db, dir, project, chat: id }, tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-runs-tmux-'));
   const tmux = (args) => run('tmux', ['-L', 'p9l-' + process.pid, ...args], { env: { ...process.env, TMUX_TMPDIR: tmp }, timeout: 5000 });
   t.after(() => tmux(['kill-server']).catch(() => {}));
   const macros = createMacros({ db: ledger.db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux });
   const m = await saved(s, macros, { command: 'pwd > "$P9_CHAT_FOLDER/../where.txt"; sleep 30' });
-  // The project record's save (replace: a temp file, then rename) is held, then made to fail.
-  const rename = fsp.rename, gate = held();
-  let hold = null;
-  fsp.rename = async (from, to) => { if (to.endsWith('project.json') && hold) await hold(); return rename(from, to); };
-  syncBuiltinESMExports();
-  t.after(() => { fsp.rename = rename; syncBuiltinESMExports(); });
-  const folderOf = (chatId) => ledger.db.prepare('SELECT folder FROM conversations WHERE id = ?').get(chatId).folder;
-  hold = () => gate.gate;
+  // The save is held, then fails. Meanwhile a fresh agent starts in the chat, and a run is refused.
+  l.hold = () => gate.gate.then(() => { throw diskFull(); });
   const locating = chat.projects.relocate(project, { folder: 'site2' });
   await wait(50);
-  assert.equal(folderOf(id), 'site2', 'the chats move before the save');
-  assert.deepEqual(await go(s, macros, m), { status: 409, error: 'chat-changed' }, 'no run while the Locate is saving');
+  assert.deepEqual(await go(s, macros, m), { status: 409, error: 'chat-changed' }, 'no run while the Locate is in flight');
+  assert.equal((await chat.prompt(id, { text: 'cwd' })).status, 202);
+  const said = () => ledger.db.prepare("SELECT data FROM events WHERE conversation = ? AND data LIKE '%cwd:new:%'").get(id)?.data;
+  for (let i = 0; i < 200 && !said(); i++) await wait(50);
   gate.free();
-  assert.equal((await locating).status, 200);
-  hold = null;
+  await assert.rejects(locating, /disk full/);
+  assert.match(said(), /cwd:new:[^"]*\/site"/, 'the agent started in the old folder: ' + said());
+  assert.deepEqual([l.folderOf(id), await l.recorded()], ['site', 'site']);
+  // A Locate that saves: the record, then the chats, and a run starts in the new folder.
+  l.hold = null;
+  assert.equal((await chat.projects.relocate(project, { folder: 'site2' })).status, 200);
+  assert.deepEqual([l.folderOf(id), await l.recorded()], ['site2', 'site2']);
   const started = await go(s, macros, m);
   assert.equal(started.status, 201, JSON.stringify(started));
   for (let i = 0; i < 100 && !existsSync(path.join(dir, 'where.txt')); i++) await wait(50);
   assert.equal((await readFile(path.join(dir, 'where.txt'), 'utf8')).trim(), await fsp.realpath(path.join(dir, 'site2')));
   await macros.stop(id, m.id);
-  // A save that fails: the chats it moved go back; one already on the new folder before the Locate stays there.
-  const other = (await chat.create({ provider: 'claude', project })).conversation;
-  ledger.db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run('site3', other);
-  hold = async () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
-  await assert.rejects(chat.projects.relocate(project, { folder: 'site3' }), /disk full/);
-  assert.deepEqual([folderOf(id), folderOf(other)], ['site2', 'site3']);
+});
+
+test('test 4d: a second Locate of a project while one is saving is refused; record and chats end in one folder', async (t) => {
+  const l = await located(t), gate = held();
+  l.hold = () => gate.gate;
+  const first = l.chat.projects.relocate(l.project, { folder: 'site2' });
+  await wait(50);
+  const second = l.chat.projects.relocate(l.project, { folder: 'site3' });
+  await wait(50);
+  gate.free();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(await l.recorded(), l.folderOf(l.id), 'the record and the chats agree');
+  assert.deepEqual([a.status, b], [200, { status: 409, error: 'locating' }]);
+  assert.deepEqual([l.folderOf(l.id), await l.recorded()], ['site2', 'site2']);
+  l.hold = null;
+  assert.equal((await l.chat.projects.relocate(l.project, { folder: 'site3' })).status, 200, 'the guard is cleared once the Locate ends');
+  assert.deepEqual([l.folderOf(l.id), await l.recorded()], ['site3', 'site3']);
 });
 
 test('test 4c: exit 3 then Stop within one poll interval ends failed with code 3 and one note', async (t) => {
@@ -336,6 +362,128 @@ test('test 9 (R1): a poll that began while starting never marks the run lost', a
   assert.equal((await go(s, macros, m)).status, 201);
   await macros.tick();
   assert.equal(runs(s)[0].state, 'running');
+  assert.equal((await macros.stop(s.chat, m.id)).run.state, 'stopped');
+});
+
+test('blocker 3: a launch whose own write fails is not left starting: Stop ends one, the poll the other, with no restart', async (t) => {
+  const s = await setup(t);
+  let noReply = false;
+  const macros = make(s, { tmux: async (args) => { if (args[0] === 'new-session' && noReply) { await s.tmux(args); throw new Error('no reply'); } return s.tmux(args); } });
+  const a = await saved(s, macros, { name: 'A', command: 'sleep 30' }), b = await saved(s, macros, { name: 'B', command: 'sleep 30' });
+  const failOnce = (when) => s.db.exec(`CREATE TRIGGER fail_once BEFORE UPDATE ON macro_runs WHEN ${when} BEGIN SELECT RAISE(ABORT, 'no-write'); END`);
+  // A: tmux starts it and the write into running fails once.
+  failOnce("NEW.state = 'running'");
+  const first = await go(s, macros, a).catch((error) => ({ thrown: error.message }));
+  s.db.exec('DROP TRIGGER fail_once');
+  assert.equal(runs(s)[0].state, 'starting');
+  const stopped = await macros.stop(s.chat, a.id);
+  assert.deepEqual([stopped.status, stopped.run?.state], [200, 'stopped'], JSON.stringify(stopped));
+  assert.deepEqual(first, { status: 500, error: 'macro-start-failed' });
+  // B: tmux makes the session, its reply fails, and the write into ending fails once.
+  noReply = true;
+  failOnce("NEW.state = 'ending' AND OLD.state = 'starting'");
+  const second = await go(s, macros, b).catch((error) => ({ thrown: error.message }));
+  s.db.exec('DROP TRIGGER fail_once');
+  await macros.tick();
+  assert.deepEqual(runs(s).map((r) => [r.name, r.state]), [['A', 'stopped'], ['B', 'lost']]);
+  assert.deepEqual(await sessions(s), []);
+  assert.deepEqual(second, { status: 500, error: 'macro-start-failed' });
+});
+
+test('blocker 4: a permission error or no tmux binary is not "gone": the run stays tracked and Stop answers 500', async (t) => {
+  const s = await setup(t);
+  let fail = null;
+  const macros = make(s, { tmux: async (args) => { if (fail && args[0] !== 'new-session') throw fail(); return s.tmux(args); } });
+  const errors = [() => Object.assign(new Error('Command failed'), { stderr: 'error connecting to /tmp/p9-tmux/p9 (Permission denied)\n' }), () => new Error('tmux-not-found')];
+  for (const [i, error] of errors.entries()) {
+    const m = await saved(s, macros, { name: 'M' + i, command: 'sleep 30' }), id = (await go(s, macros, m)).run.id;
+    const state = () => s.db.prepare('SELECT state FROM macro_runs WHERE id = ?').get(id).state;
+    fail = error;
+    await macros.tick().catch(() => {});
+    assert.equal(state(), 'running', 'the poll does not call it lost: ' + i);
+    assert.deepEqual(await macros.stop(s.chat, m.id), { status: 500, error: 'cleanup-failed' });
+    assert.equal(state(), 'ending');
+    fail = null;
+    assert.equal((await macros.stop(s.chat, m.id)).run.state, 'stopped');
+  }
+  assert.deepEqual(await sessions(s), []);
+});
+
+test('blocker 5: a first poll that fails at boot is tried again by the timer, with no run or Stop', async (t) => {
+  const s = await setup(t);
+  make(s); // the table
+  const id = randomUUID();
+  const pane = (await s.tmux(['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'p9m-' + id, '--', '/bin/sh', '-c', 'echo bye; exit 5\n',
+    ';', 'set-option', '-t', '=p9m-' + id + ':', 'remain-on-exit', 'on'])).stdout.trim();
+  s.db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, pane, started) VALUES (?, ?, ?, ?, 'M', 'x', 'click', 'running', ?, ?, ?)")
+    .run(id, s.chat, s.project, randomUUID(), 'p9m-' + id, pane, Date.now());
+  let fails = 1;
+  const macros = make(s, { tmux: async (args) => { if (args[0] === 'list-panes' && fails-- > 0) throw new Error('timed out'); return s.tmux(args); } });
+  await macros.recovered().catch(() => {});
+  const state = () => s.db.prepare('SELECT state, code FROM macro_runs WHERE id = ?').get(id);
+  for (let i = 0; i < 60 && state().state === 'running'; i++) await wait(100);
+  assert.deepEqual({ ...state() }, { state: 'failed', code: 5 });
+  assert.deepEqual(await sessions(s), []);
+});
+
+test('blocker 6: a pane id now in another session (tmux reused it) is never read: its output reaches no note', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const other = (await s.tmux(['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'other', '--', '/bin/sh', '-c', 'echo other-secret; exit 4\n',
+    ';', 'set-option', '-t', '=other:', 'remain-on-exit', 'on'])).stdout.trim();
+  const a = await saved(s, macros, { name: 'A', command: 'sleep 30' }), b = await saved(s, macros, { name: 'B', command: 'sleep 30' });
+  await go(s, macros, a);
+  const rb = (await go(s, macros, b)).run.id;
+  await wait(300);
+  s.db.prepare('UPDATE macro_runs SET pane = ?').run(other); // as after a tmux restart that gave the old ids to other panes
+  assert.equal((await macros.stop(s.chat, a.id)).run.state, 'stopped', 'Stop reads no other pane before its kill');
+  assert.equal((await ended(s, macros, rb)).state, 'lost', 'the poll reads no other pane');
+  assert.deepEqual(runs(s).map((r) => r.tail), [null, null]);
+  assert.deepEqual(notes(s), []);
+  assert.deepEqual(await sessions(s), ['other']);
+});
+
+test('blocker 7: a pane list that fails during Stop leaves the run ending; the next Stop still ends it failed with one note', async (t) => {
+  const s = await setup(t);
+  let failOnce = false;
+  const macros = make(s, { tmux: async (args) => { if (args[0] === 'list-panes' && failOnce) { failOnce = false; throw new Error('busy'); } return s.tmux(args); } });
+  const m = await saved(s, macros, { command: 'echo bad; exit 3' }), started = await go(s, macros, m);
+  await exited(s, started.run.id);
+  failOnce = true;
+  assert.deepEqual(await macros.stop(s.chat, m.id), { status: 500, error: 'cleanup-failed' });
+  assert.equal(runs(s)[0].state, 'ending');
+  const stopped = await macros.stop(s.chat, m.id);
+  assert.deepEqual([stopped.run.state, stopped.run.code], ['failed', 3]);
+  assert.equal(notes(s).length, 1);
+  assert.match(notes(s)[0], /\nbad\n/);
+});
+
+test('blocker 8: a folder removed while tmux starts: the command never runs in another folder and the run ends failed', async (t) => {
+  const s = await setup(t), { gate, free } = held(), asked = held(), folder = path.join(s.dir, 'work'), mark = path.join(s.dir, 'ran.txt');
+  await mkdir(folder);
+  const macros = make(s, { link: { ...s.link, cwd: async () => folder }, tmux: async (args) => { if (args[0] === 'new-session') { asked.free(); await gate; } return s.tmux(args); } });
+  const m = await saved(s, macros, { command: `pwd > '${mark}'` });
+  const running = go(s, macros, m);
+  await asked.gate;
+  await fsp.rename(folder, folder + '-gone');
+  free();
+  const started = await running;
+  assert.equal(started.status, 201, JSON.stringify(started));
+  const row = await ended(s, macros, started.run.id);
+  assert.equal(existsSync(mark), false, 'ran in: ' + (existsSync(mark) ? await readFile(mark, 'utf8') : ''));
+  assert.deepEqual([row.state, row.code], ['failed', 1]);
+});
+
+test('blocker 9: a turn that ends while the run looks up its folders does not refuse it', async (t) => {
+  const s = await setup(t), { gate, free } = held();
+  s.chats.set(s.chat, { ...s.chats.get(s.chat), state: 'turn' });
+  const macros = make(s, { link: { ...s.link, cwd: async () => { await gate; return s.dir; } } });
+  const m = await saved(s, macros, { command: 'sleep 30' });
+  const running = go(s, macros, m);
+  await wait(50);
+  s.chats.set(s.chat, { ...s.chats.get(s.chat), state: 'running' });
+  free();
+  const started = await running;
+  assert.equal(started.status, 201, JSON.stringify(started));
   assert.equal((await macros.stop(s.chat, m.id)).run.state, 'stopped');
 });
 

@@ -1666,21 +1666,28 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
   http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
-- **Where a run runs.** A command run is `$SHELL -c <command>` as the first pane of its own session (`p9m-<run id>`) in
+- **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
   P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in
   the same tmux call that makes the session, so an instant exit keeps its code. Its folder is the chat's start folder,
-  with `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER` set; a folder that ends in `;` (tmux's own separator) is refused. Runs
+  with `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER` set; `/bin/sh` enters `$P9_CHAT_FOLDER` and exits 1 if it cannot (tmux
+  falls back to the home folder for a folder that is gone), then execs `$SHELL -c <command>`, so the command never runs
+  elsewhere. A
+  folder that ends in `;` (tmux's own separator) is refused. Runs
   need tmux: without it a run is refused 503 `macros-need-tmux` and the store still works. 8 live runs per daemon, one
   per chat and macro.
 - **What a run runs (S3).** A run names the `rev` it was shown; a macro whose entry changed since is refused 409
   `macro-changed`, so a run never runs text the user did not see. The chat is read again, with nothing awaited before
-  the run is recorded, after its folders are found: a chat deleted, moved to another project or folder, or whose
-  project's Locate is saving, is refused 409 `chat-changed`. Locate moves the chats before it saves the project record
-  and puts back the ones it moved if the save fails.
+  the run is recorded, after its folders are found: a chat deleted, moving, moved to another project or folder, or
+  whose project has a Locate in flight, is refused 409 `chat-changed`. One Locate per project runs at a time (a second
+  is refused 409 `locating`); it saves the project record, then moves the chats.
 - **Ending a run.** A run's session name is recorded before tmux is called and its pane id from tmux's reply; neither
-  is cleared. A run ends only once its session is confirmed gone (killed, or tmux has no such session or no server);
-  until then it stays `ending`, and Stop, the 2 s poll and a restart try again. Stop on a run still starting is refused
-  409 `starting`; a kill that fails answers 500 `cleanup-failed`. Stop All waits for every macro stop to settle before
+  is cleared. A pane id counts as the run's only while it is in the run's session (tmux reuses ids after a restart),
+  and its output is read in the same tmux call that names its session, so another session's output is never read. A
+  run ends only once its session is confirmed gone (killed, or tmux answers no such session or no server; a
+  permission error, a timeout or no tmux binary is not "gone"); until then it stays `ending`, and Stop, the 2 s poll
+  and a restart try again. Stop on a run whose launch is in flight is refused 409 `starting`; a starting run with no
+  launch (a restart, or a launch whose own write failed) is lost or stopped and its session killed. A kill that fails
+  answers 500 `cleanup-failed`. Stop All waits for every macro stop to settle before
   the terminals stop, and reports `cleanup-failed` if any did not.
 - **The failure note (S7).** A run that ends with a code other than 0 (or could not start) parks one note in its chat:
   a fixed P9 line, then the macro's name and the last 40 lines (at most 4000 characters) of its output in a fence

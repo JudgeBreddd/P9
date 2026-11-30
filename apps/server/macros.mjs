@@ -125,12 +125,14 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // another path got there first, and the caller settles anyway.
   const toEnding = (id, from, why, code = null, tail = null) => db.prepare("UPDATE macro_runs SET state = 'ending', why = ?, code = ?, tail = ? WHERE id = ? AND state = ?")
     .run(why, code, tail, id, from).changes > 0;
-  const NONE = /can't find session|no server running|failed to connect|error connecting|No such file/i;
-  const gone = (error) => error.message === 'tmux-not-found' || NONE.test(String(error.stderr ?? error.message));
+  // tmux's own answers for "no such session" and "no server". Anything else (permission, a timeout, no tmux binary)
+  // throws, so the run stays tracked and Stop answers 500 rather than a run being called gone while it may be alive.
+  const NONE = /can't find session|session not found|no server running|error connecting to .* \((No such file or directory|Connection refused)\)/;
+  const gone = (error) => NONE.test(String(error.stderr ?? ''));
   // Resolves once the session is gone (killed now, or already); rejects when it may still be alive.
   const kill = (row) => tmux(['kill-session', '-t', '=' + row.session]).then(() => {}, (error) => { if (!gone(error)) throw error; });
   // Every pane of P9's tmux server: pane id -> { session, dead, code }, and the sessions. A command a signal ended has no
-  // status: its code is 128 + the signal, as a shell reports it. No server, or no tmux at all: no sessions, so every run's is gone.
+  // status: its code is 128 + the signal, as a shell reports it. No server: no sessions, so every run's is gone.
   async function panes() {
     try {
       const { stdout } = await tmux(['list-panes', '-a', '-F', '#{pane_id} #{session_name} #{pane_dead} #{pane_dead_status} #{pane_dead_signal}']);
@@ -147,7 +149,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     if (/^Pane is dead \(/.test(lines.at(-1) ?? '')) lines.pop(); // tmux's own line under a dead pane
     return lines.slice(-LIMITS.lines).join('\n').replace(/\s+$/, '').slice(-LIMITS.tail);
   };
-  const capture = (pane) => tmux(['capture-pane', '-p', '-S', '-' + LIMITS.lines * 2, '-t', pane]).then(({ stdout }) => cut(stdout));
+  // A pane id is only the run's while it sits in the run's session: tmux reuses ids after a restart. capture asks for the
+  // pane's session in the same tmux call as its output, so another session's output is never read.
+  const paneOf = (now, row) => { const pane = now.panes.get(row.pane); return pane?.session === row.session ? pane : null; };
+  const capture = (row) => tmux(['display-message', '-p', '-t', row.pane, '#{session_name}', ';', 'capture-pane', '-p', '-S', '-' + LIMITS.lines * 2, '-t', row.pane])
+    .then(({ stdout }) => {
+      const [session, ...text] = stdout.split('\n');
+      if (session !== row.session) throw new Error('not-this-run');
+      return cut(text.join('\n'));
+    });
   // A failed run's note (S7): a fixed P9 line, then the macro's name and its output in a fence longer than any inside.
   // "[P9:" inside is changed as chat.mjs quotes another agent's text, so it cannot pass as P9's own line.
   const noteOf = (run) => {
@@ -184,25 +194,27 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     const row = get(id);
     if (row?.state !== 'ending') return row;
     if (row.pane && row.why !== 'exit') {
-      const pane = (await panes().catch(() => null))?.panes.get(row.pane);
+      const pane = paneOf(await panes(), row); // a failed read throws: the row stays ending and the next try still sees the exit
       if (pane?.dead) db.prepare("UPDATE macro_runs SET why = 'exit', code = ?, tail = ? WHERE id = ? AND state = 'ending' AND why <> 'exit'")
-        .run(pane.code, await capture(row.pane).catch(() => UNREAD), id);
+        .run(pane.code, await capture(row).catch(() => UNREAD), id);
     }
     await kill(row);
     return finish(id);
   }
 
-  // The poll: every 2 s while a run is live. A starting row belongs to its launch (R1) and is never touched here.
+  // The poll: every 2 s while a run is live. A starting row belongs to its launch while the launch is in flight (R1). One
+  // with no launch (a restart, or a launch whose own write failed) is lost, and its session killed.
   const misses = new Set(); // runs whose output read failed once; the next failure gives up on it
+  const launching = new Set(); // ids whose run() is between its first write and its answer
   async function step(row, now) {
-    if (row.state === 'starting') return;
-    const there = now.sessions.has(row.session), pane = now.panes.get(row.pane);
+    if (row.state === 'starting' && (launching.has(row.id) || !toEnding(row.id, 'starting', 'lost'))) return;
+    const there = now.sessions.has(row.session), pane = paneOf(now, row);
     if (row.state === 'running') {
       if (there && pane && !pane.dead) return;
       if (!there || !pane) toEnding(row.id, 'running', 'lost');
       else {
         let tail;
-        try { tail = await capture(row.pane); } catch { if (!misses.has(row.id)) return void misses.add(row.id); tail = UNREAD; }
+        try { tail = await capture(row); } catch { if (!misses.has(row.id)) return void misses.add(row.id); tail = UNREAD; }
         toEnding(row.id, 'running', 'exit', pane.code, tail);
       }
     }
@@ -218,13 +230,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   })().finally(() => { ticking = null; });
   // ponytail: one list-panes every 2 s while a run is live (ceiling: 8 live runs per daemon); none when none is.
   const watch = () => { if (!timer && liveRows().length) { timer = setInterval(() => tick().catch(() => {}), 2000); timer.unref(); } };
-  // Boot: no launch survives a restart, so a starting row is lost (its session, if tmux made one, is killed); every other
-  // live row is polled as usual.
-  async function boot() {
-    for (const row of liveRows()) if (row.state === 'starting') toEnding(row.id, 'starting', 'lost');
-    if (liveRows().length) await tick();
-    watch();
-  }
+  // Boot: the poll is installed first, so a first poll that fails is tried again in 2 s. No launch survives a restart:
+  // its starting rows are lost (step, above).
+  const boot = () => { watch(); return tick(); };
   let recovered = tmux ? boot() : Promise.resolve();
   recovered.catch(() => {});
   const ready = () => recovered.catch(() => (recovered = boot()));
@@ -251,30 +259,36 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       try { [cwd, folder] = await Promise.all([link.cwd(at), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
       // Nothing is awaited from here to tx1. A chat deleted, moved, located elsewhere or being located meanwhile is refused.
       const now = link.row(chat);
-      if (!now || now.project !== at.project || now.folder !== at.folder || now.state !== at.state || link.relocating(at.project)) return refused(409, 'chat-changed');
+      if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state) || link.relocating(at.project)) return refused(409, 'chat-changed');
       stillAuthorized();
       const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
       if (liveRows().length >= LIMITS.live) return refused(429, 'too-many-runs');
       // The command is the pane's own process ($SHELL -c), never typed; remain-on-exit is set in the same tmux call (R2),
       // so a command that ends at once still leaves its pane and code. tmux ends a command at an argument ending in ';'.
+      // tmux starts a pane in the home folder when -c is gone (removed meanwhile), so /bin/sh enters the chat's folder
+      // first, or exits 1, then execs $SHELL: the command never runs elsewhere, whatever the user's shell is.
       const id = randomUUID(), session = 'p9m-' + id; // not p9-: the terminals list only their own
       const env = { PATH: childEnv().PATH, P9_PROJECT_FOLDER: folder ?? cwd, P9_CHAT_FOLDER: cwd };
       const args = ['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
-        '--', childEnv().SHELL || '/bin/sh', '-c', macro.command + '\n', ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
+        '--', '/bin/sh', '-c', 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"', childEnv().SHELL || '/bin/sh', macro.command + '\n', ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
       db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?)")
         .run(id, chat, at.project, mid, macro.name, macro.command, trigger, session, Date.now());
+      launching.add(id);
       watch();
       let pane = null;
-      try { pane = (await tmux(args)).stdout.trim(); } catch {}
-      if (!/^%\d+$/.test(pane ?? '')) {
-        // tmux may have made the session before its reply failed: it is killed, or the row stays ending for the next try.
-        toEnding(id, 'starting', 'launch');
-        await settle(id).catch(() => {});
-        return refused(500, 'macro-start-failed');
-      }
-      db.prepare("UPDATE macro_runs SET state = 'running', pane = ? WHERE id = ? AND state = 'starting'").run(pane, id);
+      try {
+        try { pane = (await tmux(args)).stdout.trim(); } catch {}
+        if (!/^%\d+$/.test(pane ?? '')) {
+          // tmux may have made the session before its reply failed: it is killed, or the row stays ending for the next try.
+          toEnding(id, 'starting', 'launch');
+          await settle(id).catch(() => {});
+          return refused(500, 'macro-start-failed');
+        }
+        db.prepare("UPDATE macro_runs SET state = 'running', pane = ? WHERE id = ? AND state = 'starting'").run(pane, id);
+      } catch { return refused(500, 'macro-start-failed'); } // a write failed: the row stays starting, the poll or Stop ends it
+      finally { launching.delete(id); }
       const started = get(id);
       try { link.record(chat, 'macro', { run: view(started) }); link.publish(chat, 'macro'); } catch {} // the card's own; its end is the one kept
       return { status: 201, run: view(started) };
@@ -288,9 +302,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     const live = db.prepare("SELECT * FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
     if (!live) return { status: 200, run: null };
     stillAuthorized();
-    if (live.state === 'starting') return refused(409, 'starting');
+    if (live.state === 'starting' && launching.has(live.id)) return refused(409, 'starting');
     try {
-      if (live.state === 'running') toEnding(live.id, 'running', 'stop');
+      if (live.state !== 'ending') toEnding(live.id, live.state, 'stop');
       return { status: 200, run: view(await settle(live.id)) };
     } catch { return refused(500, 'cleanup-failed'); }
   }
