@@ -107,6 +107,11 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   await page.keyboard.press('Control+Digit0'); await zoomIs(1, 'Ctrl 0');
   await pick('Zoom in'); await zoomIs(1.1, 'the Zoom in row');
   await pick('Reset zoom'); await zoomIs(1, 'the Reset zoom row');
+  // O312: keys pressed faster than the save comes back each take a step (each built on the last saved zoom before).
+  // Sent in one go, so none waits for the save before it (key presses one by one are slower than the save).
+  await page.evaluate(() => { for (let i = 0; i < 3; i += 1) document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Equal', key: '=', ctrlKey: true, bubbles: true, cancelable: true })); });
+  await zoomIs(1.3, 'three quick Ctrl = presses');
+  await page.keyboard.press('Control+Digit0'); await zoomIs(1, 'Ctrl 0 after them');
 
   // Ctrl B and its row are one toggle; Ctrl Shift N and its row open and close the Notification Center.
   assert.equal(await collapsed(), false);
