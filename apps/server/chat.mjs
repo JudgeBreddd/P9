@@ -507,7 +507,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
   const commands = new WeakSet();
-  const scripted = new WeakSet(); // #620 r1 #2 (O293): a sprint script's note or prompt (script, below)
+  // #620 (O293): a sprint script's note or prompt, and the ledger cursor when the script sent it. The mark and its cursor
+  // are one value, so every copy of the mark (a drain's joined body, a kept or parked record's script field) keeps the
+  // cursor too; a record from before r8 says only true (null here: no cursor known, so only an archive still on stops it).
+  const scripted = new WeakMap(), ledgerAt = () => db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0;
+  const scriptMark = (v) => (Number.isInteger(v) ? v : v === true ? null : undefined);
   const goalSending = new Set(); // O265: chats with a goal-line press on its way (setGoal)
   let noteCount = 0;
   // A chat's waiting notes: from memory, or after a restart from prefs, each rebuilt as a note from its sender.
@@ -520,7 +524,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         notes.set(body, noteCount += 1);
         if (typeof n.from === 'string') { senders.set(body, n.from); titles.set(body, 'fromTitle' in n ? n.fromTitle : titleOf(n.from)); }
         if (n.resent === true) resent.add(body); // its one resend is spent, restart or not
-        if (n.script === true) scripted.add(body); // #620 r1 #2
+        if (scriptMark(n.script) !== undefined) scripted.set(body, scriptMark(n.script)); // #620 r1 #2
         return body;
       }));
     }
@@ -528,7 +532,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   const keepWaiting = (id) => {
     const list = parked.get(id) ?? [];
-    if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }), ...(scripted.has(n) && { script: true }) }))));
+    if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }), ...(scripted.has(n) && { script: scripted.get(n) ?? true }) }))));
     else db.prepare('DELETE FROM prefs WHERE key = ?').run('parked:' + id);
   };
   const park = (id, body, quiet) => {
@@ -668,14 +672,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const again = (body) => (repeats.has(body) ? [{ type: 'text', text: REPEAT + '\n\n' }] : []);
   // A kept entry by its queued ID: patch it in place (steerHeld's trying mark).
   const markKept = (chat, queued, patch) => setResuming(chat, resumingOf(chat).map((i) => (i.queued === queued ? { ...i, ...patch } : i)));
-  // #620 r4-r7 (O293): a sprint script's message is refused at admission (prompt(), up to its user event) if its chat is
-  // archived, or was archived since a pause kept it (keptAt: the ledger's cursor then), even if unarchived again. One already
-  // admitted is not checked again: a restart finds its own user event by the IDs it carries (delivery, its entry's ID; held,
-  // the IDs it waited under), not by its text, and its entry keeps admitted so a second stop before the replay still knows.
-  // ponytail: a restart's kept entries carry no at, so only an archive still on stops them; archiving needs P9 up.
-  const keptAt = new WeakMap(), deliveries = new WeakMap();
-  const archivedFor = (chat, body) => !!row(chat)?.archived || (keptAt.has(body)
-    && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, keptAt.get(body)));
+  // #620 r4-r8 (O293): a sprint script's message is refused at admission (prompt(), up to its user event) if its chat is
+  // archived, or was archived at any point since the script sent it (its mark's cursor), even if unarchived again. One
+  // already admitted is not checked again. Admitted means the ledger holds a user event carrying one of its own IDs (delivery,
+  // its kept entry's ID; held, the IDs it waited under, which a restart keeps in was): not its text, and not a flag of its
+  // own, so a queued one recovered after a stop and a second stop before the replay both find it.
+  const deliveries = new WeakMap();
+  const archivedFor = (chat, body) => !!row(chat)?.archived || (Number.isInteger(scripted.get(body))
+    && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, scripted.get(body)));
   async function deliver(lead, narrow) {
     if (delivering.has(lead)) return; // the running pass takes what was added
     delivering.add(lead);
@@ -684,7 +688,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         const done = () => setResuming(lead, resumingOf(lead).filter((i) => i.id !== item.id));
         const allowed = heldAuthority.get(item.id) ?? (() => true);
         heldAuthority.delete(item.id);
-        const admitted = !!item.admitted || (item.sending !== undefined && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND json_valid(data) AND (data ->> '$.delivery' = ? OR EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value IN (SELECT value FROM json_each(?)))) LIMIT 1").get(item.chat, item.sending, item.id, JSON.stringify([item.id, ...(item.was ?? [])])));
+        const admitted = !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND (data ->> '$.delivery' = ? OR EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value IN (SELECT value FROM json_each(?)))) LIMIT 1").get(item.chat, item.id, JSON.stringify([item.id, ...(item.was ?? [])]));
         const recorded = admitted || (item.sending !== undefined && db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND json_valid(data) AND data ->> '$.text' = ? LIMIT 1").get(item.chat, item.sending, item.body.text));
         // O109: recorded, then P9 stopped before its prompt was taken: the agent may or may not have it, so it goes again saying so.
         if (recorded) item = { ...item, body: { ...item.body, repeat: true } };
@@ -692,11 +696,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         // sender may not be running yet, so its mode now is not known.
         const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
         if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
-        setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0, ...(admitted && { admitted: true }) } : i)));
+        setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: ledgerAt() } : i)));
         const { repeat, script, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
-        if (script === true && !admitted) scripted.add(body); // #620 r1 #2: prompt() refuses it if the chat was archived meanwhile
-        if (script === true && !admitted && item.at !== undefined) keptAt.set(body, item.at);
+        if (scriptMark(script) !== undefined && !admitted) scripted.set(body, scriptMark(script)); // #620: prompt() refuses it if the chat was archived since
         deliveries.set(body, item.id);
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
@@ -1671,7 +1674,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: true }) } }]);
+          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: scripted.get(body) ?? true }) } }]);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
@@ -1805,7 +1808,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
-    if (scripted.has(send[0].body)) scripted.add(body);
+    if (scripted.has(send[0].body)) { const at = send.map((item) => scripted.get(item.body)).filter(Number.isInteger); scripted.set(body, at.length ? Math.min(...at) : null); }
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
     const full = result.error === 'sprint-paused-full';
@@ -2032,8 +2035,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (solo || bare) return refused(409, 'sprint-paused');
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
-        const item = { id: randomUUID(), seq: keptSeq(), ...(scripted.has(body) && { at: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 }), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: true }) } };
+        const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
+          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: scripted.get(body) ?? true }) } };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after
         // it finds the message in one list, never both (sent twice) or neither.
@@ -2535,7 +2538,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // title: the sender's name shown in the chat window, for a sender that is not a chat (the owner's note, server.mjs).
     async note(id, text, from, title, byScript) {
       const body = { text };
-      if (byScript) scripted.add(body);
+      if (byScript) scripted.set(body, ledgerAt());
       if (title) titles.set(body, title);
       waitingFor(id); // FIX1 (#241): notes kept over a restart are numbered first, so a new one sorts after them
       notes.set(body, noteCount += 1);
@@ -2547,7 +2550,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // Only a script's: P9's own notices ('p9' too) still reach an archived chat.
     script(id, action, text) {
       if (action === 'note') return api.note(id, text, 'p9', undefined, true);
-      const body = { text, when: 'queue' }; scripted.add(body);
+      const body = { text, when: 'queue' }; scripted.set(body, ledgerAt());
       return api.prompt(id, body, undefined, 'p9');
     },
     // daemon-10: a slash command P9 chose (delegate.mjs compact_chat), alone in the prompt; refused during a turn.

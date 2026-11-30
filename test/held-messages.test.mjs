@@ -469,10 +469,11 @@ test('O141 review 9: a worker\'s plan in list_chats; a hold still waiting is rep
   console.log('PASS O141 review 9: list_chats named the plan; the waiting hold was replaced by the carry-on; the later watch read the whole reply from the kept cursor');
 });
 
-// #620 r5-r7 (O293): a sprint script's prompt kept by a pause, P9 stopped after its user event was written (past the
+// #620 r5-r8 (O293): a sprint script's prompt kept by a pause, P9 stopped after its user event was written (past the
 // admission). After the restart it goes again whatever the archive flag did meanwhile, found by the IDs its user event
-// carries, not its text; a second stop before the replay still knows (admitted). A same-text user event from another send
-// admits nothing: that script prompt is still refused. The kept entries are written as such stops leave them.
+// carries, not its text; a second stop before the replay (its sending cursor past that event) still finds it. A same-text
+// user event from another send admits nothing: that script prompt is still refused (archived since the script sent it).
+// The kept entries are written as such stops leave them; the r8 test below gets there through a real queue and crash.
 test('#620 r5-r7: a recorded script prompt kept over a restart is admitted by its own user event only', { timeout: 150000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -495,7 +496,7 @@ test('#620 r5-r7: a recorded script prompt kept over a restart is admitted by it
   sql((db) => { for (const c of cases) {
     if (c.own) db.prepare("UPDATE events SET data = json_set(data, '$.delivery', ?) WHERE conversation = ? AND type = 'user' AND data ->> '$.text' = ?").run(c.id, c.chat, c.text);
     const late = db.prepare('SELECT max(cursor) AS c FROM events').get().c;
-    const item = { id: c.id, seq: 1, at: c.at, sending: c.again ? late : c.at, ...(c.again && { admitted: true }), chat: c.chat, held: null, from: null, fromTitle: null, mixed: null, was: [], body: { text: c.text, script: true, ...(c.again && { repeat: true }) } };
+    const item = { id: c.id, seq: 1, sending: c.again ? late : c.at, chat: c.chat, held: null, from: null, fromTitle: null, mixed: null, was: [], body: { text: c.text, script: c.at, ...(c.again && { repeat: true }) } };
     db.prepare('INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)').run('resuming:' + c.chat, JSON.stringify([item]));
   } });
   instance = await restart(t, instance, 'state-2');
@@ -507,4 +508,41 @@ test('#620 r5-r7: a recorded script prompt kept over a restart is admitted by it
     assert.equal(sent(c.text), 2, c.name + ': did not go again after the restart (unheld: ' + JSON.stringify(why) + ')');
     assert.ok(!why.includes('chat-archived'), c.name + ': refused chat-archived after it was admitted');
   }
+});
+
+// #620 r8 (O293): a script prompt queued behind a turn, P9 killed just after the drain wrote its user event (before the
+// agent had it), and the chat archived while P9 was down. Its queue entry has no sending cursor; the restart finds that
+// user event by the queue ID it carries (held) and sends the prompt again saying it may be a repeat, instead of refusing it.
+// While P9 is down the test marks the entry a script's (sending one needs a sprint's script token: script-say.test.mjs)
+// and sets the archive flag (archiving needs P9 up); the queue, the user event and the recovery are P9's own.
+test('#620 r8: a queued script prompt killed after its user event goes again after the restart, though archived', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const chat = (await agent(t, instance)).conversation, text = 'queued script prompt past its user event';
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  const sql = (f) => { const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); try { return f(db); } finally { db.close(); } };
+  await gated(instance, chat);
+  assert.ok((await queue(instance, chat, { text })).status < 300, 'queued');
+  fs.writeFileSync(path.join(instance.directory, 'crash-user-event'), '');
+  fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  await stopped(instance.child);
+  assert.ok(!fs.existsSync(path.join(instance.directory, 'crash-user-event')), 'the user-event crash did not fire');
+  sql((db) => {
+    const key = 'resuming:' + chat, list = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? '[]');
+    assert.equal(list.length, 1, 'one kept entry: ' + JSON.stringify(list));
+    assert.ok(list[0].queued && list[0].sending === undefined, 'a queue entry, no sending cursor: ' + JSON.stringify(list[0]));
+    assert.ok(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value = ?)").get(chat, list[0].queued), 'its user event carries its queue ID');
+    list[0].body.script = true; // as a record says it with no cursor; the archive flag below is on, so the cursor does not matter
+    db.prepare('UPDATE prefs SET value = ? WHERE key = ?').run(JSON.stringify(list), key);
+    db.prepare('UPDATE conversations SET archived = 1 WHERE id = ?').run(chat);
+  });
+  instance = await restart(t, instance, 'state-2');
+  const got = () => { try { return fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8').split('\n').filter((l) => l.includes(text)); } catch { return []; } };
+  const why = async () => (await events(instance, chat)).filter((e) => e.type === 'unheld').map((e) => e.data?.why);
+  for (let i = 0; i < 300 && got().length < 1 && !(await why()).length; i += 1) await pause(100);
+  await pause(2000);
+  assert.deepEqual(await why(), [], 'refused after the restart');
+  assert.equal(got().length, 1, 'the agent got it ' + got().length + ' times');
+  assert.ok(got()[0].includes(REPEAT), 'the replay says it may be a repeat: ' + got()[0]);
+  console.log('PASS #620 r8: the queued script prompt went once after the restart, saying it may be a repeat');
 });
