@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron, chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, daemon, http, authenticated, shellReady } from './helpers.mjs';
+import { fwd } from '../apps/web/src/chat-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const F = '```';
@@ -49,6 +50,18 @@ async function launch(t) {
   const userTexts = () => page.evaluate(() => window.__artifact.events().filter(e => e.t === 'user').map(e => e.text));
   return { app, page, shot, reply, rendered, select, userTexts };
 }
+
+
+// #619 r1 #5 (O293): the Changes list and Copy path turn a backslash into '/' only on Windows (the workspace the daemon
+// reports is a drive or UNC path); a Linux file name with a literal backslash keeps it.
+test('Changes paths: a backslash splits only on Windows', () => {
+  assert.equal(fwd('/srv/work/a\\b.md', { ws: '/srv/work' }), '/srv/work/a\\b.md');
+  assert.equal(fwd('notes\\a\\b.md', { ws: '/srv/work' }), 'notes\\a\\b.md');
+  assert.equal(fwd('C:\\work\\notes\\a.md', { ws: 'C:\\work' }), 'C:/work/notes/a.md');
+  assert.equal(fwd('notes\\a.md', { ws: '\\\\server\\share' }), 'notes/a.md');
+  assert.equal(fwd('/tmp/a\\b', { ws: null }), '/tmp/a\\b', 'before the workspace is known a POSIX path keeps its backslash');
+  assert.equal(fwd('D:\\x\\y.md', { ws: null }), 'D:/x/y.md');
+});
 
 test('artifacts: the six types render in the sandboxed frame', { timeout: 60000 }, async (t) => {
   const { page, shot, reply } = await launch(t);

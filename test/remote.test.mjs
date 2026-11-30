@@ -902,6 +902,7 @@ test('Sprint in the window: the server\'s status file draws the tile and rings, 
   const modal = page.locator('#mdl [data-sprint-body]');
   await modal.waitFor({ timeout: 5000 });
   assert.match(await page.locator('#mdlT').innerText(), /Window sprint/);
+  await modal.locator('.spr').nth(5).waitFor({ timeout: 10000 }); // O293: evaluateAll does not wait; the rows draw after the body (#619 linux (0) read [])
   assert.deepEqual(await modal.locator('.spr').evaluateAll(rows => rows.map(r => [r.dataset.state, r.querySelector('.ring b').textContent])),
     [['merged', '100%'], ['running', '40%'], ['waiting', '70%'], ['running', '10%'], ['waiting', '0%'], ['running', '0%']]);
   assert.match(await modal.innerText(), /Waiting on: test run 4f2a in the queue/);

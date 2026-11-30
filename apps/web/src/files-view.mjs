@@ -1,23 +1,34 @@
 // The file tree, Send files and the small editor. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { esc } from './helpers.mjs';
 
+const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 export function installFiles(outer) {
 // MC-18 (N1 point 11): Current project is the project page's work folder, else the shown chat's project's, else the chat's own
 // folder as before. In P9 projects use an internal project identifier rather than a workspace path.
 const projectRoot = () => { const v = outer.S.view, s = outer.S.sessions.find(x => x.id === outer.S.open[0]), id = v?.kind === 'project' ? v.id : !v && s?.project;
   // id is false on the Archived page, and false?.work does not stop the chain: no project there.
-  const p = id ? outer.S.projects?.find(x => x.id === id) : null; if (p?.work.kind === 'p9') return ':project-files/' + p.id; if (p?.work.folder != null) return p.work.folder;
+  const p = id ? outer.S.projects?.find(x => x.id === id) : null; if (p?.work.kind === 'p9') return ':project-files/' + p.id;
+  // O309: an absolute work folder (Unrestricted) is read by project, not as a workspace path, which /files/list refuses.
+  if (p?.work.folder != null) return ABSOLUTE.test(p.work.folder) ? ':project-files/' + p.id : p.work.folder;
   return (!(v?.kind === 'project') && s?.folder && !s.folder.startsWith(':') && s.folder) || outer.live.primary?.path || ''; };
 const fileRoot = () => ({ project: projectRoot, workspace: () => '',
   needs: () => outer.live.waitDir, ideas: () => '_ideas' })[outer.files.scope]();
+// #626 r1: a project's listings are read by its ID, which Locate keeps while the folder behind it changes; each is kept with
+// the folder it was read from (from), so one from the old folder (a listing or a failed read) is read again and a read started before Locate is dropped.
+const folderOf = id => outer.S.projects?.find(x => x.id === id)?.work.folder;
 async function loadDir(dir) {
   outer.files.dirs[dir] = 'loading';
-  const match = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/.exec(dir);
+  const match = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/.exec(dir), folder = match && folderOf(match[1]);
   const r = match ? await window.p9.mission('projectList', { project: match[1], path: match[2] || '' }) : await window.p9.mission('list', { path: dir });
+  if (match && folderOf(match[1]) !== folder) { delete outer.files.dirs[dir]; return renderTree(); }
+  (outer.files.from ||= {})[dir] = folder;
   outer.files.dirs[dir] = r.status === 200 ? r.body.entries.slice().sort((a, b) => (b.dir ? 1 : 0) - (a.dir ? 1 : 0)) : { error: r.body?.error || String(r.status) };
   renderTree();
 }
 function liveTree(dir, depth, q, cur) {
+  const pm = /^:project-files\/([0-9a-f-]{36})(?:\/|$)/.exec(dir);
+  // #626 r2: a failed read (an error object) is dropped as a listing is; only a read still in flight is left to land.
+  if (pm && outer.files.dirs[dir] && outer.files.dirs[dir] !== 'loading' && outer.files.from?.[dir] !== folderOf(pm[1])) delete outer.files.dirs[dir];
   const got = outer.files.dirs[dir], pad = `style="padding-left:${6 + depth * 12}px"`;
   if (!got || got === 'loading') { if (!got) loadDir(dir); return `<p class="sm muted" ${pad}>Loading…</p>`; }
   if (got.error) return `<p class="sm muted" ${pad}>Not readable: ${esc(got.error)}</p>`;
@@ -31,7 +42,8 @@ function renderTree() {
   if (outer.live.on) {
     const root = fileRoot(), cur = outer.S.modal?.kind === 'file' && outer.mdl.open ? outer.S.modal.name : null;
     outer.$('#fileScope').hidden = false; outer.$('#fileScope').value = outer.files.scope;
-    const match = /^:project-files\/([0-9a-f-]{36})$/.exec(root), label = match ? (outer.S.projects?.find(p => p.id === match[1])?.name || 'Project') + ' / files' : root || 'Workspace';
+    const match = /^:project-files\/([0-9a-f-]{36})$/.exec(root), pr = match && outer.S.projects?.find(p => p.id === match[1]),
+      label = match ? (pr && pr.work.kind !== 'p9' ? pr.work.folder : (pr?.name || 'Project') + ' / files') : root || 'Workspace';
     outer.$('#tree').innerHTML = `<p class="where muted mono truncate" title="${esc(label)}">${esc(label)}</p>${liveTree(root, 0, q, cur)}`;
     outer.$('#tree').querySelectorAll('[data-ldir]').forEach(b => b.onclick = () => { const p = b.dataset.ldir; outer.files.open.has(p) ? outer.files.open.delete(p) : outer.files.open.add(p); renderTree(); });
     outer.$('#tree').querySelectorAll('[data-lfile]').forEach(b => b.onclick = () => outer.openModal({ kind: 'file', name: b.dataset.lfile, live: true }));
