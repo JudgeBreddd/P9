@@ -46,7 +46,7 @@ async function addNew(folder, name, bytes) {
 // Step 1b (threat model row N1b): the stored folder of a chat that starts in its In P9 project's own files/. Not a path:
 // ':' is refused in every workspace-relative folder, and it is never absolute, so no client can send it as one.
 export const IN_P9 = ':project-files';
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles, archived }) {
   const folderOf = (id) => path.join(home, id);
   const filesOf = (id) => path.join(home, id, 'files');
   async function record(id) {
@@ -360,6 +360,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
       emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
+      if (body.archived) archived?.(id); // #620 r2 (O293): what a sprint script sent it and is still waiting goes (chat.mjs dropScripts)
       return { status: 200, archived: body.archived };
     },
     // O302: the owner's message or note, once taken, to a chat the unused-chats check archived (it may still be open in a

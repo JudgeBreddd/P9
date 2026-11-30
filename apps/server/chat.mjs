@@ -1568,6 +1568,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     await session.starting;
     // a Stop meanwhile sent no prompt; nor did a start handed back (dispatch sets cut too, O275)
     if (session.turn !== turn || session.stopping || session.cut === turn) return refused(409, 'turn-running');
+    if (scripted.has(body) && row(id)?.archived) return refused(409, 'chat-archived'); // #620 r2: archived while it waited (dropScripts)
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
     // it) and goes as a prompt, which meets the barrier. Round 3: never while the lock is on, even confirmed: an agent
@@ -1670,6 +1671,21 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // Every way a waiting message leaves without being sent passes here, so a waiting question's asker is told here too.
   // from (#540 review 16): another chat's or P9's message; the window and the phone put only the user's own back in the box.
   const unheld = (id, items, why) => { for (const item of items) { for (const x of [item.id, ...(item.was ?? [])]) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
+  // #620 r2 (O293): archiving a chat drops what a sprint script sent it that has not gone in yet: queued and held (the
+  // window is told, and their restart entry settles) and parked notes (with their saved copy). What a pause or a restart
+  // keeps is sent again through prompt(), which refuses it (the kept record says script: true). A script message taken
+  // after this is refused where it would go in (steer, the start's note-read check). One already in the chat's history
+  // (its user event) is sent, as a message taken before the archive is.
+  const dropScripts = (id) => {
+    const session = live.get(id);
+    for (const list of session ? [session.queued, session.held] : []) {
+      const out = list.filter((x) => scripted.has(x.body));
+      for (const x of out) list.splice(list.indexOf(x), 1);
+      if (out.length) unheld(id, out, 'chat-archived');
+    }
+    const waiting = waitingFor(id), left = waiting.filter((n) => !scripted.has(n));
+    if (left.length !== waiting.length) { parked.set(id, left); keepWaiting(id); }
+  };
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
   function toolStep(id, session, update) {
@@ -1688,13 +1704,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   }
   async function steerHeld(id, session, item) {
     if (!item.allowed()) return unheld(id, [item], 'session-ended');
-    if (scripted.has(item.body) && row(id)?.archived) return unheld(id, [item], 'chat-archived'); // #620 r1 #2
     const turn = session.turn;
     markKept(id, item.id, { trying: true }); // O109: a crash before its user event cannot tell whether the agent took it
     const result = await authority.run(item.allowed, () => steer(id, item.body, item.images, [item.id, ...(item.was ?? [])])).catch(() => refused(403, 'session-ended'));
     if (result.status === 202) return;
     markKept(id, item.id, { trying: undefined });
     if (result.status === 403) return unheld(id, [item], 'session-ended');
+    if (result.error === 'chat-archived') return unheld(id, [item], 'chat-archived'); // #620 r2
     // A Stop of its turn meanwhile (the steer request was out) is that turn's end for it too: handed back, as the drain at
     // that end does, before it can join the queue of a turn started since (round 3). Not a cut alone: a send-now's Stop
     // cuts without halting, and its held steers go next.
@@ -1723,7 +1739,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const items = all.filter((item) => !notes.has(item.body));
     for (const item of all.filter((x) => notes.has(x.body))) {
       if (!item.allowed()) { unheld(id, [item], 'session-ended'); continue; }
-      if (scripted.has(item.body) && row(id)?.archived) { unheld(id, [item], 'chat-archived'); continue; } // #620 r1 #2
       emit(id, 'unheld', { id: item.id, text: item.body.text, why: 'noted' });
       park(id, item.body);
     }
@@ -1740,8 +1755,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const why = !api.askable(id) ? 'not-askable' : solos.get(item.body).still?.() === false ? 'not-a-peer' : null;
       if (why) { unheld(id, [item], why); gone.push(item); }
     }
-    // #620 r1 #2 (O293): a sprint script's message to a chat archived while it waited is not sent.
-    if (row(id)?.archived) for (const item of items.filter((x) => !gone.includes(x) && scripted.has(x.body))) { unheld(id, [item], 'chat-archived'); gone.push(item); }
     const send = [];
     let text = '', images = [], mode, model, config = {}, rest = false;
     const who = (b) => (mixed.has(b) ? b : senders.get(b));
@@ -1762,7 +1775,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         // O246: nor messages from different senders, or one sender's message would run in another's mode or under its rules.
         // O274: a joined prompt kept from before O246 (mixed) is a sender of its own, so it neither joins nor loses its record.
         || (send.length > 0 && who(item.body) !== who(send[0].body))
-        // #620 r1 #2: nor a sprint script's with P9's own (both 'p9'), so dispatch's archived check hands back only the script's.
+        // #620 r1 #2: nor a sprint script's with P9's own (both 'p9'), so the start's archived check refuses only the script's.
         || (send.length > 0 && scripted.has(item.body) !== scripted.has(send[0].body));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
@@ -1790,7 +1803,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
 
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
-  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
+  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, archived: (id) => dropScripts(id),
     stop: (id) => stopConversation(id), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
@@ -2054,7 +2067,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           // turn (an unprompted run): no turn end would send it, and the drain below would steer it again, round and round.
           const turn = session?.turn, steered = await steer(id, body, images, held);
           if (steered.status === 409 && turn && session?.halt === turn && !notes.has(body)) return refused(409, 'turn-stopping'); // a Stop came while it waited
-          if (steered.status !== 409 || !turn || live.get(id) !== session || session.stopping || session.cut === turn || notes.has(body) || commands.has(body)) return steered;
+          if (steered.status !== 409 || steered.error === 'chat-archived' || !turn || live.get(id) !== session || session.stopping || session.cut === turn || notes.has(body) || commands.has(body)) return steered;
           const r = hold(id, session, body, images, 'queue', repicks, held ?? []);
           if (!session.turn) drain(id, session);
           return r;
@@ -2089,6 +2102,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
+      // #620 r2 (O293): a sprint script's prompt to a chat archived while the note was read starts nothing. Here, before its
+      // user event and the ready report's end, so nothing else changed; what waited for the start (a Send now) goes now.
+      // ponytail: archived later (the connect, the snapshot) it goes, as it is in the chat's history by then (dropScripts).
+      if (scripted.has(body) && row(id)?.archived) { setState(id, conversation.state); release(); const s = live.get(id); if (s && !s.turn) drain(id, s); return refused(409, 'chat-archived'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
@@ -2192,7 +2209,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
       // answers another chat: they wait for the chat's own next message.
-      const told = solo || bare ? [] : waitingFor(id).splice(0).filter((n) => !(scripted.has(n) && conversation.archived)); // #620 r1 #2
+      const told = solo || bare ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
@@ -2239,9 +2256,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
-        // #620 r1 #2 (O293): a sprint script's prompt to a chat the owner archived since it was taken (the note read, the
-        // connect, the snapshot) goes nowhere.
-        if (scripted.has(body) && row(id)?.archived) handBack('The chat was archived; the sprint script message was not sent.');
         session.heard?.forEach((m) => { m.copied = true; });
         return session.agent.prompt({ sessionId: session.sessionId, prompt });
       };
@@ -2513,9 +2527,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
-    // #620 r1 #2 (O293): sprint-hooks say(). The body is marked (scripted), and the mark rides through the queue, a pause and a
-    // restart: an archived chat refuses it where prompt() takes it, and drops it where it would go to the agent (dispatch,
-    // steerHeld, drain, a parked note's next prompt). Only a script's: P9's own notices ('p9' too) still reach an archived chat.
+    // #620 (O293): sprint-hooks say(). The body is marked (scripted), and the mark rides through the queue, a pause and a
+    // restart: an archived chat refuses it where prompt() takes it, and archiving drops it while it waits (dropScripts).
+    // Only a script's: P9's own notices ('p9' too) still reach an archived chat.
     script(id, action, text) {
       if (action === 'note') return api.note(id, text, 'p9', undefined, true);
       const body = { text, when: 'queue' }; scripted.add(body);
