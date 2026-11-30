@@ -324,7 +324,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // an older daemon without the route leaves the list empty.
   let loading = null;
   const loadProjects = () => !o.liveChat.on ? null : loading ||= (async () => { try { const r = await o.liveChat.call('projects', {}, { quiet: true });
-    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); } } finally { loading = null; } })();
+    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); o.renderTree?.(); /* the tree follows a Locate (files-view.mjs) */ } } finally { loading = null; } })();
   // The project's name in a chat's header: its page once there is one (o.openProject); until then its group in the panel.
   addEventListener('click', e => { const b = e.target.closest?.('[data-goproj]'); if (!b) return; const id = b.dataset.goproj;
     if (o.openProject) return o.openProject(id);

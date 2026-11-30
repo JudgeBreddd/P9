@@ -13,14 +13,21 @@ const projectRoot = () => { const v = outer.S.view, s = outer.S.sessions.find(x 
   return (!(v?.kind === 'project') && s?.folder && !s.folder.startsWith(':') && s.folder) || outer.live.primary?.path || ''; };
 const fileRoot = () => ({ project: projectRoot, workspace: () => '',
   needs: () => outer.live.waitDir, ideas: () => '_ideas' })[outer.files.scope]();
+// #626 r1: a project's listings are read by its ID, which Locate keeps while the folder behind it changes; each is kept with
+// the folder it was read from (from), so one from the old folder is read again and a read started before Locate is dropped.
+const folderOf = id => outer.S.projects?.find(x => x.id === id)?.work.folder;
 async function loadDir(dir) {
   outer.files.dirs[dir] = 'loading';
-  const match = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/.exec(dir);
+  const match = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/.exec(dir), folder = match && folderOf(match[1]);
   const r = match ? await window.p9.mission('projectList', { project: match[1], path: match[2] || '' }) : await window.p9.mission('list', { path: dir });
+  if (match && folderOf(match[1]) !== folder) { delete outer.files.dirs[dir]; return renderTree(); }
+  (outer.files.from ||= {})[dir] = folder;
   outer.files.dirs[dir] = r.status === 200 ? r.body.entries.slice().sort((a, b) => (b.dir ? 1 : 0) - (a.dir ? 1 : 0)) : { error: r.body?.error || String(r.status) };
   renderTree();
 }
 function liveTree(dir, depth, q, cur) {
+  const pm = /^:project-files\/([0-9a-f-]{36})(?:\/|$)/.exec(dir);
+  if (pm && Array.isArray(outer.files.dirs[dir]) && outer.files.from?.[dir] !== folderOf(pm[1])) delete outer.files.dirs[dir];
   const got = outer.files.dirs[dir], pad = `style="padding-left:${6 + depth * 12}px"`;
   if (!got || got === 'loading') { if (!got) loadDir(dir); return `<p class="sm muted" ${pad}>Loading…</p>`; }
   if (got.error) return `<p class="sm muted" ${pad}>Not readable: ${esc(got.error)}</p>`;

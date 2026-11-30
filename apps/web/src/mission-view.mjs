@@ -624,11 +624,16 @@ function liveFileModal(m, body) {
   if (FILE_IMAGE.test(m.name)) return imageModal(m, body);
   const project = /^:project-files\/([0-9a-f-]{36})\/(.+)$/.exec(m.name);
   const key = liveKey(m.name);
+  // #626 r1: a project file's copy is kept with the folder it was read from; once Locate moves the project, an unedited one is
+  // read again from the new folder, and a read started before the move is dropped.
+  const folderOf = () => project && outer.S.projects?.find(x => x.id === project[1])?.work.folder, folder = folderOf();
+  if (project && outer.S.docs[key] && outer.S.docs[key].folder !== folder && !outer.dirty(key)) { delete outer.S.docs[key]; m.asked = false; m.error = undefined; }
   outer.$('#mdlT').textContent = project ? project[2] : m.name;
   if (!m.asked && !outer.dirty(key)) {
     m.asked = true;
     window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2] } : { path: m.name }).then(r => {
-      if (r.status === 200 && !outer.dirty(key)) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [0, 0], top: 0 };
+      if (folderOf() !== folder) { m.asked = false; if (outer.S.modal === m) outer.renderModal(); return; }
+      if (r.status === 200 && !outer.dirty(key)) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [0, 0], top: 0, ...(project && { folder }) };
       else if (r.status !== 200) m.error = r.body?.error || String(r.status);
       if (outer.S.modal === m) outer.renderModal();
     }).catch(() => { m.error = 'daemon-unavailable'; if (outer.S.modal === m) outer.renderModal(); });

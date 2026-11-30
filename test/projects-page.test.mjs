@@ -442,7 +442,7 @@ test('O309: a folder project at an absolute path lists and opens its files in Cu
   const p = created.project;
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project: p.id })).conversation;
   await call(instance, '/chat/' + chat + '/prompt', 'POST', { text: 'title Finances chat' }); await ended(instance, chat);
-  const { page } = await launch(t, instance);
+  const { page, pickNext } = await launch(t, instance);
   await page.locator(`#navList .row[data-chat="${chat}"]`).click({ timeout: 10000 });
   if (await page.locator('#files').isHidden()) await page.locator('[data-tool=files]').click();
   await page.locator('#fileScope').selectOption('project');
@@ -452,6 +452,23 @@ test('O309: a folder project at an absolute path lists and opens its files in Cu
   await page.locator('#tree [data-lfile]', { hasText: 'ledger.txt' }).click();
   await page.locator('#mdlBody textarea').waitFor({ timeout: 10000 });
   assert.equal(await page.locator('#mdlBody textarea').inputValue(), 'Business ledger');
+  // #626 r1: Locate points the project at another folder (the old one gone): the tree lists the new folder, not the rows
+  // it had, and a file of the same name opens the new folder's copy, not the one read before.
+  await page.keyboard.press('Escape');
+  const moved = outside + '-moved'; t.after(() => rm(moved, { recursive: true, force: true }));
+  await rename(outside, moved);
+  await writeFile(path.join(moved, 'ledger.txt'), 'Moved ledger'); await writeFile(path.join(moved, 'new.txt'), 'New');
+  await page.locator(`#navList [data-proj="${p.id}"]`).click();
+  await page.locator('#projPage .missing', { hasText: 'Folder not found' }).waitFor({ timeout: 10000 });
+  await pickNext(moved);
+  await page.locator('#projPage [data-pj=locate]').click();
+  await page.locator('#tree [data-lfile]', { hasText: 'new.txt' }).waitFor({ timeout: 12000 });
+  assert.equal(await treeRoot(page), moved, 'the tree names the new folder');
+  // Clicked and read back in one step, before the new read can answer: the box never shows the copy read from the old folder.
+  const first = await page.evaluate(() => { [...document.querySelectorAll('#tree [data-lfile]')].find((e) => e.textContent.includes('ledger.txt')).click(); return document.querySelector('#mdlBody textarea')?.value ?? null; });
+  assert.notEqual(first, 'Business ledger', 'the old folder\'s copy is shown on open');
+  await page.waitForFunction(() => document.querySelector('#mdlBody textarea')?.value === 'Moved ledger', null, { timeout: 10000 })
+    .catch(async () => assert.fail('the old folder\'s copy is shown: ' + await page.locator('#mdlBody textarea').inputValue().catch(() => '(none)')));
   const traversal = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: '../x' }));
   assert.equal(traversal.status, 400, JSON.stringify(traversal));
   // Outside Unrestricted an absolute folder is refused, as a chat start there is.
