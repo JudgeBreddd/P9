@@ -82,6 +82,13 @@ test('a file P9 cannot fully read is never rewritten: a save or delete is refuse
     assert.equal(await readFile(file, 'utf8'), text, 'the file is untouched');
     assert.equal((await macros.list(project)).damaged, true, 'the list says the file has entries it left out');
   }
+  const bytes = Buffer.from(JSON.stringify([entry, { ...entry, id: randomUUID(), name: 'Bad XX' }]).replace('XX', '\u0001'));
+  bytes[bytes.indexOf(1)] = 0xff; // a byte that is not UTF-8, inside a name that otherwise passes
+  await writeFile(file, bytes);
+  assert.equal((await macros.list(project)).damaged, true, 'a byte P9 cannot decode makes the file damaged');
+  assert.equal((await save({ name: 'Other' })).error, 'macros-file-invalid');
+  assert.equal((await macros.remove(project, keep.id)).error, 'macros-file-invalid');
+  assert.deepEqual(await readFile(file), bytes, 'the bytes are untouched');
 });
 
 test('fields of the wrong type are refused, not coerced, and a stored one is left out', async () => {
@@ -107,6 +114,11 @@ test('a failed trust write: a save stands untrusted, a delete is refused whole, 
   assert.equal((await macros.save(project, a.id, { ...body, command: 'false' })).error, 'macros-trust-failed', 'an edit drops the old approval first, or is not made');
   assert.equal(await readFile(file, 'utf8'), before);
   assert.equal((await macros.remove(project, a.id)).error, 'macros-trust-failed', 'trust is removed before the entry, or not at all');
+  await writeFile(file, before.replace('"command": "true"', '"command": "false"'));
+  const edited = await readFile(file, 'utf8');
+  assert.equal((await macros.save(project, a.id, { ...body, command: 'false' })).error, 'macros-trust-failed', 'saving an outside edit as shown drops the approval it does not match, or is not made');
+  assert.equal(await readFile(file, 'utf8'), edited);
+  await writeFile(file, before);
   assert.equal(await readFile(file, 'utf8'), before);
   db.exec('DROP TRIGGER no_insert; DROP TRIGGER no_update');
   assert.equal((await macros.remove(project, a.id)).status, 200);

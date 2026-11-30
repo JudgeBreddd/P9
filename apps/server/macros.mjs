@@ -49,8 +49,8 @@ export function createMacros({ db, home, record }) {
   // left out of the list, and then the file is never written over: a save or delete would lose what P9 could not read.
   async function read(project) {
     let text, list;
-    try { text = await readFile(fileOf(project), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true }; }
-    try { list = JSON.parse(text); } catch {}
+    try { text = await readFile(fileOf(project)); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true }; }
+    try { list = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(text)); } catch {} // a byte that is not UTF-8 is damage, not U+FFFD
     const macros = Array.isArray(list) ? list.filter((m) => !macroError(m, true)) : [];
     // Two entries with one id: a save or delete by that id would change both.
     return { macros, whole: Array.isArray(list) && macros.length === list.length && new Set(macros.map((m) => m.id)).size === macros.length };
@@ -86,8 +86,9 @@ export function createMacros({ db, home, record }) {
       for (const hook of ['setup', 'settle']) if (body[hook] && others.some((m) => m[hook])) return refused(409, hook + '-taken');
       const at = macros.findIndex((m) => m.id === mid);
       const next = at < 0 ? [...macros, macro] : macros.map((m) => (m.id === mid ? macro : m));
-      // An edit loses the old entry: its approval goes first, as on delete. An unchanged save loses nothing.
-      if (at >= 0 && revOf(macros[at]) !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
+      // An approval this save does not match goes first, as on delete, whatever the file holds now.
+      const old = hashes(id)[mid];
+      if (old !== undefined && old !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       await write(id, next);
       trust(id, next, macro); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
       return { status: 200, macro: listed(id, [macro])[0] };
