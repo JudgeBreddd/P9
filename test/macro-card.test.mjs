@@ -34,40 +34,26 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   const set = patch => page.evaluate(p => window.__sprint.set('s-claude-1', p), patch);
   const open = async () => assert.equal(await card.getAttribute('data-folded'), 'false', 'the card folded itself at 2000 px');
   const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); // placement runs a frame after a resize
-  // The default, with no fold chosen, at normal window widths with and without the welcome card: the card is folded or
-  // clear of the 760 px text column (.col). It must never sit open over the chat's text.
-  const cover = () => card.evaluate(c => { const b = c.getBoundingClientRect(), col = c.closest('.pane').querySelector('.col')?.getBoundingClientRect();
-    return { col: !!col, folded: c.dataset.folded, auto: c.dataset.auto, over: !!col && b.left < col.right && b.right > col.left && b.top < col.bottom && b.bottom > col.top }; });
+  // The default, with no fold chosen, at normal window widths: the card is folded or clear of the 760 px text column (.col).
+  // It must never sit open over the chat's text, and it is never unfolded by hand here.
+  // #cards hidden: the top-right card stack is retired (owner's call pending on removing it and its placement), so the shots show the card alone.
+  await page.addStyleTag({ content: '#cards{visibility:hidden!important}' });
+  const cover = () => card.evaluate(c => { const b = c.getBoundingClientRect(), col = c.closest('.pane').querySelector('.col')?.getBoundingClientRect(), p = c.closest('.pane').getBoundingClientRect();
+    return { col: !!col, folded: c.dataset.folded, auto: c.dataset.auto, top: Math.round(b.top - p.top), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom, over: !!col && b.left < col.right && b.right > col.left && b.top < col.bottom && b.bottom > col.top }; });
   await sizeTo(app, 1200, 900); await settle(page, 1200);
   await card.waitFor({ timeout: 5000 });
-  for (const [welcome, widths] of [[true, [1280, 1400, 1600]], [false, [1400, 1280, 1600]]]) { // each step changes the width, so placement runs again
-    await page.locator('#cards').evaluate((e, on) => { e.style.visibility = on ? '' : 'hidden'; }, welcome);
-    for (const w of widths) {
-      await sizeTo(app, w, 900); await settle(page, w); await frames();
-      const c = await cover();
-      assert.ok(c.col && c.auto === 'true' && (c.folded === 'true' || !c.over), `${w} px, welcome card ${welcome ? 'shown' : 'hidden'}: ${JSON.stringify(c)}`);
-      if (w === 1400) await shot(welcome ? 'macro-card-1400-default' : 'macro-card-1400-default-no-welcome');
-    }
+  for (const w of [1280, 1400, 1600]) { // each step changes the width, so placement runs again
+    await sizeTo(app, w, 900); await settle(page, w); await frames();
+    const c = await cover();
+    assert.ok(c.col && c.auto === 'true' && c.top === 46 && c.inside && (c.folded === 'true' || !c.over), `${w} px: ${JSON.stringify(c)}`);
+    if (w === 1400) await shot('macro-card-1400-default');
   }
-  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
-  await sizeTo(app, 1400, 900); await settle(page, 1400); await frames();
-
-  // Placement: one card per pane, at the pane's top right, inside it; it folds itself where it would cover the text column.
-  await card.waitFor({ timeout: 5000 });
+  // One card per pane.
   assert.equal(await page.locator('#chats .pane').count(), await page.locator('#chats .pane > .pcard').count(), 'a pane with no card');
-  // Beside the welcome card, which still has the #cards stack at the window's top right.
-  const place = () => card.evaluate(c => { const b = c.getBoundingClientRect(), p = c.closest('.pane').getBoundingClientRect();
-    const apart = getComputedStyle(document.querySelector('#cards')).visibility === 'hidden' || [...document.querySelectorAll('#cards .card')].every(k => { const r = k.getBoundingClientRect(); return !(r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top); });
-    return { top: Math.round(b.top - p.top), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom, apart, folded: c.dataset.folded, auto: c.dataset.auto }; });
-  assert.equal(await page.locator('#cards .card').count() > 0, true, 'no welcome card to sit beside');
-  assert.deepEqual(await place(), { top: 46, inside: true, apart: true, folded: 'true', auto: 'true' }, '1400 px: the card covers the column, so it starts folded');
-  // With the stack empty (its welcome card hidden here) a 2000 px window leaves room beside the column, so it opens at the pane's edge.
-  await page.locator('#cards').evaluate(e => { e.style.visibility = 'hidden'; });
+  // A 2000 px window leaves room beside the column, so it opens at the pane's edge; the states below are shot there.
   await sizeTo(app, 2000, 900); await settle(page, 2000);
   await page.locator('.pane[data-id="s-claude-1"] > .pcard[data-folded="false"]').waitFor({ timeout: 5000 }); // the pane's resize is seen a frame later
-  assert.deepEqual({ ...(await place()), right: await card.evaluate(c => Math.round(c.closest('.pane').getBoundingClientRect().right - c.getBoundingClientRect().right)) },
-    { top: 46, inside: true, apart: true, folded: 'false', auto: 'true', right: 18 }, '2000 px: room beside the column, so it opens');
-  // The states below are shot here, at 2000 px with the stack empty, where the card is open by default (no hand unfold).
+  assert.equal(await card.evaluate(c => Math.round(c.closest('.pane').getBoundingClientRect().right - c.getBoundingClientRect().right)), 18, '2000 px: not at the pane\'s edge');
 
   // No project: the reason, and Move to a project… opens the chat menu with its project list.
   assert.equal(await card.locator('.pc-main').isDisabled(), true);
@@ -144,8 +130,9 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await t.test('#645 fresh 6: one failed unit query does not turn command macros off: the next run click and a reopened menu ask again', async () => {
     await reset(MACROS, BUILD);
     // A stand-in daemon: the first run is refused macros-need-tmux (a unit query that failed once), the next one answers.
-    await page.evaluate(([list, build]) => { const c = window.__fresh6 = { runs: 0, refused: null };
+    await page.evaluate(([list, build]) => { const c = window.__fresh6 = { runs: 0, refused: null }, cwd = document.querySelector('#chats .pane[data-id="s-claude-1"] .chat-folder-readonly')?.firstChild?.textContent;
       window.__sprint.call(async (action) => {
+        if (action === 'chatFolder') return { status: 200, body: { folder: cwd } }; // going live reads the folder: keep the sample's
         if (action === 'macroRuns') return { status: 200, body: { runs: [], ...(c.refused && { refused: c.refused }) } };
         if (action === 'macros') return { status: 200, body: { macros: list, last: build } };
         if (action === 'runMacro') { c.runs += 1; return c.runs === 1 ? { status: 503, body: { error: 'macros-need-tmux' } } : { status: 409, body: { error: 'running' } }; }
@@ -164,6 +151,36 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
       await menu.locator(`[data-pc-item="${BUILD}"]:not([disabled])`).waitFor({ timeout: 5000 }).catch(() => {});
       assert.equal(await menu.locator(`[data-pc-item="${BUILD}"]`).isDisabled(), false, 'reopening the menu did not ask again');
     } finally { await page.keyboard.press('Escape'); await page.evaluate(() => window.__sprint.call(null)); await set({ live: false, mrefused: null, mruns: [] }); }
+  });
+  await t.test('#645 r2 2: a runs read landing while the menu is open keeps focus on its row: Enter on Sprint Setup still opens the library', async () => {
+    await reset();
+    await page.evaluate(() => { const c = window.__r2f = { calls: [], release: null }, cwd = document.querySelector('#chats .pane[data-id="s-claude-1"] .chat-folder-readonly')?.firstChild?.textContent;
+      const held = new Promise(r => { c.release = r; });
+      window.__sprint.call(async (action) => { c.calls.push(action);
+        if (action === 'chatFolder') return { status: 200, body: { folder: cwd } };
+        if (action === 'macroRuns') { await held; return { status: 200, body: { runs: [] } }; } // held until the test lets it land
+        if (action === 'macros') return { status: 200, body: { macros: window.__r2fList, last: window.__r2fList[2].id } };
+        if (action === 'project') return { status: 200, body: { project: { id: 'p-shop', name: 'Shop', work: { kind: 'p9', folder: '' }, files: [], sprints: [], archived: false } } };
+        if (action === 'scriptLibrary') return { status: 200, body: { library: [], points: ['after-close'], blocking: [] } };
+        return { status: 200, body: {} }; }); });
+    await page.evaluate(m => { window.__r2fList = m; }, MACROS);
+    try {
+      await set({ live: true, mrefused: null, mruns: [] });
+      await openMenu();
+      await menu.locator('[data-pc-setup]').focus();
+      await page.evaluate(() => window.__r2f.release());
+      await page.waitForFunction(() => window.__r2f.calls.filter(a => a === 'macroRuns').length >= 1, null, { timeout: 5000 });
+      await frames();
+      await page.keyboard.press('Enter');
+      await page.locator('#pjScripts[open]').waitFor({ timeout: 5000 }).catch(() => {});
+      assert.equal(await page.locator('#pjScripts[open]').count(), 1, 'the runs read redrew the menu and Sprint Setup lost focus: Enter did nothing');
+      assert.equal(await page.locator('#pjScripts h2').innerText(), 'Your script library');
+    } finally {
+      await page.evaluate(() => { document.querySelector('#pjScripts')?.close(); window.__r2f.release(); window.__sprint.call(null); });
+      await set({ live: false, mrefused: null, mruns: [] });
+      await page.evaluate(() => document.querySelector('#navList .row[data-chat="s-claude-1"]')?.click()); // back to the chat from the project page
+      await card.waitFor({ timeout: 5000 });
+    }
   });
   await reset();
 
@@ -210,7 +227,6 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await shot('macro-card-sprint-light');
   await page.click('#themeBtn'); await page.click('[data-theme-pick="event-horizon-prime"]'); await page.keyboard.press('Escape');
 
-  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
   // Phone width: a pane under 600 px folds the card and keeps its run/stop button; the menu is a sheet across the pane's foot.
   await sizeTo(app, 1000, 800); await settle(page, 1000);
   await page.click('#chats .pane [data-tool="split"]');

@@ -713,12 +713,9 @@ function showTerm() {
   if (open && !dockTerm) loadDock();
   if (open && dockTerm && !dockTerm.open) openDock();
 }
-// A terminal the daemon just made (Hand off, the wizard's agent commands, a macro's Output): the dock opens on it. A dock
-// not open yet opens on it too (wantTerm, #645 N8), not on the newest shell, which may be another window's.
-let wantTerm = null;
+// A terminal the daemon just made (Hand off, the wizard's agent commands): the dock opens on it.
 function showTerminal(id) {
   const shown = dockTerm?.open;
-  if (!shown) wantTerm = id;
   S.termOpen[S.focus] = true; showTerm();
   if (shown) { dockTerm.attach(id); dockTerm.focus(); }
 }
@@ -847,7 +844,7 @@ const noTerminal = (reason) => {
   dockTerm.show(unavailableText()); $('#dBadge').textContent = 'unavailable';
   $('#termView').textContent = unavailableText(reason); noteShown = true;
 };
-// Opening the dock attaches the one asked for (showTerminal), else the newest running shell, or starts one.
+// Opening the dock attaches the newest running shell, or starts one.
 let docking = null;
 const openDock = () => docking ??= (async () => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
@@ -855,8 +852,7 @@ const openDock = () => docking ??= (async () => {
   if (list?.body?.error === 'tmux-not-found') return noTmux();
   if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
   if (list?.status !== 200) return dockTerm.show('Terminals are unavailable');
-  const want = wantTerm, running = list.body.terminals.filter(x => x.state === 'running'); wantTerm = null;
-  let id = running.find(x => x.id === want)?.id ?? running.at(-1)?.id;
+  let id = list.body.terminals.filter(x => x.state === 'running').at(-1)?.id;
   if (!id) {
     const made = await window.p9.terminal('create').catch(() => null);
     if (made?.body?.error === 'terminal-unavailable') return noTerminal(made.body.reason);

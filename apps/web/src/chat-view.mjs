@@ -371,9 +371,14 @@ function loadCard(s, project) {
 // The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
 const reloadList = (s) => { const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (project) { reads.forget('macros:' + project.id); loadCard(s, project); } };
 // A list or runs read landing redraws the card and, open, the menu too (#645 B5): its rows are the read now, never the one it opened with.
+// One focus rule for the redraw (#645 r2 2): every row has a data-pc-key (a macro's id, or setup / dev / add); focus in the
+// menu goes back to the row with the same key, or to the first one that works when that row is gone or off.
 function refillMenu(match) {
   const menu = document.querySelector('.lp-menu.pc-menu'), s = menu && sess(menu.dataset.chat);
-  if (s && match(s)) { const f = document.activeElement?.closest?.('[data-pc-item]')?.dataset.pcItem; fillMenu(menu, s); if (f) menu.querySelector(`[data-pc-item="${CSS.escape(f)}"]`)?.focus({ preventScroll: true }); }
+  if (!s || !match(s)) return;
+  const inside = menu.contains(document.activeElement), f = document.activeElement?.closest?.('[data-pc-key]')?.dataset.pcKey;
+  fillMenu(menu, s);
+  if (inside) (f && menu.querySelector(`[data-pc-key="${CSS.escape(f)}"]:not(:disabled)`) || menu.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
 }
 function setMacros(pid, list) {
   PCARD.macros.set(pid, list);
@@ -428,12 +433,12 @@ function fillMenu(menu, s) {
   const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
   const dev = outer.focusOn?.('dev');
   menu.innerHTML = `<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
-    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
-    + `<button role="menuitem" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
+    + `<button role="menuitem" data-pc-key="add" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
-    + `<button role="menuitem" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
-    + `<button role="menuitem" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
+    + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
+    + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
     + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`;
   const done = fn => () => { outer.closeMenu(true); fn(); };
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
@@ -510,7 +515,6 @@ let sampleCall = null;
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
-  // The welcome card and fresh reviews still sit on the #cards stack at the window's top right: the card moves beside it.
   const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
   if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
