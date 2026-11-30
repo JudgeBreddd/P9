@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, restart, http, authenticated, root, openFiles, shellReady } from './helpers.mjs';
+import { daemon, restart, http, authenticated, root, openFiles, shellReady, userBus } from './helpers.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1224,7 +1224,7 @@ const refused = async (socketPath, ms = 15000) => {
   return false;
 };
 // A daemon set up as the server: the editor server (the fixture, or the real one) on its PATH and P9_EDITOR_HOST.
-const editorDaemon = (t, editor, env = { P9_EDITOR_HOST: editor.host }) => daemon(t, undefined, false, async () => ({ path: editor.path, env }));
+const editorDaemon = (t, editor, env = { P9_EDITOR_HOST: editor.host }) => daemon(t, undefined, false, async () => ({ path: editor.path, env: { ...userBus(), ...env } }));
 
 test('Server mode Dev Focus: the server\'s daemon runs one editor on editor.sock, the tunnel forwards it, the daemon\'s stop ends it', { skip, timeout: 120000 }, async (t) => {
   const editor = await editorFor();
@@ -1739,7 +1739,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
 test('O250 Dev Focus on a remote keeps its open files and file tree through Chat focus, This computer and back, and restarts; O258 on this computer too', { skip, timeout: 540000 }, async (t) => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const remote = await editorDaemon(t, editor), local = await daemon(t), s = await stage(remote);
+  const remote = await editorDaemon(t, editor), local = await editorDaemon(t, editor), s = await stage(remote); // O258 opens Dev here too: the local daemon needs the user bus
   const profile = path.join(s.directory, 'profile');
   await mkdir(profile); await mkdir(path.join(remote.workspace, 'sub'));
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host', remotes: ['test-host'] }));
@@ -1747,6 +1747,10 @@ test('O250 Dev Focus on a remote keeps its open files and file tree through Chat
   // PATH: this computer's editor (O258) starts through the same systemd-run as the remote's (a stand-in in the dev space).
   const env = { ...process.env, PATH: editor.path, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, HOME: s.directory, P9_EDITOR_HOST: editor.host };
   delete env.ELECTRON_RUN_AS_NODE;
+  // The desktop's runtime folder is the stand-in ssh's (s.local), where systemd-run --user looks for the user manager first:
+  // this computer's editor (O258) finds the real bus and manager there through links (CI; a desktop login has its own).
+  const runtime = userBus().XDG_RUNTIME_DIR;
+  for (const name of ['bus', 'systemd']) if (runtime && existsSync(path.join(runtime, name))) await symlink(path.join(runtime, name), path.join(s.local, name));
   let app, shell;
   // The port the remote's name picks is taken by something else at the first open, then freed: the restart below still
   // opens on the port the editor first got (review: a fallback port given back at the next start lost the place).
