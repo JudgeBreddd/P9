@@ -668,10 +668,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const again = (body) => (repeats.has(body) ? [{ type: 'text', text: REPEAT + '\n\n' }] : []);
   // A kept entry by its queued ID: patch it in place (steerHeld's trying mark).
   const markKept = (chat, queued, patch) => setResuming(chat, resumingOf(chat).map((i) => (i.queued === queued ? { ...i, ...patch } : i)));
-  // #620 r4 (O293): a sprint script's message kept by a pause (at: the ledger's cursor then) whose chat was archived since.
-  // ponytail: a restart's kept entries carry no at, so only an archive still on stops them (prompt()); archiving needs P9 up.
-  const archivedSince = (chat, at) => at !== undefined
-    && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, at);
+  // #620 r4-r5 (O293): a sprint script's message is refused at admission (prompt(), up to its user event) if its chat is
+  // archived, or was archived since a pause kept it (keptAt: the ledger's cursor then), even if unarchived again. deliver()
+  // gives keptAt only to one not in the history yet: one whose user event a restart found goes again as any such one does.
+  // ponytail: a restart's kept entries carry no at, so only an archive still on stops them; archiving needs P9 up.
+  const keptAt = new WeakMap();
+  const archivedFor = (chat, body) => !!row(chat)?.archived || (keptAt.has(body)
+    && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, keptAt.get(body)));
   async function deliver(lead, narrow) {
     if (delivering.has(lead)) return; // the running pass takes what was added
     delivering.add(lead);
@@ -685,13 +688,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (recorded) item = { ...item, body: { ...item.body, repeat: true } };
         // O109: one a restart cut out of a turn's queue (was) goes in the mode it waited with, as at that turn's end; its
         // sender may not be running yet, so its mode now is not known.
-        const picked = !allowed() ? { error: 'session-ended' } : item.body.script === true && archivedSince(item.chat, item.at) ? { error: 'chat-archived' }
-          : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
+        const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
         if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
         const { repeat, script, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
         if (script === true) scripted.add(body); // #620 r1 #2: prompt() refuses it if the chat was archived meanwhile
+        if (script === true && !recorded && item.at !== undefined) keptAt.set(body, item.at);
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
@@ -1681,7 +1684,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const unheld = (id, items, why) => { for (const item of items) { for (const x of [item.id, ...(item.was ?? [])]) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
   // #620 r2 (O293): archiving a chat drops what a sprint script sent it that has not gone in yet: queued and held (the
   // window is told, and their restart entry settles) and parked notes (with their saved copy). What a lead's pause keeps
-  // stays in its record: Resume's deliver() refuses a script one whose chat was archived since (archivedSince), even if
+  // stays in its record: on Resume, prompt()'s admission refuses a script one whose chat was archived since (archivedFor), even if
   // unarchived again. A script message taken after this is refused where it would go in (steer, park, the start's
   // note-read check). One already in the chat's history (its user
   // event) is sent, as a message taken before the archive is.
@@ -1987,7 +1990,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
-      if (scripted.has(body) && conversation.archived) { release(); return refused(409, 'chat-archived'); }
+      if (scripted.has(body) && archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
       let images = body?.images ?? [];
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
@@ -2114,7 +2117,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // #620 r2 (O293): a sprint script's prompt to a chat archived while the note was read starts nothing. Here, before its
       // user event and the ready report's end, so nothing else changed; what waited for the start (a Send now) goes now.
       // ponytail: archived later (the connect, the snapshot) it goes, as it is in the chat's history by then (dropScripts).
-      if (scripted.has(body) && row(id)?.archived) { setState(id, conversation.state); release(); const s = live.get(id); if (s && !s.turn) drain(id, s); return refused(409, 'chat-archived'); }
+      if (scripted.has(body) && archivedFor(id, body)) { setState(id, conversation.state); release(); const s = live.get(id); if (s && !s.turn) drain(id, s); return refused(409, 'chat-archived'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);

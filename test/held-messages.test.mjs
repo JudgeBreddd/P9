@@ -468,3 +468,29 @@ test('O141 review 9: a worker\'s plan in list_chats; a hold still waiting is rep
   assert.doesNotMatch(late, /Holding for usage/, 'the replaced hold still reached the worker: ' + late);
   console.log('PASS O141 review 9: list_chats named the plan; the waiting hold was replaced by the carry-on; the later watch read the whole reply from the kept cursor');
 });
+
+// #620 r5 (O293): a sprint script's prompt kept by a pause whose user event was written before P9 stopped (past the
+// boundary), its chat then archived and unarchived: after the restart it goes again as any recorded one does (deliver()
+// gives no keptAt to a recorded one), not refused chat-archived. The kept entry is written as such a stop leaves it.
+test('#620 r5: a recorded script prompt kept over a restart goes again after an archive and unarchive', { timeout: 120000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance), chat = a.conversation, text = 'recorded script prompt';
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  const sql = (f) => { const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); try { return f(db); } finally { db.close(); } };
+  const sent = () => { try { return fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8').split('\n').filter((l) => l.includes(text)).length; } catch { return 0; } };
+  const at = sql((db) => db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0);
+  assert.ok((await call(instance, `/chat/${chat}/prompt`, 'POST', { text })).status < 300);
+  for (let i = 0; i < 200 && sent() < 1; i += 1) await pause(100);
+  assert.equal(sent(), 1, 'the first send');
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: false })).status, 200);
+  instance.child.kill('SIGKILL'); await stopped(instance.child);
+  const item = { id: crypto.randomUUID(), seq: 1, at, sending: at, chat, held: null, from: null, fromTitle: null, mixed: null, was: [], body: { text, script: true } };
+  sql((db) => db.prepare('INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)').run('resuming:' + chat, JSON.stringify([item])));
+  instance = await restart(t, instance, 'state-2');
+  for (let i = 0; i < 300 && sent() < 2; i += 1) await pause(100);
+  const why = (await events(instance, chat)).filter((e) => e.type === 'unheld').map((e) => e.data?.why);
+  assert.equal(sent(), 2, 'the recorded script prompt did not go again after the restart (unheld: ' + JSON.stringify(why) + ')');
+  assert.ok(!why.includes('chat-archived'), 'refused chat-archived after it was in the history');
+});

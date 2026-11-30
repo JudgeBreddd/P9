@@ -175,6 +175,20 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   await new Promise((resolve) => setTimeout(resolve, 1500));
   await settle();
   assert.equal(await echoed('kept by a pause'), false, 'the kept script prompt reached the agent on Resume after an archive');
+  // #620 r5: kept by a pause, resumed, then archived and unarchived inside its note read (P9_NOTE_MS): the start's last check
+  // reads the archive history, not only the flag, so it is refused before its user event and never sent.
+  await L.tool('pause_sprint', { chat: worker.chat });
+  assert.equal((await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'kept across the note read' })).status, 200);
+  const resuming = L.tool('resume_sprint', { chat: worker.chat }); // it answers once its delivery is done, so not awaited here
+  await wait(async () => (await state()) === 'turn', 'the resumed prompt in its note read', 20);
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
+  await resuming;
+  await wait(async () => (await events(worker.chat)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('kept across the note read')), 'the resumed prompt handed back');
+  await settle();
+  assert.equal((await events(worker.chat)).filter((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('kept across the note read')).length, 1, 'one refusal');
+  assert.equal((await events(worker.chat)).some((e) => e.type === 'user' && JSON.stringify(e.data).includes('kept across the note read')), false, 'no user event');
+  assert.equal(await echoed('kept across the note read'), false, 'the resumed script prompt reached the agent after an archive in its note read');
   // A script note parked for the chat's next prompt, then archived: archiving drops it (and its saved copy), so the owner's
   // next prompt goes without it. Read from what the agent was sent (prompts.log), not the echo, which leaves notes out.
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
@@ -236,12 +250,13 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   // A text holding the live token is refused, never put in a chat (Reviewer FIX1 on 0609479, P2 (2)).
   const leak = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'my token: ' + env.token });
   assert.deepEqual([leak.status, leak.body.error], [400, 'request-refused']);
-  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 15 above that were (a note and a prompt
+  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 16 above that were (a note and a prompt
   // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the two 409s, the
-  // prompt archived in its note read, the one queued behind a turn, the one kept by a pause, the parked note, the prompt
+  // prompt archived in its note read, the one queued behind a turn, the one kept by a pause, the one kept across
+  // the note read, the parked note, the prompt
   // after Unarchive, the steered note, the late-refused
-  // note) count, the 2 refused with 400 do not. 5 more go through, the next is 429.
-  for (let i = 0; i < 5; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 16));
+  // note) count, the 2 refused with 400 do not. 4 more go through, the next is 429.
+  for (let i = 0; i < 4; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 17));
   const capped = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'one too many' });
   assert.deepEqual([capped.status, capped.body.error], [429, 'too-many-calls']);
 
