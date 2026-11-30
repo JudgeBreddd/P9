@@ -668,11 +668,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const again = (body) => (repeats.has(body) ? [{ type: 'text', text: REPEAT + '\n\n' }] : []);
   // A kept entry by its queued ID: patch it in place (steerHeld's trying mark).
   const markKept = (chat, queued, patch) => setResuming(chat, resumingOf(chat).map((i) => (i.queued === queued ? { ...i, ...patch } : i)));
-  // #620 r4-r5 (O293): a sprint script's message is refused at admission (prompt(), up to its user event) if its chat is
-  // archived, or was archived since a pause kept it (keptAt: the ledger's cursor then), even if unarchived again. deliver()
-  // gives keptAt only to one not in the history yet: one whose user event a restart found goes again as any such one does.
+  // #620 r4-r7 (O293): a sprint script's message is refused at admission (prompt(), up to its user event) if its chat is
+  // archived, or was archived since a pause kept it (keptAt: the ledger's cursor then), even if unarchived again. One already
+  // admitted is not checked again: a restart finds its own user event by the IDs it carries (delivery, its entry's ID; held,
+  // the IDs it waited under), not by its text, and its entry keeps admitted so a second stop before the replay still knows.
   // ponytail: a restart's kept entries carry no at, so only an archive still on stops them; archiving needs P9 up.
-  const keptAt = new WeakMap();
+  const keptAt = new WeakMap(), deliveries = new WeakMap();
   const archivedFor = (chat, body) => !!row(chat)?.archived || (keptAt.has(body)
     && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, keptAt.get(body)));
   async function deliver(lead, narrow) {
@@ -683,18 +684,20 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         const done = () => setResuming(lead, resumingOf(lead).filter((i) => i.id !== item.id));
         const allowed = heldAuthority.get(item.id) ?? (() => true);
         heldAuthority.delete(item.id);
-        const recorded = item.sending !== undefined && db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND json_valid(data) AND data ->> '$.text' = ? LIMIT 1").get(item.chat, item.sending, item.body.text);
+        const admitted = !!item.admitted || (item.sending !== undefined && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND json_valid(data) AND (data ->> '$.delivery' = ? OR EXISTS (SELECT 1 FROM json_each(data, '$.held') WHERE value IN (SELECT value FROM json_each(?)))) LIMIT 1").get(item.chat, item.sending, item.id, JSON.stringify([item.id, ...(item.was ?? [])])));
+        const recorded = admitted || (item.sending !== undefined && db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND json_valid(data) AND data ->> '$.text' = ? LIMIT 1").get(item.chat, item.sending, item.body.text));
         // O109: recorded, then P9 stopped before its prompt was taken: the agent may or may not have it, so it goes again saying so.
         if (recorded) item = { ...item, body: { ...item.body, repeat: true } };
         // O109: one a restart cut out of a turn's queue (was) goes in the mode it waited with, as at that turn's end; its
         // sender may not be running yet, so its mode now is not known.
         const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
         if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
-        setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
+        setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0, ...(admitted && { admitted: true }) } : i)));
         const { repeat, script, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
-        if (script === true) scripted.add(body); // #620 r1 #2: prompt() refuses it if the chat was archived meanwhile
-        if (script === true && !recorded && item.at !== undefined) keptAt.set(body, item.at);
+        if (script === true && !admitted) scripted.add(body); // #620 r1 #2: prompt() refuses it if the chat was archived meanwhile
+        if (script === true && !admitted && item.at !== undefined) keptAt.set(body, item.at);
+        deliveries.set(body, item.id);
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
@@ -2122,7 +2125,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
-      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }) }); // hash and type only: events stay small
+      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(deliveries.has(body) && { delivery: deliveries.get(body) }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }) }); // hash and type only: events stay small
       if (held?.length) crashAt('user-event');
       let session;
       try { session = await connect(conversation); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
