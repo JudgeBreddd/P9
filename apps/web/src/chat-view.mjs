@@ -480,9 +480,13 @@ function sprintSection(s, workers, project) {
 // bare: the chat dialog (#mdlBody). #645 r6 3: it keeps the sprint section, as the sprint card had there; the macro head,
 // its menu, the goal and the runs are the panes' only.
 function macroCard(s, bare) {
-  if (s.stub || s.archived) return '';
+  if (s.stub) return '';
   // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats).
   const workers = kin(s.id).filter(k => !k.archived);
+  // #645 r7, main's rule: an archived lead (its pane stays open) keeps the sprint section while a worker is left, and only
+  // that: an archived chat runs nothing, so it gets the dialog's sprint-only card.
+  if (s.archived && !workers.length) return '';
+  bare ||= s.archived;
   if (bare ? !workers.length && !s.sprintClosed : !s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (!bare) loadCard(s, project);
   const list = !bare && project && PCARD.macros.get(project.id), macros = list?.macros ?? [];

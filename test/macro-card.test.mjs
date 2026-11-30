@@ -314,6 +314,8 @@ test('#645 r6 3: with Chat Focus off, a sprint lead opened from another focus ke
   await row.click();
   await page.locator('#mdl[open] #mdlBody .pane[data-id="w-1"]').waitFor({ timeout: 5000 }).catch(() => {});
   assert.equal(await page.locator('#mdl[open] #mdlBody .pane[data-id="w-1"]').count(), 1, 'the worker row did not open the worker');
+  await page.locator('#mdlBack').click(); // Back goes to the lead, its sprint section still there
+  await lead.locator('> .pcard .sp-row[data-sprint-open="w-1"]').waitFor({ state: 'attached', timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 

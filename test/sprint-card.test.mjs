@@ -351,3 +351,21 @@ test('Sprint card: a queue worker\'s row says Work Queue and names its next item
   assert.deepEqual((await rows())['q-next'], ['Work Queue · O3: item 3. Role w', true]);
   await shotAt(page, app, 'sprint-card-work-queue');
 });
+
+// #645 r7: archive leaves the lead's open pane; while the lead has a worker left the card keeps its sprint section, as main's
+// sprint card did, and drops the macro head (an archived chat runs nothing). With no worker left it has no card.
+test('Sprint card: an archived lead keeps its sprint section while a worker is left, without the macro head', { timeout: 60000 }, async (t) => {
+  const { page } = await launch(t);
+  await page.locator('#navList .row[data-chat="s-claude-2"]').click();
+  await page.evaluate(w => window.__sprint.add(w), worker('w-arch', 'Arch worker'));
+  await unfold(page);
+  const lead = page.locator('.pane[data-id="s-claude-2"]'), row = lead.locator('.pcard [data-sprint-open="w-arch"]');
+  await row.waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.__sprint.set('s-claude-2', { archived: true }));
+  assert.equal(await row.count(), 1, 'an archived lead lost its worker row');
+  assert.equal(await lead.locator('.pcard .pc-split').count(), 0, 'an archived lead shows the macro head');
+  await row.click();
+  await page.locator('.pane[data-id="w-arch"]').waitFor({ timeout: 5000 });
+  await page.evaluate(() => { window.__sprint.set('w-arch', { archived: true }); window.__sprint.set('s-claude-2', {}); });
+  assert.equal(await page.locator('.pane[data-id="s-claude-2"] .pcard').count(), 0, 'an archived lead with no worker left keeps a card');
+});
