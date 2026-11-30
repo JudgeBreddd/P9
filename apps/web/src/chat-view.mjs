@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pastedFiles, quoted, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes } from './helpers.mjs';
+import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
@@ -768,7 +768,7 @@ function paint(root, ss, only) {
     // already queued, or when the daemon refuses it mid-turn (liveChat.prompt).
     // CP1: mid-turn, when says how (composer.mjs): Enter or Steer steers it in after the current step, Tab or Queue sends it after the turn,
     // Ctrl Enter or Interrupt (when 'now') stops the turn and sends it.
-    const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (bare && outer.settings.closeOnSend) outer.closeModal(); };
+    const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (t.length > MAX_TEXT) return outer.toast({ kind: 'not sent', txt: `Not sent: the message is ${t.length.toLocaleString()} characters with its quotes, over the ${MAX_TEXT.toLocaleString()} one message can hold. It is still in the box.`, level: 'warn' }, true); if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (bare && outer.settings.closeOnSend) outer.closeModal(); };
     const stopTurn = () => { cancelTurn(s); outer.renderTabs(); renderChats(); };
     ta.onkeydown = e => {
       plainPaste = !e.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' ? ta : null;
@@ -936,7 +936,10 @@ const src = (s, ev) => ({ ev, chat: s.id });
 // #610 review: only into a box that can send (not read-only, leaving, moving or moved: the pane's frozen rule); takes() also
 // hides the button.
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
-const toChat = (s, path) => { if (!takes(s)) return false; const qs = s.quotes ||= []; if (!qs.some(q => q.file === path)) { qs.push({ text: path, comment: '', file: path }); renderChats(); }
+// F10 C2 selection: sel ({ lines: '2-3', text }) makes the chip the lines picked, under 'path:lines'. A chip (a file or lines)
+// that would put the message over what it can hold is not added: 'too-long', which each caller says in its own place.
+const toChat = (s, path, sel) => { if (!takes(s)) return false; const qs = s.quotes ||= [], file = sel ? path + ':' + sel.lines : path, text = sel ? file + '\n' + sel.text : path;
+  if (!qs.some(q => q.file === file && q.text === text)) { if (overCap([...qs, { text }], s.draft?.trim())) return 'too-long'; qs.push({ text, comment: '', file }); renderChats(); }
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(s.id)}"] .composer textarea`)].find(t => t.offsetParent)?.focus(); return true; };
 const quote = (s, p, rect, text, raw, from, was) => { import('./quote.mjs').then(m => {
   const ta = () => p.querySelector('.composer textarea'), alive = aliveIn(s, p);

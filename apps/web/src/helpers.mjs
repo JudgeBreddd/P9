@@ -194,6 +194,10 @@ export const quoteFate = new WeakMap();
 export const quoteSent = new WeakMap();
 export const quoteNow = (q) => { while (q && quoteFate.get(q)) q = quoteFate.get(q); return q && quoteFate.get(q) === null ? null : q; };
 // A2 step 6: the quotes in the box go first in the message sent, each as a Markdown quote with its comment under it.
+// F10 C2 selection: the daemon takes a message of up to MAX_TEXT characters (server/chat.mjs), counted on what is sent, so
+// the one check is on the message as quoted() builds it: the typed text, every chip, each chip's '> ' per line.
+export const MAX_TEXT = 100_000;
+export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ') + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
