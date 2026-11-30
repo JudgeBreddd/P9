@@ -868,8 +868,6 @@ function render() {
   // O712: the desktop's rule: only the newest worker report not closed is pinned, with a × (the sheet's click handler below).
   // window-4: the phone keeps its open report in the strip, with this x (the desktop folds it into tuck.mjs's tab instead).
   one('#pinned').innerHTML = pinned(strip, (card: { text: string }) => md.parse(card.text) as string, SHUT.get(), shelved, (card: { id: string }) => `<button type="button" class="card-close" data-card-close="${esc(card.id)}" title="Close this report: it stays in the chat, and the next one shows here" aria-label="Close the worker report">×</button>`); pinStrip = strip;
-  // O311: the Plan and pinned sheet, when open, shows what was just drawn (a plan update while it is open); empty, it closes.
-  if (sheet.open && one('#sheetTitle').textContent === 'Plan and pinned') { const html = one('#pinned').innerHTML; if (!html) sheet.close(); else if (one('#sheetBody').innerHTML !== html) one('#sheetBody').innerHTML = html; }
   const cards = one('#pinned').querySelectorAll('[data-card]').length;
   // O109: the pinned cards' chip can be closed; it stays closed for this chat until a card is added, changed or removed.
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
@@ -895,7 +893,8 @@ function shelved(id: string) { return state.conversations.some((c) => c.archived
 one('#sheetBody').addEventListener('click', (event) => {
   const card = pinStrip.cards?.get((event.target as Element).closest<HTMLElement>('[data-card-close]')?.dataset.cardClose ?? '');
   if (!card) return;
-  SHUT.add(reportKey(pinStrip, card)); render(); // render redraws the open sheet, or closes it when nothing is left
+  SHUT.add(reportKey(pinStrip, card)); render();
+  if (one('#pinned').innerHTML) one('#sheetBody').innerHTML = one('#pinned').innerHTML; else sheet.close();
 });
 let pickChatAt = '', pickChatWhole = false, pickChatWorkspace = '';
 // The folder a chat shows (#618 r1): the read's answer, or a folder event newer than it. The picker also needs the read's own
