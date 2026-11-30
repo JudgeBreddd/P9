@@ -1768,10 +1768,14 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   const reselect = async () => { await until(async () => await pop.count() === 0, 'the button goes with the selection', 5000); await select(); await pop.waitFor({ timeout: 5000 }); };
   const centre = () => page.evaluate(() => [...document.querySelectorAll('#events article[data-kind="agent"]')].find((a) => a.textContent.includes('echo:The first sentence')).querySelector('p').scrollIntoView({ block: 'center' }));
   await centre(); await fakeVV(() => ({ offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight })); await reselect();
-  let at = await rects(); assert.ok(at.pop.top >= at.sel.bottom, 'under the selection with no keyboard ' + JSON.stringify(at));
-  // #619 r1 #3: a keyboard opening after it showed moves it above the selection.
+  let at = await rects(); assert.ok(at.pop.bottom <= at.sel.top, 'above the selection on the phone (its Copy menu opens under it) ' + JSON.stringify(at));
+  // With no room above (the selection at the top of what is visible), under it.
+  await fakeVV((r) => ({ offsetLeft: 0, offsetTop: r.top - 10, width: innerWidth, height: innerHeight - r.top + 10 })); await reselect();
+  at = await rects(); assert.ok(at.pop.top >= at.sel.bottom, 'under the selection with no room above ' + JSON.stringify(at));
+  await fakeVV(() => ({ offsetLeft: 0, offsetTop: 0, width: innerWidth, height: innerHeight })); await reselect();
+  // #619 r1 #3: a keyboard opening after it showed keeps it above the selection.
   await page.evaluate(() => { window.__vv.height = getSelection().getRangeAt(0).getBoundingClientRect().bottom + 12; window.__vv.dispatchEvent(new Event('resize')); });
-  at = await rects(); assert.ok(at.pop.top < at.sel.top, 'the keyboard opening moves it above ' + JSON.stringify(at));
+  at = await rects(); assert.ok(at.pop.top < at.sel.top, 'the keyboard opening keeps it above ' + JSON.stringify(at));
   // #600 r1: a selection with room on neither side (it fills what is visible) gets the button at the bottom edge, not the top.
   await fakeVV((r) => ({ offsetLeft: 0, offsetTop: r.top - 30, width: innerWidth, height: r.height + 60 })); await reselect();
   at = await rects(); assert.ok(Math.abs(at.pop.bottom - (at.sel.bottom + 22)) < 2, 'at the bottom edge of what is visible ' + JSON.stringify(at));
