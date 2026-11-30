@@ -112,7 +112,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // returns; session-durability.test checks it); only a power cut or OS crash can lose the last transactions, which SECURITY.md
   // puts out of scope. FULL fsynced the WAL on every commit, and chat.mjs commits once per streamed chunk on the event-loop
   // thread, so a streaming reply stalled every request and terminal once per chunk (review 2026-11-03).
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  // O306: busy_timeout, so a write lock another connection holds for a moment is waited out (up to 1 s, as memory.mjs's store),
+  // not a failed write: with none, a message was refused and a worker's turn never ended.
+  db.exec('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
   if (version < steps.length) {
     // A new, empty file has nothing to lose; any file that already holds the tables is copied first.
     if (file !== ':memory:' && db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get().n) {

@@ -125,3 +125,21 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   assert.equal(await archived(pausedWorker), false, 'the owner\'s note left the worker archived');
   console.log('PASS O302 review: paused and awaiting-verdict chats kept; the owner\'s message brought an auto-archived chat back; the last check is kept');
 });
+
+// O306: the daemon waits out a write lock another connection holds for a moment. CI's slow runner hit it here: the test's
+// age() wrote p9.db while a worker started, the daemon's write failed at once ("database is locked"), and the turn never ended.
+test('O306: a write lock held elsewhere for a moment is waited out: the message and its turn end are kept', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  db.exec('BEGIN IMMEDIATE');
+  const held = pause(300).then(() => db.exec('COMMIT'));
+  const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+  await held;
+  let seen = [];
+  for (let i = 0; i < 100 && !seen.some((e) => e.type === 'turn-end'); i += 1) { await pause(100); seen = await events(instance, id); }
+  assert.ok([200, 202].includes(sent.status), 'the message was refused: ' + sent.status);
+  assert.ok(seen.some((e) => e.type === 'user' && e.data.text === 'hello'), 'the message was lost: ' + seen.map((e) => e.type).join(' '));
+  assert.ok(seen.some((e) => e.type === 'turn-end'), 'the turn never ended: ' + seen.map((e) => e.type).join(' '));
+  console.log('PASS O306: a 300 ms write lock held elsewhere was waited out; the message and its turn end are in the log');
+});
