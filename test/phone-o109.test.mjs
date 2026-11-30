@@ -147,6 +147,24 @@ test('O109 phone: a busy chat keeps its composer on screen; queued messages are 
   assert.ok(rows.some((text) => /PR #177$/.test(text.trim())) && !rows.some((text) => /PR #177 merged/.test(text)), 'the worker\'s earlier report stays in the chat, its pinned next one is not drawn twice: ' + JSON.stringify(rows));
   const reopened = await composerOnScreen(page);
   assert.ok(reopened.inside && reopened.hit, 'the composer is on screen after the next report: ' + JSON.stringify(reopened));
+  // O311 follow-up: the sheet open from the chip follows a report that changes, including text beside bold words.
+  more('card', { id: 'ready-0d4c1e2f-1a4c-4559-a431-f0e2d3c4b5a6', kind: 'note', text: 'Worker report: PR #177 **merged**, CI running' });
+  await page.waitForFunction(() => /CI running/.test(document.querySelector('#pinned')?.textContent ?? ''), null, { timeout: 30000 });
+  await page.click('#chips [data-chip]'); await page.waitForSelector('#sheet[open] #sheetBody [data-card]');
+  more('card', { id: 'ready-0d4c1e2f-1a4c-4559-a431-f0e2d3c4b5a6', kind: 'note', text: 'Worker report: PR #179 **merged**, CI green' });
+  await page.waitForFunction(() => /CI green/.test(document.querySelector('#pinned')?.textContent ?? ''), null, { timeout: 30000 });
+  assert.match(await page.textContent('#sheetBody'), /PR #179 merged, CI green/, 'the open sheet shows the changed report, text beside bold words too: ' + await page.innerHTML('#sheetBody'));
+  await page.keyboard.press('Escape');
+  // #630 r1: a plan above the report is cleared while the sheet is open: the report stays the same node, its x keeps focus.
+  // #630 r2: run as a browser without Element.moveBefore (older Safari), where moving the report would drop its focus.
+  more('update', { sessionUpdate: 'plan', entries: [{ status: 'in_progress', content: 'Merge the report' }] });
+  await page.waitForFunction(() => /Merge the report/.test(document.querySelector('#chips')?.textContent ?? ''), null, { timeout: 30000 });
+  await page.click('#chips [data-chip]'); await page.waitForSelector('#sheet[open] #sheetBody .plan');
+  await page.evaluate(() => { delete Element.prototype.moveBefore; const x = document.querySelector('#sheetBody [data-card-close]'); x.mark = 1; x.focus(); });
+  more('update', { sessionUpdate: 'plan', entries: [] });
+  await page.waitForFunction(() => !document.querySelector('#sheetBody .plan'), null, { timeout: 30000 });
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheet').open, document.activeElement?.mark]), [true, 1], 'a cleared plan left the report and the focus on its x');
+  await page.keyboard.press('Escape');
 });
 
 // window-3 on the phone: a worker archived anywhere but its card row (here the daemon's archive route, which the sidebar and
