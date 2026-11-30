@@ -436,7 +436,7 @@ async function chatDesktop(t, prompts, prepare) {
     assert.equal(await page.locator('#side .art').getAttribute('data-rendered'), 'rendered');
     return (await page.locator('#side .art-frame').elementHandle()).contentFrame();
   };
-  return { id, turn, page, shot, show, frame, app, instance };
+  return { id, turn, page, shot, show, frame, app, instance, call };
 }
 
 test('artifacts: the chat files panel has an Artifacts tab and a Changes tab; an edited file shows its diff, read-only', { timeout: 120000 }, async (t) => {
@@ -680,6 +680,58 @@ test('MC-15 the Changes tab lists files a turn changed through the shell', { tim
   const f = await frame();
   assert.deepEqual(await f.locator('.del').allTextContents(), ['- two']);
   assert.deepEqual(await f.locator('.add').allTextContents(), ['+ TWO']);
+});
+
+// O12 piece 1, Create PR (design on the O12 row, after #613's four rounds): the button in the Changes tab sends its own message,
+// the Changes list as one JSON array, and never touches the box: its text, quote chips and attachments stay for the user's own
+// send. A name with a quote and a newline survives, a git rename names its old path, a deleted file says so. While the chat
+// works it waits in the queue. The same list is asked once; the box says so under itself.
+test('O12 Create PR sends the Changes list as its own message and leaves the box alone', { timeout: 150000 }, async (t) => {
+  const repo = async (proj) => {
+    const git = (...args) => execFileSync('git', ['-C', proj, ...args]);
+    git('init', '-q'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
+    for (const [f, text] of [['a.txt', 'one\ntwo\nthree\n'], ['gone.txt', 'bye\n'], ['old.txt', 'moving\nunchanged\nlines\n'], ['sp ace.txt', 'spaced\n'], ['predirty.txt', 'committed\n']]) await writeFile(path.join(proj, f), text);
+    git('add', '-A'); git('commit', '-qm', 'start');
+  };
+  const { id, page, show, shot, call } = await chatDesktop(t, [['shell writes', 'shell done'], ['shell odd', 'shell done']], repo);
+  const { pane, button } = await show();
+  await button.click();
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  const rows = page.locator('#side .cf-item[data-cf-file]');
+  await rows.filter({ hasText: 'plain.txt' }).waitFor({ timeout: 8000 });
+  const shown = await rows.count();
+  const box = pane.locator('.composer textarea');
+  await page.locator('#side [data-cf-send]').first().click(); // a file chip in the box, put there for another reason
+  await pane.locator('.attach .att-quote').first().waitFor({ timeout: 8000 });
+  const chips = await pane.locator('.attach .att-quote').allTextContents();
+  await box.fill('my own words');
+  const create = page.locator('#side [data-cf-pr]');
+  await create.dblclick(); // two clicks: one request
+  const users = async () => {
+    const all = [];
+    for (let after = 0, pg; (pg = await call('/chat/events?after=' + after + '&only=' + id)).events.length; after = pg.cursor) all.push(...pg.events);
+    return all.filter(e => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk' && e.data.content?.text?.startsWith('echo:Create a pull request')).map(e => e.data.content.text.slice(5)); // the setup turns echo too
+  };
+  let got = [];
+  for (const end = Date.now() + 20000; Date.now() < end && !got.length; await new Promise(r => setTimeout(r, 200))) got = await users();
+  assert.equal(got.length, 1, 'the agent got the request once: ' + JSON.stringify(got.map(g => g.slice(0, 90))));
+  const block = /```json\n([\s\S]*?)\n```/.exec(got[0]);
+  assert.ok(block, 'the files are in a json block: ' + got[0].slice(0, 300));
+  const list = JSON.parse(block[1]);
+  assert.equal(list.length, shown, 'one entry a Changes row');
+  assert.ok(list.every(f => path.isAbsolute(f.path)), 'paths as the Changes tab has them');
+  const by = name => list.find(f => path.basename(f.path) === name);
+  assert.equal(path.basename(by('moved.txt')?.from ?? ''), 'old.txt', 'a git rename names its old path');
+  assert.equal(by('gone.txt')?.deleted, true, 'a deleted file says so');
+  assert.ok(by('o"dd\nfilter.evil.clean=x.txt'), 'a name with a quote and a newline comes through whole');
+  assert.equal(await box.inputValue(), 'my own words', 'the box keeps its text');
+  assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and its chip');
+  await create.click(); // the same list again: the box says it was asked, nothing is sent
+  await pane.locator('[data-box-say]', { hasText: 'Already asked' }).waitFor({ timeout: 8000 });
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal((await users()).length, 1, 'the same list is asked once');
+  assert.equal(await box.inputValue(), 'my own words', 'the box still keeps its text');
+  await shot('o12-create-pr-sent');
 });
 
 // MC-13, MC-14: each changed file shows its lines added and removed over all its writes in the chat, and what its newest write

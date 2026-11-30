@@ -1359,7 +1359,7 @@ liveChat.prompt = async (s, text, images = [], when, from) => { usedAgent(s.agen
   const r = await mine.finally(() => s.sending--);
   // Held: its files wait with it (carry); taken back before this answer came (takenBack), they go straight back into the box. Sent or replaced first (0): none kept.
   if (r.status === 202) {
-    const held = r.body?.held; const back = takenBack.get(held); if (back) keep(); else back ?? (held && images.length && sentImgs.set(held, images)); takenBack.delete(held); return renderChats(); }
+    const held = r.body?.held; const back = takenBack.get(held); if (back) keep(); else back ?? (held && images.length && sentImgs.set(held, images)); takenBack.delete(held); renderChats(); return true; } // true: taken (sent or held); O12 Create PR says so when it is not
   keep(); // all of them: a box over the limit is refused when sent, and keeps its files
   // A2 step 6: a refused message sent with quotes gets its chips back, and only what was typed goes back in the box.
   // Each as it is now (quoteNow), in the order sent, before the chips added since: one edited meanwhile comes back once, as

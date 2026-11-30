@@ -88,7 +88,8 @@ function chatItems(s) {
   s.events.forEach((e, i) => {
     if (e.t === 'agent' && e.text?.includes('artifact')) { if (e.artText !== e.text) { e.artText = e.text; e.arts = artifactsIn(e.text); } for (const art of e.arts) { out.push({ type: 'artifact', at: i, art }); loaded.add(artSig(art)); } }
     else if (e.t === 'tool' && e.files && e.status === 'completed') for (const f of e.files) {
-      const was = seen.get(f.path), item = { type: 'file', at: i, path: f.path, created: f.created, deleted: !!f.deleted };
+      const was = seen.get(f.path), item = { type: 'file', at: i, path: f.path, created: f.created, deleted: !!f.deleted, ...((f.from ?? was?.from) && { from: f.from ?? was?.from }) };
+      // O12 Create PR: a renamed file keeps its old path (from) through later writes to it, as the pull request still removes that path.
       if (was) out.splice(out.indexOf(was), 1); // one row per file, at its newest write
       seen.set(f.path, item); out.push(item);
     }
@@ -138,7 +139,7 @@ function renderChatFiles() {
   if (outer.side.current()?.slot !== 'chat-files') return;
   if (!CFM.render) { CFM.load ??= import('./chat-files.mjs').then(m => { CFM.render = m.render; renderChatFiles(); }, () => { CFM.load = null; if (outer.side.current()?.slot === 'chat-files') outer.side.body.textContent = 'The list could not be loaded. Open it again to retry.'; }); return; }
   const s = sess(CF.sid);
-  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, takes, again: renderChatFiles });
+  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, createPr, takes, again: renderChatFiles });
 }
 // From renderChats, in Chat Focus: the open list follows its chat (another chat shown hides it, still remembered), and a
 // remembered one comes back when its chat is shown and the panel is free.
@@ -936,6 +937,27 @@ const src = (s, ev) => ({ ev, chat: s.id });
 // #610 review: only into a box that can send (not read-only, leaving, moving or moved: the pane's frozen rule); takes() also
 // hides the button.
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
+// O12 piece 1, Create PR (design on the O12 row): the chat's agent is asked in a message of its own, the Changes list as one
+// JSON array (JSON keeps quotes, commas and newlines in names; no line of it starts with ```). The box is not read or changed:
+// no attachments go with it, and a refusal gives nothing back to the box (from: an empty draft) but says so under it.
+// While the chat works it waits in the daemon's queue. The same list is asked once in this window (prAsked, not kept).
+const prAsked = new WeakMap();
+async function createPr(s, files) {
+  const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
+  const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
+    + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
+    + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
+  if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
+  else if (prAsked.get(s) === t) s.boxSay = 'Already asked for a pull request for these files. To ask again, say so in the box.';
+  else if (t.length > MAX_TEXT) s.boxSay = `Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`;
+  else {
+    prAsked.set(s, t); s.boxSay = null; renderChats();
+    if (await outer.liveChat.prompt(s, t, [], busy(s) ? 'queue' : undefined, { draft: '', quotes: [] }) === true) return;
+    if (prAsked.get(s) === t) prAsked.delete(s);
+    s.boxSay = 'The chat did not confirm the pull request request. If no reply comes, press Create PR again.'; // refused, or outcome unknown (a dropped link)
+  }
+  renderChats();
+}
 // F10 C2 selection: sel ({ lines: '2-3', text }) makes the chip the lines picked, under 'path:lines'. A chip (a file or lines)
 // that would put the message over what it can hold is not added: 'too-long', and the box says why under itself (s.boxSay: in
 // Dev Focus a toast can be under the editor view, #637 r1). Typing, a chip added or a send clears it.
@@ -1156,11 +1178,13 @@ const editFiles = (d, tool) => {
   const paths = [d.rawInput?.file_path, d.rawInput?.notebook_path, ...(Array.isArray(d.locations) ? d.locations.map(l => l?.path) : []), ...diffs.map(c => c.path), ...(tool.files ?? []).map(f => f.path)].filter(p => typeof p === 'string' && p);
   const was = p => tool.files?.find(f => f.path === p), created = p => { const c = diffs.find(c => c.path === p); return c ? diffCreated(c) : was(p)?.created ?? /^Write\b/.test(tool.title); };
   const deleted = p => { const c = diffs.find(c => c.path === p); return c ? diffDeleted(c) : !!was(p)?.deleted; };
+  // O12 Create PR: a rename's old path (the diff's _meta.from: git's, absolute and unquoted by the daemon) goes with the file.
+  const from = p => { const c = diffs.find(c => c.path === p); return c ? c._meta?.from : was(p)?.from; };
   // F10 B: where Changes > Open in Dev puts the cursor (diffLine): the file's first diff in the call, from the line the call's locations
   // report for it. The reported line is kept (at), since it may come with the call and the diff with a later update (round 2).
   const at = p => (Array.isArray(d.locations) ? d.locations : []).find(l => l?.path === p && Number.isSafeInteger(l.line))?.line ?? was(p)?.at;
   const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
-  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
+  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
 const toolText = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(-4000);
 // Item 19, plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
