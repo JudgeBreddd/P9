@@ -141,7 +141,11 @@ let steering = true;
 // O194: like claude-agent-acp 0.106.0, it marks a run it starts with no prompt only for a client that advertises asyncTasks.
 let asyncTasks = false;
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
+// O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
+// hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered, the goal left as it is.
+const firstText = (prompt) => (prompt[0]?.type === 'text' ? prompt[0].text : '');
 const goalSays = async (sessionId, text) => {
+  if (text === '/goal') return true;
   const arg = /^\/goal\s+([\s\S]+)$/.exec(text)?.[1].trim();
   if (!arg) return false;
   if (air) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { version: 1, goal: arg === 'clear' ? null : { objective: arg, status: 'active', controlMethod: '_session/goal' } } } } } });
@@ -175,6 +179,7 @@ const connection = acp.connectAgent(stream, {
       return { outcome: 'startedNewTurn' };
     }
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
+    await goalSays(params.sessionId, firstText(params.prompt)); // O310: claude-agent-acp 0.112 publishes a steered /goal too
     if (existsSync('slow-steering')) await new Promise((resolve) => setTimeout(resolve, 6000)); // past chat.mjs's 5 s wait
     if (existsSync('steering-refuses')) throw new Error('steering refused');
     deliver(params.sessionId, textOf(params.prompt));
@@ -372,7 +377,7 @@ const connection = acp.connectAgent(stream, {
     // to a client that declares the _meta extension; 'goal-raw <json>' sends the _meta as given.
     // 'goal-pad <json>' sends the goal with 70 KB of other _meta, so the update is over P9's stored-event size.
     // O265: '/goal <objective>' and '/goal clear' alone in the prompt, as claude-agent-acp's goalUpdateFromPrompt reads them.
-    if (await goalSays(sessionId, text)) { await say('goal sent'); return { stopReason: 'end_turn' }; }
+    if (await goalSays(sessionId, firstText(params.prompt))) { await say('goal sent'); return { stopReason: 'end_turn' }; }
     if (text.startsWith('goal ') || text.startsWith('goal-raw ') || text.startsWith('goal-pad ')) {
       const raw = text.startsWith('goal-raw '), pad = text.startsWith('goal-pad '), value = JSON.parse(text.slice(text.indexOf(' ') + 1));
       const meta = raw ? value : { jetbrains: { air: { version: 1, goal: value } }, ...(pad ? { pad: 'x'.repeat(70000) } : {}) };

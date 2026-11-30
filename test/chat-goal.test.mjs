@@ -22,9 +22,9 @@ test('A2 goal: an agent\'s goal reaches read_chat, list_chats and wait_chat; non
   await a.done(kid);
   // None yet, and a title-only session_info_update is not a goal.
   assert.deepEqual(await goalIn(), [undefined, undefined, undefined], 'a chat with no goal has none');
-  // Set: only the objective (trimmed) and its status are given out.
-  await tell('goal {"objective":"  ship B1  ","status":"active","iterations":2,"lastReason":"x","controlMethod":"_session/goal"}');
-  const shipB1 = { objective: 'ship B1', status: 'active' };
+  // Set: only the objective (trimmed), its status and (O310) the agent's own check of it are given out.
+  await tell('goal {"objective":"  ship B1  ","status":"active","iterations":2,"lastReason":" x ","controlMethod":"_session/goal"}');
+  const shipB1 = { objective: 'ship B1', status: 'active', iterations: 2, lastReason: 'x' };
   assert.deepEqual(await goalIn(), [shipB1, shipB1, shipB1]);
   // Junk is not a goal and leaves the last one; other _meta is not either.
   await tell('goal {"objective":5}');
@@ -34,6 +34,11 @@ test('A2 goal: an agent\'s goal reaches read_chat, list_chats and wait_chat; non
   // Cut to size; a status left out is active.
   await tell(`goal ${JSON.stringify({ objective: 'y'.repeat(3000), status: 'blocked'.repeat(10) })}`);
   assert.deepEqual((await goalIn())[0], { objective: 'y'.repeat(2000), status: 'blocked'.repeat(10).slice(0, 20) });
+  // O310: a check count that is not a whole number over 0 is left out; a reason is cut to size, a blank one left out.
+  await tell(`goal ${JSON.stringify({ objective: 'z', iterations: '3', lastReason: 'r'.repeat(900) })}`);
+  assert.deepEqual((await goalIn())[0], { objective: 'z', status: 'active', lastReason: 'r'.repeat(500) });
+  await tell('goal {"objective":"z","iterations":0,"lastReason":"  "}');
+  assert.deepEqual((await goalIn())[0], { objective: 'z', status: 'active' });
   await tell('goal {"objective":"merge #493","status":"paused"}');
   const merge = { objective: 'merge #493', status: 'paused' };
   assert.deepEqual(await goalIn(), [merge, merge, merge]);

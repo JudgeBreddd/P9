@@ -390,7 +390,7 @@ test('A2 step 5: the agent\'s goal shows above the box with its status, follows 
   // The box is the same element while the line comes and goes (the morph keys it), so a half-typed word is not lost.
   await chat.pane.locator('.composer textarea').evaluate(el => { el.p9Mark = 1; });
   const sameBox = async (why) => assert.equal(await chat.pane.locator('.composer textarea').evaluate(el => el.p9Mark), 1, why);
-  await goal('{"objective":"  ship the goal line  ","status":"active","iterations":2}', 2);
+  await goal('{"objective":"  ship the goal line  ","status":"active"}', 2); // O310: the agent's checks show (O265 test)
   await until(async () => await line().count() === 1, 'the goal shows');
   assert.equal((await line().locator(':scope > span').allInnerTexts()).join(' ').replace(/\s+/g, ' ').trim(), 'Goal: ship the goal line', 'active is the usual status and is not shown (the buttons aside)');
   await sameBox('the box is kept when the goal line appears');
@@ -446,11 +446,16 @@ test('O265: the goal line\'s Clear removes the line and the agent\'s goal', { ti
   await chat.send('goal {"objective":"ship the goal line","status":"active"}');
   await until(async () => await ends() === 2 && await line().count() === 1, 'the goal shows');
   assert.deepEqual(await line().locator('button').evaluateAll(bs => bs.map(b => b.title)), ["A restart drops the agent's goal: send it to the agent again", 'Clear the goal, here and in the agent']);
+  // O310: the agent's own check of the goal (not met yet, how many times, why) shows on the line.
+  await chat.send('goal {"objective":"ship the goal line","status":"active","iterations":2,"lastReason":"one test still fails"}');
+  await until(async () => await ends() === 3 && await line().locator('[data-goal-checks]').count() === 1, 'the agent\'s checks show');
+  assert.equal(await line().locator(':scope > span').allInnerTexts().then(t => t.join('')), 'Goal: ship the goal line · not met yet · 2 checks', 'the checks follow the goal, set apart');
+  assert.match(await line().getAttribute('title'), /\nLast check: one test still fails$/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o265-goal-buttons ' + (await chat.pane.locator('.bottom').screenshot({ type: 'png' })).toString('base64'));
   await line().locator('[data-goal="clear"]').click();
   await until(async () => await line().count() === 0, 'Clear removed the line');
   await until(async () => (await users()).includes('/goal clear'), 'the agent was told to clear its goal');
-  await until(async () => await ends() === 3, 'the clear\'s turn ended');
+  await until(async () => await ends() === 4, 'the clear\'s turn ended');
   assert.equal(await line().count(), 0, 'the line came back');
   console.log('PASS O265: Clear removes the goal line and the agent\'s goal');
 });
