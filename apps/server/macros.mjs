@@ -296,10 +296,11 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       // The command is the pane's own process ($SHELL -c), never typed; remain-on-exit is set in the same tmux call (R2),
       // so a command that ends at once still leaves its pane and code. tmux ends a command at an argument ending in ';'.
       // tmux starts a pane in the home folder when -c is gone (removed meanwhile), so /bin/sh enters the chat's folder
-      // first, or exits 1, then execs $SHELL: the command never runs elsewhere, whatever the user's shell is.
+      // first, or exits 1, then execs $SHELL: the command never runs elsewhere, whatever the user's shell is. -N (tmux 3.2+):
+      // a unit's server that exited since the check above is not replaced by one tmux starts outside the unit.
       const id = randomUUID(), session = 'p9m-' + id; // not p9-: the terminals list only their own
       const env = { PATH: childEnv().PATH, P9_PROJECT_FOLDER: folder ?? cwd, P9_CHAT_FOLDER: cwd };
-      const args = ['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
+      const args = ['-N', 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
         '--', '/bin/sh', '-c', 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"', childEnv().SHELL || '/bin/sh', macro.command + '\n', ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
       db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?)")

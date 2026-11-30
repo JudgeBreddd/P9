@@ -132,7 +132,7 @@ test('test 2: a chat moved to another project while tmux starts never runs the o
 const broken = (s, before = async () => {}) => {
   let kills = 0;
   return async (args) => {
-    if (args[0] === 'new-session') { await before(); await s.tmux(args); throw new Error('no reply'); }
+    if (args.includes('new-session')) { await before(); await s.tmux(args); throw new Error('no reply'); }
     if (args[0] === 'kill-session' && (kills += 1) === 1) throw new Error('busy');
     return s.tmux(args);
   };
@@ -353,7 +353,7 @@ test('test 9 (R2): remain-on-exit is set in the new-session call itself; an inst
   const macros = make(s, { tmux: (args) => { calls.push(args); return s.tmux(args); } });
   const started = await go(s, macros, await saved(s, macros, { command: 'p9-no-such-command-anywhere' }));
   assert.equal(started.status, 201, JSON.stringify(started));
-  const launch = calls.filter((args) => args[0] === 'new-session');
+  const launch = calls.filter((args) => args.includes('new-session'));
   assert.equal(launch.length, 1);
   assert.ok(launch[0].includes('-P') && launch[0].join(' ').endsWith('remain-on-exit on'), JSON.stringify(launch[0]));
   const row = await ended(s, macros, started.run.id);
@@ -367,7 +367,7 @@ test('test 9 (R1): a poll that began while starting never marks the run lost', a
   const polled = held(), made = held();
   // The poll asks tmux before the session exists and gets its answer only after the run has started.
   const tmux = async (args) => {
-    if (args[0] === 'new-session') { macros.tick().catch(() => {}); await polled.gate; const out = await s.tmux(args); made.free(); return out; }
+    if (args.includes('new-session')) { macros.tick().catch(() => {}); await polled.gate; const out = await s.tmux(args); made.free(); return out; }
     if (args[0] === 'list-panes') { const out = await s.tmux(args).catch((error) => error); polled.free(); await made.gate; await wait(50); if (out instanceof Error) throw out; return out; }
     return s.tmux(args);
   };
@@ -383,7 +383,7 @@ test('test 9 (R1): a poll that began while starting never marks the run lost', a
 test('blocker 3: a launch whose own write fails is not left starting: Stop ends one, the poll the other, with no restart', async (t) => {
   const s = await setup(t);
   let noReply = false;
-  const macros = make(s, { tmux: async (args) => { if (args[0] === 'new-session' && noReply) { await s.tmux(args); throw new Error('no reply'); } return s.tmux(args); } });
+  const macros = make(s, { tmux: async (args) => { if (args.includes('new-session') && noReply) { await s.tmux(args); throw new Error('no reply'); } return s.tmux(args); } });
   const a = await saved(s, macros, { name: 'A', command: 'sleep 30' }), b = await saved(s, macros, { name: 'B', command: 'sleep 30' });
   const failOnce = (when) => s.db.exec(`CREATE TRIGGER fail_once BEFORE UPDATE ON macro_runs WHEN ${when} BEGIN SELECT RAISE(ABORT, 'no-write'); END`);
   // A: tmux starts it and the write into running fails once.
@@ -408,7 +408,7 @@ test('blocker 3: a launch whose own write fails is not left starting: Stop ends 
 test('blocker 4: a permission error or no tmux binary is not "gone": the run stays tracked and Stop answers 500', async (t) => {
   const s = await setup(t);
   let fail = null;
-  const macros = make(s, { tmux: async (args) => { if (fail && args[0] !== 'new-session') throw fail(); return s.tmux(args); } });
+  const macros = make(s, { tmux: async (args) => { if (fail && !args.includes('new-session')) throw fail(); return s.tmux(args); } });
   const errors = [() => Object.assign(new Error('Command failed'), { stderr: 'error connecting to /tmp/p9-tmux/p9 (Permission denied)\n' }), () => new Error('tmux-not-found')];
   for (const [i, error] of errors.entries()) {
     const m = await saved(s, macros, { name: 'M' + i, command: 'sleep 30' }), id = (await go(s, macros, m)).run.id;
@@ -475,7 +475,7 @@ test('blocker 7: a pane list that fails during Stop leaves the run ending; the n
 test('blocker 8: a folder removed while tmux starts: the command never runs in another folder and the run ends failed', async (t) => {
   const s = await setup(t), { gate, free } = held(), asked = held(), folder = path.join(s.dir, 'work'), mark = path.join(s.dir, 'ran.txt');
   await mkdir(folder);
-  const macros = make(s, { link: { ...s.link, cwd: async () => folder }, tmux: async (args) => { if (args[0] === 'new-session') { asked.free(); await gate; } return s.tmux(args); } });
+  const macros = make(s, { link: { ...s.link, cwd: async () => folder }, tmux: async (args) => { if (args.includes('new-session')) { asked.free(); await gate; } return s.tmux(args); } });
   const m = await saved(s, macros, { command: `pwd > '${mark}'` });
   const running = go(s, macros, m);
   await asked.gate;
@@ -523,7 +523,7 @@ test('redesign 1 (r2-1): a poll snapshot from before a launch whose own write fa
   await s.tmux(['new-session', '-d', '-s', 'keep', 'sleep 30']); // the server answers; the run's session is not in it yet
   let macros, poll = null, holdList = true;
   macros = make(s, { tmux: async (args) => {
-    if (args[0] === 'new-session') { poll = macros.tick(); await polled.gate; return s.tmux(args); }
+    if (args.includes('new-session')) { poll = macros.tick(); await polled.gate; return s.tmux(args); }
     if (args[0] === 'list-panes' && holdList) { holdList = false; const out = await s.tmux(args); polled.free(); await applied.gate; return out; }
     return s.tmux(args);
   } });
@@ -595,7 +595,7 @@ test('redesign 6: a launch that times out and makes its session late is killed b
   let late = null, down = false, launches = 0, ensured = 0;
   const macros = make(s, { ensureServer: async () => { ensured += 1; }, tmux: async (args) => {
     if (down) throw Object.assign(new Error('Command failed'), { stderr: 'no server running on ' + s.socketFile + '\n' });
-    if (args[0] === 'new-session') { launches += 1; late = args; throw Object.assign(new Error('Command failed: timed out'), { killed: true, signal: 'SIGTERM' }); }
+    if (args.includes('new-session')) { launches += 1; late = args; throw Object.assign(new Error('Command failed: timed out'), { killed: true, signal: 'SIGTERM' }); }
     return s.tmux(args);
   } });
   const m = await saved(s, macros, { command: 'sleep 30' });
@@ -612,6 +612,13 @@ test('redesign 6: a launch that times out and makes its session late is killed b
   for (let i = 0; i < 50 && (await sessions(s)).includes(orphan); i++) await wait(100);
   assert.deepEqual(await sessions(s), ['keep', 'p9m-by-hand'], 'the recorded orphan is killed, and nothing else');
   assert.deepEqual([launches, ensured], [1, 1], 'no new launch and no server start');
+});
+
+test('r4: a unit server that exits between the active check and the launch: the run ends refused, and no server is started', async (t) => {
+  const s = await setup(t), macros = make(s, { link: { ...s.link, cwd: async () => { await s.tmux(['kill-server']); return s.dir; } } });
+  const m = await saved(s, macros, { command: 'sleep 30' });
+  assert.deepEqual(await go(s, macros, m), { status: 500, error: 'macro-start-failed' });
+  assert.deepEqual([runs(s)[0].state, runs(s)[0].why, await s.unit.serverState(), await sessions(s)], ['failed', 'launch', 'inactive', []]);
 });
 
 test('redesign 7: a Settings save held across a Locate refuses the Locate; the record ends at the new folder with the new name', async (t) => {
@@ -633,7 +640,7 @@ test('redesign 7: a Settings save held across a Locate refuses the Locate; the r
 test('redesign 8: a Locate that completes after the run\'s first write, while tmux launches it, leaves the run its folders', async (t) => {
   const l = await located(t), { dir, ledger, chat, project, id } = l, asked = held(), gate = held(), own = await ownTmux(t);
   const s = { db: ledger.db, dir, project, chat: id };
-  const tmux = async (args) => { if (args[0] === 'new-session') { asked.free(); await gate.gate; } return own(args); };
+  const tmux = async (args) => { if (args.includes('new-session')) { asked.free(); await gate.gate; } return own(args); };
   const macros = createMacros({ db: ledger.db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux, ...own.unit });
   const m = await saved(s, macros, { command: 'echo "$P9_PROJECT_FOLDER" > ../project.txt; pwd > ../where.txt; sleep 30' });
   const running = go(s, macros, m);
@@ -706,8 +713,10 @@ test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phon
   const put = await call(`/projects/${project}/macros/${mid}`, 'PUT', { name: 'Serve', kind: 'command', command: 'sleep 30', key: 'Ctrl+Shift+S' });
   assert.equal(put.status, 200, JSON.stringify(put));
   const rev = put.body.macro.rev;
+  // The daemon admits a run only from P9's tmux unit, so the expectation is a real probe of the user bus, not its env var.
+  const bus = await run('systemctl', ['--user', 'show-environment'], { env: { ...process.env, ...userBus() }, timeout: 5000 }).then(() => true, () => false);
   const fromPhone = () => instance.remote(`/chat/${chat}/macros/${mid}/run`, { method: 'POST', session: phone, body: { trigger: 'key', rev } });
-  if (!process.env.XDG_RUNTIME_DIR) {
+  if (!bus) {
     // No user bus (a container): runs need P9's systemd tmux unit, so the daemon refuses one (the phone's reaches the same
     // refusal) and Stop All has none to stop.
     assert.deepEqual([(await call(`/chat/${chat}/macros/${mid}/run`, 'POST', { trigger: 'key', rev })).body.error, (await fromPhone()).body?.error,

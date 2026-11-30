@@ -1673,7 +1673,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   falls back to the home folder for a folder that is gone), then execs `$SHELL -c <command>`, so the command never runs
   elsewhere. A
   folder that ends in `;` (tmux's own separator) is refused. Runs
-  need tmux on P9's systemd user unit: a run is admitted only when the unit answers `active` once P9 has started it.
+  need tmux on P9's systemd user unit: a run is admitted only when the unit answers `active` once P9 has started it. The launch
+  passes tmux's `-N`, so a server that exited since that check is never replaced by one tmux starts outside the unit.
   Without tmux, with no user bus (where the terminals fork their tmux server from the daemon) or when the unit query
   fails, a run is refused 503 `macros-need-tmux`, no session is made, and the store still works. 8 live runs per daemon, one per
   chat and macro.
