@@ -92,6 +92,20 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
   await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'plan step 3' });
   await until(async () => JSON.stringify(await lines(page.locator('#pinned .plan li'))) === JSON.stringify(shown(3)), 'phone strip back at step 3');
   await page.evaluate(() => document.querySelector('#sheet').close());
+  // #630 r1: the open Plan sheet belongs to its chat: moving to another chat (by link) closes it, not fills it with that chat's plan.
+  const other = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'hello' });
+  await until(async () => (await events(other)).some((e) => e.type === 'connected'), 'the other chat connected');
+  await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'plan step 1' });
+  await until(async () => (await plans(other)).length === 1, 'the other chat has a plan');
+  await until(async () => page.evaluate((o) => [...document.querySelectorAll('#conversation option')].some((x) => x.value === o), other), 'the phone lists the other chat');
+  await page.click('#chips .plan-chip'); await page.waitForSelector('#sheet[open] .plan li');
+  await page.evaluate((o) => { location.hash = 'chat=' + o; }, other);
+  await until(async () => JSON.stringify(await lines(page.locator('#pinned .plan li'))) === JSON.stringify(shown(1)), 'the phone shows the other chat');
+  await wait(500);
+  assert.equal(await page.locator('#sheet').evaluate((d) => d.open), false, 'leaving a chat closes its open Plan sheet');
+  await page.evaluate((c) => { location.hash = 'chat=' + c; }, id);
+  await until(async () => JSON.stringify(await lines(page.locator('#pinned .plan li'))) === JSON.stringify(shown(3)), 'the phone back on the first chat');
 
   // A reload reads the chat again from the ledger: the latest plan, once.
   await page.reload();

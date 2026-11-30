@@ -17,9 +17,9 @@ const rows = entries => `<ul style="margin:0;padding:0">${entries.map(([st, t]) 
 const OPEN = `<button type="button" class="open-plan" data-open-plan="entries" title="Open the plan to comment on it">Open</button>`;
 // flat (the phone, whose Plan chip is the folded line and opens this in its sheet): the whole list under its Open, as before O311.
 const planHtml = (s, entries, flat) => {
-  if (flat) return `<div class="plan fx-title fx-lift"><div class="eyebrow">Plan ${OPEN}</div>${rows(entries)}</div>`;
+  if (flat) return `<div class="plan fx-title fx-lift" data-key="plan"><div class="eyebrow">Plan ${OPEN}</div>${rows(entries)}</div>`;
   const now = current(entries), done = entries.filter(([st]) => st === 'completed').length;
-  return `<details class="plan fx-title fx-lift" data-chat="${esc(s.id ?? '')}"${PLAN_OPEN.has(s.id ?? '') ? ' open' : ''}><summary><span class="eyebrow">Plan ${done}/${entries.length}</span>`
+  return `<details class="plan fx-title fx-lift" data-key="plan" data-chat="${esc(s.id ?? '')}"${PLAN_OPEN.has(s.id ?? '') ? ' open' : ''}><summary><span class="eyebrow">Plan ${done}/${entries.length}</span>`
     + `<span class="now" data-s="${esc(now?.[0] ?? 'completed')}"><span class="i">${mark(now?.[0] ?? 'completed')}</span>${now ? esc(now[1]) : 'All done'}</span></summary>`
     + OPEN + rows(entries) + '</details>';
 };
@@ -48,7 +48,7 @@ export function pinned(s, mdOf, shut, gone, close) {
   const folded = !close && open ? TUCK.tab?.(s, open, mdOf) ?? (TUCK.want = 1, '') : '';
   if (!plan?.entries.length && !cards.length) return folded;
   return folded + `<div class="pinned" aria-label="Pinned">${plan?.entries.length ? planHtml(s, plan.entries, !!close) : ''}`
-    + cards.map(c => `<div class="card-pin" data-card="${esc(c.id)}">${close && isReport(c.id) ? close(c) : ''}<div class="eyebrow">${isReport(c.id) ? 'Worker report' : `${esc(c.id)} · ${esc(c.kind)}`}</div><div class="msg agent">${mdOf(c)}</div></div>`).join('') + '</div>';
+    + cards.map(c => `<div class="card-pin" data-key="card:${esc(c.id)}" data-card="${esc(c.id)}">${close && isReport(c.id) ? close(c) : ''}<div class="eyebrow">${isReport(c.id) ? 'Worker report' : `${esc(c.id)} · ${esc(c.kind)}`}</div><div class="msg agent">${mdOf(c)}</div></div>`).join('') + '</div>';
 }
 
 // The ledger's card events, applied in order: the same ID replaces that card in place, unpin removes it.

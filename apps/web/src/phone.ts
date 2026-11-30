@@ -1,4 +1,5 @@
 import './phone-errors';  // O128: first, so it hears errors from everything after it
+import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open Plan sheet follows updates, keeping scroll and focus (O311)
 import type { EditorView } from 'codemirror';
 import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
@@ -93,16 +94,7 @@ let artSending: string | null = null, artEntries: string[][] = []; // item 19 (t
 // K10: the Mode sheet borrows #more; a sheet opened over it would wipe them with its HTML, so they go home first.
 // O210 fix1: every open and close of the sheet is a new generation; a late reply for an older one (openProject) is dropped.
 let sheetGen = 0;
-let pinGen = -1; // O311: the sheetGen of the Plan and pinned sheet the chip opened (another sheet, or a close, moves sheetGen on)
-// O311: patch a node in place to match another: only the parts whose HTML differs are replaced, so the open sheet keeps its
-// scroll and its focused button while a plan update redraws it.
-function morph(a: Element, b: Element, top = false) { // top: a's own attributes stay (the sheet body itself)
-  if (!top) for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
-  if (!top) for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
-  const ak = [...a.childNodes], bk = [...b.childNodes]; // nodes, not elements: text beside an element (`PR <b>merged</b>, CI green`) is compared too
-  bk.forEach((n, i) => { const o = ak[i]; if (!o) a.append(n); else if (o.isEqualNode(n)) return; else if (!(o instanceof Element) || !(n instanceof Element) || o.tagName !== n.tagName || !o.children.length || !n.children.length) o.replaceWith(n); else morph(o as Element, n as Element); });
-  ak.slice(bk.length).forEach((o) => o.remove());
-}
+let pinGen = -1, pinChat = ''; // O311: the sheetGen and chat of the Plan and pinned sheet the chip opened (another sheet, or a close, moves sheetGen on)
 function openSheet(title: string, html: string) { sheetGen++; const more = one('#more'); if (!one('#modeHome').contains(more)) one('#modeHome').append(more); one('#sheetTitle').textContent = title; one('#sheetBody').innerHTML = html; if (!sheet.open) sheet.showModal(); }
 sheet.addEventListener('click', (event) => { if (event.target === sheet) sheet.close(); });
 sheet.addEventListener('close', () => { sheetGen++; sheet.classList.remove('full'); }); // a full-screen sheet never leaks into the next openSheet() (New chat, Theme, Settings)
@@ -879,7 +871,8 @@ function render() {
   // window-4: the phone keeps its open report in the strip, with this x (the desktop folds it into tuck.mjs's tab instead).
   one('#pinned').innerHTML = pinned(strip, (card: { text: string }) => md.parse(card.text) as string, SHUT.get(), shelved, (card: { id: string }) => `<button type="button" class="card-close" data-card-close="${esc(card.id)}" title="Close this report: it stays in the chat, and the next one shows here" aria-label="Close the worker report">×</button>`); pinStrip = strip;
   // O311: the Plan and pinned sheet, when open, shows what was just drawn (a plan update while it is open); empty, it closes.
-  if (sheet.open && pinGen === sheetGen) { const html = one('#pinned').innerHTML; if (!html) sheet.close(); else { const now = document.createElement('div'); now.innerHTML = html; morph(one('#sheetBody'), now, true); } }
+  // It belongs to the chat it was opened in: another chat shown (a #chat= link) closes it.
+  if (sheet.open && pinGen === sheetGen) { const html = one('#pinned').innerHTML; if (!html || openId !== pinChat) sheet.close(); else morph(one('#sheetBody'), html); }
   const cards = one('#pinned').querySelectorAll('[data-card]').length;
   // O109: the pinned cards' chip can be closed; it stays closed for this chat until a card is added, changed or removed.
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
@@ -995,7 +988,7 @@ one<HTMLButtonElement>('#jump').onclick = () => body.scrollTo({ top: body.scroll
 one<HTMLElement>('#chips').onclick = (event) => {
   const target = event.target as Element;
   if (target.closest('[data-chip-close]')) { try { localStorage.setItem('p9-pins-closed:' + openId, pinSig); } catch {} render(); return; }
-  if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; }
+  if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; pinChat = openId; }
 };
 one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target as Element).closest<HTMLElement>('[data-chip],[data-chat],[data-project]'); if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project); };
 // O210 (plan A): a project's heading opens its sprints, read from GET /projects/:id on the phone's own listener. Each
