@@ -37,7 +37,7 @@ export function linesOf(ws) {
   return { add, del };
 }
 
-export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, takes, again }) {
+export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, createPr, takes, again }) {
   // F10 PR B: Open in Dev needs the desktop bridge and Dev Focus turned on in Settings (else the request would wait, unseen, in the queue).
   const b = outer.side.body, changes = CF.tab === 'changes'; const dev = !!window.p9?.openInDev && outer.focusOn('dev');
   const arts = all.filter(it => it.type === 'artifact'), files = all.filter(it => it.type === 'file'), items = changes ? files : arts;
@@ -63,6 +63,8 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, tak
     // (server shell-edits.mjs), so a folder outside git lists only the agent's edit calls. The page does not know which
     // folders are in git, so the line says it for both. A linked worktree or submodule (.git is a file) adds nothing yet:
     // following its pointer would take a path from the repo (#496).
+    // O12 piece 1: Create PR asks this chat's agent for one, with the list above (chat-view.mjs createPr). A live chat that takes messages (takes) only.
+    + (changes && files.length && s?.live && takes(s) ? '<div class="cf-pr"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-cf-pr title="Ask this chat\'s agent to commit these files on a new branch and open a pull request">Create PR</button></div>' : '')
     + (changes ? '<p class="muted sm cf-foot">Files changed through the shell are listed only when this chat\'s folder is in a normal git repository, not a linked worktree or submodule.</p>' : '');
   if (CF.html === html) return; // called on every chat change: the DOM is left alone when nothing in it changed
   CF.html = html; b.innerHTML = html;
@@ -77,6 +79,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, tak
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
   b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
+  b.querySelector('[data-cf-pr]')?.addEventListener('click', () => createPr(s, files));
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path, CF), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call

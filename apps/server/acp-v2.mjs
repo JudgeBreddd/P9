@@ -89,7 +89,9 @@ export function diffs(item) {
     else if (line.startsWith('--- ')) { if (line.slice(4) === '/dev/null') file.added = true; else file.path = line.slice(4).replace(/\t$/, ''); }
     else if (line.startsWith('+++ ')) { if (line.slice(4) === '/dev/null') file.deleted = true; else file.path = line.slice(4).replace(/\t$/, ''); }
     else if (/^(rename|copy) to /.test(line)) file.path = line.slice(line.indexOf(' to ') + 4);
-    else if (/^(rename|copy) from /.test(line)) file.from = line.slice(line.indexOf(' from ') + 6);
+    // #638 r1: from is a rename's old path only. A copy leaves its source as it was, so the source is not part of the change
+    // (Create PR would commit it; the diff view called it Renamed from).
+    else if (/^rename from /.test(line)) file.from = line.slice(line.indexOf(' from ') + 6);
     else if (line.startsWith('new file mode ')) file.added = true;
     else if (line.startsWith('deleted file mode ')) file.deleted = true;
     else if (line.startsWith('old mode ')) file.old = line.slice(9);

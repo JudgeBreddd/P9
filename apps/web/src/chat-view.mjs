@@ -88,7 +88,8 @@ function chatItems(s) {
   s.events.forEach((e, i) => {
     if (e.t === 'agent' && e.text?.includes('artifact')) { if (e.artText !== e.text) { e.artText = e.text; e.arts = artifactsIn(e.text); } for (const art of e.arts) { out.push({ type: 'artifact', at: i, art }); loaded.add(artSig(art)); } }
     else if (e.t === 'tool' && e.files && e.status === 'completed') for (const f of e.files) {
-      const was = seen.get(f.path), item = { type: 'file', at: i, path: f.path, created: f.created, deleted: !!f.deleted };
+      const was = seen.get(f.path), item = { type: 'file', at: i, path: f.path, created: f.created, deleted: !!f.deleted, ...((f.from ?? was?.from) && { from: f.from ?? was?.from }) };
+      // O12 Create PR: a renamed file keeps its old path (from) through later writes to it, as the pull request still removes that path.
       if (was) out.splice(out.indexOf(was), 1); // one row per file, at its newest write
       seen.set(f.path, item); out.push(item);
     }
@@ -138,7 +139,7 @@ function renderChatFiles() {
   if (outer.side.current()?.slot !== 'chat-files') return;
   if (!CFM.render) { CFM.load ??= import('./chat-files.mjs').then(m => { CFM.render = m.render; renderChatFiles(); }, () => { CFM.load = null; if (outer.side.current()?.slot === 'chat-files') outer.side.body.textContent = 'The list could not be loaded. Open it again to retry.'; }); return; }
   const s = sess(CF.sid);
-  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, takes, again: renderChatFiles });
+  CFM.render({ outer, CF, s, all: s ? chatItems(s) : [], GH, cfKey, openArtifact, toChat, createPr, takes, again: renderChatFiles });
 }
 // From renderChats, in Chat Focus: the open list follows its chat (another chat shown hides it, still remembered), and a
 // remembered one comes back when its chat is shown and the panel is free.
@@ -936,6 +937,30 @@ const src = (s, ev) => ({ ev, chat: s.id });
 // #610 review: only into a box that can send (not read-only, leaving, moving or moved: the pane's frozen rule); takes() also
 // hides the button.
 const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leaving && s.state !== 'moving' && s.state !== 'moved';
+// O12 piece 1, Create PR (design on the O12 row): the chat's agent is asked in a message of its own, the Changes list as one
+// JSON array (JSON keeps quotes, commas and newlines in names; no line of it starts with ```). The box is not read or changed:
+// no attachments go with it, and a refusal gives nothing back to the box (from: an empty draft) but says so under it.
+// #638: only an idle chat is asked (when 'idle': the daemon refuses it while a turn runs, as the window's view can be behind).
+// A queued request would join the user's next queued message (one sender), and Stop or Take back would put it in the box.
+// A second click while it is being sent (s.sending) is told under the box.
+async function createPr(s, files) {
+  const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
+  const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
+    + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
+    + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
+  if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
+  else if (s.sending) s.boxSay = 'Not sent: a message to this chat is still being sent.';
+  else if (t.length > MAX_TEXT) s.boxSay = `Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`;
+  else {
+    s.boxSay = null;
+    const r = await outer.liveChat.prompt(s, t, [], 'idle', { draft: '', quotes: [] });
+    if (r === true) return;
+    s.boxSay = ['turn-running', 'sprint-paused'].includes(r) ? 'Not sent: the chat is working. Press Create PR when it is done.'
+      : !r || r === 'outcome-unknown' ? 'The chat did not confirm the pull request request. It may still have reached it: check the chat before pressing Create PR again.'
+      : `Not sent: the chat refused it (${r}).`;
+  }
+  renderChats();
+}
 // F10 C2 selection: sel ({ lines: '2-3', text }) makes the chip the lines picked, under 'path:lines'. A chip (a file or lines)
 // that would put the message over what it can hold is not added: 'too-long', and the box says why under itself (s.boxSay: in
 // Dev Focus a toast can be under the editor view, #637 r1). Typing, a chip added or a send clears it.
@@ -1156,11 +1181,13 @@ const editFiles = (d, tool) => {
   const paths = [d.rawInput?.file_path, d.rawInput?.notebook_path, ...(Array.isArray(d.locations) ? d.locations.map(l => l?.path) : []), ...diffs.map(c => c.path), ...(tool.files ?? []).map(f => f.path)].filter(p => typeof p === 'string' && p);
   const was = p => tool.files?.find(f => f.path === p), created = p => { const c = diffs.find(c => c.path === p); return c ? diffCreated(c) : was(p)?.created ?? /^Write\b/.test(tool.title); };
   const deleted = p => { const c = diffs.find(c => c.path === p); return c ? diffDeleted(c) : !!was(p)?.deleted; };
+  // O12 Create PR: a rename's old path (the diff's _meta.from: git's, absolute and unquoted by the daemon) goes with the file.
+  const from = p => { const c = diffs.find(c => c.path === p); return c ? c._meta?.from : was(p)?.from; };
   // F10 B: where Changes > Open in Dev puts the cursor (diffLine): the file's first diff in the call, from the line the call's locations
   // report for it. The reported line is kept (at), since it may come with the call and the diff with a later update (round 2).
   const at = p => (Array.isArray(d.locations) ? d.locations : []).find(l => l?.path === p && Number.isSafeInteger(l.line))?.line ?? was(p)?.at;
   const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
-  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
+  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
 const toolText = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(-4000);
 // Item 19, plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
@@ -1294,7 +1321,7 @@ function applyChat(ev, into) {
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
-    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && d.why !== 'noted') notice('Not sent (' + d.why + '): ' + d.text); break;
+    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && d.why !== 'noted') notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
     // O32: the model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
     case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;

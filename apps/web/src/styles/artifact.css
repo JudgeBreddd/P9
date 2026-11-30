@@ -29,6 +29,8 @@
 #sheet.full #sheetBody:has(>.art-host){flex:1;min-height:0;display:grid}
 .art-host{min-height:0;height:calc(100dvh - 80px)}
 /* Chat files (desktop, 2026-10-30): the 'chat-files' side slot, a chat's artifacts and the files it wrote (with their diffs), newest first. */
+/* O12 Create PR: under the list, before its note */
+.cf-pr{padding:0 8px}
 .cf-list{margin:0;padding:8px;list-style:none;display:grid;gap:6px;align-content:start;overflow:auto;min-height:0}
 /* F10 C: a file row's buttons go under its name when they do not fit beside it, so the name keeps 180px or more */
 .cf-list li{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}

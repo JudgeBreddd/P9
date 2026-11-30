@@ -1978,7 +1978,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // O255: next (the window): its mode and Codex's plan switch are a mode picked mid-turn, what it runs in if it waits. A steer
       // of it still goes into the running turn (repicks), which keeps its mode; the phone's and agents' mode picks wait for the turn's end.
       if (body.next !== undefined && typeof body.next !== 'boolean') { release(); return refused(400, 'request-refused'); }
-      if (body.when !== undefined && body.when !== 'steer' && body.when !== 'queue' && body.when !== 'now') { release(); return refused(400, 'request-refused'); }
+      if (body.when !== undefined && body.when !== 'steer' && body.when !== 'queue' && body.when !== 'now' && body.when !== 'idle') { release(); return refused(400, 'request-refused'); }
       if (body.replaces !== undefined && (typeof body.replaces !== 'string' || body.replaces.length > 64)) { release(); return refused(400, 'request-refused'); }
       if (body.placed !== undefined && body.placed !== true) { release(); return refused(400, 'request-refused'); }
       if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) { release(); return refused(400, 'request-refused'); }
@@ -2012,9 +2012,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
       if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
       const bare = commands.has(body);
+      // #638 (O12 Create PR): when 'idle' goes only into an idle chat, as a bare /goal does: refused while a turn runs or the
+      // sprint is paused, never steered, held or joined to another message. The window's own view of idle can be behind.
+      const idle = bare || body.when === 'idle';
       if (pausing) {
         release();
-        if (solo || bare) return refused(409, 'sprint-paused');
+        if (solo || idle) return refused(409, 'sprint-paused');
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
@@ -2036,7 +2039,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };
       }
-      if (bare && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }
+      if (idle && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }
       if (conversation.state === 'turn') {
         const session = live.get(id);
         try {
@@ -2080,6 +2083,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (closing) { release(); return refused(503, 'shutting-down'); }
       // The moved note goes in with the next message's user event; a command cannot carry it, so it waits for that one.
       if (bare && movedNote(db, id)) { release(); return refused(409, 'moved-note-waiting'); }
+      // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
+      if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
       if (body.when === 'now' && unpromptedOn(id)) {
         const stopped = await api.cancel(id).catch(() => refused(502, 'cancel-failed'));
@@ -2237,7 +2242,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         session.cut = turn;
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
         if (parts) unheld(id, parts, 'stopped');
-        else emit(id, 'unheld', { id: turn, text: body.text, why: 'stopped', ...(senders.has(body) && { from: senders.get(body) }) });
+        // #638: an idle-only request (Create PR) was never typed: refused, not stopped, so no box (the window's or a phone's)
+        // takes it back; it is said in the chat as Not sent. idle: the chat shows its first line only.
+        else emit(id, 'unheld', { id: turn, text: body.text, why: body.when === 'idle' ? 'refused' : 'stopped', ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };
