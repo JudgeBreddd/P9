@@ -9,7 +9,7 @@ import { PANEL_ICONS, LABEL, listedChats, stateOf } from './panel.mjs';
 // #607 r1 #6: daemon-outdated is a remote P9 older than this app (scripts/teh.mjs failedReply: its plain-text 404), e.g. Pin.
 const ERR = { 'daemon-outdated': 'The P9 on this server is older than this app and cannot do that yet. Update P9 on the server, then try again.', 'folder-exists': 'A folder with that name is already there. Change the name or the parent.', 'folder-refused': 'P9 can\'t use that folder. Pick another.',
   'file-exists': 'A file with that name is already added.', 'source-refused': 'P9 clones only from an https:// or ssh:// address, or user@host:path. Check the address.', 'too-many-files': 'This project has the most files it can hold (200).', 'request-refused': 'P9 refused that. Check the name and try again.', 'unknown-conversation': 'That chat is no longer there.',
-  'locating': 'This project is already being moved to a new folder. Try again when that is done.' };
+  'locating': 'This project is being changed right now (a new folder, its settings, or a macro starting). Try again in a moment.' };
 const where = f => f === '' ? 'Workspace' : f;
 const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project';
 const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';

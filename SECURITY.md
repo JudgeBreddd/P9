@@ -1673,21 +1673,29 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   falls back to the home folder for a folder that is gone), then execs `$SHELL -c <command>`, so the command never runs
   elsewhere. A
   folder that ends in `;` (tmux's own separator) is refused. Runs
-  need tmux: without it a run is refused 503 `macros-need-tmux` and the store still works. 8 live runs per daemon, one
-  per chat and macro.
+  need tmux on P9's systemd user unit: without tmux, or with no user bus (where the terminals fork their tmux server
+  from the daemon), a run is refused 503 `macros-need-tmux` and the store still works. 8 live runs per daemon, one per
+  chat and macro.
 - **What a run runs (S3).** A run names the `rev` it was shown; a macro whose entry changed since is refused 409
-  `macro-changed`, so a run never runs text the user did not see. The chat is read again, with nothing awaited before
-  the run is recorded, after its folders are found: a chat deleted, moving, moved to another project or folder, or
-  whose project has a Locate in flight, is refused 409 `chat-changed`. One Locate per project runs at a time (a second
-  is refused 409 `locating`); it saves the project record, then moves the chats.
+  `macro-changed`, so a run never runs text the user did not see. One lock per project is shared by every read-then-save
+  of its record (Locate, from its read to the chats' move; Settings and the sprint set, from their read to their save)
+  and a run's preflight (from its first read of the chat to the run's first write). It is taken with nothing awaited
+  before it, and whoever comes second is refused: a run 409 `chat-changed`, the others 409 `locating`. So the project
+  folder a run reads cannot change before it is recorded, and a Locate that ends after that leaves the run the folders
+  it started with. The chat is read again, with nothing awaited before the run is recorded, after its folders are
+  found: a chat deleted, moving, or moved to another project or folder is refused 409 `chat-changed`.
 - **Ending a run.** A run's session name is recorded before tmux is called and its pane id from tmux's reply; neither
   is cleared. A pane id counts as the run's only while it is in the run's session (tmux reuses ids after a restart),
-  and its output is read in the same tmux call that names its session, so another session's output is never read. A
-  run ends only once its session is confirmed gone (killed, or tmux answers no such session or no server; a
-  permission error, a timeout or no tmux binary is not "gone"); until then it stays `ending`, and Stop, the 2 s poll
-  and a restart try again. Stop on a run whose launch is in flight is refused 409 `starting`; a starting run with no
-  launch (a restart, or a launch whose own write failed) is lost or stopped and its session killed. A kill that fails
-  answers 500 `cleanup-failed`. Stop All waits for every macro stop to settle before
+  and its output is read in the same tmux call that names its session, so another session's output is never read. Every
+  end kills the session by name first, and a run ends only once that kill confirms it gone: tmux answers "can't find
+  session", or a connect error ("no server", a missing socket) while P9's tmux unit is inactive or failed. A connect
+  error while the unit is active or its state is unknown, a permission error, a timeout or no tmux binary is not "gone";
+  the run stays tracked (`ending` once ended), and Stop, the 2 s poll and a restart try again. The poll's pane list only
+  says which runs to look at: each run's row is read again just before acting, and one whose launch is in flight or
+  whose state changed meanwhile is left alone. Stop on a run whose launch is in flight is refused 409 `starting`; a
+  starting run with no launch (a restart, or a launch whose own write failed) is lost or stopped and its session
+  killed. A kill that fails answers 500 `cleanup-failed`. A `p9m-` session with no live run (a launch tmux finished
+  after P9 gave up on it) is killed by the poll, at start, and by a sweep once a minute for as long as the daemon runs. Stop All waits for every macro stop to settle before
   the terminals stop, and reports `cleanup-failed` if any did not.
 - **The failure note (S7).** A run that ends with a code other than 0 (or could not start) parks one note in its chat:
   a fixed P9 line, then the macro's name and the last 40 lines (at most 4000 characters) of its output in a fence

@@ -48,7 +48,12 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles }) {
   const folderOf = (id) => path.join(home, id);
-  const relocating = new Set(); // projects with a Locate in flight (relocate, below; macros.mjs refuses a run in one)
+  // U11 (O282): one lock per project, shared by every read-then-save of its record (Locate, Settings, the sprint set) and
+  // a macro run's preflight (macros.mjs, from its first read of the chat to its first write). Taken with no await before
+  // it; whoever comes second is refused, never queued. lock(id): a release function (safe to call twice), or null if held.
+  const locks = new Set();
+  const lock = (id) => { if (locks.has(id)) return null; locks.add(id); let held = true; return () => { if (held) { held = false; locks.delete(id); } }; };
+  const locked = async (id, fn) => { const unlock = lock(id); if (!unlock) return refused(409, 'locating'); try { return await fn(); } finally { unlock(); } };
   const filesOf = (id) => path.join(home, id, 'files');
   async function record(id) {
     if (!home || typeof id !== 'string' || !ID.test(id)) return null;
@@ -151,7 +156,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
 
   const store = {
     async sprintSet(id) { const value = await record(id); return value ? sprintOf(value) : null; },
-    async setSprintSet(id, body) {
+    setSprintSet: (id, body) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join() !== 'setup,source' || !text(body.setup, 2000) || typeof body.source !== 'string') return refused(400, 'request-refused');
@@ -160,7 +165,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const next = { ...value, sprint: { source, setup: body.setup } };
       await save(next);
       return { status: 200, project: await view(next) };
-    },
+    }),
     async list() {
       const names = home ? await readdir(home).catch(() => []) : [];
       const out = [];
@@ -208,7 +213,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       return { status: 201, project: await view(value) };
     },
     // name, about, instructions, archived (archive hides without deleting).
-    async update(id, body) {
+    update: (id, body) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
       if (!only(body, ['name', 'about', 'instructions', 'archived']) || !Object.keys(body).length
@@ -220,26 +225,21 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         ...(body.archived !== undefined && { archived: body.archived }) };
       await save(next);
       return { status: 200, project: await view(next) };
-    },
+    }),
     // Locate: a linked or new project's work folder is somewhere else now. Only the record changes, and the project's
     // chats that started in the old folder start in the new one; neither folder is touched.
-    async relocate(id, body) {
-      // U11 (O282): one Locate per project at a time, held over the whole Locate (the save and the chats' move); a macro
-      // run in the project is refused meanwhile. Only the Locate that added the project removes it.
-      if (relocating.has(id)) return refused(409, 'locating');
-      relocating.add(id);
-      try {
-        const value = await record(id);
-        if (!value) return refused(404, 'unknown-project');
-        if (value.work.kind === 'p9') return refused(409, 'nothing-to-locate');
-        if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
-        try { await folderCheck(body.folder); } catch { return refused(400, 'folder-refused'); }
-        const next = { ...value, work: { ...value.work, folder: body.folder } };
-        await save(next);
-        db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ?').run(body.folder, id, value.work.folder);
-        return { status: 200, project: await view(next) };
-      } finally { relocating.delete(id); }
-    },
+    // U11 (O282): the whole Locate holds the project's lock (the save, then the chats' move).
+    relocate: (id, body) => locked(id, async () => {
+      const value = await record(id);
+      if (!value) return refused(404, 'unknown-project');
+      if (value.work.kind === 'p9') return refused(409, 'nothing-to-locate');
+      if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
+      try { await folderCheck(body.folder); } catch { return refused(400, 'folder-refused'); }
+      const next = { ...value, work: { ...value.work, folder: body.folder } };
+      await save(next);
+      db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ?').run(body.folder, id, value.work.folder);
+      return { status: 200, project: await view(next) };
+    }),
     // Its chats always move to Chats, never deleted with it (N1 spec, 2026-11-08). Only P9's own folder for the
     // project is removed; the work folder, whatever its kind, is left as it is. The body is empty.
     async remove(id, body) {
@@ -332,7 +332,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,
-    relocating: (id) => relocating.has(id),
+    lock,
     startFolder,
     filesStart,
     readRoot,

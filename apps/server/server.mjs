@@ -174,7 +174,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const terminals = createTerminals({ ledger, workspace, lifecycle, socket: tmuxSocket, platform: terminalPlatform, greeting });
   // U11 Macros (SECURITY.md § Macros): runs in the terminals' tmux server (tmux only), so Stop All ends both.
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
-    link: chat.macroLink, lifecycle, tmux: terminals.tmux, ensureServer: terminals.ensureServer });
+    link: chat.macroLink, lifecycle, tmux: terminals.tmux, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
