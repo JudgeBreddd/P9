@@ -23,7 +23,7 @@ export const settle = (chip) => chip && [...owed].forEach(([f, of]) => of === ch
 // cleared since (Shift+arrow, the same words in another reply, or while this file loaded) gets no button, and closes it.
 // at(): where that text is now (the chat may scroll under it while a reply streams); the button follows it. view: the
 // scrolling history; the button goes once the text scrolls out of it.
-export function commentButton({ range, raw, view, host = document.body, pick, alive = () => true }) {
+export function commentButton({ range, raw, view, host = document.body, pick, alive = () => true, above = false }) {
   pop?.();
   const at = () => range.getBoundingClientRect();
   const same = () => { const s = getSelection(), r = s.rangeCount && s.getRangeAt(0);
@@ -41,9 +41,11 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
     const y0 = Math.max(vv ? vv.offsetTop : 0, v ? v.top : -Infinity), y1 = Math.min(vv ? vv.offsetTop + vv.height : innerHeight, v ? v.bottom : Infinity);
     const bw = b.offsetWidth, bh = b.offsetHeight, start = [...range.getClientRects()].find(r => r.width) || rect;
     b.style.left = Math.max(x0 + 8, Math.min(start.left, x0 + w - bw - 8)) + 'px'; // O303: under where the selection starts (its first line, O293 batch 5), where the comment box opens
-    // Under it, else over it; a selection with room on neither side fills the visible chat, so the button sits at its bottom
-    // edge, where a drag to select ends, not at the top (#600 r1).
-    b.style.top = (rect.bottom + 4 + bh <= y1 - 8 ? rect.bottom + 4 : rect.top - 4 - bh >= y0 + 8 ? rect.top - 4 - bh : Math.max(top0 + 8, y1 - 8 - bh)) + 'px'; }; // a history strip shorter than the button: still on screen (#621 r1)
+    // Under it, else over it (above: over it first, the phone, whose own Copy menu opens under a selection and hid the
+    // button, owner 2026-11-30); a selection with room on neither side fills the visible chat, so the button sits at its
+    // bottom edge, where a drag to select ends, not at the top (#600 r1).
+    const under = rect.bottom + 4 + bh <= y1 - 8 ? rect.bottom + 4 : null, over = rect.top - 4 - bh >= y0 + 8 ? rect.top - 4 - bh : null;
+    b.style.top = ((above ? over ?? under : under ?? over) ?? Math.max(top0 + 8, y1 - 8 - bh)) + 'px'; }; // a history strip shorter than the button: still on screen (#621 r1)
   b.onpointerdown = e => e.preventDefault(); // the selection stays while the button is pressed
   b.onclick = () => { close(); if (alive() && same()) pick(at()); };
   // Gone when the selection is or changes, on Esc, or a press elsewhere; moved with the text when the chat scrolls.

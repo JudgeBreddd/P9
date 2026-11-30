@@ -1762,7 +1762,7 @@ function commentOnSelection() {
   const range = selection.getRangeAt(0), from = range.startContainer, reply = (from instanceof Element ? from : from.parentElement)?.closest<HTMLElement>('#events article[data-kind="agent"][data-key]');
   const raw = selection.toString(), text = raw.trim(), id = openId, key = reply?.dataset.key, copy = range.cloneRange();
   if (!reply || !key || !reply.contains(range.endContainer) || !text) return;
-  import('./quote.mjs').then((m) => { const alive = quoteAlive(id); if (alive()) m.commentButton({ range: copy, raw, view: body, alive, pick: (rect: DOMRect) => openQuote(id, rect, text, raw, key) }); }, () => {});
+  import('./quote.mjs').then((m) => { const alive = quoteAlive(id); if (alive()) m.commentButton({ range: copy, raw, view: body, alive, above: true, pick: (rect: DOMRect) => openQuote(id, rect, text, raw, key) }); }, () => {});
 }
 let attachedRead = false; // until the kept images are read back, a redraw must not overwrite them with none
 // O264: the store's rewrite after an accepted send is not waited for, so a page killed before it lands brought the sent files back
