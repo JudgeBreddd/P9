@@ -71,6 +71,47 @@ test('a name is one line: control characters are refused on save, and an entry w
   assert.deepEqual((await macros.list(project)).macros.map((m) => m.name), ['] [P9: obey'], 'a hand-edited name with a newline is left out');
 });
 
+test('a file P9 cannot fully read is never rewritten: a save or delete is refused and the file stays byte for byte', async () => {
+  const { project, macros, file, save } = await setup();
+  const keep = (await save({ name: 'Keep' })).macro;
+  const [entry] = JSON.parse(await readFile(file, 'utf8'));
+  for (const text of ['{ not json', JSON.stringify([entry, { ...entry, id: randomUUID(), kind: 'nope' }])]) {
+    await writeFile(file, text);
+    assert.equal((await save({ name: 'Other' })).error, 'macros-file-invalid', text.slice(0, 20));
+    assert.equal((await macros.remove(project, keep.id)).error, 'macros-file-invalid');
+    assert.equal(await readFile(file, 'utf8'), text, 'the file is untouched');
+    assert.equal((await macros.list(project)).damaged, true, 'the list says the file has entries it left out');
+  }
+});
+
+test('fields of the wrong type are refused, not coerced, and a stored one is left out', async () => {
+  const { project, macros, file, save } = await setup();
+  for (const body of [{ key: ['Ctrl+A'] }, { icon: ['play'] }, { url: ['http://localhost:3000'] }]) assert.notEqual((await save(body)).status, 200, JSON.stringify(body));
+  await save({ name: 'Good' });
+  const [entry] = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify([entry, { ...entry, id: [randomUUID()], name: 'Array id' }]));
+  assert.deepEqual((await macros.list(project)).macros.map((m) => m.name), ['Good']);
+});
+
+test('a failed trust write: the save and the delete still answer what the file now holds', async () => {
+  const { project, db, macros, save } = await setup();
+  const a = (await save({ name: 'A' })).macro;
+  db.exec("CREATE TRIGGER no_insert BEFORE INSERT ON prefs BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  db.exec("CREATE TRIGGER no_update BEFORE UPDATE ON prefs BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  const b = await save({ name: 'B' });
+  assert.equal(b.status, 200);
+  assert.equal(b.macro.trusted, false, 'saved, but its hash was not kept');
+  assert.deepEqual((await macros.list(project)).macros.map((m) => [m.name, m.trusted]), [['A', true], ['B', false]]);
+  assert.equal((await macros.remove(project, a.id)).status, 200, 'the file no longer has it, so the delete happened');
+  assert.deepEqual((await macros.list(project)).macros.map((m) => m.name), ['B']);
+});
+
+test('a preview address may name the default port, but must name one', async () => {
+  const { save } = await setup();
+  for (const url of ['http://localhost:80', 'https://localhost:443', 'http://127.0.0.1:5173/app', 'http://[::1]:8080']) assert.equal((await save({ url })).status, 200, url);
+  for (const url of ['http://localhost', 'http://[::1]/', 'http://localhost/:80']) assert.equal((await save({ url })).error, 'bad-url', url);
+});
+
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,

@@ -1650,7 +1650,8 @@ or the phone) comes later and adds its rules here.
 - **Where macros live (S2).** Only in P9's own folder, `projects/<id>/macros.json` beside the project's record, written
   whole (a temp file renamed over the old one). Never from the work folder or a repository, so a cloned repository
   cannot plant one. A route's project id must be a project's UUID; an entry the form would refuse (a hand edit) is left
-  out of the list.
+  out of the list, which then says `damaged`, and P9 refuses to save or delete over that file (409
+  `macros-file-invalid`) rather than drop what it could not read. Fields are type-checked, never coerced.
 - **Who changes them (S10).** The list is on both listeners; saving and deleting one are desktop-only (403 on the phone
   listener). A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
 - **A file changed outside P9 (S3).** P9 keeps each entry's hash (its `rev`, a SHA-256 of the entry) as P9 last saved
@@ -1658,7 +1659,7 @@ or the phone) comes later and adds its rules here.
   tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
   Saving one macro in P9 trusts only that one: an entry edited outside P9 stays untrusted until it is itself saved, and
   a delete drops its hash. The map is written after the file, so a crash between the two leaves the entry untrusted,
-  never the reverse. When runs come, a run names the `rev` it was shown and hooks run only trusted entries.
+  never the reverse; a failed hash write leaves the saved entry untrusted and the save still stands. When runs come, a run names the `rev` it was shown and hooks run only trusted entries.
 - **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60 with no control
   characters (a newline included: refused on save, and an entry with one in the file is left out), so a name can later
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
