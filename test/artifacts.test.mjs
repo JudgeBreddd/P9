@@ -229,6 +229,7 @@ test('artifacts: comments go back as one message; Cancel sends nothing; the plan
   // A chat keeps one plan, updated in place (chat-view.mjs, sessionUpdate 'plan'); the sample chat has one already.
   await page.evaluate(() => { const ev = window.__artifact.events(), entries = [['completed', 'Read the send path.'], ['completed', 'Padded step. '], ['completed', ' '], ['completed', 'Show the sample:\n```js\nx()\n```'], ['completed', 'Parent step.\n  - [ ] Child step.'], ['in_progress', 'Build the frame.'], ['pending', 'Ship it.']], p = ev.find(e => e.t === 'plan');
     if (p) p.entries = entries; else ev.push({ t: 'plan', entries }); window.__artifact.render(); });
+  await page.locator('#chats details.plan > summary').last().click(); // O311: the pinned plan starts folded to its current step
   await page.locator('#chats .open-plan[data-open-plan="entries"]').last().click();
   let ef; // the plan-mode plan's frame is still there until the new one replaces it
   for (const t0 = Date.now(); !(ef && await ef.locator('li', { hasText: 'Ship it.' }).count().catch(() => 0)); await page.waitForTimeout(200)) {

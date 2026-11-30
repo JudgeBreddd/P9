@@ -2,7 +2,7 @@ import './phone-errors';  // O128: first, so it hears errors from everything aft
 import type { EditorView } from 'codemirror';
 import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
-import { pinned, applyCard, isReport, openReport, reportKey, SHUT } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
+import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
@@ -873,7 +873,7 @@ function render() {
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
   const showCards = cards > 0 && pinSig !== localStorage.getItem('p9-pins-closed:' + picked);
   chips.hidden = !plan.length && !showCards;
-  chips.innerHTML = (plan.length ? `<button type="button" class="chip" data-chip>Plan ${plan.filter((entry) => entry[0] === 'completed').length}/${plan.length} ▸</button>` : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
+  chips.innerHTML = (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
   const run = digest().get(picked)?.run ?? 'idle';
   // O59: the header names the model in #model, so this chat's picks are drawn first (else it names the last chat's model).
   renderPicks(picked);
