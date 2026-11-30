@@ -99,8 +99,8 @@ let pinGen = -1; // O311: the sheetGen of the Plan and pinned sheet the chip ope
 function morph(a: Element, b: Element, top = false) { // top: a's own attributes stay (the sheet body itself)
   if (!top) for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
   if (!top) for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
-  const ak = [...a.children], bk = [...b.children];
-  bk.forEach((n, i) => { const o = ak[i]; if (!o) a.append(n); else if (o.isEqualNode(n)) return; else if (o.tagName !== n.tagName || !o.children.length || !n.children.length) o.replaceWith(n); else morph(o, n); });
+  const ak = [...a.childNodes], bk = [...b.childNodes]; // nodes, not elements: text beside an element (`PR <b>merged</b>, CI green`) is compared too
+  bk.forEach((n, i) => { const o = ak[i]; if (!o) a.append(n); else if (o.isEqualNode(n)) return; else if (!(o instanceof Element) || !(n instanceof Element) || o.tagName !== n.tagName || !o.children.length || !n.children.length) o.replaceWith(n); else morph(o as Element, n as Element); });
   ak.slice(bk.length).forEach((o) => o.remove());
 }
 function openSheet(title: string, html: string) { sheetGen++; const more = one('#more'); if (!one('#modeHome').contains(more)) one('#modeHome').append(more); one('#sheetTitle').textContent = title; one('#sheetBody').innerHTML = html; if (!sheet.open) sheet.showModal(); }
