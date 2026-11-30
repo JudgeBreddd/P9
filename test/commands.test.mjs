@@ -40,7 +40,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
   body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, ...JSON.parse(r.text) }));
 const until = async (check, what, ms = 10000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 150))) if (await check()) return;
-  assert.fail('timed out: ' + what);
+  assert.fail('timed out: ' + (typeof what === 'function' ? what() : what));
 };
 
 test('Commands in the window: Ctrl K rows show their keys; each key and its row do the same thing; when() hides a row and its key', { timeout: 120000 }, async (t) => {
@@ -66,7 +66,8 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
     return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#palList li[data-i]')].map(li => [li.childNodes[1]?.textContent ?? li.textContent, li.querySelector('small')?.textContent ?? '']))); };
   const pick = async (label) => { await rows(); await page.fill('#palIn', label); await page.locator('#palList li[data-i]', { hasText: label }).first().click(); await until(async () => !await palOpen(), 'the palette closes'); };
   const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
-  const zoomIs = (z, what) => until(async () => Math.abs(await zoom() - z) < 0.001, what + ': zoom ' + z);
+  // O278: the zoom last seen is printed, so a lost key and a double step read differently.
+  const zoomIs = (z, what) => { let seen; return until(async () => Math.abs((seen = await zoom()) - z) < 0.001, () => what + ': zoom ' + z + ' (saw ' + seen + ')'); };
   const collapsed = () => page.evaluate(() => localStorage.getItem('p9-panel-collapsed') === '1');
   const focusOn = (f) => page.evaluate((f) => document.querySelector(`.fpane[data-focus="${f}"]`)?.classList.contains('on'), f);
 
@@ -138,6 +139,8 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
   await page.click('[data-set-page="Mission Control"]'); await page.uncheck('#setF-mission');
   await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  // O278: the save is an IPC round trip; its Mission button hides once it lands (CI read the palette before it did).
+  await until(() => page.evaluate(() => document.querySelector('[data-focus-btn="mission"]').hidden), 'Mission off is saved');
   const off = await rows();
   assert.deepEqual([off['Mission Control'], off['Refresh Mission'], off['Dev Focus']], [undefined, undefined, 'Ctrl 2'], 'Mission off: rows ' + JSON.stringify(off));
   await page.keyboard.press('Escape'); await until(async () => !await palOpen(), 'Escape closes it');
