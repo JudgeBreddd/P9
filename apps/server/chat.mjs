@@ -668,6 +668,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const again = (body) => (repeats.has(body) ? [{ type: 'text', text: REPEAT + '\n\n' }] : []);
   // A kept entry by its queued ID: patch it in place (steerHeld's trying mark).
   const markKept = (chat, queued, patch) => setResuming(chat, resumingOf(chat).map((i) => (i.queued === queued ? { ...i, ...patch } : i)));
+  // #620 r4 (O293): a sprint script's message kept by a pause (at: the ledger's cursor then) whose chat was archived since.
+  // ponytail: a restart's kept entries carry no at, so only an archive still on stops them (prompt()); archiving needs P9 up.
+  const archivedSince = (chat, at) => at !== undefined
+    && !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' AND cursor > ? AND json_valid(data) AND data ->> '$.archived' = 1 LIMIT 1").get(chat, at);
   async function deliver(lead, narrow) {
     if (delivering.has(lead)) return; // the running pass takes what was added
     delivering.add(lead);
@@ -681,7 +685,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (recorded) item = { ...item, body: { ...item.body, repeat: true } };
         // O109: one a restart cut out of a turn's queue (was) goes in the mode it waited with, as at that turn's end; its
         // sender may not be running yet, so its mode now is not known.
-        const picked = !allowed() ? { error: 'session-ended' } : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
+        const picked = !allowed() ? { error: 'session-ended' } : item.body.script === true && archivedSince(item.chat, item.at) ? { error: 'chat-archived' }
+          : narrow && !item.was ? narrow(item) : { mode: item.body.mode };
         if (picked.error) { for (const id of [item.id, ...(item.was ?? [])]) emit(item.chat, 'unheld', { id, text: item.body.text, why: picked.error }); done(); continue; }
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
         const { repeat, script, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
@@ -1675,27 +1680,20 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // from (#540 review 16): another chat's or P9's message; the window and the phone put only the user's own back in the box.
   const unheld = (id, items, why) => { for (const item of items) { for (const x of [item.id, ...(item.was ?? [])]) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
   // #620 r2 (O293): archiving a chat drops what a sprint script sent it that has not gone in yet: queued and held (the
-  // window is told, and their restart entry settles), parked notes (with their saved copy), and what a lead's pause or a
-  // restart keeps (script: true), so an Unarchive before Resume does not bring them back. A script message taken after this
-  // is refused where it would go in (steer, park, the start's note-read check). One already in the chat's history (its user
+  // window is told, and their restart entry settles) and parked notes (with their saved copy). What a lead's pause keeps
+  // stays in its record: Resume's deliver() refuses a script one whose chat was archived since (archivedSince), even if
+  // unarchived again. A script message taken after this is refused where it would go in (steer, park, the start's
+  // note-read check). One already in the chat's history (its user
   // event) is sent, as a message taken before the archive is.
   const dropScripts = (id) => {
-    const session = live.get(id), told = new Set();
+    const session = live.get(id);
     for (const list of session ? [session.queued, session.held] : []) {
       const out = list.filter((x) => scripted.has(x.body));
-      for (const x of out) { list.splice(list.indexOf(x), 1); told.add(x.id); }
+      for (const x of out) list.splice(list.indexOf(x), 1);
       if (out.length) unheld(id, out, 'chat-archived');
     }
     const waiting = waitingFor(id), left = waiting.filter((n) => !scripted.has(n));
     if (left.length !== waiting.length) { parked.set(id, left); keepWaiting(id); }
-    for (const { key, value } of db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'paused:%' OR key LIKE 'resuming:%'").all()) {
-      let list; try { list = JSON.parse(value); } catch { continue; }
-      const out = Array.isArray(list) ? list.filter((i) => i?.chat === id && i.body?.script === true) : [];
-      if (!out.length) continue;
-      const rest = list.filter((i) => !out.includes(i));
-      if (key.startsWith('paused:')) setPaused(key.slice(7), rest); else setResuming(key.slice(9), rest);
-      unheld(id, out.filter((i) => !told.has(i.queued ?? i.id)), 'chat-archived');
-    }
   };
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
@@ -2028,7 +2026,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (solo || bare) return refused(409, 'sprint-paused');
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
-        const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
+        const item = { id: randomUUID(), seq: keptSeq(), ...(scripted.has(body) && { at: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 }), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
           body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }), ...(scripted.has(body) && { script: true }) } };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after

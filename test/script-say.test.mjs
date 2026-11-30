@@ -162,16 +162,16 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   await wait(async () => (await events(worker.chat)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('queued behind a turn')), 'the queued script prompt handed back');
   await settle();
   assert.equal(await echoed('queued behind a turn'), false, 'the queued script prompt reached the agent of an archived chat');
-  // Kept by its lead's pause, archived, unarchived, then resumed: archiving took it out of the pause record (dropScripts),
-  // so Resume does not send it, and the window is told.
+  // Kept by its lead's pause, archived, unarchived, then resumed: Resume does not send it (archived since it was kept),
+  // and the window is told.
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
   await L.tool('pause_sprint', { chat: worker.chat });
   const kept = await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'kept by a pause' });
   assert.equal(kept.status, 200, JSON.stringify(kept.body));
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
-  await wait(async () => (await events(worker.chat)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('kept by a pause')), 'the kept script prompt handed back');
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
   await L.tool('resume_sprint', { chat: worker.chat });
+  await wait(async () => (await events(worker.chat)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes('kept by a pause')), 'the kept script prompt handed back');
   await new Promise((resolve) => setTimeout(resolve, 1500));
   await settle();
   assert.equal(await echoed('kept by a pause'), false, 'the kept script prompt reached the agent on Resume after an archive');
@@ -216,7 +216,8 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   await call(instance, `/chat/${worker.chat}/prompt`, 'POST', { text: 'gate' });
   await wait(async () => (await gates()) > gated, 'the held turn');
   const lateNote = say(env.socket, env.token, { action: 'note', chat: worker.chat, text: 'a note refused late' });
-  await new Promise((r) => setTimeout(r, 400));
+  // Archived only once the agent has the steer (steers.log), so the refusal comes after the archive.
+  await wait(() => [cwd, instance.workspace].some((dir) => { try { return fs.readFileSync(path.join(dir, 'steers.log'), 'utf8').includes('a note refused late'); } catch { return false; } }), 'the agent holding the steer');
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
   const lateResult = await lateNote;
   assert.deepEqual([lateResult.status, lateResult.body.error], [409, 'chat-archived'], JSON.stringify(lateResult.body));
