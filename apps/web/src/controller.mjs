@@ -280,7 +280,8 @@ window.p9?.onToChat?.(item => {
   const s = sideSession();
   if (!s) return toast({ kind: 'to-chat', txt: 'No chat yet. Start one in Chat Focus.', level: 'warn' }, true);
   if (S.focus === 'dev' && side.current()?.slot !== 'dan-chat') setSideChat(true);
-  if (!toChat(s, item.path)) toast({ kind: 'to-chat', txt: 'This chat takes no messages', level: 'warn' }, true);
+  // Over the cap, the box itself says so (toChat): a toast here can be under the Dev view (#637 r1).
+  if (!toChat(s, item.path, item.lines ? item : undefined)) toast({ kind: 'to-chat', txt: 'This chat takes no messages', level: 'warn' }, true);
 });
 // The real editor is a view laid over this pane, 8 px short of the side panel. The sample explorer and editor under it are not
 // drawn in the desktop: the sample's "Open a file from the explorer." showed through that gap beside the file list (O294).

@@ -129,15 +129,21 @@ export function devIpc(outer) {
   // it in the side chat's box as a chip. Nothing is sent from here.
   ipcMain.handle('p9dev:to-chat', async (event, ...args) => {
     const x = args[0], keys = x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().join(',') : '', name = x?.name;
+    const line = n => Number.isSafeInteger(n) && n >= 1 && n <= 10000000;
     // #612 r1: the folder the Dev page was served from, kept by main when it served it (no wait, so the chip goes to the chat
     // picked when Send to chat was), and that folder's own platform's rules: a Windows folder (a drive or a \\server share)
     // splits names on both slashes and refuses a drive, any other splits on / only (a backslash is part of a name).
     const base = outer.devRoot, win = typeof base === 'string' && /^([a-zA-Z]:[\\/]|\\\\)/.test(base);
     const plain = typeof name === 'string' && name && name.length <= 4096 && !name.includes('\0') && !(win ? /^([\\/]|[a-zA-Z]:)/ : /^\//).test(name)
       && !name.split(win ? /[\\/]/ : '/').some(part => part === '' || part === '.' || part === '..');
-    if (!outer.fromDev(event) || args.length !== 1 || !plain || keys !== 'name') throw new Error('ipc-sender-refused');
+    // The lines picked, with their text. The message's real cap is checked in the shell, on the message as it is built (helpers
+    // overCap); here only the bound no message can pass: text over 100,000 characters (the daemon's MAX_TEXT) never fits.
+    const lines = keys === 'from,name,text,to' && typeof x.text === 'string' && line(x.from) && line(x.to) && x.from <= x.to;
+    if (!outer.fromDev(event) || args.length !== 1 || !plain || !(keys === 'name' || lines)) throw new Error('ipc-sender-refused');
+    if (lines && x.text.length > 100000) return { ok: false, error: 'too-long' };
     if (!base) return { ok: false, error: 'no-workspace' };
-    outer.window.webContents.send('p9:to-chat', { path: (win ? path.win32 : path.posix).join(base, name) });
+    const file = (win ? path.win32 : path.posix).join(base, name);
+    outer.window.webContents.send('p9:to-chat', lines ? { path: file, lines: x.from === x.to ? String(x.from) : x.from + '-' + x.to, text: x.text } : { path: file });
     return { ok: true };
   });
   return { request };

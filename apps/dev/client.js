@@ -217,12 +217,13 @@ await initialize({ ...getAuthentication(), ...getTesting(), ...getTask(), ...get
 });
 // The workbench stays inert (no keys, no clicks, so no Ctrl+S) until the save basis below is tracked.
 const extension = registerExtension({ name: 'dev-focus', publisher: 'p9', version: '0.0.1', engines: { vscode: '*' },
-  contributes: { commands: [{ command: 'p9.openInVSCode', title: 'Open in VS Code' }, { command: 'p9.sendToChat', title: 'Send to chat' }],
-  // F10 PR C2: Send to chat on a file in the list, on an editor tab, and in the editor: the whole file (#612 cut: lines picked
-  // need a cap that counts the quote as the composer writes it, OPEN-ITEMS F10).
+  contributes: { commands: [{ command: 'p9.openInVSCode', title: 'Open in VS Code' }, { command: 'p9.sendToChat', title: 'Send to chat' },
+    { command: 'p9.sendSelectionToChat', title: 'Send selection to chat' }],
+  // F10 PR C2: Send to chat on a file in the list, on an editor tab, and in the editor: the whole file, or with lines picked in
+  // the editor, those lines (the shell checks the message stays under what one can hold).
   menus: { 'explorer/context': [{ command: 'p9.sendToChat', when: '!explorerResourceIsFolder', group: '7_p9' }],
     'editor/title/context': [{ command: 'p9.sendToChat', group: '7_p9' }],
-    'editor/context': [{ command: 'p9.sendToChat', group: '9_p9' }] } } },
+    'editor/context': [{ command: 'p9.sendSelectionToChat', when: 'editorHasSelection', group: '9_p9' }, { command: 'p9.sendToChat', when: '!editorHasSelection', group: '9_p9' }] } } },
   ExtensionHostKind.LocalProcess);
 const v = await extension.getApi();
 const service = await getService(IFileService);
@@ -249,13 +250,26 @@ textFiles.files.models.forEach(promote);
 // "Open in VS Code": every click asks why and is logged (the Phase 8 retirement gate counts them).
 // F10 PR C2: the file's name as the guard reads it (relative to the folder served, its own case kept) goes to main, which
 // makes it whole and hands it to the shell's side chat. ponytail: a multi-pick in the file list sends the one clicked.
-const sendToChat = async uri => {
+const sendToChat = async (uri, lines) => {
   const name = uri && relative(uri) !== null ? uri.path.slice(prefix.length) : null;
   if (!name) return v.window.showInformationMessage('Open a workspace file first.');
-  const result = await window.p9dev.toChat({ name }).catch(() => null);
-  if (!result?.ok) v.window.showErrorMessage('Could not put it in the chat.');
+  const result = await window.p9dev.toChat(lines ? { name, ...lines } : { name }).catch(() => null);
+  if (!result?.ok) v.window.showErrorMessage(result?.error === 'too-long' ? 'Selection too long for one message.' : 'Could not put it in the chat.');
 };
 v.commands.registerCommand('p9.sendToChat', uri => sendToChat(uri?.scheme ? uri : v.window.activeTextEditor?.document.uri));
+v.commands.registerCommand('p9.sendSelectionToChat', () => {
+  const editor = v.window.activeTextEditor, s = editor?.selection;
+  // #637 r1: one range of lines. The command list offers this with nothing picked (no menu's condition there), and the editor
+  // can hold several ranges: neither falls back to the whole file or to the first range. The notice is not returned: its
+  // promise ends only when it is closed, and the command would wait on it.
+  const say = text => { v.window.showInformationMessage(text); };
+  if (!editor) return say('Open a workspace file first.');
+  if (editor.selections.length > 1) return say('Pick one range of lines to send.');
+  if (s.isEmpty) return say('Pick the lines to send first.');
+  // A pick ending at the start of a line does not take that line.
+  const to = s.end.line + (s.end.character === 0 && s.end.line > s.start.line ? 0 : 1);
+  return sendToChat(editor.document.uri, { text: editor.document.getText(s), from: s.start.line + 1, to });
+});
 v.commands.registerCommand('p9.openInVSCode', async () => {
   const editor = v.window.activeTextEditor, name = editor && relative(editor.document.uri);
   if (name === null || !editor) return v.window.showInformationMessage('Open a workspace file first.');
