@@ -1286,7 +1286,7 @@ async function earlier(s) {
 // Why a held message the daemon hands back unsent goes into the box with its files: taken back, cancelled by a Stop, or
 // #540 review 15: stopped (the chat closed, stopped or exited before its turn). Anything else is told as not sent.
 // #540 review 16: only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
-const BACK = ['removed', 'cancelled', 'stopped'], toBox = (d) => BACK.includes(d?.why) && !d.from && !d.idle; // #638: idle, Create PR's request, was never typed
+const BACK = ['removed', 'cancelled', 'stopped'], toBox = (d) => BACK.includes(d?.why) && !d.from;
 function editSeen(s, ev) {
   const ed = s.hedit, d = ev.data; if (!ed || !d) return;
   // Its own save, also after an answer that was unsure: saved, and words typed since stay open on top of it, not a conflict.

@@ -2242,8 +2242,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         session.cut = turn;
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
         if (parts) unheld(id, parts, 'stopped');
-        // #638: an idle-only request (Create PR) was never typed, so the window does not put it in the box (idle).
-        else emit(id, 'unheld', { id: turn, text: body.text, why: 'stopped', ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
+        // #638: an idle-only request (Create PR) was never typed: refused, not stopped, so no box (the window's or a phone's)
+        // takes it back; it is said in the chat as Not sent. idle: the chat shows its first line only.
+        else emit(id, 'unheld', { id: turn, text: body.text, why: body.when === 'idle' ? 'refused' : 'stopped', ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };

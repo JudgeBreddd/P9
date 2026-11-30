@@ -753,7 +753,10 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   await create.click();
   await new Promise(r => setTimeout(r, 300));
   assert.equal((await call('/agent-lock', 'POST', { on: true })).status, 200, 'lock pressed during the start');
-  await pane.getByText('Not sent (stopped): Create a pull request').first().waitFor({ timeout: 8000 });
+  await pane.getByText('Not sent (refused): Create a pull request').first().waitFor({ timeout: 8000 });
+  { const all = []; for (let after = 0, pg; (pg = await call('/chat/events?after=' + after + '&only=' + id)).events.length; after = pg.cursor) all.push(...pg.events);
+    // refused, not stopped: neither the window nor a phone (stopped and cancelled go back in its box) takes it into a draft.
+    assert.deepEqual(all.filter(e => e.type === 'unheld').map(e => [e.data.why, e.data.idle]), [['refused', true]], 'the hand-back'); }
   await new Promise(r => setTimeout(r, 1500));
   assert.equal(await box.inputValue(), 'my own words', 'the handed-back request stayed out of the box');
   assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and the chip stayed');
