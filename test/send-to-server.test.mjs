@@ -154,7 +154,7 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.ok((await said(server, id)).at(-1).startsWith('recall:') && !(await said(server, id)).at(-1).endsWith('+note'));
 });
 
-test('O310 r2: the first message after a move may be a typed /goal: it goes the ordinary way, with the move note, not refused', { skip, timeout: 60000 }, async (t) => {
+test('O310: the first message after a move may be a typed /goal: it goes the ordinary way, with the move note, not refused', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
   assert.equal((await move(id)).status, 200);

@@ -100,7 +100,7 @@ const REPEAT = '[P9: P9 restarted while this message was being sent, so it may h
 // is the user's stop, so the agent's next text says what cut it: a steer carries STEERED, and the next prompt after a cut
 // P9 made carries CUT (cut-by:<chat> in prefs, so a restart keeps it until then; the user's own Stop leaves none).
 const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
-// O310: a /goal line the owner types, and the ones that only ask about the goal (sent as a bare /goal, which the agent answers).
+// O310: a /goal line the owner types (it waits out a turn and goes alone), and the ones that only ask about the goal (sent as a bare /goal).
 // One line only: the adapter takes the whole first block as the objective, so a pasted /goal line with more after it goes
 // as an ordinary message (r2 #3). The queue's split (drain) and prompt() both read this one rule.
 const GOAL_LINE = /^\/goal(?:[ \t][^\r\n]*)?\s*$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
@@ -1996,15 +1996,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // A lead's own id is its sprint's key, so it is checked only for a chat that leads no sprint.
       const pausedAt = (from || mixed.has(body)) && !notes.has(body) ? [conversation.parent, !sprintFiles.exists(id) && id].find((k) => k && pausedOf(k)) : undefined;
       const pausing = pausedAt && pausedOf(pausedAt);
-      // O310: a /goal line the owner types goes as a command, alone in its prompt: the adapter and the agent read a slash
-      // command only from the first text block, so a note, rule or steer label in front of it hid it from the adapter, and
-      // the agent changed its goal with P9 never told. During a turn it waits for the turn's end (repicks, below), as a steer
-      // would hide it the same way. "/goal status" asks: sent as is, the agent took it as a new goal named "status".
-      // r2 #1: files do not change it (the adapter reads the first block either way; the files go along in the command's prompt).
-      // r2 #4: in a chat that just moved, the move note must go in with the next message, so a /goal then goes the ordinary way.
-      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && GOAL_LINE.test(body.text) && !movedNote(db, id);
+      // O310: a /goal line the owner types is not steered into a running turn: the adapter publishes a goal only from a
+      // prompt's first text block, and a steer went in under P9's label, so the agent changed its goal with P9 never told.
+      // It waits for the turn's end (repicks, below) and goes as the next prompt. "/goal status" (show, ?) only asks: sent
+      // as is, the agent took it as a new goal named "status", so it goes as a bare /goal, which the agent answers.
+      // ponytail: it still goes the ordinary way, so a note P9 puts in front of it (project instructions, a move note, a
+      // repeat or cut label) hides it from the adapter as on main; sending those apart from the /goal is the O308 line.
+      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && GOAL_LINE.test(body.text);
       if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
-      if (goalLine && conversation.state !== 'turn') commands.add(body);
       const bare = commands.has(body);
       if (pausing) {
         release();
@@ -2204,9 +2203,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);
-      // r2 #2: no repeat label in front of a command: the adapter reads a slash command only from the first block, and a
-      // command sent twice (the same goal, a compact) does no harm a label would prevent.
-      const prompt = bare ? blocks(id, body.text, images) : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
+      const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it.

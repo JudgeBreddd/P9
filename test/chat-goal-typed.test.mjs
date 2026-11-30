@@ -1,7 +1,6 @@
-// O310: the goal line follows the agent's own goal. A /goal line the user types goes to the agent alone in its prompt, as
-// a command, so the agent's report of the goal reaches P9: a label or note in front of it, or a steer's label, hid it, and
-// the agent's goal changed with P9 never told. Typed during a turn, it waits for the turn's end instead of being steered
-// in. "/goal status" asks about the goal: it goes as a bare /goal, not as a new goal named "status". The agent's own check
+// O310: the goal line follows the agent's own goal. A /goal line the user types is never steered into a running turn (a
+// steer's label hid it from the adapter, and the agent's goal changed with P9 never told): it waits for the turn's end and
+// goes as the next prompt, the ordinary way, so the project's instructions still go in with it. "/goal status" asks about the goal: it goes as a bare /goal, not as a new goal named "status". The agent's own check
 // of its goal (how many times it found it not met, and why) is kept with it. The stand-in agent reads /goal from the
 // prompt's first text block only, as claude-agent-acp does. A /goal queued behind another message goes in a prompt of its own.
 // One line only: a pasted /goal line with more after it is an ordinary message. A file sent with it does not change that.
@@ -20,10 +19,10 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   const ended = (from) => until(instance, (e) => e.conversation === chat && e.type === 'turn-end', from);
   const userOf = async (text, from) => (await until(instance, (e) => e.conversation === chat && e.type === 'user' && e.data?.text === text, from)).hit;
   const say = (text, more = {}) => call(instance, `/chat/${chat}/prompt`, 'POST', { text, ...more });
-  // Typed while nothing runs: alone, as a command, and the agent's report sets the line.
+  // Typed while nothing runs: the agent's report sets the line.
   let from = await now();
   assert.ok((await say('/goal ship C')).status < 300);
-  assert.equal((await userOf('/goal ship C', from)).data?.command, true, 'the typed goal did not go alone, as a command');
+  await userOf('/goal ship C', from);
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship C', status: 'active' }, 'the agent\'s report of the typed goal');
   // Typed during a turn (sent as a steer would be): it waits for the turn's end and goes alone, never steered in under P9's label.
@@ -39,12 +38,11 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   const dirs = [...new Set([instance.workspace, folder ? path.resolve(instance.workspace, folder) : instance.workspace])];
   for (const dir of dirs) fs.writeFileSync(path.join(dir, 'go'), '');
   const dUser = await userOf('/goal ship D', from);
-  assert.equal(dUser.data?.command, true, 'the waiting goal did not go alone after the turn');
   for (let i = 0; i < 100 && (await goalOf())?.objective !== 'ship D'; i += 1) await pause(100);
   assert.equal((await goalOf())?.objective, 'ship D', 'the goal typed during a turn was not reported');
   await ended(dUser.cursor);
   // Queued during a turn behind another message: the two do not join, or the agent would read the /goal as part of that
-  // message (and the adapter would not see it); each goes in a prompt of its own, the /goal as a command.
+  // message (and the adapter would not see it); each goes in a prompt of its own.
   for (const dir of dirs) fs.rmSync(path.join(dir, 'go'), { force: true });
   from = await now();
   assert.ok((await say('gate')).status < 300);
@@ -52,25 +50,22 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   assert.ok((await say('plain after', { when: 'queue' })).status < 300);
   assert.ok((await say('/goal ship E', { when: 'queue' })).status < 300);
   for (const dir of dirs) fs.writeFileSync(path.join(dir, 'go'), '');
-  const plain = await userOf('plain after', from);
-  assert.ok(!plain.data?.command, 'the queued message went as a command');
-  const queued = await userOf('/goal ship E', from);
-  assert.equal(queued.data?.command, true, 'the queued goal joined the message before it, or did not go alone');
+  await userOf('plain after', from);
+  const queued = await userOf('/goal ship E', from); // its own user event: joined, the text would be both messages
   await ended(queued.cursor);
   for (let i = 0; i < 100 && (await goalOf())?.objective !== 'ship E'; i += 1) await pause(100);
   assert.equal((await goalOf())?.objective, 'ship E', 'the queued goal was not reported');
   // "/goal status" asks: the agent gets a bare /goal, and the goal stays.
   from = await now();
   assert.ok((await say('/goal status')).status < 300);
-  assert.equal((await userOf('/goal', from)).data?.command, true, '/goal status did not go as a bare /goal');
+  await userOf('/goal', from);
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active' }, '/goal status replaced the goal');
   assert.ok(!(await events(instance, chat)).some((e) => e.data?._meta?.jetbrains?.air?.goal?.objective === 'status'), 'a goal named "status" was reported');
-  // r2 #1: with a file it still asks. Files do not make it an ordinary message, whose first block would be the /goal status
-  // line itself in a chat with nothing to put in front of it, and the agent would take "status" as the new goal.
+  // With a file it still asks: the agent would take "status" as the new goal.
   from = await now();
   assert.ok((await say('/goal status', { images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] })).status < 300);
-  assert.equal((await userOf('/goal', from)).data?.command, true, '/goal status with a file did not go as a bare /goal');
+  await userOf('/goal', from);
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active' }, '/goal status with a file replaced the goal');
   // The agent's check of the goal: kept as it reports it.
@@ -95,4 +90,12 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', pUser.cursor);
   const sentP = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('ship F')));
   assert.ok(sentP && sentP[0].includes('Use spaces.') && !sentP[0].startsWith('/goal'), 'the project note did not go in front of the paste: ' + JSON.stringify(sentP));
+  // #627 r2: a one-line /goal with a file, sent while the project's instructions are due, still carries them in front.
+  assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use tabs again.' })).status, 200);
+  from = await now();
+  assert.ok((await call(instance, `/chat/${pchat}/prompt`, 'POST', { text: '/goal review this', images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] })).status < 300);
+  const gUser = (await until(instance, (e) => e.conversation === pchat && e.type === 'user' && e.data?.text === '/goal review this', from)).hit;
+  await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', gUser.cursor);
+  const sentG = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('review this')));
+  assert.ok(sentG && sentG[0].includes('Use tabs again.'), 'the goal with a file skipped the project\'s instructions: ' + JSON.stringify(sentG));
 });
