@@ -507,6 +507,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
   const commands = new WeakSet();
+  const scripted = new WeakSet(); // #620 r1 #2 (O293): a sprint script's note or prompt (script, below)
   const goalSending = new Set(); // O265: chats with a goal-line press on its way (setGoal)
   let noteCount = 0;
   // A chat's waiting notes: from memory, or after a restart from prefs, each rebuilt as a note from its sender.
@@ -1955,6 +1956,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
+      if (scripted.has(body) && conversation.archived) { release(); return refused(409, 'chat-archived'); }
       let images = body?.images ?? [];
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
@@ -2490,13 +2492,23 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     answering: (id) => !!live.get(id)?.solo,
     // A note for chat id from the chat `from` (notes, above). A running turn that cannot take it now leaves it parked.
     // title: the sender's name shown in the chat window, for a sender that is not a chat (the owner's note, server.mjs).
-    async note(id, text, from, title) {
+    async note(id, text, from, title, byScript) {
       const body = { text };
+      if (byScript) scripted.add(body);
       if (title) titles.set(body, title);
       waitingFor(id); // FIX1 (#241): notes kept over a restart are numbered first, so a new one sorts after them
       notes.set(body, noteCount += 1);
       const result = await api.prompt(id, body, undefined, from);
-      return result.status === 409 && !['moving', 'moved'].includes(result.error) ? park(id, body) : result;
+      return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
+    },
+    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the one
+    // chat (row), not the request's earlier chat list. Only a script's: the owner's own message to an archived chat still goes.
+    // ponytail: checked once, at admission. One archived after that still goes: a prompt in the project note read, one
+    // waiting in a turn's queue (drain), a parked note, a held steer. O308 has the design for those.
+    script(id, action, text) {
+      if (action === 'note') return api.note(id, text, 'p9', undefined, true);
+      const body = { text, when: 'queue' }; scripted.add(body);
+      return api.prompt(id, body, undefined, 'p9');
     },
     // daemon-10: a slash command P9 chose (delegate.mjs compact_chat), alone in the prompt; refused during a turn.
     command(id, text, from) {

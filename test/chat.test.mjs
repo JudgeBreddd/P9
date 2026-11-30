@@ -92,7 +92,12 @@ test('O12: a folder read and a turn end publish the same folder events, the firs
     }
     assert.deepEqual(got, want);
   };
-  const turn = async (inst, text, which = id) => { assert.equal((await call(inst, `/chat/${which}/prompt`, 'POST', { text })).status, 202); await until(inst, said(which, 'echo:' + text)); };
+  // #620 r1 #3 (O293): to the turn's own end, so a folder event its end publishes is in before any check below reads.
+  const turn = async (inst, text, which = id) => {
+    assert.equal((await call(inst, `/chat/${which}/prompt`, 'POST', { text })).status, 202);
+    const echo = await until(inst, said(which, 'echo:' + text));
+    await until(inst, (event) => event.conversation === which && event.type === 'turn-end', echo.cursor);
+  };
   const first = await read(instance);
   assert.equal(first.body.branch, 'o12-a');
   await settled(instance, id, ['o12-a']); // the first window's read is the first snapshot

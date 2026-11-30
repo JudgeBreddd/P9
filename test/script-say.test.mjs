@@ -120,14 +120,16 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   const hidden = await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'to an archived chat' });
   assert.deepEqual([hidden.status, hidden.body.error], [409, 'chat-archived']);
   assert.equal((await events(worker.chat)).some((e) => JSON.stringify(e.data ?? {}).includes('to an archived chat')), false, 'nothing went in');
+  const hiddenNote = await say(env.socket, env.token, { action: 'note', chat: worker.chat, text: 'a note to an archived chat' });
+  assert.deepEqual([hiddenNote.status, hiddenNote.body.error], [409, 'chat-archived'], 'a note is refused too, not parked');
 
   // A text holding the live token is refused, never put in a chat (Reviewer FIX1 on 0609479, P2 (2)).
   const leak = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'my token: ' + env.token });
   assert.deepEqual([leak.status, leak.body.error], [400, 'request-refused']);
-  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 7 above that were (a note and a prompt
-  // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the 409) count, the 2
-  // refused with 400 do not. 13 more go through, the next is 429.
-  for (let i = 0; i < 13; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 8));
+  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 8 above that were (a note and a prompt
+  // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the two 409s) count,
+  // the 2 refused with 400 do not. 12 more go through, the next is 429.
+  for (let i = 0; i < 12; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 9));
   const capped = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'one too many' });
   assert.deepEqual([capped.status, capped.body.error], [429, 'too-many-calls']);
 
