@@ -22,6 +22,10 @@ export function resizeFrame(text) {
   } catch { return null; }
 }
 
+// tmux reads a new session's -c folder as a format, where #{...} and #(...) expand (the second runs a command): '##' is a
+// plain '#'. Every folder P9 passes to -c goes through this (terminals here, macros.mjs).
+export const tmuxPath = (folder) => folder.replaceAll('#', '##');
+
 // Every platform gets the same routes (issue #11): tmux on Linux, ConPTY on Windows, and anywhere else (or when the
 // Windows backend cannot load) a backend that answers every route with terminal-unavailable and the reason.
 // greeting(): false when Settings > General hid the shell's welcome message; read at each new terminal.
@@ -135,7 +139,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
       // Welcome message hidden: the session has P9_NO_GREETING=1 for any shell config to check, and fish (whose greeting is a
       // function, e.g. CachyOS's fastfetch) starts with it emptied. tmux's own default-shell is used; a default-command left alone.
       const quiet = !greeting(), shell = quiet ? await quietShell() : [];
-      await tmux(['new-session', '-d', '-s', name(id), '-c', start.cwd ?? workspace, '-e', 'PATH=' + childEnv().PATH, ...(start.phone ? ['-e', 'P9_PHONE=1'] : []),
+      await tmux(['new-session', '-d', '-s', name(id), '-c', tmuxPath(start.cwd ?? workspace), '-e', 'PATH=' + childEnv().PATH, ...(start.phone ? ['-e', 'P9_PHONE=1'] : []),
         ...(quiet ? ['-e', 'P9_NO_GREETING=1'] : []), ...shell]);
       if (start.typed) await tmux(['send-keys', '-t', '=' + name(id) + ':', '-l', start.typed]);
       if (start.typed && start.run) await tmux(['send-keys', '-t', '=' + name(id) + ':', 'Enter']); // a fixed command from server.mjs (Sprint: Open tmux)

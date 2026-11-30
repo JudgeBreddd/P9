@@ -1652,32 +1652,44 @@ stored but sent by the ordinary send path; the hooks that run a macro without a 
   out of the list and never runs.
 - **What runs, and who asked (S1).** A command runs only when you click it or press its key on the desktop, or run it
   from the phone (an agent's tool for it comes with its approval, later); each run records which. A run of a macro that
-  is already live in that chat is refused (409, quietly for a key). The
+  is already live in that chat is refused (409, quietly for a key). A run names the macro's `rev` as the list showed it
+  (desktop and phone alike); if the entry has changed since, it is refused (409 `macro-changed`), so a click never runs
+  text the user did not see. The
   command runs as the pane's own process, `$SHELL -c <command>`, never typed into a shell. The phone may list, run and
   stop macros; saving and deleting one are desktop-only (403 on the phone listener, S10).
-- **A file changed outside P9 (S3).** P9 keeps a hash of the file as it last wrote it in its database (`prefs`,
-  `macros-hash:<project>`), not in the file, so an agent's file tools cannot forge it. The list says `trusted: false`
-  when the file no longer matches; a save in P9 trusts it again. The hash is written after the file, so a crash between
-  the two leaves it untrusted, never the reverse. Hooks (later) run only from a trusted file; a click shows the command
+- **A file changed outside P9 (S3).** P9 keeps each entry's hash (its `rev`, a SHA-256 of the entry) as P9 last saved
+  it in its database (`prefs`, `macros-hash:<project>`, a map of macro id to hash), not in the file, so an agent's file
+  tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
+  Saving one macro in P9 trusts only that one: an entry edited outside P9 stays untrusted until it is itself saved, and
+  a delete drops its hash. The map is written after the file, so a crash between the two leaves the entry untrusted,
+  never the reverse. Hooks (later) run only from a trusted file; a click shows the command
   it runs, so clicks still work.
 - **Its environment (S5).** A run gets `childEnv` (no P9 token, no key from the daemon's own environment) plus
   `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER`. On Linux each run is a session in P9's own tmux server (the terminals' one,
   so Stop All and the server's limits cover it), named `p9-macro-<run id>`; a stop kills only that session, and the
   poll and a restart look only at sessions with that prefix. A folder that ends in `;` (tmux's own separator) is
-  refused. Elsewhere a run is a child of the daemon and a restart finds it lost.
+  refused, and tmux reads a new session's folder as a format (`#{...}`, and `#(...)`, which runs a command), so every
+  `#` in it is doubled; the terminals do the same. Elsewhere a run is a process tree of the daemon's (a process group,
+  or a Job Object on Windows): Stop ends the whole tree, and a restart finds the run lost.
 - **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60, one live run per chat and
   macro, 8 live runs per daemon (429 past that). Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
   http(s) on localhost, 127.0.0.1 or [::1] with a port. Prompt macros refuse the hook and preview switches.
 - **A failed run's output (S7).** When a command ends with a code other than 0, the last 40 lines of its output (at most
-  4000 characters) are parked in the chat once, as a note from P9 itself: labeled as the command's output and not
-  instructions, fenced with a fence longer than any in the output, and with `[P9:` in it changed so it cannot pass as
-  P9's own line. The run's end, the note and the chat's `macro` event are one database transaction, so a crash parks
+  4000 characters) are parked in the chat once, as a note from P9 itself: one fixed P9 line (the exit code, and that what
+  follows is the command's output, not instructions), then a fence longer than any in it holding `macro: <name>` and the
+  output, with `[P9:` in either changed so it cannot pass as P9's own line. A name holds no control characters (a
+  newline included): refused on save, and an entry with one in the file is left out. The run's end, the note and the chat's `macro` event are one database transaction, so a crash parks
   it once or not at all. A run that ends 0 parks nothing.
 - **A run's record.** Each run is a row in the ledger's `macro_runs` (starting, running, stopping, then ok, failed,
   stopped or lost). A poll every 2 s, only while a run is live, ends a run whose pane has exited; it never ends a run
-  still starting. The session keeps its pane after the command exits (set in the same tmux call that makes it), so a command that ends at once still leaves its exit code. Server Stop All stops macro runs before the
+  still starting, or one a stop is working on. It reads each session's first pane, the command's, so a pane split off
+  cannot stand in for it, and a command a signal ended ends `failed` with 128 + the signal. A failed read of its output
+  is tried once more on the next poll, then the note says the output could not be read. Stop kills the session first
+  and only then ends the row, so a kill that fails leaves the run live for another stop; a run stopped while tmux is
+  still being started never starts its command. A run begins before anything is awaited, so Stop All waits for it. The session keeps its pane after the command exits (set in the same tmux call that makes it), so a command that ends at once still leaves its exit code. Server Stop All stops macro runs before the
   terminals, so they end stopped, not lost. A daemon restart ends a run whose pane exited with its code, keeps one
-  still running and marks one with no session lost.
+  still running and marks one with no session lost. A macro stop that fails is reported in Stop All's answer
+  (`cleanup-failed: ...`), and the terminals are still stopped.
 
 ## Repository checks
 

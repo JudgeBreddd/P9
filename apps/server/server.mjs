@@ -662,7 +662,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
     const trigger = c.get('device') ? 'phone' : body?.trigger === 'key' ? 'key' : 'click';
-    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger));
+    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev));
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'))));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
@@ -680,8 +680,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // ponytail: a desktop Stop All that joins this one in that window gets its 401 too; pressing it again works.
     const results = await lifecycle.stopAll(() => {
       stillAuthorized();
-      // Macros first: the terminals' Stop All ends the tmux server their runs are in, which would leave them lost.
-      return Promise.all([chat.stopAll(), mission.stopAll(), macros.stopAll().then(async (ran) => [ran, await terminals.stopAll()])]).then(([a, b, [m, t]]) => [a, b, t, m]);
+      // Macros first: the terminals' Stop All ends the tmux server their runs are in, which would leave them lost. A macro
+      // stop that throws is reported, and the terminals still stop.
+      const ran = macros.stopAll().catch((error) => 'cleanup-failed: ' + error.message);
+      return Promise.all([chat.stopAll(), mission.stopAll(), ran.then(async (m) => [m, await terminals.stopAll()])]).then(([a, b, [m, t]]) => [a, b, t, m]);
     });
     const result = results.some((value) => String(value).startsWith('cleanup-failed')) ? 'cleanup-failed' : 'stopped';
     return c.json({ result, components: { chat: results[0], scripts: results[1], terminals: results[2], macros: results[3] } }, result === 'stopped' ? 200 : 500);

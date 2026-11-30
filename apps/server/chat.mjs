@@ -2461,6 +2461,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       row: (id) => (ID.test(id ?? '') ? row(id) : null), emit, cwd: (conversation) => startOf(conversation),
       project: (id) => projects.record(id), projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null,
       park: (id, text) => { waitingFor(id); const body = { text }; notes.set(body, noteCount += 1); senders.set(body, 'p9'); return park(id, body); },
+      forget: (id) => parked.delete(id), // a park rolled back with its run: the list is read again from prefs
     },
     lastMode,
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
