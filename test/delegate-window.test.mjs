@@ -547,7 +547,7 @@ test('712: old workers clear out of the sprint box: archived ones leave it, a st
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setContentSize(1568, 1348); });
   await page.setViewportSize({ width: 1568, height: 1348 }).catch(() => {});
   await page.locator(`#navList .row[data-chat="${parent}"]`).click();
-  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.sprint');
+  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.pcard');
   const row = (id) => card.locator(`[data-sprint-open="${id}"]`);
   await row(kids[4]).waitFor({ state: 'attached', timeout: 20000 });
   if (await card.getAttribute('data-folded') === 'true') await card.locator('[data-sprint-fold]').click();
@@ -626,7 +626,7 @@ test('O235: on a closed sprint, Clear archives the stopped workers and then the 
   const { app, page, errors } = await launch(t, instance);
   const nav = (id) => page.locator(`#navList [data-chat="${id}"]`);
   await nav(sprint).first().click({ timeout: 20000 });
-  const pane = page.locator(`.pane[data-id="${sprint}"]`), card = pane.locator('.sprint'), clear = card.locator('[data-sprint-clear="*"]');
+  const pane = page.locator(`.pane[data-id="${sprint}"]`), card = pane.locator('.pcard'), clear = card.locator('[data-sprint-clear="*"]');
   await card.locator(`[data-sprint-open="${kids[2]}"]`).waitFor({ state: 'attached', timeout: 20000 });
   if (await card.getAttribute('data-folded') === 'true') await card.locator('[data-sprint-fold]').click();
   // Open sprint: Clear takes the two stopped workers and keeps the lead (712 as it was).
@@ -707,7 +707,7 @@ test('window-3: an archived worker\'s report leaves the box above the message bo
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setContentSize(1568, 1348); });
   await page.setViewportSize({ width: 1568, height: 1348 }).catch(() => {});
   await page.locator(`#navList .row[data-chat="${parent}"]`).click();
-  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.sprint');
+  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.pcard');
   const row = card.locator(`[data-sprint-open="${kid}"]`), pin = pane.locator(`.card-pin[data-card="ready-${kid}"]`), inline = pane.locator(`.hist [data-report="ready-${kid}"]`);
   await pin.waitFor({ timeout: 20000 }); // stopped and closed, then back from Archived: the report is still the one to read (712 keeps it)
   await shot(page, 'w3-report-pinned');
@@ -860,7 +860,7 @@ test('window-4: the worker report floats folded to its title above the box, slid
   // Not just their centres: no part of the title or its x sits under a top-right card or the sprint card (an x centred in the
   // gap between two cards passed before).
   const over = (l) => l.evaluate((el) => { const r = el.getBoundingClientRect();
-    return [...document.querySelectorAll('#cards .card, .pane > .sprint')].map((o) => [o.className, o.getBoundingClientRect()]).filter(([, b]) => b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top).map(([n, b]) => `${n} ${Math.round(b.left)},${Math.round(b.top)}-${Math.round(b.right)},${Math.round(b.bottom)} over ${el.className} ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`); });
+    return [...document.querySelectorAll('#cards .card, .pane > .pcard')].map((o) => [o.className, o.getBoundingClientRect()]).filter(([, b]) => b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top).map(([n, b]) => `${n} ${Math.round(b.left)},${Math.round(b.top)}-${Math.round(b.right)},${Math.round(b.bottom)} over ${el.className} ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`); });
   const under = [...await over(title), ...await over(close)];
   console.log('P9_W4_SHORT ' + JSON.stringify({ top, tb, cb, under, body: await card.evaluate((el) => getComputedStyle(el.closest('.tuck')).getPropertyValue('--tuck-body')) }));
   assert.deepEqual(under, [], 'nothing covers any part of the opened report\'s title or its x');

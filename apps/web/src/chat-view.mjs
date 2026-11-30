@@ -315,11 +315,8 @@ function ask(s, own) {
     : f.kind === 'multi' ? `<div class="field">${head}${f.options.map(outer.opt).map(([v, l], j) => `<label><input type="checkbox" name="f${i}~${j}" value="${esc(v)}" ${q.vals?.[`f${i}~${j}`] !== undefined ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>` : `<div class="field">${head}<input data-slot="input" name="f${i}" value="${esc(q.vals?.['f' + i] || '')}"></div>`; }).join('')}<div class="acts">${q.unsupported ? '' : '<button data-slot="button" data-variant="default" data-size="sm" type="submit">Submit answer</button>'}<button ${OL} type="button" data-decline>Decline</button></div></form>`; }
   return '';
 }
-// E1/I2/F3 (P9-Sprint): the card at the top right of a chat that has workers, its sprint row only. It draws what the session list
-// reports (task, ready, verdict, idleSince, parent, state) and the workers' open requests (kin, above); it keeps no state of its own
-// but whether it is folded.
-// ponytail: folded per chat for this window only (a Set), and a chat opens folded where the card would cover the text (narrow window, Split).
-const SPRINT = { folded: new Map() };
+// E1/I2/F3 (P9-Sprint): the card's sprint section draws what the session list reports (task, ready, verdict, idleSince,
+// parent, state) and the workers' open requests (kin, above).
 const sprintFields = (s, c) => Object.assign(s, { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused, sprintClosed: !!c.sprintClosed }, c.named && { named: true, title: c.title }); // O172: a name that stays (the user's, or a sprint chat's role) also on a chat started while the window is open. The contract's optional fields: a chat without them looks as it does today. work: the daemon's work queue {done, total, items} (its queue; s.queue here is the composer's)
 // Row 722 (the work queue): a worker holding a role works its role's plan items in order, so its row says Work Queue and
 // names the first item not yet passed, even over an open_chat task (nightly 11: a start task hid the queue's item).
@@ -348,37 +345,136 @@ const ring = (status, done, total) => { const R = 10, C = +(2 * Math.PI * R).toF
   return `<span class="sp-ring" data-status="${status}" role="img" aria-label="${done} of ${total} items merged"><svg viewBox="0 0 28 28" aria-hidden="true"><circle class="t" cx="14" cy="14" r="${R}"/><circle class="a" cx="14" cy="14" r="${R}" stroke-dasharray="${+(C * f).toFixed(2)} ${C}"/></svg><b>${done}/${total}</b></span>`; };
 // A worker's own open request, with when it came (the event's time; F3: how long it has waited).
 const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e && { k, e, kind: k.pending, at: e.at ?? null }; };
-function sprintCard(s) {
-  if (s.stub) return '';
-  // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats). kin() kept it, so archive_chat changed nothing here.
-  const workers = kin(s.id).filter(k => !k.archived);
-  // O235 (Reviewer fix 1): a closed sprint's lead still listed with no worker left (its own archive failed, or the workers went
-  // another way) keeps a card with Clear, so the lead can still be cleared from here; any other chat without workers has none.
-  if (!workers.length) return s.sprintClosed && !s.archived ? `<aside class="sprint" data-sprint data-folded="false" data-auto="false" data-open-asks="0" aria-label="Sprint">
-    <div class="sp-headbar"><span class="sp-head"><span class="eyebrow">Sprint</span><span class="sp-sum">Closed · no workers left</span></span></div>
-    <div class="sp-body"><button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive this lead chat: the sprint is closed">Clear this chat</button></div></aside>` : '';
-  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived));
-  const choice = SPRINT.folded.get(s.id), folded = choice ?? false, now = Date.now(); // unchosen: placeSprints opens or folds it by the room this pane has
+// U11 Macros: the card at the top right of every chat pane (the sprint card, generalized). Its head is the split button
+// (the project's last-run macro, or Stop with its time while that runs) and its menu; its body the goal line, why nothing
+// can run, the last run of each macro, then the sprint section while the chat has workers. It draws the project's list
+// (read once per project, again when the menu opens), the chat's runs (its macro events, plus one read for a run still
+// starting, the refused reason and the goal line) and the workers; it keeps only what is folded and which tails are open.
+// ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
+const PCARD = { folded: new Map(), macros: new Map(), read: new Set(), tails: new Set() };
+const LIVE = ['starting', 'running', 'ending'];
+const RUN_LABEL = { starting: 'Starting', running: 'Running', ending: 'Stopping', exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
+const NEED_TMUX = 'Command macros need P9\'s terminal service, which runs only on Linux and is not running here. Prompt macros still work.';
+const MACRO_WHY = { 'macros-need-tmux': NEED_TMUX, 'too-many-runs': 'P9 is already running 8 macros. Stop one first.', 'macro-changed': 'This macro changed since the card read it. Try again.',
+  'unknown-macro': 'This macro is gone from the project. Try again.', 'folder-unavailable': 'This chat\'s folder is not there now.', 'chat-moving': 'This chat is moving to another computer.',
+  'no-project': 'This chat has no project.', starting: 'It is still starting.', running: 'It is already running.', ending: 'It is still stopping.', 'not-running': 'It is not running now.' };
+const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
+const mergeRun = (s, run) => { const list = s.mruns ||= [], i = list.findIndex(r => r.id === run.id); // an ended run never goes back to live (an older read)
+  if (i < 0) list.push(run); else if (!(run.ended == null && list[i].ended != null)) list[i] = run;
+  list.sort((a, b) => b.started - a.started); list.length = Math.min(list.length, 50); };
+function loadCard(s, project) {
+  if (!s.live) return;
+  const once = (key, action, payload, put) => { if (PCARD.read.has(key)) return; PCARD.read.add(key);
+    outer.liveChat.call(action, payload, { quiet: true }).then(r => { if (r.status === 200) put(r.body); else if (action === 'macros') PCARD.macros.set(payload.id, { macros: [], failed: true }); renderChats(); }, () => {}); };
+  once('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; });
+  if (project) once('macros:' + project.id, 'macros', { id: project.id }, b => PCARD.macros.set(project.id, b));
+}
+const macroFail = (r, what) => { const why = MACRO_WHY[r.body?.error]; outer.toast({ kind: 'macro', txt: what + (why ? ': ' + why : ' (' + (r.body?.error || r.status) + ').'), level: 'warn' }, true); };
+async function runMacro(s, m) {
+  const list = PCARD.macros.get(s.project); if (list) list.last = m.id;
+  if (m.kind === 'prompt') return outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, m.id);
+  if (!s.live) return renderChats();
+  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
+  if (r.status === 201) mergeRun(s, r.body.run);
+  else if (r.body?.error === 'macros-need-tmux') s.mrefused = r.body.error;
+  else { if (r.body?.error === 'macro-changed') { PCARD.read.delete('macros:' + s.project); } macroFail(r, m.name + ' did not start'); }
+  renderChats();
+}
+async function stopMacro(s, mid, b) {
+  if (!s.live) return; b.disabled = true;
+  const r = await outer.liveChat.call('stopMacro', { id: s.id, macro: mid }, { quiet: true });
+  if (r.status === 200) { if (r.body.run) mergeRun(s, r.body.run); } else macroFail(r, 'Not stopped');
+  renderChats();
+}
+// Output: a running macro's own session in a P9 terminal; a finished one shows the tail its end kept.
+// ponytail: no full log (S6 not built); a finished run keeps its last 40 lines, 4,000 characters at most.
+async function macroOutput(s, mid) {
+  const r = await outer.liveChat.call('macroOutput', { id: s.id, macro: mid }, { quiet: true });
+  if (r.body?.terminal) outer.showTerminal(r.body.terminal); else macroFail(r, 'Output did not open');
+}
+// The card's menu buttons carry data-more="pcard": the panel's window click leaves open a menu a [data-more] opened (panel.mjs),
+// and a non-empty value, as closeMenu reads an empty one as a node.
+function macroMenu(s, b) {
+  if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu();
+  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)), list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
+  if (project && s.live) { PCARD.read.delete('macros:' + project.id); loadCard(s, project); } // the list again, for edits made since
+  const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
+  const r = b.getBoundingClientRect();
+  outer.openMenu(`<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" title="${esc(off ? NEED_TMUX : m.kind === 'prompt' ? 'Sends: ' + m.text : 'Runs: ' + m.command)}"${off ? ' disabled' : ''}>${macroIcon(m)}<span>${esc(m.name)}</span>${m.key ? `<kbd>${esc(m.key)}</kbd>` : ''}${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
+    + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. Open this menu again to try again.' : 'No macros in this project yet.'}</div>` : '')
+    + `<button role="menuitem" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
+    + `<div class="sep"></div><div class="lbl">Project Controls</div>`
+    + `<button role="menuitem" data-pc-setup${project ? '' : ' disabled'}>${svg.gear}<span>Sprint Setup</span></button>`
+    + `<button role="menuitem" data-pc-dev title="Dev Focus opens on its own folder; Open Folder there picks this one">${svg.files}<span>Open in Dev Focus</span></button>`
+    + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`, { x: r.right - 240, y: r.bottom + 4 }, b);
+  const menu = document.querySelector('.lp-menu'); menu.classList.add('pc-menu');
+  const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
+  if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
+  const done = fn => () => { outer.closeMenu(); fn(); };
+  menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = macros.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
+  menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openProject?.(s.project, s.id));
+  menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
+}
+function runRow(s, r) {
+  const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
+  const code = r.state === 'failed' && r.code != null ? ' · exit ' + r.code : '', open = PCARD.tails.has(r.id);
+  const out = ended ? `<button type="button" class="pc-act" data-pc-tail="${esc(r.id)}" aria-expanded="${open}"${r.tail ? '' : ' disabled title="No output was kept"'}>Output</button>`
+    : `<button type="button" class="pc-act" data-pc-out="${esc(r.macro)}"${r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
+  const stop = ended ? '' : `<button type="button" class="pc-act" data-pc-stop="${esc(r.macro)}"${r.state === 'running' ? '' : ` disabled title="${r.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>Stop</button>`;
+  return `<li class="pc-run" data-state="${esc(r.state)}"><span class="pc-dot" data-state="${esc(r.state)}"></span><span class="sp-main"><b class="truncate">${esc(r.name)}</b><span class="sp-item">${label}${code} · ${since(r.ended ?? r.started)}</span></span><span class="pc-acts">${stop}${out}</span>${open && r.tail ? `<pre class="pc-tail" aria-label="Last lines of its output">${esc(r.tail)}</pre>` : ''}</li>`;
+}
+function sprintSection(s, workers, project) {
+  // O235 (Reviewer fix 1): a closed sprint's lead still listed with no worker left keeps Clear, so the lead can still be cleared here.
+  if (!workers.length) return s.sprintClosed ? `<section class="pc-sprint"><div class="pc-sec"><span class="eyebrow">Sprint</span><span class="sp-sum">Closed · no workers left</span></div><button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive this lead chat: the sprint is closed">Clear this chat</button></section>` : '';
   const rows = workers.map(k => { const [st, at] = workerStatus(k), items = k.work?.total ?? (k.task?.item ? 1 : 0), passed = k.work ? k.work.done : st === 'passed' ? 1 : 0; // 709: a queue worker's ring is its plan items, done as P9's review record counts them
     return { k, st, at, html: `<li><button type="button" class="sp-row" data-status="${st}" data-sprint-open="${esc(k.id)}" title="Open ${esc(k.title)}">${ring(st, passed, items || 1)}<span class="sp-main"><span class="sp-name">${agentDot(k.agent)}<b class="truncate">${esc(k.title)}</b></span><span class="sp-item truncate"${k.work?.items?.length ? ' data-work-queue' : ''}>${esc(itemLine(k))}</span></span><span class="sp-st"><span class="sp-label">${SP_LABEL[st]}</span>${since(at)}</span></button>${clearable(k) ? `<button type="button" class="sp-clear" data-sprint-clear="${esc(k.id)}" title="Clear from the card (archives the chat)" aria-label="Clear ${esc(k.title)}">×</button>` : ''}</li>` }; });
   const asks = workers.filter(k => k.pending && k.state === 'running').map(askOf).filter(Boolean).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
-  const count = st => rows.filter(r => r.st === st).length, bits = [workers.length + (workers.length === 1 ? ' worker' : ' workers'), asks.length && asks.length + ' need you', count('ready') && count('ready') + ' ready'].filter(Boolean);
-  return `<aside class="sprint" data-sprint data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks.length}" aria-label="Sprint">
-    <div class="sp-headbar"><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="eyebrow">Sprint</span><span class="sp-sum">${bits.join(' · ')}</span>${svg.chev}</button><button type="button" class="sp-files" data-sprint-files ${project ? 'title="Open sprint files"' : 'disabled title="This chat has no project"'}>Files</button></div>
-    <div class="sp-body"><ul class="sp-rows">${rows.map(r => r.html).join('')}</ul>${workers.filter(clearable).length > (s.sprintClosed ? 0 : 1) ? `<button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive every stopped worker${s.sprintClosed ? ', then this lead chat: the sprint is closed' : ''}">Clear ${workers.filter(clearable).length} stopped${s.sprintClosed ? ' and this chat' : ''}</button>` : ''}
-    ${asks.length ? `<div class="sp-asks"><h5 class="eyebrow">Waiting on you</h5><ul>${asks.map(a => `<li><button type="button" data-sprint-ask="${esc(a.k.id)}"><span class="sp-akind" data-blocking="${a.kind === 'approval'}">${a.kind === 'approval' ? 'Approval' : 'Question'}</span><span class="sp-atxt truncate">${esc(a.k.title)}: ${esc(a.e.title)}</span>${a.at ? `<span class="sp-wait">waited ${since(a.at)}</span>` : ''}</button></li>`).join('')}</ul></div>` : ''}</div>
+  const n = workers.filter(clearable).length;
+  return `<section class="pc-sprint"><div class="pc-sec"><span class="eyebrow">Sprint</span><button type="button" class="sp-files" data-sprint-files ${project ? 'title="Open this sprint\'s Sprint View"' : 'disabled title="This chat has no project"'}>Sprint view</button></div><ul class="sp-rows">${rows.map(r => r.html).join('')}</ul>${n > (s.sprintClosed ? 0 : 1) ? `<button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive every stopped worker${s.sprintClosed ? ', then this lead chat: the sprint is closed' : ''}">Clear ${n} stopped${s.sprintClosed ? ' and this chat' : ''}</button>` : ''}
+    ${asks.length ? `<div class="sp-asks"><h5 class="eyebrow">Waiting on you</h5><ul>${asks.map(a => `<li><button type="button" data-sprint-ask="${esc(a.k.id)}"><span class="sp-akind" data-blocking="${a.kind === 'approval'}">${a.kind === 'approval' ? 'Approval' : 'Question'}</span><span class="sp-atxt truncate">${esc(a.k.title)}: ${esc(a.e.title)}</span>${a.at ? `<span class="sp-wait">waited ${since(a.at)}</span>` : ''}</button></li>`).join('')}</ul></div>` : ''}</section>`;
+}
+function macroCard(s, bare) {
+  if (s.stub || bare || s.archived) return '';
+  // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats).
+  const workers = kin(s.id).filter(k => !k.archived);
+  if (!s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
+  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); loadCard(s, project);
+  const list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
+  const last = new Map(); for (const r of s.mruns || []) if (!last.has(r.macro)) last.set(r.macro, r); // newest first: one row per macro
+  const main = macros.find(m => m.id === list?.last) ?? macros[0], live = main && last.get(main.id), on = live && LIVE.includes(live.state);
+  const refusedMain = main?.kind === 'command' && s.mrefused;
+  const head = !project ? `<button type="button" class="pc-main" disabled title="This chat has no project">${svg.play}<span>No project</span></button>`
+    : !main ? `<button type="button" class="pc-main" disabled title="Adding macros is not in this version yet">${svg.plus}<span>${list ? 'Add macro' : 'Macros'}</span></button>`
+    : on ? `<button type="button" class="pc-main" data-pc-stop="${esc(main.id)}" data-state="${live.state}"${live.state === 'running' ? ` title="Stop ${esc(main.name)}"` : ` disabled title="${live.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>${svg.stop}<span>${esc(main.name)}</span>${since(live.started)}</button>`
+    : `<button type="button" class="pc-main" data-pc-run="${esc(main.id)}"${refusedMain ? ` disabled title="${NEED_TMUX}"` : ` title="${esc(main.kind === 'prompt' ? 'Send ' + main.name : 'Run ' + main.name)}"`}>${macroIcon(main)}<span>${esc(main.name)}</span></button>`;
+  const asks = workers.filter(k => k.pending && k.state === 'running').length, ready = workers.filter(k => workerStatus(k)[0] === 'ready').length;
+  const running = [...last.values()].filter(r => LIVE.includes(r.state)).length;
+  const sum = workers.length ? [workers.length + (workers.length === 1 ? ' worker' : ' workers'), asks && asks + ' need you', ready && ready + ' ready'].filter(Boolean).join(' · ')
+    : s.sprintClosed ? 'Sprint closed' : running ? running + ' running' : project?.name ?? 'Macros';
+  const why = !project ? `<p class="pc-why">Macros belong to a project; this chat has none. <button type="button" class="sp-files" data-pc-move data-more="pcard" aria-haspopup="menu">Move to a project…</button></p>`
+    : list?.failed ? '<p class="pc-why">The macros did not load. Open the menu to try again.</p>'
+    : list && !macros.length ? '<p class="pc-why">No macros yet. A macro is a project command or prompt you run from here.</p>' : '';
+  const choice = PCARD.folded.get(s.id), folded = choice ?? false;
+  return `<aside class="pcard" data-pcard data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks}" aria-label="Macros">
+    <div class="sp-headbar"><span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard" data-pc-menu aria-haspopup="menu" aria-expanded="false" aria-label="Macros and Project Controls">${svg.chev}</button></span><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
+    <div class="sp-body">${s.live || outer.sampleView ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
+    ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
+    ${last.size ? `<ul class="sp-rows pc-runs">${[...last.values()].map(r => runRow(s, r)).join('')}</ul>` : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
-const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats() }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
-// Per pane: the card moves left of the cards stack only where they overlap this pane, takes the width the pane has, and (unless
-// the person chose) opens only when it does not cover the centered text column.
+const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats(),
+  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => { PCARD.macros.set(project, list); renderChats(); } }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
+// Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
+// centered text column.
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
+  // The welcome card and fresh reviews still sit on the #cards stack at the window's top right: the card moves beside it.
   const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
   if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
-    const sp = p.querySelector(':scope > .sprint'); if (!sp) continue;
+    const sp = p.querySelector(':scope > .pcard'); if (!sp) continue;
     spObs.observe(p);
     const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
     let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
@@ -639,7 +735,7 @@ function pane(s, i, bare) {
   const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
     : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
   return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">
-    ${(sprintDoor(), sprintCard(s))}
+    ${(sprintDoor(), macroCard(s, bare))}
     <div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
       <button ${GH} data-steps aria-pressed="${outer.hideSteps}" title="Shows or hides the agent's tool calls and thinking in this chat">${outer.hideSteps ? 'Show steps' : 'Hide steps'}</button>
       ${s.live ? `<button ${GH} data-phone title="Open this chat on your phone">Phone</button>` : ''}
@@ -733,7 +829,7 @@ function paint(root, ss, only) {
   save(root, panes);
   panes.forEach(p => keepIn(sess(p.dataset.id), outer.view[root.id + ':' + p.dataset.id]));
   panes.forEach(p => p.querySelectorAll('details[data-ev]').forEach(d => { const w = DRAWN.get(d); if (w?.[0] && d.open !== w[1]) w[0].open = d.open; }));
-  const a = document.activeElement, caret = a?.matches('textarea, [data-question] input[data-slot]') && root.contains(a) ? { id: a.closest('.pane').dataset.id, n: a.name, s: a.selectionStart, e: a.selectionEnd } : null;
+  const a = document.activeElement, caret = a?.matches('textarea, [data-question] input[data-slot], [name=pcGoal]') && root.contains(a) ? { id: a.closest('.pane').dataset.id, n: a.name, s: a.selectionStart, e: a.selectionEnd } : null;
   if (part) panes.forEach(p => { const i = old.indexOf(p), t = document.createElement('template'); t.innerHTML = pane(ss[i], i, bare); outer.addHalos(t.content); outer.attrs(p, t.content.firstElementChild); outer.sync(p, t.content.firstElementChild); });
   else outer.morph(root, ss.map((s, i) => pane(s, i, bare)).join('<div class="handle-v" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the two chats (arrow keys)"></div>'));
   const split = root.id === 'chats' && root.querySelector(':scope > .handle-v'); // morph keeps the bar by position; wire it once
@@ -763,7 +859,7 @@ function paint(root, ss, only) {
     };
     showSlash();
     ta.oninput = () => { s.draft = ta.value; s.recall = null; showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
-    if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' ? p.querySelector('[name=heldEdit]') : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
+    if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' || caret.n === 'pcGoal' ? p.querySelector(`[name=${caret.n}]`) : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
     // note 8: while a turn runs, Enter queues the message; Ctrl Enter (or Ctrl click) interrupts and sends it now.
     // 2026-10-24: a live chat sends at once, and the daemon puts it into the running turn; it queues only behind messages
     // already queued, or when the daemon refuses it mid-turn (liveChat.prompt).
@@ -798,7 +894,20 @@ function paint(root, ss, only) {
     p.querySelector('[data-send]').onclick = e => go(e.ctrlKey || e.metaKey);
     p.querySelectorAll('[data-when]').forEach(b => b.onclick = () => go(b.dataset.when === 'now', b.dataset.when));
     p.querySelectorAll('[data-cancel]').forEach(b => b.onclick = stopTurn);
-    p.querySelectorAll('[data-sprint-fold]').forEach(b => b.onclick = () => { SPRINT.folded.set(s.id, b.getAttribute('aria-expanded') === 'true'); renderChats(); });
+    // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
+    const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
+    p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });
+    p.querySelectorAll('[data-pc-stop]').forEach(b => b.onclick = () => stopMacro(s, b.dataset.pcStop, b));
+    p.querySelectorAll('[data-pc-out]').forEach(b => b.onclick = () => macroOutput(s, b.dataset.pcOut));
+    p.querySelectorAll('[data-pc-tail]').forEach(b => b.onclick = () => { PCARD.tails.has(b.dataset.pcTail) ? PCARD.tails.delete(b.dataset.pcTail) : PCARD.tails.add(b.dataset.pcTail); renderChats(); });
+    p.querySelectorAll('[data-pc-menu]').forEach(b => b.onclick = () => macroMenu(s, b));
+    p.querySelectorAll('[data-pc-move]').forEach(b => b.onclick = () => { const r = b.getBoundingClientRect(); outer.chatMenu(s.id, { x: r.left, y: r.bottom + 4 }, b); });
+    const goal = p.querySelector('[name=pcGoal]');
+    if (goal) { goal.oninput = () => { s.goalDraft = goal.value; }; goal.onkeydown = e => { if (e.key === 'Enter') goal.blur(); if (e.key === 'Escape') { s.goalDraft = null; goal.value = s.goalLine ?? ''; goal.blur(); } };
+      goal.onchange = async () => { const text = goal.value.trim(); s.goalDraft = null; if (text === (s.goalLine ?? '')) return;
+        const r = s.live ? await outer.liveChat.call('goalLine', { id: s.id, text }, { quiet: true }) : { status: 200, body: { goal: text } };
+        if (r.status === 200) s.goalLine = r.body.goal; else macroFail(r, 'The goal line was not saved'); renderChats(); }; }
+    p.querySelectorAll('[data-sprint-fold]').forEach(b => b.onclick = () => { PCARD.folded.set(s.id, b.getAttribute('aria-expanded') === 'true'); renderChats(); });
     p.querySelectorAll('[data-sprint-files]').forEach(b => b.onclick = () => outer.openProject?.(s.project, s.id));
     // 712: clearing a worker archives its chat (the daemon's archive, so every window and the sidebar agree; Archived view undoes it).
     p.querySelectorAll('[data-sprint-clear]').forEach(b => b.onclick = async () => {
@@ -1318,6 +1427,7 @@ function applyChat(ev, into) {
     // CP1: a message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;
+    case 'macro': if (d?.run?.id) mergeRun(s, d.run); break; // U11: a run's start and its end (the card's rows)
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
@@ -1514,6 +1624,9 @@ async function loadChat() {
   const carry = (ev) => {
     const s = sess(ev.conversation); if (!s) return;
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { s.failed = true; outer.keepUnseen(); }
+    // U11: a macro's end, once, as it happens: finished is a quiet toast, failed a red one; both stay in the bell. A Stop the user pressed says nothing.
+    const run = ev.type === 'macro' && ev.data?.run, end = run && { exited: ['ok', ' finished'], failed: ['bad', run.why === 'launch' ? ' could not start' : ' failed with exit code ' + run.code], lost: ['warn', ': P9 lost track of it'] }[run.state];
+    if (end) outer.toast({ kind: 'macro', txt: run.name + end[1], level: end[0], chat: s.id }, false);
     // A2 step 3: an edit open when its message leaves is kept (editSeen): taken back, the box gets the unsaved words.
     const putBack = ev.type === 'unheld' && toBox(ev.data), edited = editSeen(s, ev);
     if (putBack) { s.draft = [edited ?? ev.data.text, s.draft].filter(Boolean).join('\n'); s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1); s.images = [...sentImgs.get(ev.data.id) || [], ...s.images || []]; }

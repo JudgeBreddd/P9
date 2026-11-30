@@ -1,0 +1,203 @@
+// U11 Macros PR2, the card (chat-view.mjs macroCard): the sprint card generalized to every chat pane. The first test is
+// real Electron with the sample data, its states handed in through the test door (window.__sprint); the second is the
+// real daemon and the fake agent: a prompt macro sent from the card carries its id, and the goal line is kept.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron } from '@playwright/test';
+import { shellReady, daemon, http, authenticated, root } from './helpers.mjs';
+
+const BUILD = '00000000-0000-4000-8000-00000000000b', ASK = '00000000-0000-4000-8000-00000000000a', SERVE = '00000000-0000-4000-8000-00000000000c';
+const macro = (id, name, kind, over = {}) => ({ id, name, kind, rev: 'r1', ...(kind === 'prompt' ? { text: 'Review the open diff' } : { command: 'pnpm build' }), ...over });
+const MACROS = [macro(BUILD, 'Build', 'command', { key: 'Ctrl+Shift+B' }), macro(ASK, 'Review diff', 'prompt'), macro(SERVE, 'Serve', 'command', { icon: 'globe' })];
+const run = (macroId, name, state, over = {}) => ({ id: randomUUID(), chat: 's-claude-1', project: 'p-shop', macro: macroId, name, command: 'pnpm build', trigger: 'click', state, started: Date.now() - 65000, ended: null, ...over });
+const shotAt = async (page, app, name) => { await page.waitForTimeout(400); const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png); };
+const sizeTo = async (app, w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [w, h]);
+const settle = (page, w) => page.waitForFunction(w => innerWidth === w && !document.getAnimations().some(a => a instanceof CSSTransition && a.playState === 'running'), w, { timeout: 10000 });
+
+test('U11 card: every chat pane has the macro card; empty, no project, running, starting (Stop off), failed, damaged, refused and sprint states; placement, auto-fold and the menu', { timeout: 120000 }, async (t) => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  t.after(() => app.close());
+  const page = await app.firstWindow({ timeout: 15000 });
+  const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
+  await shellReady(page, { timeout: 15000 });
+  await page.evaluate(() => window.__setup({ writable: false }));
+  await page.addStyleTag({ content: '#toasts{display:none!important}' });
+  const shot = name => shotAt(page, app, name);
+  const card = page.locator('.pane[data-id="s-claude-1"] > .pcard');
+  const set = patch => page.evaluate(p => window.__sprint.set('s-claude-1', p), patch);
+  const open = async () => { if (await card.getAttribute('data-folded') === 'true') await card.locator('[data-sprint-fold]').click(); };
+  await sizeTo(app, 1400, 900); await settle(page, 1400);
+
+  // Placement: one card per pane, at the pane's top right, inside it; it folds itself where it would cover the text column.
+  await card.waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#chats .pane').count(), await page.locator('#chats .pane > .pcard').count(), 'a pane with no card');
+  // Beside the welcome card, which still has the #cards stack at the window's top right.
+  const place = () => card.evaluate(c => { const b = c.getBoundingClientRect(), p = c.closest('.pane').getBoundingClientRect();
+    const apart = getComputedStyle(document.querySelector('#cards')).visibility === 'hidden' || [...document.querySelectorAll('#cards .card')].every(k => { const r = k.getBoundingClientRect(); return !(r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top); });
+    return { top: Math.round(b.top - p.top), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom, apart, folded: c.dataset.folded, auto: c.dataset.auto }; });
+  assert.equal(await page.locator('#cards .card').count() > 0, true, 'no welcome card to sit beside');
+  assert.deepEqual(await place(), { top: 46, inside: true, apart: true, folded: 'true', auto: 'true' }, '1400 px: the card covers the column, so it starts folded');
+  // With the stack empty (its welcome card hidden here) a 2000 px window leaves room beside the column, so it opens at the pane's edge.
+  await page.locator('#cards').evaluate(e => { e.style.visibility = 'hidden'; });
+  await sizeTo(app, 2000, 900); await settle(page, 2000);
+  await page.locator('.pane[data-id="s-claude-1"] > .pcard[data-folded="false"]').waitFor({ timeout: 5000 }); // the pane's resize is seen a frame later
+  assert.deepEqual({ ...(await place()), right: await card.evaluate(c => Math.round(c.closest('.pane').getBoundingClientRect().right - c.getBoundingClientRect().right)) },
+    { top: 46, inside: true, apart: true, folded: 'false', auto: 'true', right: 18 }, '2000 px: room beside the column, so it opens');
+  await card.locator('[data-sprint-fold]').click();
+  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
+  await sizeTo(app, 1400, 900); await settle(page, 1400); await page.waitForTimeout(200);
+  assert.equal((await place()).auto, 'false', 'a fold the person chose is kept');
+  await card.locator('[data-sprint-fold]').click();
+
+  // No project: the reason, and Move to a project… opens the chat menu with its project list.
+  assert.equal(await card.locator('.pc-main').isDisabled(), true);
+  assert.match(await card.locator('.pc-why').innerText(), /Macros belong to a project/);
+  await shot('macro-card-no-project');
+  await card.locator('[data-pc-move]').click();
+  await page.locator('.lp-menu').waitFor({ timeout: 5000 }); await page.keyboard.press('Escape');
+
+  // Empty: a project with no macros. Add macro is shown, disabled, with a one-line hint.
+  await page.evaluate(() => window.__sprint.projects([{ id: 'p-shop', name: 'Shop', work: { kind: 'p9', folder: '' }, files: [], archived: false }]));
+  await page.evaluate(() => window.__sprint.macros('p-shop', { macros: [], last: null }));
+  await set({ project: 'p-shop' });
+  assert.deepEqual([await card.locator('.pc-main').innerText(), await card.locator('.pc-main').isDisabled()], ['Add macro', true]);
+  assert.match(await card.locator('.pc-why').innerText(), /No macros yet/);
+  await shot('macro-card-empty');
+
+  // The list: the split button is the last-run macro; the menu lists every macro, then Add macro, then Project Controls.
+  await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: '00000000-0000-4000-8000-00000000000c' }), MACROS);
+  assert.equal(await card.locator('.pc-main').innerText(), 'Serve');
+  await card.locator('[data-pc-menu]').click();
+  const menu = page.locator('.lp-menu.pc-menu');
+  await menu.waitFor({ timeout: 5000 });
+  assert.deepEqual(await menu.locator('[data-pc-item] span').allInnerTexts(), ['Build', 'Review diff', 'Serve']);
+  assert.equal(await menu.locator('[data-pc-item] kbd').innerText(), 'Ctrl+Shift+B');
+  assert.equal(await menu.locator('button:has-text("Add macro")').isDisabled(), true);
+  assert.match(await menu.innerText(), /Project Controls[\s\S]*Sprint Setup[\s\S]*Open in Dev Focus[\s\S]*Runs on /);
+  await shot('macro-card-menu');
+  await page.keyboard.press('Escape');
+
+  // Running: the split button is Stop with its time; the run row has Stop and Output.
+  await set({ mruns: [run(SERVE, 'Serve', 'running')] });
+  await open();
+  assert.equal(await card.locator('.pc-main[data-pc-stop]').isEnabled(), true);
+  assert.match(await card.locator('.pc-main').innerText(), /Serve\s*1 min/);
+  assert.deepEqual([await card.locator('.pc-run [data-pc-stop]').isEnabled(), await card.locator('.pc-run [data-pc-out]').isEnabled()], [true, true]);
+  await shot('macro-card-running');
+  // N6: while it starts, Stop is off, on the split button and on the row.
+  await set({ mruns: [run(SERVE, 'Serve', 'starting')] });
+  assert.deepEqual([await card.locator('.pc-main').isDisabled(), await card.locator('.pc-run [data-pc-stop]').isDisabled()], [true, true], 'Stop is live while starting');
+  assert.equal(await card.locator('.pc-main').getAttribute('title'), 'Still starting: Stop works once it runs');
+  await shot('macro-card-starting');
+  // Failed: its exit code, and Output opens the tail its end kept.
+  await set({ mruns: [run(BUILD, 'Build', 'failed', { code: 2, ended: Date.now() - 30000, tail: 'src/app.ts(4,1): error TS1005\nbuild failed' })] });
+  assert.match(await card.locator('.pc-run[data-state="failed"]').innerText(), /Build\s*Failed · exit 2/);
+  await card.locator('.pc-run [data-pc-tail]').click();
+  assert.match(await card.locator('pre.pc-tail').innerText(), /error TS1005/);
+  await shot('macro-card-failed');
+  // Damaged: the store read some entries it could not use; the others still run.
+  await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: null, damaged: true }), MACROS);
+  assert.match(await card.locator('[data-damaged]').innerText(), /could not be read/);
+  await shot('macro-card-damaged');
+  // Refused off the terminal unit: one plain line; a command's Run is off, a prompt macro still sends.
+  await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: null }), MACROS);
+  await set({ mruns: [], mrefused: 'macros-need-tmux' });
+  assert.match(await card.locator('[data-refused]').innerText(), /terminal service/);
+  assert.equal(await card.locator('.pc-main').isDisabled(), true, 'Build (a command) runs while refused');
+  await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
+  assert.deepEqual([await menu.locator(`[data-pc-item="${BUILD}"]`).isDisabled(), await menu.locator(`[data-pc-item="${ASK}"]`).isDisabled()], [true, false]);
+  await page.keyboard.press('Escape');
+  await shot('macro-card-refused');
+  // Sprint: workers add the sprint section at the bottom, with Sprint view beside its title; the macros stay on top.
+  await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: m[2].id }), MACROS);
+  await set({ mrefused: null, mruns: [run(SERVE, 'Serve', 'running')] });
+  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Opus 5.5', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
+  assert.equal(await card.locator('.pc-sprint .pc-sec').textContent(), 'SprintSprint view');
+  assert.equal(await card.locator('.pc-sprint ~ *').count(), 0, 'the sprint section is not last');
+  assert.equal(await card.locator('.pc-main[data-pc-stop]').count(), 1);
+  await shot('macro-card-sprint-dark');
+  await page.click('#themeBtn'); await page.click('[data-theme-pick="daylight"]'); await page.keyboard.press('Escape');
+  await shot('macro-card-sprint-light');
+  await page.click('#themeBtn'); await page.click('[data-theme-pick="event-horizon-prime"]'); await page.keyboard.press('Escape');
+
+  // Phone width: a pane under 600 px folds the card and keeps its run/stop button; the menu is a sheet across the pane's foot.
+  await sizeTo(app, 1000, 800); await settle(page, 1000);
+  await page.click('#chats .pane [data-tool="split"]');
+  await page.waitForFunction(() => document.querySelectorAll('#chats .pane').length === 2, null, { timeout: 5000 });
+  const narrow = page.locator('#chats .pane > .pcard').first();
+  const pane = await narrow.evaluate(c => c.closest('.pane').getBoundingClientRect().toJSON());
+  assert.ok(pane.width < 600, 'the pane is not narrow: ' + pane.width);
+  if (await narrow.getAttribute('data-auto') === 'true') assert.equal(await narrow.getAttribute('data-folded'), 'true');
+  assert.equal(await narrow.locator('.pc-main').isVisible(), true, 'folded, the run/stop button is gone');
+  await narrow.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
+  const sheet = await menu.evaluate(m => ({ sheet: m.classList.contains('pc-sheet'), ...m.getBoundingClientRect().toJSON() }));
+  assert.equal(sheet.sheet, true);
+  assert.ok(Math.abs(sheet.left - pane.left) < 1 && Math.abs(sheet.width - pane.width) < 1 && Math.abs(sheet.bottom - 800) < 1, JSON.stringify({ sheet, pane }));
+  await shot('macro-card-phone-sheet');
+  await page.keyboard.press('Escape');
+  await shot('macro-card-phone-folded');
+  assert.deepEqual(errors, []);
+});
+
+const fake = path.join(root, 'test/fake-acp-agent.mjs');
+const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+  headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
+  body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, body: r.text ? JSON.parse(r.text) : {} }));
+
+test('U11 card on the real daemon: a prompt macro sent from the card carries its id and becomes the last run; the goal line is kept, never sent', { timeout: 90000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  const ask = randomUUID(), build = randomUUID();
+  assert.equal((await call(instance, `/projects/${project}/macros/${ask}`, 'PUT', { name: 'Review diff', kind: 'prompt', text: 'Review the open diff' })).status, 200);
+  assert.equal((await call(instance, `/projects/${project}/macros/${build}`, 'PUT', { name: 'Build', kind: 'command', command: 'true' })).status, 200);
+  // The route's own checks: a macro id that is not an id is refused; Output of a macro not running is 409.
+  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'x', macro: 'not-an-id' })).status, 400);
+  assert.equal((await call(instance, `/chat/${chat}/macros/${build}/output`, 'POST', {})).body.error, 'not-running');
+
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-live-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  const errors = []; page.on('pageerror', (error) => errors.push(error.message));
+  await sizeTo(app, 2000, 900);
+  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  const zone = page.locator(`#navList [data-zone="${project}"]`);
+  await zone.locator(`[data-proj="${project}"]`).waitFor({ timeout: 15000 });
+  if (await zone.locator(`[data-chat="${chat}"]`).count() === 0) await zone.locator(`[data-toggle="${project}"]`).click();
+  await zone.locator(`[data-chat="${chat}"]`).click({ timeout: 10000 });
+  const card = page.locator(`.pane[data-id="${chat}"] > .pcard`);
+  await card.locator('.pc-main[data-pc-run]').waitFor({ timeout: 15000 });
+  assert.equal(await card.locator('.pc-main').innerText(), 'Review diff', 'with no last run, the first macro is the split button');
+  // The welcome card is up in a fresh window: the card sits beside it and may fold. Open it as a person would.
+  if (await card.getAttribute('data-folded') === 'true') { await card.locator('[data-sprint-fold]').click(); await page.locator(`.pane[data-id="${chat}"] > .pcard[data-folded="false"]`).waitFor({ timeout: 5000 }); }
+
+  // The goal line: kept for the chat, read back by a new window, and not in anything sent to the agent.
+  await card.locator('input[name=pcGoal]').fill('Ship the card');
+  await card.locator('input[name=pcGoal]').press('Enter');
+  for (const end = Date.now() + 10000; (await call(instance, `/chat/${chat}/macro-runs`)).body.goal !== 'Ship the card'; await new Promise(r => setTimeout(r, 200)))
+    assert.ok(Date.now() < end, 'the goal line was not saved');
+  const runs = (await call(instance, `/chat/${chat}/macro-runs`)).body;
+  if (runs.refused) { assert.equal(runs.refused, 'macros-need-tmux'); await card.locator('[data-refused]').waitFor({ timeout: 5000 }); }
+  await shotAt(page, app, runs.refused ? 'macro-card-live-refused' : 'macro-card-live');
+
+  await card.locator('.pc-main[data-pc-run]').click();
+  let user;
+  for (const end = Date.now() + 15000; !(user = (await call(instance, `/chat/events?after=0&wait=0&only=${chat}`)).body.events.find(e => e.type === 'user')); await new Promise(r => setTimeout(r, 200)))
+    assert.ok(Date.now() < end, 'the prompt macro sent nothing');
+  assert.deepEqual([user.data.text, user.data.macro], ['Review the open diff', ask], 'the send does not carry its macro');
+  assert.equal(JSON.stringify(user.data).includes('Ship the card'), false, 'the goal line went to the agent');
+  // The last-run mark is written once the prompt route has its answer, just after the user event.
+  for (const end = Date.now() + 10000; (await call(instance, `/projects/${project}/macros`)).body.last !== ask; await new Promise(r => setTimeout(r, 200)))
+    assert.ok(Date.now() < end, 'the prompt macro is not the last-run one');
+  await shotAt(page, app, 'macro-card-live-sent');
+  assert.deepEqual(errors, []);
+});

@@ -609,7 +609,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   // O302: a chat the unused-chats check archived comes back, with its group, once its message or note is taken (#601 r2).
   const taken = (id, r) => { if (r.status < 300) chat.projects.chats.used(id); return r; };
-  api.post('/chat/:id/prompt', async (c) => reply(c, taken(c.req.param('id'), await chat.prompt(c.req.param('id'), await json(c)))));
+  // macro (U11): a prompt macro's send carries its macro's id; once taken, that macro is the project's last-run one.
+  api.post('/chat/:id/prompt', async (c) => { const body = await json(c), result = await chat.prompt(c.req.param('id'), body);
+    if (result.status < 300 && typeof body?.macro === 'string') macros.sent(c.req.param('id'), body.macro);
+    return reply(c, taken(c.req.param('id'), result)); });
   api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
@@ -666,6 +669,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'))));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
+  // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
+  // ends when the run's session does or the person detaches, so one per press does not pile up.
+  api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'));
+    return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: `exec env -u TMUX tmux -L ${terminals.socket} attach -t =${r.session}`, run: true, phone: !!c.get('device') })); });
+  api.post('/chat/:id/goal-line', async (c) => reply(c, macros.goalLine(c.req.param('id'), (await json(c))?.text)));
   api.get('/terminals', async (c) => {
     try { return c.json({ terminals: await terminals.list() }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);

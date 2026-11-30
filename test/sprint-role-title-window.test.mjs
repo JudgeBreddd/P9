@@ -58,7 +58,7 @@ test('Sprint O172 window: chats of a sprint started with the window open keep th
   // O172, Sprint panel: on the lead's chat the card lists its workers (kin: the lead is not a row of its own card), each by
   // the <b> in .sp-name; the lead's own name is the pane's crumb.
   const panel = async () => { await page.locator(`#navList .row[data-chat="${lead}"]`).click(); return page.evaluate((id) => { const p = document.querySelector(`.pane[data-id="${id}"]`);
-    return { crumb: p?.querySelector('.ptool .ct')?.textContent ?? '', rows: [...(p?.querySelectorAll('.sprint .sp-row .sp-name b') ?? [])].map((b) => b.textContent) }; }, lead); };
+    return { crumb: p?.querySelector('.ptool .ct')?.textContent ?? '', rows: [...(p?.querySelectorAll('.pcard .sp-row .sp-name b') ?? [])].map((b) => b.textContent) }; }, lead); };
   const card = async (what) => { const want = { crumb: 'test 1', rows: ['review'] }; let got; await settle(async () => JSON.stringify(got = await panel()) === JSON.stringify(want), what, 15000).catch(() => {}); assert.deepEqual(got, want, what); };
   await names(['test 1', 'review'], 'live: the lead keeps its sprint\'s name and the worker its role key over the agent\'s titles');
   await card('live: the Sprint panel names the lead and its worker by role');
