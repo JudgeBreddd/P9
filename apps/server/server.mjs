@@ -172,8 +172,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // watcher writes telemetry.db either way.
   const telemetryTab = () => ledger.db.prepare("SELECT value FROM prefs WHERE key = 'telemetry-tab'").get()?.value !== 'off';
   const terminals = createTerminals({ ledger, workspace, lifecycle, socket: tmuxSocket, platform: terminalPlatform, greeting });
-  // U11 Macros (SECURITY.md § Macros): the store only; runs come later.
-  const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record });
+  // U11 Macros (SECURITY.md § Macros): runs in the terminals' tmux server (tmux only), so Stop All ends both.
+  const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
+    link: chat.macroLink, lifecycle, tmux: terminals.tmux, ensureServer: terminals.ensureServer });
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
@@ -652,11 +653,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
-  // U11 Macros: the list on both listeners (the phone will run them); editing a project's macros is the desktop's.
+  // U11 Macros: the list on both listeners (the phone runs them); editing a project's macros is the desktop's.
   const desktop = (c, fn) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : fn());
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), await json(c)))));
   api.delete('/projects/:id/macros/:mid', async (c) => desktop(c, async () => reply(c, await macros.remove(c.req.param('id'), c.req.param('mid')))));
+  // trigger: the phone's runs are 'phone' whatever the body says; the desktop sends click or key.
+  api.post('/chat/:id/macros/:mid/run', async (c) => {
+    const body = await json(c).catch(() => ({}));
+    const trigger = c.get('device') ? 'phone' : body?.trigger === 'key' ? 'key' : 'click';
+    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev));
+  });
+  api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'))));
+  api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
   api.get('/terminals', async (c) => {
     try { return c.json({ terminals: await terminals.list() }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
@@ -671,10 +680,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // ponytail: a desktop Stop All that joins this one in that window gets its 401 too; pressing it again works.
     const results = await lifecycle.stopAll(() => {
       stillAuthorized();
-      return Promise.all([chat.stopAll(), mission.stopAll(), terminals.stopAll()]);
+      // Macros first: the terminals' Stop All ends the tmux server their runs are in. It answers only once every macro
+      // stop has settled (one that fails is reported), and the terminals start after that.
+      const ran = macros.stopAll().catch((error) => 'cleanup-failed: ' + error.message);
+      return Promise.all([chat.stopAll(), mission.stopAll(), ran.then(async (m) => [m, await terminals.stopAll()])]).then(([a, b, [m, t]]) => [a, b, t, m]);
     });
     const result = results.some((value) => String(value).startsWith('cleanup-failed')) ? 'cleanup-failed' : 'stopped';
-    return c.json({ result, components: { chat: results[0], scripts: results[1], terminals: results[2] } }, result === 'stopped' ? 200 : 500);
+    return c.json({ result, components: { chat: results[0], scripts: results[1], terminals: results[2], macros: results[3] } }, result === 'stopped' ? 200 : 500);
   });
 
   const app = new Hono();

@@ -48,6 +48,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles }) {
   const folderOf = (id) => path.join(home, id);
+  const relocating = new Set(); // projects whose Locate is saving their record (macros.mjs refuses a run in one)
   const filesOf = (id) => path.join(home, id, 'files');
   async function record(id) {
     if (!home || typeof id !== 'string' || !ID.test(id)) return null;
@@ -229,8 +230,17 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
       try { await folderCheck(body.folder); } catch { return refused(400, 'folder-refused'); }
       const next = { ...value, work: { ...value.work, folder: body.folder } };
-      await save(next);
-      db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ?').run(body.folder, id, value.work.folder);
+      // U11 (design note O282 E3): the chats move first, with nothing awaited, and the project is marked as moving until
+      // its record is saved, so a macro run never starts in the old folder. A save that fails puts back the chats it moved.
+      const moved = db.prepare('SELECT id FROM conversations WHERE project = ? AND folder = ?').all(id, value.work.folder);
+      relocating.add(id);
+      try {
+        db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ?').run(body.folder, id, value.work.folder);
+        try { await save(next); } catch (error) {
+          for (const chat of moved) db.prepare('UPDATE conversations SET folder = ? WHERE id = ? AND folder = ?').run(value.work.folder, chat.id, body.folder);
+          throw error;
+        }
+      } finally { relocating.delete(id); }
       return { status: 200, project: await view(next) };
     },
     // Its chats always move to Chats, never deleted with it (N1 spec, 2026-11-08). Only P9's own folder for the
@@ -325,6 +335,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,
+    relocating: (id) => relocating.has(id),
     startFolder,
     filesStart,
     readRoot,

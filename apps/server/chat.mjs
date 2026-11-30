@@ -532,18 +532,32 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     }
     return parked.get(id);
   };
-  const keepWaiting = (id) => {
-    const list = parked.get(id) ?? [];
+  const keepWaiting = (id, list = parked.get(id) ?? []) => {
     if (list.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + id, JSON.stringify(list.map((n) => ({ text: n.text, ...sender(n), ...(senders.has(n) && { fromTitle: titles.get(n) ?? null }), ...(resent.has(n) && { resent: true }) }))));
     else db.prepare('DELETE FROM prefs WHERE key = ?').run('parked:' + id);
   };
-  const park = (id, body, quiet) => {
+  const withNote = (id, body) => {
     const list = [...waitingFor(id), body].sort((a, b) => notes.get(a) - notes.get(b)).slice(-20);
     while (list.length > 1 && list.reduce((n, x) => n + x.text.length, 0) > 60000) list.shift();
-    parked.set(id, list);
+    return list;
+  };
+  const park = (id, body, quiet) => {
+    parked.set(id, withNote(id, body));
     keepWaiting(id);
     if (!quiet) emit(id, 'note', { text: body.text, ...sender(body) });
     return { status: 202, noted: true };
+  };
+  // U11 Macros: a note from P9 parked inside the caller's transaction. Its prefs row and its event are written with
+  // throwing writes and nothing in memory changes; the returned function, called after COMMIT, adds it to the waiting
+  // list and wakes the listeners. A rollback leaves no trace.
+  const parkStrict = (id, text) => {
+    waitingFor(id);
+    const body = { text };
+    notes.set(body, noteCount += 1); senders.set(body, 'p9');
+    const list = withNote(id, body);
+    keepWaiting(id, list);
+    appendEvent(id, 'note', { text, ...sender(body) });
+    return () => { parked.set(id, list); publish(id, 'note'); };
   };
   const turnEndedHooks = new Set();
   const turnFailedHooks = new Set(); // O224: a prompted turn that failed (its agent gone or an error), which ran no turnEnded
@@ -562,11 +576,17 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (Array.isArray(data.pickers)) kept.effort = data.pickers.find((o) => o.category === 'thought_level')?.current ?? null;
     } else if (kept && type === 'update' && data.sessionUpdate === 'usage_update') kept.context = contextOf(data) ?? kept.context;
     if (type === 'turn-end' || type === 'user') { const said = live.get(conversation)?.heard?.at(-1); if (said) said.over = true; } // repeated(), below
-    try { ledger.append(conversation, type, data, measured.get(data)); }
+    try { appendEvent(conversation, type, data); }
     catch (error) { console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type, error: String(error.code ?? error.message).slice(0, 200) })); }
     // O109: a prompt's user event is written before the agent has it, so drain settles those once the prompt was taken.
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
+    publish(conversation, type);
+  };
+  // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
+  // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
+  const appendEvent = (conversation, type, data = {}) => ledger.append(conversation, type, data, measured.get(data));
+  const publish = (conversation, type) => {
     wakeAll(type, conversation);
     if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderPublish(conversation).catch(() => {}));
   };
@@ -2455,6 +2475,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // S13 (delegate.mjs pause_sprint / resume_sprint and the project page's buttons). pause: false when already paused.
     paused: (lead) => pausedOf(lead) !== null,
     closing: () => closing, // shutdown has begun (sprint-hooks.mjs: the every timer stops and launches nothing more)
+    // U11 Macros (macros.mjs): what a run needs of its chat. record and park write inside the run's transaction and throw;
+    // publish (and the function park returns) run after its COMMIT.
+    macroLink: {
+      row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
+      projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, relocating: (id) => projects.relocating(id),
+      record: appendEvent, publish, park: parkStrict,
+    },
     lastMode,
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },

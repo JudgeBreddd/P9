@@ -265,6 +265,8 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     attach,
     recovered,
     socket,
+    tmux, // U11 Macros (macros.mjs) run in this same tmux server: one socket, one unit, one Stop All
+    ensureServer,
   };
 }
 
