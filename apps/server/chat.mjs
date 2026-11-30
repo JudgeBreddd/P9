@@ -567,7 +567,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // once per chat (gauge, below), then kept current here.
   const gauges = new Map();
   const contextOf = (usage) => (Number.isFinite(usage?.used) && Number.isFinite(usage?.size) ? { used: usage.used, size: usage.size } : null);
-  // also (#645 R2-7): a write that must land with this event or not at all, in the same transaction.
+  // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
+  // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
   const emit = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
@@ -577,9 +578,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (Array.isArray(data.pickers)) kept.effort = data.pickers.find((o) => o.category === 'thought_level')?.current ?? null;
     } else if (kept && type === 'update' && data.sessionUpdate === 'usage_update') kept.context = contextOf(data) ?? kept.context;
     if (type === 'turn-end' || type === 'user') { const said = live.get(conversation)?.heard?.at(-1); if (said) said.over = true; } // repeated(), below
-    try { if (!also || db.isTransaction) { also?.(); appendEvent(conversation, type, data); }
-    else { db.exec('BEGIN'); try { also(); appendEvent(conversation, type, data); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; } } }
-    catch (error) { console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type, error: String(error.code ?? error.message).slice(0, 200) })); }
+    const failed = (error, what = type) => console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type: what, error: String(error.code ?? error.message).slice(0, 200) }));
+    let written = false;
+    if (also) try { // a savepoint, so it works inside a caller's transaction too
+      db.exec('SAVEPOINT emit_also');
+      try { also(); appendEvent(conversation, type, data); db.exec('RELEASE emit_also'); written = true; }
+      catch (error) { db.exec('ROLLBACK TO emit_also'); db.exec('RELEASE emit_also'); throw error; }
+    } catch (error) { failed(error, type + '+also'); }
+    if (!written) try { appendEvent(conversation, type, data); } catch (error) { failed(error); }
     // O109: a prompt's user event is written before the agent has it, so drain settles those once the prompt was taken.
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
@@ -1688,7 +1694,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
           body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
-            ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: checked again when it is sent
+            ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
@@ -1809,8 +1815,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (repeats.has(send[0].body)) repeats.add(body);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
-    // #645 R2-1: so does a prompt macro refused where it is admitted (macro-changed, unknown-macro): only its own turn is refused.
-    const full = result.error === 'sprint-paused-full' || (body.macro !== undefined && ['macro-changed', 'unknown-macro', 'no-project', 'macros-unreadable'].includes(result.error));
+    const full = result.error === 'sprint-paused-full';
     if (result.status !== 202) { unheld(id, send, result.error ?? 'refused'); if (!full) unheld(id, session.queued.splice(0), result.error ?? 'refused'); }
     else settleResumed(send.map((item) => item.id)); // O109: taken, so a restart from here on does not send it again
     // O246 round 2: kept for Resume (a paused sprint) or refused as the held list is full, it started no turn, so no turn's
@@ -2118,7 +2123,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (stopped.status !== 200) { release(); return stopped; }
         if (!['idle', 'running', 'stopped'].includes(row(id).state)) { release(); return refused(409, row(id).state); }
       }
-      const before = row(id).state;
       setState(id, 'turn');
       const claim = randomUUID(); claims.set(id, claim);
       // O10: and the failed Send to remote's note, which a command does not carry or use up (its user event says command).
@@ -2126,9 +2130,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // N1: the project's instructions and added files, when this chat has not been sent this exact text since its last
       // message named a project note (first message, moved in, or changed). projectNote names what was current. A steered
       // message (steer) carries none and is skipped, or one steer would resend the whole note (step 1c).
-      // #645 R2-1: a prompt macro is checked here, where it gets its turn (sent at once, from a turn's queue or after a restart):
-      // the chat's project then, and the entry as it is then. Refused, the chat goes back as it was (below).
-      const [project, badMacro] = await Promise.all([bare ? null : projects.note(conversation).catch(() => null), body.macro === undefined ? null : api.macroLink.check?.(id, body) ?? null]);
+      const project = bare ? null : await projects.note(conversation).catch(() => null);
       if (NOTE_MS) await wait(NOTE_MS);
       // O141 review 3: a Stop (Close stops every chat of its sprint) that came while the note was read wins: nothing starts.
       // #542 round 4: so does one that ended cleanup-failed meanwhile (out of stops already): anything but this prompt's own
@@ -2137,7 +2139,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
-      if (badMacro) { setState(id, before); release(); return badMacro; }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
@@ -2494,7 +2495,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       record: appendEvent, publish, park: parkStrict,
-      check: null, // (id, body): a prompt macro's admit check, set by server.mjs (macros.promptCheck); null when no macros
     },
     lastMode,
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to

@@ -17,7 +17,7 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
   let instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
-  const ids = { a: randomUUID(), b: randomUUID(), c: randomUUID(), d: randomUUID() };
+  const ids = { a: randomUUID(), b: randomUUID(), c: randomUUID(), d: randomUUID(), e: randomUUID() };
   const save = (k, text = 'Macro ' + k.toUpperCase()) => call(instance, `/projects/${project}/macros/${ids[k]}`, 'PUT', { name: k.toUpperCase(), kind: 'prompt', text });
   for (const k of Object.keys(ids)) assert.equal((await save(k)).status, 200);
   const list = async () => (await call(instance, `/projects/${project}/macros`)).body;
@@ -90,18 +90,24 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
   // The chat's user and unheld events after from (the gate's left out), as [type, macro or why].
   const trail = async (from) => (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.filter((e) => ['user', 'unheld'].includes(e.type) && e.data.text !== 'gate').map((e) => [e.type, e.data.macro ?? e.data.why]);
 
-  await t.test('#645 R2-1: a queued prompt macro is checked where it gets its turn: its chat moved project meanwhile, it is refused there and no Last run moves', async () => {
+  await t.test('#645 fresh 3: a "/goal status" prompt macro runs: it asks for the current goal (a bare /goal) and is the Last run', async () => {
+    assert.equal((await save('e', '/goal status')).status, 200);
+    const from = await now(), sent = await send('e');
+    assert.ok(sent.status < 300, 'the macro was refused: ' + JSON.stringify(sent.body));
+    assert.deepEqual([(await users(from, 1)), (await list()).last], [[['/goal', ids.e]], ids.e]);
+  });
+
+  // #645 Redesign B: checked once, when it arrives; from then on it goes as the text that was clicked, like a typed queued message.
+  await t.test('#645 R2-1 (Redesign B): a queued prompt macro whose chat moved project before it ran still sends, and marks the Last run of the project it was sent from', async () => {
     const other = (await call(instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
-    const from = await gate(), before = (await list()).last;
-    assert.equal((await send('a', { when: 'queue' })).status, 202);
+    const from = await gate();
+    assert.equal((await send('b', { when: 'queue' })).status, 202);
     assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project: other })).status, 200);
     go();
-    let got = [];
     try {
-      for (const end = Date.now() + 15000; Date.now() < end && !got.some(([type]) => type === 'unheld'); await pause(200)) got = await trail(from);
-      await pause(1000); got = await trail(from);
-      assert.deepEqual([got.filter(([, m]) => m !== undefined), (await call(instance, `/projects/${other}/macros`)).body.last ?? null, (await list()).last],
-        [[['unheld', 'macro-changed']], null, before], 'the macro ran under the project it moved to, or marked a Last run');
+      await users(from, 1); const got = await trail(from); // users: once its turn has ended too, so the move back is not refused
+      assert.deepEqual([got, (await list()).last, (await call(instance, `/projects/${other}/macros`)).body.last ?? null],
+        [[['user', ids.b]], ids.b, null], 'it was refused, or the Last run went to the project it moved to');
     } finally { assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project })).status, 200); } // back, so R2-6 runs in Shop either way
   });
 

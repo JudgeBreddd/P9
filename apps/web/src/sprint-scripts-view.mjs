@@ -63,7 +63,7 @@ export function installScripts(d) {
     const k = b.dataset.ss, name = b.dataset.name, mine = ss, lead = ss.lead, id = d.cur()?.id, sp = d.cur()?.sprints?.find(x => x.lead === lead);
     if (k === 'close') return sdlg.close();
     if (ss.busy || (!sp && !(lead === null && ['libedit', 'savelib', 'librm'].includes(k)))) return; // library-only: its own rows
-    const row = (k === 'libedit' ? ss.library : scriptsOf(sp) ?? []).find(s => s.name === name);
+    const row = (k === 'libedit' ? ss.library : (sp && scriptsOf(sp)) ?? []).find(s => s.name === name); // no sprint (#645 fresh 4): library rows only
     if (k === 'edit' || k === 'libedit') { if (row) ss.form = { name: row.name, command: row.command, point: row.point, blocking: row.blocking === true, every: String(row.every ?? '') }; ss.said = ''; ss.bad = false; drawScripts(); return sdlg.querySelector('[name=command]').focus(); }
     const f = ss.form, typed = { name: f.name.trim(), command: f.command.trim(), point: f.point, ...(f.blocking && ss.blocking.includes(f.point) && { blocking: true }), ...(f.point === 'every' && { every: Number(f.every) }) };
     if (k === 'allow' && !ss.allowed) { ss.warn = true; ss.said = ''; ss.bad = false; return drawScripts(); } // on is asked first; off is not

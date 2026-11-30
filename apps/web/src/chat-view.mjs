@@ -365,16 +365,19 @@ const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
 // The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {
   if (!s.live) return;
-  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; renderChats(); });
+  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; refillMenu(x => x.id === s.id); renderChats(); });
   if (project) reads.load('macros:' + project.id, 'macros', { id: project.id }, b => setMacros(project.id, b), () => setMacros(project.id, { ...PCARD.macros.get(project.id), macros: PCARD.macros.get(project.id)?.macros ?? [], failed: true }));
 }
 // The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
 const reloadList = (s) => { const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (project) { reads.forget('macros:' + project.id); loadCard(s, project); } };
-// A list landing redraws the card and, open, the menu too (#645 B5): its rows are the list now, never the one it opened with.
+// A list or runs read landing redraws the card and, open, the menu too (#645 B5): its rows are the read now, never the one it opened with.
+function refillMenu(match) {
+  const menu = document.querySelector('.lp-menu.pc-menu'), s = menu && sess(menu.dataset.chat);
+  if (s && match(s)) { const f = document.activeElement?.closest?.('[data-pc-item]')?.dataset.pcItem; fillMenu(menu, s); if (f) menu.querySelector(`[data-pc-item="${CSS.escape(f)}"]`)?.focus({ preventScroll: true }); }
+}
 function setMacros(pid, list) {
   PCARD.macros.set(pid, list);
-  const menu = document.querySelector('.lp-menu.pc-menu'), s = menu && sess(menu.dataset.chat);
-  if (s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid) { const f = document.activeElement?.closest?.('[data-pc-item]')?.dataset.pcItem; fillMenu(menu, s); if (f) menu.querySelector(`[data-pc-item="${CSS.escape(f)}"]`)?.focus({ preventScroll: true }); }
+  refillMenu(s => projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid);
   renderChats();
 }
 const macroFail = (r, what) => { const why = MACRO_WHY[r.body?.error]; outer.toast({ kind: 'macro', txt: what + (why ? ': ' + why : ' (' + (r.body?.error || r.status) + ').'), level: 'warn' }, true); };
@@ -398,7 +401,7 @@ async function runMacro(s, m) {
   if (!s.live) return;
   const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
   if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); }
-  else if (r.body?.error === 'macros-need-tmux') s.mrefused = r.body.error;
+  // #645 fresh 6: a run's macros-need-tmux (one failed unit query can say it) is told, not kept: the next click asks again.
   else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }
   renderChats();
 }
@@ -447,7 +450,7 @@ function macroMenu(s, b) {
   const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
   if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
   else { const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - 240, innerWidth - m.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.height - 8)) + 'px'; }
-  if (s.live) reloadList(s); // the list again, for edits made since; it redraws this menu when it lands
+  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
 }
 function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
@@ -499,7 +502,9 @@ function macroCard(s, bare) {
   </aside>`;
 }
 const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats(),
-  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => setMacros(project, list) }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
+  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => setMacros(project, list),
+  call: fn => { sampleCall ??= outer.liveChat.call; outer.liveChat.call = fn ?? sampleCall; } }; }; // ponytail: the UI test's door (sample data is handed in only by tests); call: a stand-in daemon, null puts it back
+let sampleCall = null;
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
 // centered text column.
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads

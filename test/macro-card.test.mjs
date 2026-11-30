@@ -141,6 +141,30 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
     await page.click('#rChat');
     assert.deepEqual(got, [true, true], 'focus went to a button that is not shown');
   });
+  await t.test('#645 fresh 6: one failed unit query does not turn command macros off: the next run click and a reopened menu ask again', async () => {
+    await reset(MACROS, BUILD);
+    // A stand-in daemon: the first run is refused macros-need-tmux (a unit query that failed once), the next one answers.
+    await page.evaluate(([list, build]) => { const c = window.__fresh6 = { runs: 0, refused: null };
+      window.__sprint.call(async (action) => {
+        if (action === 'macroRuns') return { status: 200, body: { runs: [], ...(c.refused && { refused: c.refused }) } };
+        if (action === 'macros') return { status: 200, body: { macros: list, last: build } };
+        if (action === 'runMacro') { c.runs += 1; return c.runs === 1 ? { status: 503, body: { error: 'macros-need-tmux' } } : { status: 409, body: { error: 'running' } }; }
+        return { status: 200, body: {} }; }); }, [MACROS, BUILD]);
+    try {
+      await set({ live: true, mrefused: null, mruns: [] });
+      await card.locator('.pc-main[data-pc-run]').click();
+      await page.waitForFunction(() => window.__fresh6.runs === 1, null, { timeout: 5000 });
+      assert.equal(await card.locator('.pc-main').isDisabled(), false, 'one failed query turned command macros off until the chat resets');
+      await card.locator('.pc-main').click();
+      await page.waitForFunction(() => window.__fresh6.runs === 2, null, { timeout: 5000 });
+      // A refusal a runs read gave (the terminal service not up then) is asked again when the menu opens.
+      await set({ mrefused: 'macros-need-tmux' });
+      assert.equal(await card.locator('.pc-main').isDisabled(), true);
+      await openMenu();
+      await menu.locator(`[data-pc-item="${BUILD}"]:not([disabled])`).waitFor({ timeout: 5000 }).catch(() => {});
+      assert.equal(await menu.locator(`[data-pc-item="${BUILD}"]`).isDisabled(), false, 'reopening the menu did not ask again');
+    } finally { await page.keyboard.press('Escape'); await page.evaluate(() => window.__sprint.call(null)); await set({ live: false, mrefused: null, mruns: [] }); }
+  });
   await reset();
 
   // Running: the split button is Stop with its time; the run row has Stop and Output.
@@ -349,6 +373,24 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
     await page.locator('#pjScripts [data-ss-sec="library"]', { hasText: 'nightly-check' }).waitFor({ timeout: 10000 });
     assert.equal(await page.locator('#pjScripts h2').innerText(), 'Your script library');
     await shotAt(page, app, 'macro-card-live-library');
+    // #645 fresh 4: with no sprint, the library's own Save and Remove work, and both writes are kept.
+    const dlg = page.locator('#pjScripts'), said = dlg.locator('[data-ss-said]');
+    await dlg.locator('[name=name]').fill('weekly-check'); await dlg.locator('[name=command]').fill('/usr/bin/true');
+    await dlg.locator('[name=point]').selectOption('after-close');
+    await dlg.locator('[data-ss="savelib"]').click();
+    await said.filter({ hasText: 'In your library: weekly-check.' }).waitFor({ timeout: 10000 }).catch(() => {});
+    assert.equal(await said.innerText(), 'In your library: weekly-check.', 'Save to library did nothing with no sprint');
+    await page.keyboard.press('Escape');
+    const gz = page.locator(`#navList [data-zone="${garden}"]`); // Sprint Setup opened Garden's page: back to the chat
+    if (await gz.locator(`[data-chat="${chat}"]`).count() === 0) await gz.locator(`[data-toggle="${garden}"]`).click();
+    await gz.locator(`[data-chat="${chat}"]`).click({ timeout: 10000 });
+    await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
+    await menu.locator('[data-pc-setup]').click();
+    await dlg.locator('[data-ss-row="library"][data-name="weekly-check"]').waitFor({ timeout: 10000 });
+    await dlg.locator('[data-ss-row="library"][data-name="nightly-check"] [data-ss="librm"]').click();
+    await said.filter({ hasText: 'Removed from your library: nightly-check.' }).waitFor({ timeout: 10000 }).catch(() => {});
+    assert.match(await said.innerText(), /^Removed from your library: nightly-check\./, 'Remove did nothing with no sprint');
+    assert.deepEqual((await call(instance, '/sprint-scripts')).body.library.map(r => r.name), ['weekly-check'], 'the library the daemon kept');
     await page.keyboard.press('Escape');
   });
   assert.deepEqual(errors, []);

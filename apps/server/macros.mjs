@@ -364,19 +364,18 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     output: (chat, mid, run) => { if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
       const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
       return row ? { status: 200, session: row.session } : refused(409, 'not-running'); },
-    // A prompt macro's send goes only as the entry the card showed (#645 B5): its rev and its text, else 409 macro-changed. null: send it.
-    // Arrival (the prompt route) answers a direct send early and stamps the chat's project on the body (macroProject); admit
-    // (chat.mjs, where the prompt gets its turn, also after a queue or a restart: #645 R2-1) is the gate, and refuses it when
-    // the chat has changed project since. The last-run mark is chat.mjs's, with the user event.
-    async promptCheck(chat, body, admit = false) {
+    // A prompt macro's send (the prompt route, before chat.prompt) goes only as the entry the card showed (#645 B5): its rev
+    // and its text, else 409 macro-changed. null: send it. Checked once, here: from then on its text is fixed, and a queued or
+    // restarted one goes like any held message, even if its chat moved project meanwhile (#645 Redesign B). macroProject,
+    // stamped here, is the project whose last run it becomes (chat.mjs, with the user event).
+    async promptCheck(chat, body) {
       if (!body || typeof body !== 'object' || body.macro === undefined) return null;
       const { rev } = body;
       if (typeof body.macro !== 'string' || !ID.test(body.macro) || typeof rev !== 'string') return refused(400, 'request-refused');
       const at = link.row(chat);
       if (!at) return refused(404, 'unknown-conversation');
       if (!at.project || !home) return refused(409, 'no-project');
-      if (!admit) body.macroProject = at.project;
-      else if (body.macroProject !== at.project) return refused(409, 'macro-changed');
+      body.macroProject = at.project;
       let macros; try { ({ macros } = await read(at.project)); } catch { return refused(500, 'macros-unreadable'); }
       const same = macros.filter((m) => m.id === body.macro);
       if (!same.length) return refused(404, 'unknown-macro');

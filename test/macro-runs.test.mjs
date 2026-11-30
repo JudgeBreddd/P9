@@ -436,7 +436,7 @@ test('blocker 5: a first poll that fails at boot is tried again by the timer, wi
   const macros = make(s, { tmux: async (args) => { if (args[0] === 'list-panes' && fails-- > 0) throw new Error('timed out'); return s.tmux(args); } });
   await macros.recovered().catch(() => {});
   const state = () => s.db.prepare('SELECT state, code FROM macro_runs WHERE id = ?').get(id);
-  for (let i = 0; i < 60 && state().state === 'running'; i++) await wait(100);
+  for (let i = 0; i < 60 && ['running', 'ending'].includes(state().state); i++) await wait(100); // ending: on its way to failed
   assert.deepEqual({ ...state() }, { state: 'failed', code: 5 });
   assert.deepEqual(await sessions(s), []);
 });
