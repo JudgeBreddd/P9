@@ -2083,6 +2083,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (closing) { release(); return refused(503, 'shutting-down'); }
       // The moved note goes in with the next message's user event; a command cannot carry it, so it waits for that one.
       if (bare && movedNote(db, id)) { release(); return refused(409, 'moved-note-waiting'); }
+      // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
+      if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
       if (body.when === 'now' && unpromptedOn(id)) {
         const stopped = await api.cancel(id).catch(() => refused(502, 'cancel-failed'));
