@@ -49,6 +49,9 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, cre
     const lines = add || del ? `<span class="cf-lines" title="${add} line${add === 1 ? '' : 's'} added, ${del} removed, over ${ws.length} write${ws.length === 1 ? '' : 's'} in this chat"><span class="cf-add">+${add}</span> <span class="cf-del">−${del}</span></span>` : '';
     return `<li><button type="button" data-cf="${i}" title="Show the changes to ${esc(shown)} (read-only)" class="cf-item" data-cf-file><span class="art-kind">Diff</span><span class="cf-name">${esc(shown.slice(cut + 1))}</span>${lines}<span class="cf-sub">${esc(kindOf(ws) + ' · ' + where)}</span></button>`
       + `<button type="button" ${GH} data-cf-copy="${i}" title="Copy ${esc(fwd(it.path, CF))}">Copy path</button>`
+      // O12 file viewer: the file as it is now, to read or edit, in the Files pane's own editor (a workspace path, read and saved
+      // through the daemon with its conflict checks); no desktop bridge or Dev needed. The same places as Open in Dev.
+      + (outer.live.on && CF.ws && rel !== null && ABS.test(it.path) && kindOf(ws) !== 'Deleted' ? `<button type="button" ${GH} data-cf-open="${i}" title="Open ${esc(shown)} to read or edit">Open file</button>` : '')
       // F10 PR B: only a file inside the workspace that still exists can open in Dev (the desktop checks it again). #606 review: and
       // only an absolute path (ACP's are): a relative one can't be placed once Setup may have changed the folder, so an old chat's
       // file never opens a same-named one in the new folder. ponytail: an agent that reports relative paths gets no Open in Dev.
@@ -72,6 +75,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, cre
   b.querySelectorAll('[data-cf]').forEach(el => el.onclick = () => { const it = items[+el.dataset.cf]; if (it.type === 'artifact') openArtifact({ ...it.art, sid: s.id, list: true, versions: it.versions.map(v => ({ ...v, sid: s.id })) }); else openChange(CF, s, it, openArtifact); });
   // The path as the agent wrote it (absolute), not wsPath's: a backslash in a Linux name stays in the name. The line is the newest
   // write's first changed line (editFiles, diffLine). The desktop checks the file, here or on the remote.
+  b.querySelectorAll('[data-cf-open]').forEach(el => el.onclick = () => outer.openModal({ kind: 'file', name: wsPath(CF, items[+el.dataset.cfOpen].path, s.folder), live: true }));
   b.querySelectorAll('[data-cf-dev]').forEach(el => el.onclick = async () => {
     const it = items[+el.dataset.cfDev];
     const r = outer.focusOn('dev') ? await window.p9.openInDev(it.path, writes(s, it.path).at(-1)?.line ?? 1).catch(() => null) : { error: 'dev-off' };

@@ -6,7 +6,7 @@
 // and to P9_SCREENSHOTS when set. Each wait has its own deadline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
@@ -510,6 +510,30 @@ test('O222: the Changes tab tells a v2 edited file from a created one, and shows
   const f = await frame();
   assert.deepEqual(await f.locator('.del').allTextContents(), ['- old line']);
   assert.deepEqual(await f.locator('.add').allTextContents(), ['+ new line']);
+});
+
+// O12 file viewer: Changes > Open file opens the file as it is now in the Files pane's editor (read through the daemon), and a
+// save writes it. Offered where Open in Dev is: not for a file outside the workspace or a relative path.
+test('O12 file viewer: a changed file opens from Changes to read and edit; an outside or relative path has no Open file', { timeout: 120000 }, async (t) => {
+  const { page, show, shot, instance } = await chatDesktop(t, [['v2 diff out', 'v2 edited']], proj => writeFile(path.join(proj, 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\n'));
+  const { button } = await show();
+  await button.click();
+  await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  await page.locator('#side .cf-item[data-cf-file] .cf-sub', { hasText: 'Created · proj' }).waitFor({ timeout: 8000 });
+  const open = name => page.locator('#side li', { hasText: name }).locator('[data-cf-open]');
+  assert.equal(await open('kept.md').textContent(), 'Open file');
+  assert.equal(await open('p9-outside.md').count(), 0, 'a file outside the workspace has no Open file');
+  assert.equal(await open('rel.md').count(), 0, 'a relative path has no Open file');
+  await shot('o12-file-open-button');
+  await open('kept.md').click();
+  await page.locator('#mdlT', { hasText: 'proj/kept.md' }).waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#mdlEd')?.value === 'one\ntwo\nthree\nnew line\nfive\n', null, { timeout: 10000 });
+  await shot('o12-file-open');
+  await page.locator('#mdlEd').fill('one\ntwo\nedited here\n');
+  await page.locator('#mdlEd').press('Control+s');
+  const disk = path.join(instance.workspace, 'proj', 'kept.md');
+  for (let i = 0; i < 50 && await readFile(disk, 'utf8') !== 'one\ntwo\nedited here\n'; i++) await page.waitForTimeout(100);
+  assert.equal(await readFile(disk, 'utf8'), 'one\ntwo\nedited here\n', 'the save reached the file');
 });
 
 // F10 PR B: Changes > Open in Dev. The row's button asks the desktop (p9:open-in-dev, the same checks as p9 edit) to open the
