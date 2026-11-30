@@ -19,21 +19,26 @@ export function addHalos(root) {
 // themselves. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), free = [], used = new Set();
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), free = [];
   for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push(o); }
-  let at = null;
-  for (const n of [...b.childNodes]) {
+  // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
+  // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
+  const pairs = [...b.childNodes].map(n => {
     const k = keyOf(n), m = k ? byKey.get(k) : free.shift();
     if (k) byKey.delete(k);
-    const o = m && m.nodeType === n.nodeType && m.nodeName === n.nodeName ? m : n;
-    if (m && o !== m) m.remove();
+    return [n, m && m.nodeType === n.nodeType && m.nodeName === n.nodeName ? m : null];
+  });
+  const kept = new Set(pairs.map(p => p[1]));
+  olds.forEach(o => kept.has(o) || o.remove());
+  let at = null;
+  for (const [n, m] of pairs) {
+    const o = m || n;
     let ref = at ? at.nextSibling : a.firstChild;
     while (ref && pet(ref)) ref = ref.nextSibling;
     if (o !== ref) a.moveBefore && o.parentNode === a ? a.moveBefore(o, ref) : a.insertBefore(o, ref);
-    if (o !== n) { used.add(o); patch(o, n); }
+    if (m) patch(m, n);
     at = o;
   }
-  olds.forEach(o => used.has(o) || o.remove());
 }
 function patch(o, n) {
   if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
