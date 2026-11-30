@@ -15,15 +15,17 @@
 // fallback), so chat.mjs also drops a short copy under a uuid (DUP-1); without it only the same-id and 200-character rules apply.
 // ladder (optional): its model families, smallest first; a lead told of a worker's third fix is named only the ones above
 // the worker's (delegate.mjs thirdFix, O243). Without it, or on a provider profile, the lead is told only "a larger model".
+// env (optional): set in the agent's environment at every chat start (chat.mjs). Claude's turns on the SDK's checklist
+// tools, which claude-agent-acp sends as the plan the strip above the composer draws (O311).
 const STALE = 15 * 60 * 1000;
-const entry = (agent) => Object.freeze({ ...agent, modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
+const entry = (agent) => Object.freeze({ ...agent, modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), env: Object.freeze({ ...agent.env }), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
 export const CATALOG = Object.freeze([
   entry({ id: 'claude', name: 'Claude Code', adapter: 'claude-agent-acp', native: '@anthropic-ai/claude-agent-sdk-', cliPass: ' --cli',
     login: { args: ['--cli', 'auth', 'login', '--claudeai'], command: 'claude auth login' },
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, resultCopy: true, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, resultCopy: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -65,6 +67,7 @@ export const SIGN_IN_FLAG = each((a) => a.signIn.flag ?? null);
 export const ACP = each((a) => a.acp);
 export const TELL_START = each((a) => a.tellStart);
 export const RESULT_COPY = each((a) => a.resultCopy === true);
+export const ENV = each((a) => a.env);
 // CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
 export const agentOfPackage = (folder) => CATALOG.find((a) => folder.startsWith(a.native))?.id ?? null;
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
