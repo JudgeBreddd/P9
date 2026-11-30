@@ -1286,7 +1286,7 @@ async function earlier(s) {
 // Why a held message the daemon hands back unsent goes into the box with its files: taken back, cancelled by a Stop, or
 // #540 review 15: stopped (the chat closed, stopped or exited before its turn). Anything else is told as not sent.
 // #540 review 16: only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
-const BACK = ['removed', 'cancelled', 'stopped'], toBox = (d) => BACK.includes(d?.why) && !d.from;
+const BACK = ['removed', 'cancelled', 'stopped'], toBox = (d) => BACK.includes(d?.why) && !d.from && !d.idle; // #638: idle, Create PR's request, was never typed
 function editSeen(s, ev) {
   const ed = s.hedit, d = ev.data; if (!ed || !d) return;
   // Its own save, also after an answer that was unsure: saved, and words typed since stay open on top of it, not a conflict.
@@ -1321,7 +1321,7 @@ function applyChat(ev, into) {
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
-    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && d.why !== 'noted') notice('Not sent (' + d.why + '): ' + d.text); break;
+    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && d.why !== 'noted') notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
     // O32: the model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
     case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;

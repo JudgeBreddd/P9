@@ -34,6 +34,8 @@ test('O121 part 2: a v2 git patch keeps each file and each hunk with its line nu
   assert.deepEqual(diffs({ patch: { text: 'diff --git /w/c.md /w/d.md\nsimilarity index 100%\nrename from /w/c.md\nrename to /w/d.md\n' } }).map((d) => d.path), ['/w/d.md']);
   // #638 r1: a copy is its new path only; its source is not a rename's old path (from).
   assert.deepEqual(diffs({ patch: { text: 'diff --git /w/c.md /w/e.md\nsimilarity index 100%\ncopy from /w/c.md\ncopy to /w/e.md\n' } }).map((d) => [d.path, d._meta.from]), [['/w/e.md', undefined]]);
+  // #638 redesign r1: a copy with edits too (its ---/+++ lines): the new path only.
+  assert.deepEqual(diffs({ patch: { text: 'diff --git /w/c.md /w/e.md\nsimilarity index 80%\ncopy from /w/c.md\ncopy to /w/e.md\n--- /w/c.md\n+++ /w/e.md\n@@ -1 +1 @@\n-a\n+b\n' } }).map((d) => [d.path, d._meta.from]), [['/w/e.md', undefined]]);
 });
 
 test('O121 part 2: the chat shows a v2 edit per file and per hunk; a v1 diff shows as before', () => {

@@ -2242,7 +2242,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         session.cut = turn;
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
         if (parts) unheld(id, parts, 'stopped');
-        else emit(id, 'unheld', { id: turn, text: body.text, why: 'stopped', ...(senders.has(body) && { from: senders.get(body) }) });
+        // #638: an idle-only request (Create PR) was never typed, so the window does not put it in the box (idle).
+        else emit(id, 'unheld', { id: turn, text: body.text, why: 'stopped', ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };

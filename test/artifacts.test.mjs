@@ -392,12 +392,12 @@ test('artifacts: with an artifact panel open the notification cards sit below it
 // is clicked near its left end, where a user would see it.
 const pick = row => row.click({ position: { x: 24, y: 12 }, timeout: 10000 });
 
-async function chatDesktop(t, prompts, prepare) {
+async function chatDesktop(t, prompts, prepare, daemonEnv) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const instance = await daemon(t, undefined, false, async ({ workspace }) => {
     await mkdir(path.join(workspace, 'proj'));
     await prepare?.(path.join(workspace, 'proj'));
-    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], ...(daemonEnv && { env: daemonEnv }) };
   });
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -687,13 +687,16 @@ test('MC-15 the Changes tab lists files a turn changed through the shell', { tim
 // send. A name with a quote and a newline survives, a git rename names its old path, a deleted file says so. While the chat
 // works it is not asked (#638 r1), and the box says why under itself; a double click asks once.
 test('O12 Create PR sends the Changes list as its own message and leaves the box alone', { timeout: 150000 }, async (t) => {
+  let projDir;
   const repo = async (proj) => {
+    projDir = proj;
     const git = (...args) => execFileSync('git', ['-C', proj, ...args]);
     git('init', '-q'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
     for (const [f, text] of [['a.txt', 'one\ntwo\nthree\n'], ['gone.txt', 'bye\n'], ['old.txt', 'moving\nunchanged\nlines\n'], ['sp ace.txt', 'spaced\n'], ['predirty.txt', 'committed\n']]) await writeFile(path.join(proj, f), text);
     git('add', '-A'); git('commit', '-qm', 'start');
   };
-  const { id, page, show, shot, call } = await chatDesktop(t, [['shell writes', 'shell done'], ['shell odd', 'shell done']], repo);
+  // A start that takes 1.5 s before the prompt goes (P9_SHELL_START_MS), so a Stop can land in it.
+  const { id, page, show, shot, call } = await chatDesktop(t, [['shell writes', 'shell done'], ['shell odd', 'shell done']], repo, { P9_SHELL_START_MS: '1500' });
   const { pane, button } = await show();
   await button.click();
   await page.locator('#side .cf-tabs [role=tab]').nth(1).click();
@@ -739,6 +742,23 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   assert.equal(await box.inputValue(), 'my own words', 'the box still keeps its text');
   assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and its chip');
   await shot('o12-create-pr-sent');
+  // #638 redesign r1: a request handed back before it went (a lock the agent refuses during the start) is said in the chat,
+  // not put in the box.
+  assert.equal((await call('/chat/' + id + '/cancel', 'POST', {})).status, 200, 'long work stopped');
+  const ended = async () => { const all = []; for (let after = 0, pg; (pg = await call('/chat/events?after=' + after + '&only=' + id)).events.length; after = pg.cursor) all.push(...pg.events);
+    return all.some(e => e.type === 'turn-end' && e.data?.stopReason === 'cancelled'); };
+  for (const end = Date.now() + 15000; Date.now() < end && !await ended(); await new Promise(r => setTimeout(r, 200)));
+  assert.ok(await ended(), 'the long work ended');
+  for (const dir of [projDir, path.dirname(projDir)]) await writeFile(path.join(dir, 'fail-mode'), 'plan'); // the fake agent (its folder) refuses the lock's mode
+  await create.click();
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal((await call('/agent-lock', 'POST', { on: true })).status, 200, 'lock pressed during the start');
+  await pane.getByText('Not sent (stopped): Create a pull request').first().waitFor({ timeout: 8000 });
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(await box.inputValue(), 'my own words', 'the handed-back request stayed out of the box');
+  assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and the chip stayed');
+  assert.equal((await users()).length, 1, 'the stopped request never reached the agent');
+  await shot('o12-create-pr-stopped');
 });
 
 // MC-13, MC-14: each changed file shows its lines added and removed over all its writes in the chat, and what its newest write
