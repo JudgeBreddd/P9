@@ -532,6 +532,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     else db.prepare('DELETE FROM prefs WHERE key = ?').run('parked:' + id);
   };
   const park = (id, body, quiet) => {
+    // #620 r3 (O293): every way a note waits for the next prompt passes here, so a sprint script's note to a chat archived
+    // meanwhile (a steer the agent refused after the archive, a lost one, a cancelled turn's) is not kept for it.
+    if (scripted.has(body) && row(id)?.archived) return refused(409, 'chat-archived');
     const list = [...waitingFor(id), body].sort((a, b) => notes.get(a) - notes.get(b)).slice(-20);
     while (list.length > 1 && list.reduce((n, x) => n + x.text.length, 0) > 60000) list.shift();
     parked.set(id, list);
@@ -1672,19 +1675,27 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // from (#540 review 16): another chat's or P9's message; the window and the phone put only the user's own back in the box.
   const unheld = (id, items, why) => { for (const item of items) { for (const x of [item.id, ...(item.was ?? [])]) emit(id, 'unheld', { id: x, text: item.body.text, why, ...(senders.has(item.body) && { from: senders.get(item.body) }) }); solos.get(item.body)?.end({ error: why }); } };
   // #620 r2 (O293): archiving a chat drops what a sprint script sent it that has not gone in yet: queued and held (the
-  // window is told, and their restart entry settles) and parked notes (with their saved copy). What a pause or a restart
-  // keeps is sent again through prompt(), which refuses it (the kept record says script: true). A script message taken
-  // after this is refused where it would go in (steer, the start's note-read check). One already in the chat's history
-  // (its user event) is sent, as a message taken before the archive is.
+  // window is told, and their restart entry settles), parked notes (with their saved copy), and what a lead's pause or a
+  // restart keeps (script: true), so an Unarchive before Resume does not bring them back. A script message taken after this
+  // is refused where it would go in (steer, park, the start's note-read check). One already in the chat's history (its user
+  // event) is sent, as a message taken before the archive is.
   const dropScripts = (id) => {
-    const session = live.get(id);
+    const session = live.get(id), told = new Set();
     for (const list of session ? [session.queued, session.held] : []) {
       const out = list.filter((x) => scripted.has(x.body));
-      for (const x of out) list.splice(list.indexOf(x), 1);
+      for (const x of out) { list.splice(list.indexOf(x), 1); told.add(x.id); }
       if (out.length) unheld(id, out, 'chat-archived');
     }
     const waiting = waitingFor(id), left = waiting.filter((n) => !scripted.has(n));
     if (left.length !== waiting.length) { parked.set(id, left); keepWaiting(id); }
+    for (const { key, value } of db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'paused:%' OR key LIKE 'resuming:%'").all()) {
+      let list; try { list = JSON.parse(value); } catch { continue; }
+      const out = Array.isArray(list) ? list.filter((i) => i?.chat === id && i.body?.script === true) : [];
+      if (!out.length) continue;
+      const rest = list.filter((i) => !out.includes(i));
+      if (key.startsWith('paused:')) setPaused(key.slice(7), rest); else setResuming(key.slice(9), rest);
+      unheld(id, out.filter((i) => !told.has(i.queued ?? i.id)), 'chat-archived');
+    }
   };
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
