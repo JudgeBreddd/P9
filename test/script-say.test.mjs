@@ -31,8 +31,7 @@ async function attach(t, events, conversation) {
 const filesUnder = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => { const p = path.join(dir, d.name); return d.isDirectory() ? filesUnder(p) : d.isFile() ? [p] : []; });
 
 test('script-say: a sprint script\'s token sends its lead a note and a queued prompt, only its own sprint, at most 20 calls, only while it runs', { timeout: 240000 }, async (t) => {
-  // P9_NOTE_MS: the project note read takes 1.5 s, so a chat can be archived inside it (#620 r1 #2 below).
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], env: { P9_NOTE_MS: '1500' } }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   await call(instance, '/delegation', 'POST', { start: 'agent', max: 5, workers: [] });
   await call(instance, '/file-protection', 'POST', { on: false });
   const events = async (id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
@@ -123,30 +122,14 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   assert.equal((await events(worker.chat)).some((e) => JSON.stringify(e.data ?? {}).includes('to an archived chat')), false, 'nothing went in');
   const hiddenNote = await say(env.socket, env.token, { action: 'note', chat: worker.chat, text: 'a note to an archived chat' });
   assert.deepEqual([hiddenNote.status, hiddenNote.body.error], [409, 'chat-archived'], 'a note is refused too, not parked');
-  // #620 r1 #2 (O293): archived while P9 reads the project note (after the request was taken, before the turn starts): the
-  // prompt starts nothing, and the chat is left as it was (not stuck in a turn), so the next prompt after Unarchive runs.
-  const state = async () => (await call(instance, '/chat')).body.conversations.find((c) => c.id === worker.chat)?.state;
-  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
-  await wait(async () => ['idle', 'running'].includes(await state()), 'the worker idle');
-  const before = await state();
-  const racing = say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'archived during the note read' });
-  await wait(async () => (await state()) === 'turn', 'the prompt in its note read', 20);
-  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
-  const raced = await racing;
-  assert.deepEqual([raced.status, raced.body.error], [409, 'chat-archived'], JSON.stringify(raced.body));
-  assert.equal(await state(), before, 'the chat is back as it was');
-  assert.equal((await events(worker.chat)).some((e) => JSON.stringify(e.data ?? {}).includes('archived during the note read')), false, 'nothing went in');
-  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
-  assert.equal((await say(env.socket, env.token, { action: 'prompt', chat: worker.chat, text: 'after unarchive' })).status, 200);
-  await wait(async () => (await events(worker.chat)).some((e) => e.type === 'user' && JSON.stringify(e.data).includes('after unarchive')), 'the prompt after Unarchive');
 
   // A text holding the live token is refused, never put in a chat (Reviewer FIX1 on 0609479, P2 (2)).
   const leak = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'my token: ' + env.token });
   assert.deepEqual([leak.status, leak.body.error], [400, 'request-refused']);
-  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 10 above that were (a note and a prompt
-  // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the three 409s, the
-  // prompt after Unarchive) count, the 2 refused with 400 do not. 10 more go through, the next is 429.
-  for (let i = 0; i < 10; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 11));
+  // At most 20 calls per run, counted once a request is well formed (P2 (3)): the 8 above that were (a note and a prompt
+  // to the lead, a note to the worker, a prompt to the starter, a note to the named chat, the 422, the two 409s) count,
+  // the 2 refused with 400 do not. 12 more go through, the next is 429.
+  for (let i = 0; i < 12; i += 1) assert.equal((await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'n' + i })).status, 200, 'call ' + (i + 9));
   const capped = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'one too many' });
   assert.deepEqual([capped.status, capped.body.error], [429, 'too-many-calls']);
 

@@ -2079,8 +2079,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // a newer prompt that claimed the chat after a Stop meanwhile has its own token.
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
-      // #620 r1 #2 (O293): a sprint script's prompt to a chat archived while the note was read starts nothing; the chat goes back as it was.
-      if (scripted.has(body) && mine && now === 'turn' && !stops.has(id) && row(id).archived) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
@@ -2503,9 +2501,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
-    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the chat,
-    // and a prompt again after the project note is read, where its turn starts (a chat archived meanwhile). Only a script's:
-    // ponytail: a prompt that waited for a running turn's end goes on as a new message (drain) without this check.
+    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the one
+    // chat (row), not the request's earlier chat list. Only a script's: the owner's own message to an archived chat still goes.
+    // ponytail: checked once, at admission. One archived after that still goes: a prompt in the project note read, one
+    // waiting in a turn's queue (drain), a parked note, a held steer. O308 has the design for those.
     script(id, action, text) {
       if (action === 'note') return api.note(id, text, 'p9', undefined, true);
       const body = { text, when: 'queue' }; scripted.add(body);
