@@ -4,19 +4,24 @@
 import { esc } from './helpers.mjs';
 
 const mark = st => st === 'completed' ? '✓' : st === 'in_progress' ? '▸' : '○';
-// O311: the chats whose plan the user opened (this window); a redraw keeps it open. planToggle is each plan summary's
+// O311 (desktop): the chats whose plan the user opened (this window); a redraw keeps it open. planToggle is each plan summary's
 // onclick: a click (or Enter or Space on it) runs before the browser flips open, so it reads the state the click leaves. Not
 // ontoggle: that event comes later, and a redraw's own change to open fires it too.
 export const PLAN_OPEN = new Set();
 export const planToggle = (e) => { const d = e.currentTarget.parentElement; if (d.open) PLAN_OPEN.delete(d.dataset.chat); else PLAN_OPEN.add(d.dataset.chat); };
 // The step shown while folded: the one in progress, else the next one not done; none when every step is done.
 const current = entries => entries.find(([st]) => st === 'in_progress') ?? entries.find(([st]) => st !== 'completed');
-const planHtml = (s, entries) => {
+// O311: the folded plan's two parts, the count of steps done and the current step's text (the phone's Plan chip draws them).
+export const planNow = entries => ({ done: entries.filter(([st]) => st === 'completed').length, now: current(entries)?.[1] ?? 'All done' });
+const rows = entries => `<ul style="margin:0;padding:0">${entries.map(([st, t]) => `<li data-s="${esc(st)}"><span class="i">${mark(st)}</span><span>${esc(t)}</span></li>`).join('')}</ul>`;
+const OPEN = `<button type="button" class="open-plan" data-open-plan="entries" title="Open the plan to comment on it">Open</button>`;
+// flat (the phone, whose Plan chip is the folded line and opens this in its sheet): the whole list under its Open, as before O311.
+const planHtml = (s, entries, flat) => {
+  if (flat) return `<div class="plan fx-title fx-lift"><div class="eyebrow">Plan ${OPEN}</div>${rows(entries)}</div>`;
   const now = current(entries), done = entries.filter(([st]) => st === 'completed').length;
   return `<details class="plan fx-title fx-lift" data-chat="${esc(s.id ?? '')}"${PLAN_OPEN.has(s.id ?? '') ? ' open' : ''}><summary><span class="eyebrow">Plan ${done}/${entries.length}</span>`
     + `<span class="now" data-s="${esc(now?.[0] ?? 'completed')}"><span class="i">${mark(now?.[0] ?? 'completed')}</span>${now ? esc(now[1]) : 'All done'}</span></summary>`
-    + `<button type="button" class="open-plan" data-open-plan="entries" title="Open the plan to comment on it">Open</button>`
-    + `<ul style="margin:0;padding:0">${entries.map(([st, t]) => `<li data-s="${esc(st)}"><span class="i">${mark(st)}</span><span>${esc(t)}</span></li>`).join('')}</ul></details>`;
+    + OPEN + rows(entries) + '</details>';
 };
 export const isReport = id => /^ready-[0-9a-f-]{36}$/.test(id);
 // O109: a worker report the user closed stays closed until it says something new (the same worker's next report, or another worker's).
@@ -42,7 +47,7 @@ export function pinned(s, mdOf, shut, gone, close) {
   const cards = shut ? all.filter(c => !isReport(c.id) || (c === open && close)) : all;
   const folded = !close && open ? TUCK.tab?.(s, open, mdOf) ?? (TUCK.want = 1, '') : '';
   if (!plan?.entries.length && !cards.length) return folded;
-  return folded + `<div class="pinned" aria-label="Pinned">${plan?.entries.length ? planHtml(s, plan.entries) : ''}`
+  return folded + `<div class="pinned" aria-label="Pinned">${plan?.entries.length ? planHtml(s, plan.entries, !!close) : ''}`
     + cards.map(c => `<div class="card-pin" data-card="${esc(c.id)}">${close && isReport(c.id) ? close(c) : ''}<div class="eyebrow">${isReport(c.id) ? 'Worker report' : `${esc(c.id)} · ${esc(c.kind)}`}</div><div class="msg agent">${mdOf(c)}</div></div>`).join('') + '</div>';
 }
 

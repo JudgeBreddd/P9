@@ -58,7 +58,10 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
     const now = n === 3 ? '✓All done' : '▸' + STEPS[n - 1], count = 'Plan ' + (n === 3 ? 3 : n - 1) + '/3';
     assert.equal(await strip.locator('.plan .now').textContent(), now, 'desktop folded line at step ' + n);
     assert.equal(await strip.locator('.plan summary .eyebrow').textContent(), count, 'desktop count at step ' + n);
-    assert.equal(await page.locator('#pinned .plan .now').textContent(), now, 'phone folded line at step ' + n);
+    // The phone's Plan chip is its folded line; its sheet, opened at step 1, shows each later update while it stays open.
+    assert.equal(await page.locator('#chips .plan-chip').textContent(), count + ' · ' + now.slice(1) + ' ▸', 'phone chip at step ' + n);
+    if (n === 1) { await page.click('#chips .plan-chip'); await page.waitForSelector('#sheet[open] .plan li'); }
+    await until(async () => JSON.stringify(await lines(page.locator('#sheet[open] #sheetBody .plan li'))) === JSON.stringify(shown(n)), 'the open phone sheet at step ' + n);
     if (n === 1) {
       assert.equal(await strip.locator('.plan li').first().isVisible(), false, 'the list starts folded');
       await strip.locator('.plan summary').click();
@@ -83,9 +86,12 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
   await until(async () => JSON.stringify(await lines(strip.locator('.plan li'))) === JSON.stringify(shown(3)), 'desktop strip after a reload');
   assert.equal(await strip.locator('.plan').count(), 1);
   // O311: an emptied checklist (the agent cleared its plan) takes the plan off both screens.
+  await page.click('#chips .plan-chip'); await page.waitForSelector('#sheet[open] .plan li');
   await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'plan clear' });
   await until(async () => (await strip.locator('.plan').count()) === 0, 'the desktop strip cleared');
   await until(async () => (await page.locator('#pinned .plan').count()) === 0, 'the phone strip cleared');
+  await until(async () => !(await page.locator('#sheet').evaluate((d) => d.open)), 'the open phone sheet closed with the plan');
+  assert.equal(await page.locator('#chips .plan-chip').count(), 0, 'the phone chip went with the plan');
   assert.deepEqual(errors, []);
   console.log('PASS live plan: 3 updates kept in order; desktop strip and phone show the latest at each step and after a reload, folded to the current step, kept open once opened, and cleared by an empty plan');
 });

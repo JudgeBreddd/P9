@@ -511,7 +511,8 @@ for (const agent of ['claude', 'codex']) {
     await page.waitForSelector('#pinned .plan li', { state: 'attached', timeout: 15000 });
     assert.deepEqual(await page.locator('#pinned .plan li').allTextContents(), ['✓Read the chat ledger', '▸Pin the plan above the composer', '○Check it on the phone']);
     // P1: no 35vh strip over the chat; one chip row, and a tap opens the plan in a sheet.
-    assert.equal(await page.locator('#chips .chip').first().textContent(), 'Plan 1/3 ▸');
+    // O311: the chip is the folded plan, the count done and the current step.
+    assert.equal(await page.locator('#chips .chip').first().textContent(), 'Plan 1/3 · Pin the plan above the composer ▸');
     await page.click('#chips .chip'); await page.waitForSelector('#sheet[open] .plan li');
     assert.equal(await page.locator('#sheet .plan li').count(), 3);
     // O12: the sheet's Open shows the plan as a page, the finished entry struck through, as the strip draws it.
