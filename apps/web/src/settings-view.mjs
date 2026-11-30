@@ -5,16 +5,17 @@ import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, 
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 
 export function installSettings(outer) {
-// O312: the change counts at once, so the next one (a second Ctrl = before the first save is back) builds on it, not on
-// the saved copy still on its way. Only the newest save's answer is kept; a refused one puts back what was there before it.
-let saves = 0;
 async function saveSettings(next) {
-  const mine = ++saves, was = outer.settings;
-  outer.settings = next;
-  try { const saved = window.p9?.setSettings ? await window.p9.setSettings(next) : (localStorage.setItem('p9-settings', JSON.stringify(next)), next); if (mine === saves) outer.settings = saved; }
-  catch { if (mine === saves) outer.settings = was; outer.toast({ kind: 'settings', txt: 'Settings not saved', level: 'bad' }, true); }
+  try { outer.settings = window.p9?.setSettings ? await window.p9.setSettings(next) : (localStorage.setItem('p9-settings', JSON.stringify(next)), next); }
+  catch { outer.toast({ kind: 'settings', txt: 'Settings not saved', level: 'bad' }, true); }
   applySettings();
 }
+// O312: a zoom step builds on the zoom last asked for, not on the saved copy still on its way (a second Ctrl = before the
+// first save was back stepped from the old zoom). Only the zoom: every other setting still builds on what was saved.
+let zoomWant = null;
+const zoomTo = z => { const want = zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10;
+  return saveSettings({ ...outer.settings, zoom: want }).then(() => { if (zoomWant === want) zoomWant = null; }); };
+const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
 function applySettings() {
   document.querySelectorAll('[data-focus-btn]').forEach(b => { b.hidden = !outer.focusOn(b.dataset.focusBtn); });
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
@@ -455,8 +456,7 @@ function renderSettings() {
   });
   if (devices && kept?.dataset.host === host) devices.replaceWith(kept);
   else if (devices) { devices.dataset.host = host; loadDevices(); }
-  const zoom = z => saveSettings({ ...outer.settings, zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 });
-  if (outer.$('#zIn')) { outer.$('#zIn').onclick = () => zoom(outer.settings.zoom + 0.1); outer.$('#zOut').onclick = () => zoom(outer.settings.zoom - 0.1); outer.$('#zReset').onclick = () => zoom(1); }
+  if (outer.$('#zIn')) { outer.$('#zIn').onclick = () => zoomBy(0.1); outer.$('#zOut').onclick = () => zoomBy(-0.1); outer.$('#zReset').onclick = () => zoomTo(1); }
   outer.$('#setName').value = outer.settings.name || '';
   outer.$('#setName').onchange = e => saveSettings({ ...outer.settings, name: e.target.value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40) });
   outer.$('#setBody').querySelectorAll('[data-xfer-limit]').forEach(el => { el.onchange = () => { const k = el.dataset.xferLimit, n = Math.round(Number(el.value));
@@ -648,5 +648,5 @@ function wizRemote(btn) {
     + `<div class="set-row"><span><strong>Which remote</strong><span class="muted sm">A Host name from your ssh config, or user@address. If ssh asks for a password, P9 asks you for it in its own window and never saves it.</span></span><span class="spacer"></span><input data-slot="input" id="welHost" list="welHosts" value="${esc(h?.last || '')}" placeholder="user@address" aria-label="Remote to connect to" maxlength="253" autocomplete="off" spellcheck="false"><datalist id="welHosts">${opts}</datalist>${btn('connect', 'Connect', 'default')}</div>`
     + (W.note.remote?.error ? `<p class="warn sm" role="alert">${W.note.remote.error === 'host' ? 'Type a Host name or user@address, with no spaces.' : 'Could not connect (' + esc(W.note.remote.error) + ').'}</p>` : '') + '</div>';
 }
-  return { saveSettings, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, AGENTS_PICK, wizPicked, wizReady, ADMIN_NAMES, STEP_NAMES, checkSetup, skipWelcome, tour, firstRun, W, wizPaths, wizChoosing, wizSteps, welcome, wizRefresh, WIZ_ERR, wizRemote };
+  return { saveSettings, zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, AGENTS_PICK, wizPicked, wizReady, ADMIN_NAMES, STEP_NAMES, checkSetup, skipWelcome, tour, firstRun, W, wizPaths, wizChoosing, wizSteps, welcome, wizRefresh, WIZ_ERR, wizRemote };
 }
