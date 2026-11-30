@@ -364,8 +364,13 @@ test('Sprint card: an archived lead keeps its sprint section while a worker is l
   await page.evaluate(() => window.__sprint.set('s-claude-2', { archived: true }));
   assert.equal(await row.count(), 1, 'an archived lead lost its worker row');
   assert.equal(await lead.locator('.pcard .pc-split').count(), 0, 'an archived lead shows the macro head');
+  // The last worker archived: the lead's pane is still open and has no card.
+  await page.evaluate(() => window.__sprint.set('w-arch', { archived: true }));
+  assert.equal(await lead.count(), 1, 'the archived lead\'s pane closed');
+  assert.equal(await lead.locator('.pcard').count(), 0, 'an archived lead with no worker left keeps a card');
+  // The worker back: its row returns and opens it.
+  await page.evaluate(() => window.__sprint.set('w-arch', { archived: false }));
+  await row.waitFor({ timeout: 5000 });
   await row.click();
   await page.locator('.pane[data-id="w-arch"]').waitFor({ timeout: 5000 });
-  await page.evaluate(() => { window.__sprint.set('w-arch', { archived: true }); window.__sprint.set('s-claude-2', {}); });
-  assert.equal(await page.locator('.pane[data-id="s-claude-2"] .pcard').count(), 0, 'an archived lead with no worker left keeps a card');
 });
