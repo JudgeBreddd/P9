@@ -1310,9 +1310,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
     // 'default' is left out: as an environment value it would not mean the list's Default row.
     const kept = !profile && conversation.provider === 'claude' && conversation.session ? lastPicks(conversation.id).config?.model?.current : undefined;
-    const env = profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
-      : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : undefined;
-    const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, ...(env && { env }) });
+    // O311: an SDK run of Claude Code gets its checklist tools (TaskCreate, TaskUpdate, TaskList, TaskGet) only when
+    // CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show. claude-agent-acp turns that checklist into
+    // the plan update the strip above the composer draws (pinned.mjs).
+    const env = { ...(conversation.provider === 'claude' && { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }),
+      ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
+        : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
+    const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
     // mcpToken: what this chat's MCP relay sends (mcp.mjs); it lives only in the relay's environment and this map.

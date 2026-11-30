@@ -388,6 +388,9 @@ details.agent-warn p{margin:6px 0 0 12px;padding-left:10px;border-left:2px solid
 details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overflow-wrap:anywhere}
 .plan{border:1px solid color-mix(in oklch,var(--glow2) 30%,var(--border));border-radius:calc(var(--radius) - 2px);padding:10px 14px;font-size:13px;background:color-mix(in oklch,var(--glow2) 5%,transparent)}
 .plan .eyebrow{margin-bottom:6px}
+.plan summary{display:flex;gap:10px;align-items:baseline;cursor:pointer;list-style:none}.plan summary::-webkit-details-marker{display:none}
+.plan summary .eyebrow{margin:0;flex:none}.plan .now{display:flex;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.plan .now .i{width:14px;text-align:center;flex:none;color:var(--primary)}
+.plan[open] .now{display:none}.plan[open] summary{margin-bottom:6px}.plan > .open-plan{float:right;margin:0}
 .plan li{list-style:none;display:flex;gap:8px;align-items:baseline;padding:2px 0}
 .plan li .i{width:14px;text-align:center;flex:none}
 .plan li[data-s="completed"]{color:var(--muted-foreground);text-decoration:line-through}

@@ -58,8 +58,8 @@ test('profile chat: its agent gets the model name in its environment and the key
 
   const [first, second] = seen(instance).filter((line) => line.what === 'new' && line.agent === 'claude').slice(-2);
   assert.deepEqual(first, { agent: 'claude', what: 'new', model: 'glm-5.3', custom: 'glm-5.3', names: ['ANTHROPIC_CUSTOM_MODEL_OPTION', 'ANTHROPIC_MODEL'],
-    baseUrl: 'https://models.example.test/api', keyHash: hash(KEY), keyOutside: false });
-  assert.deepEqual(second, { agent: 'claude', what: 'new', model: null, custom: null, names: [], baseUrl: null, keyHash: null, keyOutside: false }, 'a chat with no profile gets nothing from one');
+    baseUrl: 'https://models.example.test/api', keyHash: hash(KEY), keyOutside: false, todo: '1' });
+  assert.deepEqual(second, { agent: 'claude', what: 'new', model: null, custom: null, names: [], baseUrl: null, keyHash: null, keyOutside: false, todo: '1' }, 'a chat with no profile gets nothing from one; every Claude chat gets its checklist tools (O311)');
 
   const config = (await events(instance, made.conversation)).filter((e) => e.type === 'config').at(-1).data;
   assert.deepEqual(config.model, { current: 'glm-5.3', options: [{ value: 'glm-5.3', name: 'glm-5.3' }] }, 'the chat offers its one model, by the provider\'s name');

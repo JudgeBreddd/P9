@@ -117,7 +117,8 @@ const provider = (what, params) => {
   if (existsSync('profile.log')) appendFileSync('profile.log', JSON.stringify({ agent: process.argv[2], what, model: process.env.ANTHROPIC_MODEL ?? null, custom: custom ?? null,
     names: Object.keys(process.env).filter((name) => name.startsWith('ANTHROPIC_')).sort(), baseUrl: env?.ANTHROPIC_BASE_URL ?? null,
     keyHash: key ? createHash('sha256').update(key).digest('hex') : null,
-    keyOutside: !!key && [...Object.values(process.env), ...process.argv].some((value) => String(value).includes(key)) }) + '\n');
+    keyOutside: !!key && [...Object.values(process.env), ...process.argv].some((value) => String(value).includes(key)),
+    todo: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? null }) + '\n'); // O311
   if (custom && !key) throw acp.RequestError.authRequired();
   if (key === 'wrong-key') throw acp.RequestError.authRequired();
 };
@@ -358,6 +359,8 @@ const connection = acp.connectAgent(stream, {
         ['pending', 'Check it on the phone']].map(([status, content]) => ({ status, content, priority: 'medium' })) } });
       return { stopReason: 'end_turn' };
     }
+    // O311: 'plan clear': an emptied checklist, as claude-agent-acp sends it to a client without plan operations (no entries).
+    if (text === 'plan clear') { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'plan', entries: [] } }); return { stopReason: 'end_turn' }; }
     // "plan step <n>": the same three steps sent again as work moves on (step n in progress, the ones before it done; 3 = all
     // done), as a real agent re-sends its whole plan on each change (ACP: each plan update replaces the last).
     const step = /^plan step ([123])$/.exec(text);
