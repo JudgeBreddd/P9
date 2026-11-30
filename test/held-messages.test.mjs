@@ -233,6 +233,21 @@ test('O109 crash points: killed mid drain, after the first prompt\'s user event,
   console.log('PASS O109 crash mid drain: first ' + got.length + ', second once');
 });
 
+test('O310 r2: a queued /goal killed after its user event goes again after the restart as a command, nothing in front of it, and is reported', { timeout: 240000 }, async (t) => {
+  const { got, trail, instance, chat } = await crashCase(t, 'user-event', '/goal ship C', async (instance, chat) => {
+    await gated(instance, chat);
+    await queue(instance, chat, { text: '/goal ship C' });
+    fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  });
+  const blocks = got.map((line) => JSON.parse(line));
+  assert.ok(blocks.length >= 1, 'the agent never got the goal: ' + trail);
+  // The adapter reads a slash command from the first block only: the repeat label in front of it hid it again.
+  assert.equal(blocks.at(-1)[0], '/goal ship C', 'something went in front of the replayed goal: ' + JSON.stringify(blocks) + ' ' + trail);
+  let goal;
+  for (let i = 0; i < 100 && (goal = (await rows(instance)).find((c) => c.id === chat)?.goal)?.objective !== 'ship C'; i += 1) await pause(100);
+  assert.equal(goal?.objective, 'ship C', 'the replayed goal was not reported: ' + trail);
+});
+
 test('O109 crash points: killed after the agent took a held steer, before P9 recorded it, it is not sent again silently', { timeout: 240000 }, async (t) => {
   const { got, trail } = await crashCase(t, 'steer-taken', 'steered past a crash', async (instance, chat) => {
     assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'tools 2' })).status, 202);

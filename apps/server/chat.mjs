@@ -101,7 +101,9 @@ const REPEAT = '[P9: P9 restarted while this message was being sent, so it may h
 // P9 made carries CUT (cut-by:<chat> in prefs, so a restart keeps it until then; the user's own Stop leaves none).
 const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
 // O310: a /goal line the owner types, and the ones that only ask about the goal (sent as a bare /goal, which the agent answers).
-const GOAL_LINE = /^\/goal(?:\s|$)/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
+// One line only: the adapter takes the whole first block as the objective, so a pasted /goal line with more after it goes
+// as an ordinary message (r2 #3). The queue's split (drain) and prompt() both read this one rule.
+const GOAL_LINE = /^\/goal(?:[ \t][^\r\n]*)?\s*$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
 const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
@@ -1998,7 +2000,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // command only from the first text block, so a note, rule or steer label in front of it hid it from the adapter, and
       // the agent changed its goal with P9 never told. During a turn it waits for the turn's end (repicks, below), as a steer
       // would hide it the same way. "/goal status" asks: sent as is, the agent took it as a new goal named "status".
-      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !images.length && GOAL_LINE.test(body.text);
+      // r2 #1: files do not change it (the adapter reads the first block either way; the files go along in the command's prompt).
+      // r2 #4: in a chat that just moved, the move note must go in with the next message, so a /goal then goes the ordinary way.
+      const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && GOAL_LINE.test(body.text) && !movedNote(db, id);
       if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
       if (goalLine && conversation.state !== 'turn') commands.add(body);
       const bare = commands.has(body);
@@ -2200,7 +2204,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);
-      const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
+      // r2 #2: no repeat label in front of a command: the adapter reads a slash command only from the first block, and a
+      // command sent twice (the same goal, a compact) does no harm a label would prevent.
+      const prompt = bare ? blocks(id, body.text, images) : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it.

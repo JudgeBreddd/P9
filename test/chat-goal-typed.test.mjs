@@ -4,6 +4,7 @@
 // in. "/goal status" asks about the goal: it goes as a bare /goal, not as a new goal named "status". The agent's own check
 // of its goal (how many times it found it not met, and why) is kept with it. The stand-in agent reads /goal from the
 // prompt's first text block only, as claude-agent-acp does. A /goal queued behind another message goes in a prompt of its own.
+// One line only: a pasted /goal line with more after it is an ordinary message. A file sent with it does not change that.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -65,9 +66,33 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active' }, '/goal status replaced the goal');
   assert.ok(!(await events(instance, chat)).some((e) => e.data?._meta?.jetbrains?.air?.goal?.objective === 'status'), 'a goal named "status" was reported');
+  // r2 #1: with a file it still asks. Files do not make it an ordinary message, whose first block would be the /goal status
+  // line itself in a chat with nothing to put in front of it, and the agent would take "status" as the new goal.
+  from = await now();
+  assert.ok((await say('/goal status', { images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] })).status < 300);
+  assert.equal((await userOf('/goal', from)).data?.command, true, '/goal status with a file did not go as a bare /goal');
+  await ended(from);
+  assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active' }, '/goal status with a file replaced the goal');
   // The agent's check of the goal: kept as it reports it.
   from = await now();
   assert.ok((await say('goal {"objective":"ship E","status":"active","iterations":3,"lastReason":"two tests still fail"}')).status < 300);
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active', iterations: 3, lastReason: 'two tests still fail' });
+  // r2 #3: a pasted /goal line with more after it is an ordinary message, not a command (the agent would take the whole
+  // paste as the goal): in a project chat the project's instructions go in first, read from what the agent was sent.
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', instructions: 'Use tabs.', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const pchat = (await agent(t, instance, { project })).conversation;
+  // The fake agent logs in its own working folder: the workspace or the project's folder, whichever the chat runs in.
+  const logDirs = [instance.workspace, path.join(instance.workspace, 'fresh')];
+  for (const dir of logDirs) if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, 'log-prompts'), '');
+  // agent() sent 'mcp' first, which carried the note: new instructions make one due again for the paste.
+  assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use spaces.' })).status, 200);
+  from = await now();
+  const paste = '/goal ship F\n\nand a second paragraph pasted with it';
+  assert.ok((await call(instance, `/chat/${pchat}/prompt`, 'POST', { text: paste })).status < 300);
+  const pUser = (await until(instance, (e) => e.conversation === pchat && e.type === 'user' && e.data?.text === paste, from)).hit;
+  assert.ok(!pUser.data?.command, 'the multiline /goal paste went as a command');
+  await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', pUser.cursor);
+  const sentP = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('ship F')));
+  assert.ok(sentP && sentP[0].includes('Use spaces.') && !sentP[0].startsWith('/goal'), 'the project note did not go in front of the paste: ' + JSON.stringify(sentP));
 });
