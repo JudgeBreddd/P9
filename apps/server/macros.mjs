@@ -6,7 +6,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
-import { hasUserBus } from './process-tree.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
@@ -44,10 +43,11 @@ export function macroError(m, stored = false) {
 
 // db: the ledger's (prefs is createChat's). home: <ownership>/projects. record: projects.mjs's (a project's record, or null).
 // link: chat.macroLink. tmux, ensureServer, serverState: terminals.mjs's; none (off Linux, or no tmux) refuses every run, and
-// so does no user bus (userBus): a run's tmux server must be P9's systemd unit, whose state is the proof of "no server".
+// so does a unit that is not active once ensureServer is done (no user bus, a failed query): a run's tmux server must be
+// P9's systemd unit, whose state is the proof of "no server".
 // The file is written whole by replace(). Each entry's hash (its rev) as P9 last saved it is kept in prefs, not in the
 // file, so an entry changed outside P9 lists as trusted: false until it is saved in P9 again (S3).
-export function createMacros({ db, home, record, link, lifecycle, tmux, ensureServer = async () => {}, serverState = async () => 'query-failed', userBus = hasUserBus }) {
+export function createMacros({ db, home, record, link, lifecycle, tmux, ensureServer = async () => {}, serverState = async () => 'query-failed' }) {
   const pref = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? null;
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
   const revOf = (macro) => createHash('sha256').update(JSON.stringify(macro)).digest('hex');
@@ -129,12 +129,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   const toEnding = (id, from, why, code = null, tail = null) => db.prepare("UPDATE macro_runs SET state = 'ending', why = ?, code = ?, tail = ? WHERE id = ? AND state = ?")
     .run(why, code, tail, id, from).changes > 0;
   // Whether tmux's error proves the session (or every session) gone. "can't find session" comes from a server that
-  // answered. A connect error ("no server running", "error connecting to ...") counts only while P9's tmux unit is
+  // answered, and so does "no current target" (list-panes -a on P9's unit's server, which lives on with no sessions). A connect error ("no server running", "error connecting to ...") counts only while P9's tmux unit is
   // inactive or failed: a server can live on with its socket deleted. Anything else (an active unit, a failed query, a
   // timeout, no tmux binary) is false, so the run stays tracked and Stop answers 500 rather than leaving it alive.
   const gone = async (error) => {
     const text = String(error.stderr ?? '');
-    return /can't find session|session not found/.test(text)
+    return /can't find session|session not found|no current target/.test(text)
       || (/no server running|error connecting to/.test(text) && ['inactive', 'failed'].includes(await serverState().catch(() => 'query-failed')));
   };
   // Resolves once the session is gone (killed now, or already); rejects when it may still be alive.
@@ -232,12 +232,11 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     }
     return settle(row.id);
   }
-  // A p9m- session is P9's only while its row is live: one with none (a launch tmux finished after P9 gave up on it) is
-  // killed. names: the server's sessions, listed before the rows are read, so a run that has just made its session is
-  // never taken for one (its row is written before tmux is called).
+  // An orphan is a session whose run the ledger has ended (a launch tmux finished after P9 gave up on it): it is killed.
+  // A p9m- session with no row (one made by hand) is not P9's and is left alone.
   async function orphans(names) {
-    const live = new Set(liveRows().map((row) => row.session));
-    for (const name of names) if (name.startsWith('p9m-') && !live.has(name)) await tmux(['kill-session', '-t', '=' + name]).catch(() => {});
+    const ended = db.prepare("SELECT 1 FROM macro_runs WHERE session = ? AND state NOT IN ('starting', 'running', 'ending')");
+    for (const name of names) if (name.startsWith('p9m-') && ended.get(name)) await tmux(['kill-session', '-t', '=' + name]).catch(() => {});
   }
   let timer = null, ticking = null;
   const tick = () => ticking ??= (async () => {
@@ -270,8 +269,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     if (!release) return refused(503, lifecycle.refusal());
     let unlock = null;
     try {
-      if (!tmux || !userBus()) return refused(503, 'macros-need-tmux');
+      if (!tmux) return refused(503, 'macros-need-tmux');
       try { await ready(); await ensureServer(); } catch (error) { return refused(503, error.message === 'tmux-not-found' ? 'macros-need-tmux' : 'tmux-unavailable'); }
+      // Only a server P9's unit owns (no user bus or a failed query is not active): tmux would otherwise start one of its own.
+      if (await serverState().catch(() => 'query-failed') !== 'active') return refused(503, 'macros-need-tmux');
       const at = link.row(chat);
       if (!at) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(at.state)) return refused(409, 'chat-moving');

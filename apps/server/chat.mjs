@@ -2479,7 +2479,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // publish (and the function park returns) run after its COMMIT.
     macroLink: {
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
-      projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id),
+      projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       record: appendEvent, publish, park: parkStrict,
     },
     lastMode,

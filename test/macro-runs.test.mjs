@@ -16,15 +16,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
-import { daemon, http, authenticated, root, userBus } from './helpers.mjs';
+import { chromium } from '@playwright/test';
+import { remoteDaemon, http, authenticated, root, userBus, passkeyDevice, enrollDevice } from './helpers.mjs';
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const held = () => { let free; const gate = new Promise((resolve) => { free = resolve; }); return { gate, free }; };
 
-// A test's private tmux server stands in for P9's unit: a user bus, and the unit active while a tmux server for the
-// socket runs (as the real unit's state follows its server), else inactive.
-const unitOf = (socket) => ({ userBus: () => true, serverState: async () => {
+// A test's private tmux server stands in for P9's unit: ensureServer starts it (kept with no sessions, as the unit's is),
+// and the unit is active while a tmux server for the socket runs (as the real unit's state follows its server).
+const unitOf = (socket, tmux) => ({ ensureServer: () => tmux(['start-server', ';', 'set-option', '-g', 'exit-empty', 'off']), serverState: async () => {
   for (const pid of (await fsp.readdir('/proc')).filter((name) => /^\d+$/.test(name))) {
     const [comm, argv] = await Promise.all([`/proc/${pid}/comm`, `/proc/${pid}/cmdline`].map((file) => readFile(file, 'utf8').catch(() => '')));
     if (comm.trim() === 'tmux: server' && argv.split('\0').includes(socket)) return 'active';
@@ -45,15 +46,15 @@ async function setup(t) {
   const db = new DatabaseSync(path.join(dir, 'ledger.db'));
   db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE said (chat TEXT, type TEXT, data TEXT)');
   // The stand-in chat: a row read as a copy (as the database gives), events and notes as rows in the run's transaction,
-  // and the project lock as projects.mjs's (null while held).
-  const chats = new Map([[chat, { id: chat, project, folder: 'site', state: 'active' }]]), locks = new Set();
+  // and the project lock a run's shared hold (only runs take it here, and runs never block each other).
+  const chats = new Map([[chat, { id: chat, project, folder: 'site', state: 'active' }]]);
   const link = {
     row: (id) => (chats.has(id) ? { ...chats.get(id) } : null), cwd: async () => dir, projectFolder: async () => dir,
-    lock: (id) => { if (locks.has(id)) return null; locks.add(id); return () => locks.delete(id); },
+    lock: () => () => {},
     record: (id, type, data) => db.prepare('INSERT INTO said VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)),
     park: (id, text) => { db.prepare("INSERT INTO said VALUES (?, 'note', ?)").run(id, text); return () => {}; }, publish: () => {},
   };
-  return { dir, tmux, socketFile, unit: unitOf(socket), project, chat, db, chats, locks, link };
+  return { dir, tmux, socketFile, unit: unitOf(socket, tmux), project, chat, db, chats, link };
 }
 const lifecycle = { begin: () => () => {}, refusal: () => 'stopping' };
 const make = (s, extra = {}) => createMacros({ db: s.db, home: path.join(s.dir, 'projects'), record: async (id) => id === s.project, link: s.link, lifecycle, tmux: s.tmux, ...s.unit, ...extra });
@@ -116,7 +117,7 @@ test('test 1: a Locate while the run looks up its folders refuses it (chat-chang
 
 test('test 2: a chat moved to another project while tmux starts never runs the old command', async (t) => {
   const s = await setup(t), { gate, free } = held();
-  const macros = make(s, { ensureServer: () => gate });
+  const macros = make(s, { ensureServer: async () => { await gate; await s.unit.ensureServer(); } });
   const running = go(s, macros, await saved(s, macros, { command: 'touch ran' }));
   await wait(50);
   s.chats.set(s.chat, { ...s.chats.get(s.chat), project: randomUUID() });
@@ -193,7 +194,7 @@ test('test 4b: a failed Locate never starts an agent or a run in the new folder;
   const s = { db: ledger.db, dir, project, chat: id }, tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-runs-tmux-'));
   const tmux = (args) => run('tmux', ['-L', 'p9l-' + process.pid, ...args], { env: { ...process.env, TMUX_TMPDIR: tmp }, timeout: 5000 });
   t.after(() => tmux(['kill-server']).catch(() => {}));
-  const macros = createMacros({ db: ledger.db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux, ...unitOf('p9l-' + process.pid) });
+  const macros = createMacros({ db: ledger.db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux, ...unitOf('p9l-' + process.pid, tmux) });
   const m = await saved(s, macros, { command: 'pwd > "$P9_CHAT_FOLDER/../where.txt"; sleep 30' });
   // The save is held, then fails. Meanwhile a fresh agent starts in the chat, and a run is refused.
   l.hold = () => gate.gate.then(() => { throw diskFull(); });
@@ -294,7 +295,7 @@ test('test 7: on the real chat ledger a failed exit write commits nothing and wa
   const db = new Proxy(ledger.db, { get: (target, key) => (key === 'exec'
     ? (sql) => { if (sql === 'COMMIT' && failCommit) { failCommit = false; throw new Error('commit failed'); } return target.exec(sql); }
     : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) });
-  const macros = createMacros({ db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux, ...unitOf('p9s-' + process.pid) });
+  const macros = createMacros({ db, home: path.join(dir, 'projects'), record: chat.projects.record, link: chat.macroLink, lifecycle, tmux, ...unitOf('p9s-' + process.pid, tmux) });
   const s = { db: ledger.db, project, chat: id, tmux };
   const started = await go(s, macros, await saved(s, macros, { name: 'Lint', command: 'echo strict-tail; exit 3' }));
   assert.equal(started.status, 201, JSON.stringify(started));
@@ -506,7 +507,7 @@ const ownTmux = async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-runs-tmux-')), socket = 'p9o-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
   const tmux = (args) => run('tmux', ['-L', socket, ...args], { env: { ...process.env, TMUX_TMPDIR: tmp }, timeout: 5000 });
   t.after(() => tmux(['kill-server']).catch(() => {}));
-  return Object.assign(tmux, { unit: unitOf(socket) });
+  return Object.assign(tmux, { unit: unitOf(socket, tmux) });
 };
 const fileText = async (file) => { for (let i = 0; i < 100 && !existsSync(file); i++) await wait(50); return fsp.realpath((await readFile(file, 'utf8')).trim()); };
 // The run's tmux server loses its socket file while it lives on; serverPid lets the test give it back (SIGUSR1).
@@ -569,23 +570,28 @@ test('redesign 3 (r2-3): a Locate during the run\'s chat-folder read: the run ge
 });
 
 test('redesign 4: a missing socket with the unit inactive ends the run (lost)', async (t) => {
-  const s = await setup(t), macros = make(s, { serverState: async () => 'inactive' }), m = await saved(s, macros, { command: 'sleep 30' });
+  let state = 'active';
+  const s = await setup(t), macros = make(s, { serverState: async () => state }), m = await saved(s, macros, { command: 'sleep 30' });
   assert.equal((await go(s, macros, m)).status, 201);
   await unlinkSocket(t, s);
+  state = 'inactive';
   await macros.tick().catch(() => {});
   assert.equal(runs(s)[0].state, 'lost');
 });
 
-test('redesign 5: with no user bus (tmux not on P9\'s systemd unit) a run is refused 503 macros-need-tmux', async (t) => {
-  const s = await setup(t), macros = make(s, { userBus: () => false }), m = await saved(s, macros, { command: 'sleep 30' });
+// No user bus answers the unit query the same way (it fails), so this covers the cut too.
+test('r3 B1: a bus socket, a failed unit query and no tmux server: the run is refused 503 macros-need-tmux and no session is made', async (t) => {
+  const s = await setup(t), macros = make(s, { userBus: () => true, ensureServer: async () => {}, serverState: async () => 'query-failed' });
+  const m = await saved(s, macros, { command: 'sleep 30' });
   assert.deepEqual(await go(s, macros, m), { status: 503, error: 'macros-need-tmux' });
   assert.deepEqual([runs(s), await sessions(s)], [[], []]);
 });
 
-test('redesign 6: a launch that times out and makes its session late is killed by the minute sweep once tmux answers, no run live', async (t) => {
+test('redesign 6: a launch that times out and makes its session late is killed by the minute sweep once tmux answers, no run live; a p9m- session with no row is left', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const s = await setup(t);
   await s.tmux(['new-session', '-d', '-s', 'keep', 'sleep 30']);
+  await s.tmux(['new-session', '-d', '-s', 'p9m-by-hand', 'sleep 30']); // no row: not P9's, so never swept
   let late = null, down = false, launches = 0, ensured = 0;
   const macros = make(s, { ensureServer: async () => { ensured += 1; }, tmux: async (args) => {
     if (down) throw Object.assign(new Error('Command failed'), { stderr: 'no server running on ' + s.socketFile + '\n' });
@@ -604,7 +610,7 @@ test('redesign 6: a launch that times out and makes its session late is killed b
   down = false;
   t.mock.timers.tick(60000);
   for (let i = 0; i < 50 && (await sessions(s)).includes(orphan); i++) await wait(100);
-  assert.deepEqual(await sessions(s), ['keep'], 'the orphan is killed, and nothing else');
+  assert.deepEqual(await sessions(s), ['keep', 'p9m-by-hand'], 'the recorded orphan is killed, and nothing else');
   assert.deepEqual([launches, ensured], [1, 1], 'no new launch and no server start');
 });
 
@@ -642,6 +648,22 @@ test('redesign 8: a Locate that completes after the run\'s first write, while tm
   await macros.stop(id, m.id);
 });
 
+test('r3 B3: two macros started in one chat at once are both admitted; their preflights share the project lock', async (t) => {
+  const l = await located(t), { dir, ledger, chat, project, id } = l, asked = held(), gate = held(), tmux = await ownTmux(t);
+  const s = { db: ledger.db, dir, project, chat: id };
+  let first = true;
+  const macros = createMacros({ db: ledger.db, home: path.join(dir, 'projects'), record: chat.projects.record, lifecycle, tmux, ...tmux.unit,
+    link: { ...chat.macroLink, cwd: async (at) => { if (first) { first = false; asked.free(); await gate.gate; } return chat.macroLink.cwd(at); } } });
+  const a = await saved(s, macros, { command: 'sleep 30' }), b = await saved(s, macros, { name: 'Lint', command: 'sleep 30' });
+  const running = go(s, macros, a);
+  await asked.gate; // the first run holds the project while it reads the chat's folder
+  const second = await go(s, macros, b);
+  gate.free();
+  assert.deepEqual([(await running).status, second.status], [201, 201], JSON.stringify(second));
+  assert.deepEqual((await chat.projects.relocate(project, { folder: 'site2' })).status, 200, 'both let the lock go');
+  await macros.stopAll();
+});
+
 test('a daemon restart: starting is lost and its session killed, a dead pane ends with its code, a live one runs on', async (t) => {
   const s = await setup(t);
   make(s); // the table
@@ -667,9 +689,13 @@ test('a daemon restart: starting is lost and its session killed, a dead pane end
   assert.deepEqual(state(alive), ['stopped', null]);
 });
 
-test('the daemon routes: run a macro in a chat, its runs, Stop All ends it before the terminals; no user bus refuses the run', { timeout: 60000 }, async (t) => {
+test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phone, Stop All ends it before the terminals; no user bus refuses the run', { timeout: 60000 }, async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-runs-tmux-')), socket = 'p9r-d' + process.pid;
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--tmux-socket', socket], env: { TMUX_TMPDIR: tmp, ...userBus() } }));
+  // The phone listener too; the later --tmux-socket wins over remoteDaemon's own.
+  const instance = await remoteDaemon(t, { setup: async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--tmux-socket', socket], env: { TMUX_TMPDIR: tmp, ...userBus() } }) });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const phone = await enrollDevice(instance, await passkeyDevice(browser, instance, 'phone'));
   t.after(() => run('tmux', ['-L', socket, 'kill-server'], { env: { ...process.env, TMUX_TMPDIR: tmp } }).catch(() => {}));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
@@ -680,10 +706,12 @@ test('the daemon routes: run a macro in a chat, its runs, Stop All ends it befor
   const put = await call(`/projects/${project}/macros/${mid}`, 'PUT', { name: 'Serve', kind: 'command', command: 'sleep 30', key: 'Ctrl+Shift+S' });
   assert.equal(put.status, 200, JSON.stringify(put));
   const rev = put.body.macro.rev;
+  const fromPhone = () => instance.remote(`/chat/${chat}/macros/${mid}/run`, { method: 'POST', session: phone, body: { trigger: 'key', rev } });
   if (!process.env.XDG_RUNTIME_DIR) {
-    // No user bus (a container): runs need P9's systemd tmux unit, so the daemon refuses one and Stop All has none to stop.
-    assert.deepEqual([(await call(`/chat/${chat}/macros/${mid}/run`, 'POST', { trigger: 'key', rev })).body.error, (await call('/stop-all', 'POST', {})).body.components?.macros],
-      ['macros-need-tmux', 'stopped']);
+    // No user bus (a container): runs need P9's systemd tmux unit, so the daemon refuses one (the phone's reaches the same
+    // refusal) and Stop All has none to stop.
+    assert.deepEqual([(await call(`/chat/${chat}/macros/${mid}/run`, 'POST', { trigger: 'key', rev })).body.error, (await fromPhone()).body?.error,
+      (await call('/stop-all', 'POST', {})).body.components?.macros], ['macros-need-tmux', 'macros-need-tmux', 'stopped']);
     return;
   }
   const started = await call(`/chat/${chat}/macros/${mid}/run`, 'POST', { trigger: 'key', rev });
@@ -693,6 +721,11 @@ test('the daemon routes: run a macro in a chat, its runs, Stop All ends it befor
   const stopped = await call('/stop-all', 'POST', {});
   assert.equal(stopped.body.components.macros, 'stopped', JSON.stringify(stopped.body));
   assert.deepEqual((await call(`/chat/${chat}/macro-runs`)).body.runs.map((r) => r.state), ['stopped'], 'stopped by P9, not lost to the terminals\' Stop All');
+  // The phone's run is stored as phone, whatever its body says.
+  const phoned = await fromPhone();
+  assert.equal(phoned.status, 201, phoned.text);
+  assert.deepEqual((await call(`/chat/${chat}/macro-runs`)).body.runs.filter((r) => r.id === phoned.body.run.id).map((r) => r.trigger), ['phone']);
+  assert.equal((await call(`/chat/${chat}/macros/${mid}/stop`, 'POST', {})).body.run?.state, 'stopped');
   // A macro stop that fails (its write is refused) is reported, and the terminals are still stopped.
   const terminal = (await call('/terminals', 'POST', {})).body.terminal;
   assert.equal((await call(`/chat/${chat}/macros/${mid}/run`, 'POST', { rev })).status, 201);

@@ -48,11 +48,18 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles }) {
   const folderOf = (id) => path.join(home, id);
-  // U11 (O282): one lock per project, shared by every read-then-save of its record (Locate, Settings, the sprint set) and
-  // a macro run's preflight (macros.mjs, from its first read of the chat to its first write). Taken with no await before
-  // it; whoever comes second is refused, never queued. lock(id): a release function (safe to call twice), or null if held.
-  const locks = new Set();
-  const lock = (id) => { if (locks.has(id)) return null; locks.add(id); let held = true; return () => { if (held) { held = false; locks.delete(id); } }; };
+  // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
+  // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
+  // runs never block each other. Taken with no await before it; a conflict is refused, never queued. lock(id, shared): a
+  // release function (safe to call twice), or null. locks: id -> -1 (a writer) or the count of readers.
+  const locks = new Map();
+  const lock = (id, shared = false) => {
+    const n = locks.get(id) ?? 0;
+    if (shared ? n < 0 : n !== 0) return null;
+    locks.set(id, shared ? n + 1 : -1);
+    let held = true;
+    return () => { if (!held) return; held = false; const m = locks.get(id); if (m > 1) locks.set(id, m - 1); else locks.delete(id); };
+  };
   const locked = async (id, fn) => { const unlock = lock(id); if (!unlock) return refused(409, 'locating'); try { return await fn(); } finally { unlock(); } };
   const filesOf = (id) => path.join(home, id, 'files');
   async function record(id) {
