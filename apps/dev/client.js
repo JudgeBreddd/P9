@@ -259,7 +259,13 @@ const sendToChat = async (uri, lines) => {
 v.commands.registerCommand('p9.sendToChat', uri => sendToChat(uri?.scheme ? uri : v.window.activeTextEditor?.document.uri));
 v.commands.registerCommand('p9.sendSelectionToChat', () => {
   const editor = v.window.activeTextEditor, s = editor?.selection;
-  if (!editor || s.isEmpty) return sendToChat(editor?.document.uri);
+  // #637 r1: one range of lines. The command list offers this with nothing picked (no menu's condition there), and the editor
+  // can hold several ranges: neither falls back to the whole file or to the first range. The notice is not returned: its
+  // promise ends only when it is closed, and the command would wait on it.
+  const say = text => { v.window.showInformationMessage(text); };
+  if (!editor) return say('Open a workspace file first.');
+  if (editor.selections.length > 1) return say('Pick one range of lines to send.');
+  if (s.isEmpty) return say('Pick the lines to send first.');
   // A pick ending at the start of a line does not take that line.
   const to = s.end.line + (s.end.character === 0 && s.end.line > s.start.line ? 0 : 1);
   return sendToChat(editor.document.uri, { text: editor.document.getText(s), from: s.start.line + 1, to });

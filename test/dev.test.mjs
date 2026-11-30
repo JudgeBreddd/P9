@@ -929,6 +929,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   await mkdir(path.join(instance.workspace, 'docs'), { recursive: true });
   await writeFile(path.join(instance.workspace, 'docs', 'deep.md'), 'deep\n');
   await writeFile(path.join(instance.workspace, 'tab.md'), 'tab\n');
+  await writeFile(path.join(instance.workspace, 'pick.md'), 'a\nb\nc\n');
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
   const { app, shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
   const chips = () => shell.evaluate(() => [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ title: c.title, label: c.querySelector('.truncate')?.textContent })));
@@ -974,6 +975,18 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   got = await chips();
   assert.deepEqual(got.map(c => c.label), ['kept.md', 'deep.md', 'kept.md:2-3', 'tab.md'], 'no chip twice: ' + JSON.stringify(got));
   assert.equal(got[1].title, path.join(instance.workspace, 'docs', 'deep.md'));
+  // #637 r1 #2, #3: Send selection to chat is in the command list too, with no menu's 'lines picked' condition. It takes one
+  // range of lines: with only a caret, or two ranges picked, it adds nothing (not the whole file, not the first range) and the
+  // editor says why.
+  const notices = () => dev.evaluate(() => [...document.querySelectorAll('.notification-list-item-message')].map(e => e.textContent));
+  const picked = [];
+  for (const [sel, want] of [[[[0, 1, 0, 1]], 'Pick the lines to send first.'], [[[0, 0, 0, 1], [1, 0, 1, 1]], 'Pick one range of lines to send.']]) {
+    await dev.evaluate(async sel => { const { v, open } = window.devFocus, ed = await open('pick.md'); ed.selections = sel.map(x => new v.Selection(...x)); await v.commands.executeCommand('p9.sendSelectionToChat'); }, sel);
+    for (let i = 0; i < 30 && !(await notices()).some(x => x.includes(want)); i++) await sleep(100);
+    picked.push({ want, said: (await notices()).some(x => x.includes(want)), chips: (await chips()).map(c => c.label) });
+  }
+  assert.deepEqual(picked, [{ want: 'Pick the lines to send first.', said: true, chips: ['kept.md', 'deep.md', 'kept.md:2-3', 'tab.md'] },
+    { want: 'Pick one range of lines to send.', said: true, chips: ['kept.md', 'deep.md', 'kept.md:2-3', 'tab.md'] }], JSON.stringify(picked) + ' ' + JSON.stringify(await notices()));
   // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
   // #side comes out empty on the CI runner although the chips pass this check.)
   const drawn = () => shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
@@ -988,7 +1001,8 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   assert.equal(seen.inside, true, 'the chips are drawn inside the side chat: ' + JSON.stringify(seen));
   // #612 r1 #4 (O293): the Dev view is a separate view drawn over the shell page, which the check above cannot see; no chip
   // may lie under its place in the window.
-  const devAt = await app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
+  const devBounds = () => app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
+  const devAt = await devBounds();
   const under = devAt ? seen.chips.filter(c => c.x < devAt.x + devAt.width && c.x + c.w > devAt.x && c.y < devAt.y + devAt.height && c.y + c.h > devAt.y) : [];
   assert.deepEqual(under, [], 'no chip under the Dev view ' + JSON.stringify(devAt));
   // Nothing was sent: the chat has no user event.
@@ -1018,31 +1032,38 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   // F10 C2 selection, the one cap (#612 r2 (a)): the message as the box builds it (the typed text, every chip, '> ' on each
   // quoted line) must stay under the daemon's 100,000 characters. Text no message can hold is refused by the bridge; a pick
   // that fits alone but not as quoted (40,000 short lines), or not with the draft, is not added; a send over it is kept.
-  const toasts = () => shell.evaluate(() => [...document.querySelectorAll('.toast')].map(e => e.textContent));
+  // #637 r1 #1: each refusal is said under the side chat's box, drawn and clear of the Dev view: with the chat docked left
+  // the view covers the window's bottom right, where a toast shows.
+  await shell.click('#side [data-side-swap]');
+  assert.equal(await shell.locator('.stage').getAttribute('data-side'), 'left', 'the chat docked left');
+  const boxSay = async () => { const at = await devBounds(), e = await shell.evaluate(() => { const e = document.querySelector('#sideChats [data-box-say]'); if (!e) return null;
+    const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { text: e.textContent, on: !!on && e.contains(on), x: r.x, y: r.y, w: r.width, h: r.height }; });
+    return e && { ...e, clear: !at || !(e.x < at.x + at.width && e.x + e.w > at.x && e.y < at.y + at.height && e.y + e.h > at.y) }; };
+  const says = async (want, what) => { let s; for (let i = 0; i < 50 && !(s = await boxSay())?.text.includes(want); i++) await sleep(100);
+    assert.ok(s?.text.includes(want) && s.on && s.clear, what + ': ' + JSON.stringify(s)); };
   const sideBox = shell.locator('#sideChats .composer textarea').first();
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'x'.repeat(100001) })), { ok: false, error: 'too-long' });
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 40000, text: 'x\n'.repeat(40000) })), { ok: true });
-  const notAdded = async what => { for (let i = 0; i < 50 && !(await toasts()).some(x => x.includes('Not added')); i++) await sleep(100);
-    assert.ok((await toasts()).some(x => x.includes('Not added')), what + ': ' + JSON.stringify(await toasts())); assert.equal((await chips()).length, 5, what + ': no chip'); };
+  const notAdded = async what => { await says('Not added', what); assert.equal((await chips()).length, 5, what + ': no chip'); };
   await notAdded('40,000 quoted lines');
   // The box as sent: each chip '> '-quoted, then the typed text, with a blank line between. Fill it to 5 under the cap: a pick of
   // 'one' (its chip 'path:1\none', 14+ characters quoted) no longer fits.
   const base = (await chips()).map(c => c.title.replace(/^/gm, '> ')).join('\n\n').length + 2;
-  await shell.evaluate(() => document.querySelectorAll('.toast').forEach(e => e.remove()));
   await sideBox.fill('y'.repeat(100000 - 5 - base));
+  assert.equal(await boxSay(), null, 'typing clears what the box said');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'one' })), { ok: true });
   await notAdded('a pick that fits alone but not with the draft');
   // At the cap it may be sent; one over it is not: the box keeps it and says why.
-  await shell.evaluate(() => document.querySelectorAll('.toast').forEach(e => e.remove()));
   await sideBox.fill('y'.repeat(100000 - base + 1));
   await sideBox.press('Enter');
-  for (let i = 0; i < 50 && !(await toasts()).some(x => x.includes('Not sent')); i++) await sleep(100);
-  assert.ok((await toasts()).some(x => x.includes('Not sent: the message is 100,001 characters')), JSON.stringify(await toasts()));
+  await says('Not sent: the message is 100,001 characters', 'a send over the cap');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10-box-say ' + (await shell.locator('#sideChats .composer').first().screenshot()).toString('base64'));
   assert.equal((await sideBox.inputValue()).length, 100000 - base + 1, 'still in the box');
   assert.equal((await chips()).length, 5, 'the chips stay');
   await sideBox.fill('');
   const after = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!after.some(e => e.type === 'user'), 'the message over the cap was not sent');
+  await shell.click('#side [data-side-swap]');
   // #612 r1 #2: an artifact opened in Chat Focus holds the one side slot, hidden in Dev Focus, so the side chat is not shown
   // there; Send to chat brings the chat back, its chip drawn. (In Dev Focus an artifact lies over the chat above its box.)
   await shell.keyboard.press('Control+1');

@@ -76,7 +76,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, tak
     if (r?.ok) return;
     el.textContent = r?.error === 'dev-off' ? 'Dev is off in Settings' : 'Could not open'; setTimeout(() => { el.textContent = 'Open in Dev'; }, 2000);
   });
-  b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { const put = toChat(s, items[+el.dataset.cfSend].path); if (put !== true) { el.textContent = put === 'too-long' ? 'The box is full' : 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
+  b.querySelectorAll('[data-cf-send]').forEach(el => el.onclick = () => { if (!toChat(s, items[+el.dataset.cfSend].path)) { el.textContent = 'This chat takes no messages'; setTimeout(() => { el.textContent = 'Send to chat'; }, 2000); } });
   b.querySelectorAll('[data-cf-copy]').forEach(el => el.onclick = () => copy(fwd(items[+el.dataset.cfCopy].path, CF), el));
 }
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call
