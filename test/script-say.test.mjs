@@ -235,13 +235,15 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   await new Promise((r) => setTimeout(r, 300)); // its connect is done: the snapshot (1.5 s) runs
   const steered = say(env.socket, env.token, { action: 'note', chat: worker.chat, text: 'a steered script note' });
   await new Promise((r) => setTimeout(r, 300));
+  // r9: archived and unarchived again inside the wait: the archive since the note was sent still stops it (archivedFor).
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
   const steerResult = await steered;
   assert.deepEqual([steerResult.status, steerResult.body.error], [409, 'chat-archived'], JSON.stringify(steerResult.body));
   await steerTurn;
   await wait(() => echoed('a turn to steer into'), 'the owner\'s turn');
   await settle();
-  const sent2 = [cwd, instance.workspace].map((dir) => { try { return fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8'); } catch { return ''; } }).join('');
+  const sent2 = [cwd, instance.workspace].flatMap((dir) => ['prompts.log', 'steers.log'].map((f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } })).join('');
   assert.equal(sent2.includes('a steered script note'), false, 'the steered script note went in after the chat was archived');
   assert.equal(db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + worker.chat), undefined, 'the steered note was parked');
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200);
@@ -255,6 +257,7 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   // Archived only once the agent has the steer (steers.log), so the refusal comes after the archive.
   await wait(() => [cwd, instance.workspace].some((dir) => { try { return fs.readFileSync(path.join(dir, 'steers.log'), 'utf8').includes('a note refused late'); } catch { return false; } }), 'the agent holding the steer');
   assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal((await call(instance, `/chat/${worker.chat}/archive`, 'POST', { archived: false })).status, 200); // r9: and back, before the refusal
   const lateResult = await lateNote;
   assert.deepEqual([lateResult.status, lateResult.body.error], [409, 'chat-archived'], JSON.stringify(lateResult.body));
   assert.equal(db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + worker.chat), undefined, 'the late-refused note was parked');

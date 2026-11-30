@@ -538,7 +538,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const park = (id, body, quiet) => {
     // #620 r3 (O293): every way a note waits for the next prompt passes here, so a sprint script's note to a chat archived
     // meanwhile (a steer the agent refused after the archive, a lost one, a cancelled turn's) is not kept for it.
-    if (scripted.has(body) && row(id)?.archived) return refused(409, 'chat-archived');
+    // r9: the same rule as admission (archivedFor), so an Archive then Unarchive while it waited still stops it.
+    if (scripted.has(body) && archivedFor(id, body)) return refused(409, 'chat-archived');
     const list = [...waitingFor(id), body].sort((a, b) => notes.get(a) - notes.get(b)).slice(-20);
     while (list.length > 1 && list.reduce((n, x) => n + x.text.length, 0) > 60000) list.shift();
     parked.set(id, list);
@@ -1585,7 +1586,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     await session.starting;
     // a Stop meanwhile sent no prompt; nor did a start handed back (dispatch sets cut too, O275)
     if (session.turn !== turn || session.stopping || session.cut === turn) return refused(409, 'turn-running');
-    if (scripted.has(body) && row(id)?.archived) return refused(409, 'chat-archived'); // #620 r2: archived while it waited (dropScripts)
+    if (scripted.has(body) && archivedFor(id, body)) return refused(409, 'chat-archived'); // #620 r2, r9: archived while it waited, even if unarchived since
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
     // it) and goes as a prompt, which meets the barrier. Round 3: never while the lock is on, even confirmed: an agent
@@ -1695,6 +1696,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // note-read check). One already in the chat's history (its user
   // event) is sent, as a message taken before the archive is.
   const dropScripts = (id) => {
+    crashAt('archive-cleanup'); // r9 test point: Archive's flag and ledger event are written, its cleanup is not
     const session = live.get(id);
     for (const list of session ? [session.queued, session.held] : []) {
       const out = list.filter((x) => scripted.has(x.body));
@@ -2227,8 +2229,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
       // answers another chat: they wait for the chat's own next message.
-      const told = solo || bare ? [] : waitingFor(id).splice(0);
-      if (told.length) keepWaiting(id);
+      // r9 (#620): a script's note archived since it was sent is dropped here, the one place every waiting note is read, so a
+      // kill between Archive's ledger event and its cleanup (dropScripts) cannot deliver it after a restart and Unarchive.
+      const taken = solo || bare ? [] : waitingFor(id).splice(0);
+      if (taken.length) keepWaiting(id);
+      const told = taken.filter((n) => !(scripted.has(n) && archivedFor(id, n)));
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);

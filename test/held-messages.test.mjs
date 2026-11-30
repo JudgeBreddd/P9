@@ -546,3 +546,34 @@ test('#620 r8: a queued script prompt killed after its user event goes again aft
   assert.ok(got()[0].includes(REPEAT), 'the replay says it may be a repeat: ' + got()[0]);
   console.log('PASS #620 r8: the queued script prompt went once after the restart, saying it may be a repeat');
 });
+
+// #620 r9 (O293): P9 killed during Archive, after its flag and ledger event and before its cleanup (dropScripts) dropped the
+// chat's parked script note. After the restart and Unarchive, the owner's next prompt goes without it: the note's own cursor
+// is before the archive (archivedFor). While P9 is down the test writes the parked record the cleanup would have dropped,
+// as a script note saves it (sending one needs a sprint's script token: script-say.test.mjs); the archive, the crash and
+// the restart are P9's own.
+test('#620 r9: a parked script note survives a kill inside Archive, and Unarchive does not deliver it', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const chat = (await agent(t, instance)).conversation, text = 'a parked script note from before the archive';
+  const sql = (f) => { const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); try { return f(db); } finally { db.close(); } };
+  await until(instance, (e) => e.conversation === chat && e.type === 'turn-end');
+  fs.writeFileSync(path.join(instance.directory, 'crash-archive-cleanup'), '');
+  await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true }).catch(() => null); // P9 dies before it answers
+  await stopped(instance.child);
+  assert.ok(!fs.existsSync(path.join(instance.directory, 'crash-archive-cleanup')), 'the archive-cleanup crash did not fire');
+  sql((db) => {
+    const archivedAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1").get(chat)?.cursor;
+    assert.ok(Number.isInteger(archivedAt), 'the archive event was written before the kill');
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('parked:' + chat, JSON.stringify([{ text, script: archivedAt - 1 }]));
+  });
+  instance = await restart(t, instance, 'state-2');
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: false })).status, 200);
+  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'the owner after Unarchive' })).status, 202);
+  const sent = () => { try { return fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8'); } catch { return ''; } };
+  for (let i = 0; i < 300 && !sent().includes('the owner after Unarchive'); i += 1) await pause(100);
+  assert.ok(sent().includes('the owner after Unarchive'), 'the owner\'s prompt did not reach the agent');
+  assert.equal(sent().includes(text), false, 'the parked script note went in after the restart and Unarchive: ' + sent());
+  sql((db) => assert.equal(db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + chat), undefined, 'its saved copy is still there'));
+});
