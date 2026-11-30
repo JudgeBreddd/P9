@@ -64,3 +64,20 @@ test('O152 (c) the hovered button is patched in place; ordinary patches land; an
   const same = await page.evaluate((html) => { const box = document.getElementById('box'); const before = box.firstChild; box.firstChild.textContent = 'x'; window.setHTML(box, html); return [box.firstChild === before, box.firstChild.textContent]; }, tile(9));
   assert.deepEqual(same, [true, 'x'], 'an unchanged string is skipped (written)');
 });
+
+// O311 split (#630 r2): with data-key, a keyed row drawn under a row that goes away keeps its node; where the browser has no
+// Element.moveBefore (older Safari), putting a kept node in place with insertBefore drops its focus, so the row that went away
+// has to be gone before the kept one is placed. Chromium has moveBefore, so it is deleted here to run the fallback.
+test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the keyed row below', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const row = '<div data-key="card:a"><button id="x">×</button></div>';
+  const kept = await page.evaluate(([html, after]) => {
+    const box = document.getElementById('box');
+    delete Element.prototype.moveBefore;
+    window.setHTML(box, html);
+    const was = document.getElementById('x'); was.focus();
+    window.setHTML(box, after);
+    return [document.activeElement === was, box.children.length, document.getElementById('x') === was];
+  }, ['<div data-key="plan">Plan</div>' + row, row]);
+  assert.deepEqual(kept, [true, 1, true], 'the × keeps focus and stays the same node');
+});
