@@ -12,9 +12,10 @@ async function saveSettings(next) {
 }
 // O312: a zoom step builds on the zoom last asked for, not on the saved copy still on its way (a second Ctrl = before the
 // first save was back stepped from the old zoom). Only the zoom: every other setting still builds on what was saved.
-let zoomWant = null;
-const zoomTo = z => { const want = zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10;
-  return saveSettings({ ...outer.settings, zoom: want }).then(() => { if (zoomWant === want) zoomWant = null; }); };
+// The newest request clears it (by number: two requests can ask for the same zoom).
+let zoomWant = null, zoomAsks = 0;
+const zoomTo = z => { const mine = ++zoomAsks; zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10;
+  return saveSettings({ ...outer.settings, zoom: zoomWant }).then(() => { if (mine === zoomAsks) zoomWant = null; }); };
 const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
 function applySettings() {
   document.querySelectorAll('[data-focus-btn]').forEach(b => { b.hidden = !outer.focusOn(b.dataset.focusBtn); });
