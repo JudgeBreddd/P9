@@ -369,7 +369,9 @@ function loadCard(s, project) {
   if (project) reads.load('macros:' + project.id, 'macros', { id: project.id }, b => setMacros(project.id, b), () => setMacros(project.id, { ...PCARD.macros.get(project.id), macros: PCARD.macros.get(project.id)?.macros ?? [], failed: true }));
 }
 // The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
-const reloadList = (s) => { const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (project) { reads.forget('macros:' + project.id); loadCard(s, project); } };
+// also: another project to read again, the one a macro message marked Last run in (#645 r6 2: the chat moved since it was sent).
+const reloadList = (s, also) => { const ps = (outer.S.projects || []).filter(p => !p.archived), project = projectOf(s, ps);
+  for (const p of new Set([project, ps.find(x => x.id === also)])) if (p) { reads.forget('macros:' + p.id); loadCard(s, p); } };
 // A list or runs read landing redraws the card and, open, the menu too (#645 B5): its rows are the read now, never the one it opened with.
 // One focus rule for the redraw (#645 r2 2): every row has a data-pc-key (a macro's id, or setup / dev / add); focus in the
 // menu goes back to the row with the same key, or to the first one that works when that row is gone or off.
@@ -475,14 +477,16 @@ function sprintSection(s, workers, project) {
   return `<section class="pc-sprint"><div class="pc-sec"><span class="eyebrow">Sprint</span><button type="button" class="sp-files" data-sprint-files ${project ? 'title="Open this sprint\'s Sprint View"' : 'disabled title="This chat has no project"'}>Sprint view</button></div><ul class="sp-rows">${rows.map(r => r.html).join('')}</ul>${n > (s.sprintClosed ? 0 : 1) ? `<button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive every stopped worker${s.sprintClosed ? ', then this lead chat: the sprint is closed' : ''}">Clear ${n} stopped${s.sprintClosed ? ' and this chat' : ''}</button>` : ''}
     ${asks.length ? `<div class="sp-asks"><h5 class="eyebrow">Waiting on you</h5><ul>${asks.map(a => `<li><button type="button" data-sprint-ask="${esc(a.k.id)}"><span class="sp-akind" data-blocking="${a.kind === 'approval'}">${a.kind === 'approval' ? 'Approval' : 'Question'}</span><span class="sp-atxt truncate">${esc(a.k.title)}: ${esc(a.e.title)}</span>${a.at ? `<span class="sp-wait">waited ${since(a.at)}</span>` : ''}</button></li>`).join('')}</ul></div>` : ''}</section>`;
 }
+// bare: the chat dialog (#mdlBody). #645 r6 3: it keeps the sprint section, as the sprint card had there; the macro head,
+// its menu, the goal and the runs are the panes' only.
 function macroCard(s, bare) {
-  if (s.stub || bare || s.archived) return '';
+  if (s.stub || s.archived) return '';
   // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats).
   const workers = kin(s.id).filter(k => !k.archived);
-  if (!s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
-  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); loadCard(s, project);
-  const list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
-  const rows = cardRows(s.mruns || []), last = new Map(rows.map(r => [r.macro, r])); // one row per macro, live first (#645 B9)
+  if (bare ? !workers.length && !s.sprintClosed : !s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
+  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (!bare) loadCard(s, project);
+  const list = !bare && project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
+  const rows = cardRows(bare ? [] : s.mruns || []), last = new Map(rows.map(r => [r.macro, r])); // one row per macro, live first (#645 B9)
   const main = macros.find(m => m.id === list?.last) ?? macros[0], live = main && last.get(main.id), on = live && LIVE.includes(live.state);
   const refusedMain = main?.kind === 'command' && s.mrefused;
   const head = !project ? `<button type="button" class="pc-main" disabled title="This chat has no project">${svg.play}<span>No project</span></button>`
@@ -495,13 +499,13 @@ function macroCard(s, bare) {
   const running = rows.filter(r => LIVE.includes(r.state)).length;
   const sum = workers.length ? [workers.length + (workers.length === 1 ? ' worker' : ' workers'), asks && asks + ' need you', ready && ready + ' ready'].filter(Boolean).join(' · ')
     : s.sprintClosed ? 'Sprint closed' : running ? running + ' running' : project?.name ?? 'Macros';
-  const why = !project ? `<p class="pc-why">Macros belong to a project; this chat has none. <button type="button" class="sp-files" data-pc-move data-more="pcmove-${esc(s.id)}" aria-haspopup="menu">Move to a project…</button></p>`
+  const why = bare ? '' : !project ? `<p class="pc-why">Macros belong to a project; this chat has none. <button type="button" class="sp-files" data-pc-move data-more="pcmove-${esc(s.id)}" aria-haspopup="menu">Move to a project…</button></p>`
     : list?.failed ? '<p class="pc-why">The macros did not load. P9 tries again in a few seconds.</p>'
     : list && !macros.length ? '<p class="pc-why">No macros yet. A macro is a project command or prompt you run from here.</p>' : '';
   const choice = PCARD.folded.get(s.id), folded = choice ?? false;
-  return `<aside class="pcard" data-pcard data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks}" aria-label="Macros">
-    <div class="sp-headbar"><span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
-    <div class="sp-body">${s.live || outer.sampleView ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
+  return `<aside class="pcard" data-pcard data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks}" aria-label="${bare ? 'Sprint' : 'Macros'}">
+    <div class="sp-headbar">${bare ? '' : `<span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span>`}<button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
+    <div class="sp-body">${!bare && (s.live || outer.sampleView) ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
     ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
@@ -965,7 +969,8 @@ function paint(root, ss, only) {
       // O235: Close stopped every chat of the sprint, so once no worker is left on the card its lead clears too.
       if (b.dataset.sprintClear === '*' && s.sprintClosed && !kin(s.id).some(k => !k.archived) && await archive(s.id)) s.archived = true;
       outer.renderTabs(); renderChats(); });
-    p.querySelectorAll('[data-sprint-open]').forEach(b => b.onclick = () => { show(b.dataset.sprintOpen); outer.renderTabs(); renderChats(); });
+    // #645 r6 3: in the chat dialog the worker opens there, with Back to its lead; a pane shows it in Chat Focus.
+    p.querySelectorAll('[data-sprint-open]').forEach(b => b.onclick = () => { if (bare) return outer.openModal({ kind: 'chat', id: b.dataset.sprintOpen, back: outer.S.modal }); show(b.dataset.sprintOpen); outer.renderTabs(); renderChats(); });
     p.querySelectorAll('[data-sprint-ask]').forEach(b => b.onclick = () => p.querySelector(`[data-ask="${CSS.escape(b.dataset.sprintAsk)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
     p.querySelectorAll('[data-restart-p9]').forEach(b => b.onclick = () => outer.restartP9(b));
     // PH5: the daemon stops the chat and opens a terminal with the command typed in; the dock shows that terminal.
@@ -1467,7 +1472,7 @@ function applyChat(ev, into) {
   const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, when: new Date(ev.at).toTimeString().slice(0, 5), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) turnsOf.set(s.id, (turnsOf.get(s.id) || 0) + 1);
-      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') reloadList(s); break; // U11: a macro's message recorded marks the last run
+      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') reloadList(s, d.macroProject); break; // U11: a macro's message recorded marks the last run
     // CP1: a message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;

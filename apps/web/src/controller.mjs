@@ -704,21 +704,20 @@ addEventListener('click', e => { const b = e.target.closest?.('[data-tool]'); if
 // One shared shell; each focus remembers whether it shows it and how:
 // Dev opens it as a drawer, Chat and Mission as a pop-out. dFloat flips the mode for that focus.
 // Dev Focus docks it only: the editor is a separate view drawn above this page, so a floating terminal went behind it.
-function showTerm() {
+// target: the terminal to show (showTerminal); none shows what the dock has, or opens the newest shell.
+function showTerm(target) {
   const f = S.focus, open = S.termOpen[f], float = f !== 'dev' && S.termMode[f] === 'float';
   if (dock.classList.contains('float') && !float) dock.style.height = dock.style.width = dock.style.left = dock.style.top = dock.style.translate = '';
   dock.hidden = !open; dock.classList.toggle('float', float);
   $('#dFloat').hidden = f === 'dev';
   pressed('term', open);
-  if (open && !dockTerm) loadDock();
-  if (open && dockTerm && !dockTerm.open) openDock();
+  if (!open) return;
+  // The terminal chunk still loading: shown once it has loaded, with the same target (a failed load shows nothing).
+  if (!dockTerm) loadDock()?.then(() => dockTerm && showTerm(target));
+  else if (target || !dockTerm.open) openDock(target);
 }
-// A terminal the daemon just made (Hand off, the wizard's agent commands): the dock opens on it.
-function showTerminal(id) {
-  const shown = dockTerm?.open;
-  S.termOpen[S.focus] = true; showTerm();
-  if (shown) { dockTerm.attach(id); dockTerm.focus(); }
-}
+// A terminal the daemon just made (Hand off, Output, the wizard's agent commands): the dock opens on it.
+function showTerminal(id) { S.termOpen[S.focus] = true; showTerm(id); }
 function toggleTerm() { S.termOpen[S.focus] = !S.termOpen[S.focus]; showTerm(); }
 $('#dHide').onclick = toggleTerm;
 
@@ -844,10 +843,18 @@ const noTerminal = (reason) => {
   dockTerm.show(unavailableText()); $('#dBadge').textContent = 'unavailable';
   $('#termView').textContent = unavailableText(reason); noteShown = true;
 };
-// Opening the dock attaches the newest running shell, or starts one.
+// Opening the dock attaches the terminal asked for (target), else the newest running shell, or starts one.
+// #645 r6 1: the target goes with the call, so an open already on its way (its list read before that terminal was made) is
+// followed by the target once it settles; the newest shell of that older list never stays attached in its place.
 let docking = null;
-const openDock = () => docking ??= (async () => {
+const attachDock = id => { dockTerm.attach(id); dockTerm.focus(); };
+const openDock = target => {
+  if (docking) return target ? docking.then(() => attachDock(target), () => attachDock(target)) : docking;
+  return docking = openNow(target).finally(() => { docking = null; });
+};
+const openNow = async target => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
+  if (target) return attachDock(target);
   const list = await window.p9.terminal('list').catch(() => null);
   if (list?.body?.error === 'tmux-not-found') return noTmux();
   if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
@@ -859,26 +866,25 @@ const openDock = () => docking ??= (async () => {
     if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? noTmux() : dockTerm.show('Not started: ' + (made?.body?.error ?? 'daemon unavailable'));
     id = made.body.terminal;
   }
-  dockTerm.attach(id); dockTerm.focus();
-})().finally(() => { docking = null; });
+  attachDock(id);
+};
 // O118: the terminal chunk (xterm, about a third of the shell's JS) is not on the startup path: it loads once the window has
 // loaded and is idle, or at once when the terminal is opened before that (showTerm). At most once, unless it failed: then the
 // next open tries again.
 let dockLoad = null;
 function loadDock() {
-  if (!window.p9?.terminalOpen || dockLoad) return;
+  if (!window.p9?.terminalOpen || dockLoad) return dockLoad; // the load on its way, for showTerm to wait on
   $('#dState').textContent = ''; // a retry does not keep saying the last try failed
-  dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
+  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
   if (lifetime.signal.aborted) return;
   tmuxMissing = TMUX_MISSING_HERE; unavailableText = text;
   dockTerm = createTerminal({ screen: $('#termView'), connect: relaySocket, open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
     $('#dState').textContent = text; $('#dBadge').textContent = on ? 'running' : 'closed'; $('#dBadge').dataset.variant = on ? 'ok' : 'warn'; $('#dRefresh').hidden = on; } });
   $('#term').hidden = true; $('#termView').hidden = false;
   dockTerm.show('No terminal open');
-  $('#dRefresh').onclick = openDock;
+  $('#dRefresh').onclick = () => openDock();
   observe(() => dockTerm.fit()).observe($('#termView'));
   lifetime.signal.addEventListener('abort', () => dockTerm.close());
-  showTerm();
 }, () => { dockLoad = null; $('#dState').textContent = 'Terminal did not load. Open it again to retry'; }); }
 const dockIdle = () => requestIdleCallback(loadDock, { timeout: 2000 });
 if (document.readyState === 'complete') dockIdle(); else addEventListener('load', dockIdle, { once: true, signal: lifetime.signal });
@@ -1318,7 +1324,7 @@ liveChat.call = async (action, payload = {}, { quiet = false } = {}) => {
   } finally { clearTimeout(timer); }
   // The connecting screen already says why a remote does not answer, so a chat call failing under it raises no toast.
   // quiet: a background read the user did not start (loadSetup) says nothing; its caller shows what it needs.
-  if (r.status >= 400 && !quiet && !$('#connecting')?.open && !(action === 'cancel' && r.body?.error === 'no-turn')) toast({ kind: 'chat', txt: chatFailed(action, r.body, Date.now() - start) ?? 'Chat ' + action + ': ' + (r.body?.error || r.status), level: 'bad' }, true);
+  if (r.status >= 400 && !quiet && !$('#connecting')?.open && !(action === 'cancel' && r.body?.error === 'no-turn')) toast({ kind: 'chat', txt: chatFailed(action, r.body, Date.now() - start, typeof body?.macro === 'string') ?? 'Chat ' + action + ': ' + (r.body?.error || r.status), level: 'bad' }, true);
   return r;
 };
 // N1: project, a uuid, only for a chat in a project: the daemon refuses null, and a general chat leaves the key out.

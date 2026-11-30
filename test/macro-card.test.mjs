@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { mkdtemp, mkdir, rename, rmdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, rename, rm, rmdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -191,6 +191,43 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   assert.match(await card.locator('.pc-main').innerText(), /Serve\s*1 min/);
   assert.deepEqual([await card.locator('.pc-run [data-pc-stop]').isEnabled(), await card.locator('.pc-run [data-pc-out]').isEnabled()], [true, true]);
   await shot('macro-card-running');
+  await t.test('#645 r6 1: Output attaches the terminal it opened, never the newest shell of a list read still on its way (shut dock, and an open in flight)', async () => {
+    const T_OUT = randomUUID(), T_OTHER = randomUUID();
+    // The terminal service, stood in: the list is held until released and names another running shell; opens are recorded.
+    await app.evaluate(({ ipcMain }, other) => {
+      const r6 = globalThis.r6 = { opened: [], lists: 0, keep: ['p9:terminal', 'p9:terminal-open'].map(n => [n, ipcMain._invokeHandlers.get(n)]) };
+      r6.hold = () => { r6.held = new Promise(r => { r6.release = r; }); }; r6.hold();
+      ipcMain.removeHandler('p9:terminal'); ipcMain.handle('p9:terminal', async (_e, action) => {
+        if (action !== 'list') return { status: 503, body: { error: 'daemon-unavailable' } };
+        r6.lists += 1; await r6.held; return { status: 200, body: { terminals: [{ id: other, state: 'running' }] } }; });
+      ipcMain.removeHandler('p9:terminal-open'); ipcMain.handle('p9:terminal-open', (_e, id) => { r6.opened.push(id); return null; });
+    }, T_OTHER);
+    const r6 = () => app.evaluate(() => ({ opened: globalThis.r6.opened.slice(), lists: globalThis.r6.lists }));
+    const until = async (f) => { for (const end = Date.now() + 5000; Date.now() < end && !f(await r6()); await page.waitForTimeout(100)); };
+    const term = () => page.evaluate(() => document.querySelector('#rTerm').click());
+    await page.evaluate(id => window.__sprint.call(async (action) => action === 'macroOutput' ? { status: 200, body: { terminal: id } } : { status: 200, body: {} }), T_OUT);
+    const out = card.locator('.pc-run [data-pc-out]');
+    try {
+      // Shut: Output opens the dock on its own terminal; a list read on its way would name the other shell.
+      await out.dispatchEvent('click');
+      await page.waitForTimeout(300); await app.evaluate(() => globalThis.r6.release());
+      await until(s => s.opened.length >= 1); await page.waitForTimeout(500);
+      assert.deepEqual((await r6()).opened, [T_OUT], 'Output on a shut dock attached another shell');
+      await term(); // shut it again
+      await app.evaluate(() => { globalThis.r6.hold(); globalThis.r6.opened.length = 0; });
+      // In flight: the dock is opened (it reads the list, held), then Output: its terminal is attached once that open settles.
+      const before = (await r6()).lists;
+      await term(); await until(s => s.lists > before);
+      await out.dispatchEvent('click');
+      await page.waitForTimeout(300); await app.evaluate(() => globalThis.r6.release());
+      await until(s => s.opened.includes(T_OUT)); await page.waitForTimeout(500);
+      assert.equal((await r6()).opened.at(-1), T_OUT, 'Output during an open on its way left the newest shell attached: ' + JSON.stringify((await r6()).opened));
+    } finally {
+      if (await page.locator('#rTerm[aria-pressed="true"]').count()) await term();
+      await app.evaluate(({ ipcMain }) => { const r6 = globalThis.r6; r6.release(); for (const [n, h] of r6.keep) { ipcMain.removeHandler(n); if (h) ipcMain.handle(n, h); } });
+      await page.evaluate(() => window.__sprint.call(null));
+    }
+  });
   // N6: while it starts, Stop is off, on the split button and on the row.
   await set({ mruns: [run(SERVE, 'Serve', 'starting')] });
   assert.deepEqual([await card.locator('.pc-main').isDisabled(), await card.locator('.pc-run [data-pc-stop]').isDisabled()], [true, true], 'Stop is live while starting');
@@ -247,6 +284,36 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await narrow.locator('[data-sprint-fold]').click();
   await sizeTo(app, 1100, 800); await settle(page, 1100); await frames();
   assert.deepEqual([await narrow.getAttribute('data-auto'), await narrow.getAttribute('data-folded')], ['false', 'false'], 'a fold the person chose is not kept');
+  assert.deepEqual(errors, []);
+});
+
+test('#645 r6 3: with Chat Focus off, a sprint lead opened from another focus keeps its sprint section in the chat dialog; a worker row opens the worker', { timeout: 90000 }, async (t) => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-dialog-'));
+  await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: false, dev: false, mission: true }, name: '' }));
+  await versionSeen(profile);
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  t.after(() => app.close());
+  const page = await app.firstWindow({ timeout: 15000 });
+  const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
+  await shellReady(page, { timeout: 15000 });
+  await page.evaluate(() => window.__setup({ writable: false }));
+  await sizeTo(app, 1400, 900);
+  const navRow = page.locator('#navList .row[data-chat="s-claude-1"]');
+  if (!await navRow.count()) await page.locator('#navList [data-toggle="p-shop"]').click(); // its project folded in the sidebar
+  await navRow.evaluate(b => b.click()); // Chat Focus off: the chat opens as a dialog
+  const lead = page.locator('#mdl[open] #mdlBody .pane[data-id="s-claude-1"]');
+  await lead.waitFor({ timeout: 10000 });
+  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Opus 5.5', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
+  const row = lead.locator('> .pcard .sp-row[data-sprint-open="w-1"]');
+  await row.waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
+  assert.equal(await row.count(), 1, 'the chat dialog has no sprint section');
+  assert.equal(await lead.locator('> .pcard .pc-split').count(), 0, 'the chat dialog shows the macro head');
+  if (await lead.locator('> .pcard').getAttribute('data-folded') === 'true') await lead.locator('> .pcard [data-sprint-fold]').click();
+  await shotAt(page, app, 'macro-card-dialog-sprint');
+  await row.click();
+  await page.locator('#mdl[open] #mdlBody .pane[data-id="w-1"]').waitFor({ timeout: 5000 }).catch(() => {});
+  assert.equal(await page.locator('#mdl[open] #mdlBody .pane[data-id="w-1"]').count(), 1, 'the worker row did not open the worker');
   assert.deepEqual(errors, []);
 });
 
@@ -377,6 +444,37 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
     await card.locator('.pc-main[data-pc-run]').click();
     await card.locator('.pc-main', { hasText: 'Build' }).waitFor({ timeout: 10000 }).catch(() => {});
     assert.equal(await card.locator('.pc-main').innerText(), 'Build', 'the deleted macro stayed on the split button');
+  });
+  await t.test('#645 r6 2: a queued prompt macro that runs after its chat moved updates the Last run on another pane of the project it was sent from, with no menu opened', async () => {
+    const note = randomUUID(), chat2 = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
+    assert.equal((await call(instance, `/projects/${project}/macros/${note}`, 'PUT', { name: 'Note', kind: 'prompt', text: 'Note the plan' })).status, 200);
+    // Both Shop chats side by side: the second's split button shows Build, the first Shop entry.
+    await zone.locator(`[data-chat="${chat2}"]`).click({ timeout: 15000 }); await openChat();
+    await page.locator('#chats .pane [data-tool="split"]').first().click();
+    const other = page.locator(`#chats .pane[data-id="${chat2}"] > .pcard .pc-main`);
+    await other.filter({ hasText: 'Build' }).waitFor({ timeout: 15000 });
+    // The first chat busy (the fake agent waits for a go file), Note queued behind its turn, then the chat moved to Yard.
+    const from = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+    assert.ok((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status < 300);
+    for (const end = Date.now() + 15000; !(await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.some(e => e.data?.content?.text === 'gating'); await new Promise(r => setTimeout(r, 200)))
+      assert.ok(Date.now() < end, 'the gate turn did not start');
+    const rev = (await call(instance, `/projects/${project}/macros`)).body.macros.find(m => m.id === note).rev;
+    assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'Note the plan', macro: note, rev, when: 'queue' })).status, 202);
+    const yard = (await call(instance, '/projects', 'POST', { name: 'Yard', work: { kind: 'p9' } })).body.project.id;
+    assert.equal((await call(instance, `/chat/${chat}/project`, 'POST', { project: yard })).status, 200);
+    const dirs = [instance.workspace, ...readdirSync(instance.directory, { recursive: true }).filter(f => f.endsWith(path.join('projects', project, 'files'))).map(f => path.join(instance.directory, f))];
+    await Promise.all(dirs.map(d => writeFile(path.join(d, 'go'), '')));
+    try {
+      for (const end = Date.now() + 15000; (await call(instance, `/projects/${project}/macros`)).body.last !== note; await new Promise(r => setTimeout(r, 200)))
+        assert.ok(Date.now() < end, 'Note did not become Shop\'s Last run');
+      await other.filter({ hasText: 'Note' }).waitFor({ timeout: 10000 }).catch(() => {});
+      assert.equal(await other.innerText(), 'Note', 'the other Shop pane kept a stale Last run');
+      assert.equal(await menu.count(), 0);
+    } finally {
+      for (const end = Date.now() + 15000; Date.now() < end && (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.filter(e => e.type === 'turn-end').length < 2; await new Promise(r => setTimeout(r, 200)));
+      await Promise.all(dirs.map(d => rm(path.join(d, 'go'), { force: true })));
+      await page.locator('#chats .pane [data-tool="split"]').first().click();
+    }
   });
   await t.test('#645 R2-5: Sprint Setup in a project with no sprint opens the script library, which is for any project', async () => {
     const garden = (await call(instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;

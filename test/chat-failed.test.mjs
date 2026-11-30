@@ -14,3 +14,7 @@ test('chatFailed: a send nobody answered, in words', () => {
   assert.equal(chatFailed('prompt', undefined, 10), null);
   assert.match(chatFailed('create', { error: 'request-refused' }, 10), /^Could not start the chat in that folder\. .*Unrestricted mode/);
 });
+
+test('#645 r6 4: an unsure prompt macro send does not say its text is back in the box (the box was never used)', () => {
+  assert.doesNotMatch(chatFailed('prompt', { error: 'outcome-unknown' }, 5000, true), /back in the box/);
+});
