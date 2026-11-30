@@ -1359,13 +1359,13 @@ liveChat.prompt = async (s, text, images = [], when, from) => { usedAgent(s.agen
   const r = await mine.finally(() => s.sending--);
   // Held: its files wait with it (carry); taken back before this answer came (takenBack), they go straight back into the box. Sent or replaced first (0): none kept.
   if (r.status === 202) {
-    const held = r.body?.held; const back = takenBack.get(held); if (back) keep(); else back ?? (held && images.length && sentImgs.set(held, images)); takenBack.delete(held); renderChats(); return true; } // true: taken (sent or held); O12 Create PR says so when it is not
+    const held = r.body?.held; const back = takenBack.get(held); if (back) keep(); else back ?? (held && images.length && sentImgs.set(held, images)); takenBack.delete(held); renderChats(); return true; } // true: taken (sent or held); else the refusal's reason (#638 Create PR says it under the box)
   keep(); // all of them: a box over the limit is refused when sent, and keeps its files
   // A2 step 6: a refused message sent with quotes gets its chips back, and only what was typed goes back in the box.
   // Each as it is now (quoteNow), in the order sent, before the chips added since: one edited meanwhile comes back once, as
   // edited; one removed meanwhile stays gone; one a later send took (quoteSent) is that send's to give back.
   if (from) { const now = s.quotes || [], back = from.quotes.map(quoteNow).filter((q) => q && (now.includes(q) || (quoteSent.get(q) ?? from) === from)); s.quotes = [...new Set([...back, ...now])]; }
-  const back = from ? from.draft : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); }; // O267: a turn that ran, or started meanwhile, stays shown
+  const back = from ? from.draft : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); return r.body?.error; }; // #638: the refusal's reason. O267: a turn that ran, or started meanwhile, stays shown
 liveChat.approve = (s, optionId) => { const a = s.events.find(e => e.t === 'approval'); if (a) liveChat.call('answer', { id: s.id, request: a.request, answer: { optionId } }); };
 liveChat.answer = (s, vals) => {
   const q = s.events.find(e => e.t === 'question'); if (!q || q.unsupported) return;

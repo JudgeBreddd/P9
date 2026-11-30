@@ -726,9 +726,12 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   assert.ok(by('o"dd\nfilter.evil.clean=x.txt'), 'a name with a quote and a newline comes through whole');
   assert.equal(await box.inputValue(), 'my own words', 'the box keeps its text');
   assert.deepEqual(await pane.locator('.attach .att-quote').allTextContents(), chips, 'and its chip');
-  // #638 r1: a working chat is not asked (a queued request would join the next queued message, and Stop would put it in the box).
+  // #638: a working chat is not asked (a queued request would join the next queued message, and Stop would put it in the box).
   await call('/chat/' + id + '/prompt', 'POST', { text: 'long work' });
   await pane.getByText('Step 2').first().waitFor({ timeout: 15000 });
+  // #638 r2: the daemon decides (the window's idle can be behind): an idle-only prompt is refused, nothing held.
+  const probe = await call('/chat/' + id + '/prompt', 'POST', { text: 'idle probe', when: 'idle' });
+  assert.deepEqual([probe.status, probe.error, probe.held], [409, 'turn-running', undefined], 'refused while a turn runs');
   await create.click();
   await pane.locator('[data-box-say]', { hasText: 'the chat is working' }).waitFor({ timeout: 8000 });
   await new Promise(r => setTimeout(r, 1500));

@@ -940,21 +940,24 @@ const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leav
 // O12 piece 1, Create PR (design on the O12 row): the chat's agent is asked in a message of its own, the Changes list as one
 // JSON array (JSON keeps quotes, commas and newlines in names; no line of it starts with ```). The box is not read or changed:
 // no attachments go with it, and a refusal gives nothing back to the box (from: an empty draft) but says so under it.
-// #638 r1: only an idle chat is asked. A queued request would join the user's next queued message (one sender), and Stop or
-// Take back would put it in the box. A chat working or still sending (a second click) is told under the box instead.
+// #638: only an idle chat is asked (when 'idle': the daemon refuses it while a turn runs, as the window's view can be behind).
+// A queued request would join the user's next queued message (one sender), and Stop or Take back would put it in the box.
+// A second click while it is being sent (s.sending) is told under the box.
 async function createPr(s, files) {
   const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
   const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
     + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
     + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
   if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
-  else if (busy(s) || s.sending || s.working) s.boxSay = 'Not sent: the chat is working. Press Create PR when it is done.';
+  else if (s.sending) s.boxSay = 'Not sent: a message to this chat is still being sent.';
   else if (t.length > MAX_TEXT) s.boxSay = `Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`;
   else {
     s.boxSay = null;
-    if (await outer.liveChat.prompt(s, t, [], undefined, { draft: '', quotes: [] }) === true) return;
-    // refused, or the outcome unknown (a dropped link): it may have reached the chat
-    s.boxSay = 'The chat did not confirm the pull request request. It may still have reached it: check the chat before pressing Create PR again.';
+    const r = await outer.liveChat.prompt(s, t, [], 'idle', { draft: '', quotes: [] });
+    if (r === true) return;
+    s.boxSay = ['turn-running', 'sprint-paused'].includes(r) ? 'Not sent: the chat is working. Press Create PR when it is done.'
+      : !r || r === 'outcome-unknown' ? 'The chat did not confirm the pull request request. It may still have reached it: check the chat before pressing Create PR again.'
+      : `Not sent: the chat refused it (${r}).`;
   }
   renderChats();
 }
