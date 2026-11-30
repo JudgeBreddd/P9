@@ -265,6 +265,9 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     attach,
     recovered,
     socket,
+    tmux, // U11 Macros (macros.mjs) run in this same tmux server: one socket, one unit, one Stop All
+    ensureServer,
+    serverState: () => serverState(), // the unit's state: macros.mjs counts "no server" only when it is inactive or failed
   };
 }
 

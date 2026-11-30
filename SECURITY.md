@@ -1643,9 +1643,8 @@ kept as an `auto-allowed` event in the chat. Codex is unchanged: its sandbox rea
 
 ## Macros
 
-A macro (U11) is a command or a prompt saved on a project. This section covers the store only: saving, listing and
-deleting macros. Nothing in this release runs one; running them (in a chat's folder, by a click, a key, an agent tool
-or the phone) comes later and adds its rules here.
+A macro (U11) is a command or a prompt saved on a project. This section covers the store (saving, listing and
+deleting macros) and command runs in a chat's folder. Prompt macros are sent by the ordinary send path.
 
 - **Where macros live (S2).** Only in P9's own folder, `projects/<id>/macros.json` beside the project's record, written
   whole (a temp file renamed over the old one). Never from the work folder or a repository, so a cloned repository
@@ -1661,12 +1660,52 @@ or the phone) comes later and adds its rules here.
   a delete drops its hash. The map is written after the file, so a crash between the two leaves the entry untrusted,
   never the reverse: a hash is added after the file holds the entry and removed before the file loses it. An edit
   removes the old hash first. A failed hash write leaves a new entry standing untrusted, and refuses an edit or a delete
-  with the file untouched. When runs come, a run names the `rev` it was shown and hooks run only trusted entries.
+  with the file untouched. A run names the `rev` it was shown (below); hooks, when they come, run only trusted entries.
 - **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60 with no control
   characters (a newline included: refused on save, and an entry with one in the file is left out), so a name can later
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
   http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
+- **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
+  P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in
+  the same tmux call that makes the session, so an instant exit keeps its code. Its folder is the chat's start folder,
+  with `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER` set; `/bin/sh` enters `$P9_CHAT_FOLDER` and exits 1 if it cannot (tmux
+  falls back to the home folder for a folder that is gone), then execs `$SHELL -c <command>`, so the command never runs
+  elsewhere. A
+  folder that ends in `;` (tmux's own separator) is refused. Runs
+  need tmux on P9's systemd user unit: a run is admitted only when the unit answers `active` once P9 has started it. The launch
+  passes tmux's `-N`, so a server that exited since that check is never replaced by one tmux starts outside the unit.
+  Without tmux, with no user bus (where the terminals fork their tmux server from the daemon) or when the unit query
+  fails, a run is refused 503 `macros-need-tmux`, no session is made, and the store still works. 8 live runs per daemon, one per
+  chat and macro.
+- **What a run runs (S3).** A run names the `rev` it was shown; a macro whose entry changed since is refused 409
+  `macro-changed`, so a run never runs text the user did not see. Each project has one read/write lock. Every
+  read-then-save of its record holds it alone (Locate, from its read to the chats' move; Settings and the sprint set,
+  from their read to their save); a run's preflight (from its first read of the chat to the run's first write) shares
+  it, so runs never block each other. It is taken with nothing awaited before it, and a conflict is refused, never
+  queued: a run while a save holds it gets 409 `chat-changed`, a save while a run or another save holds it 409 `locating`. So the project
+  folder a run reads cannot change before it is recorded, and a Locate that ends after that leaves the run the folders
+  it started with. The chat is read again, with nothing awaited before the run is recorded, after its folders are
+  found: a chat deleted, moving, or moved to another project or folder is refused 409 `chat-changed`.
+- **Ending a run.** A run's session name is recorded before tmux is called and its pane id from tmux's reply; neither
+  is cleared. A pane id counts as the run's only while it is in the run's session (tmux reuses ids after a restart),
+  and its output is read in the same tmux call that names its session, so another session's output is never read. Every
+  end kills the session by name first, and a run ends only once that kill confirms it gone: tmux answers "can't find
+  session" (or "no current target": no sessions at all), or a connect error ("no server", a missing socket) while P9's tmux unit is inactive or failed. A connect
+  error while the unit is active or its state is unknown, a permission error, a timeout or no tmux binary is not "gone";
+  the run stays tracked (`ending` once ended), and Stop, the 2 s poll and a restart try again. The poll's pane list only
+  says which runs to look at: each run's row is read again just before acting, and one whose launch is in flight or
+  whose state changed meanwhile is left alone. Stop on a run whose launch is in flight is refused 409 `starting`; a
+  starting run with no launch (a restart, or a launch whose own write failed) is lost or stopped and its session
+  killed. A kill that fails answers 500 `cleanup-failed`. A `p9m-` session whose run the ledger has ended (a launch
+  tmux finished after P9 gave up on it) is killed by the poll, at start, and by a sweep once a minute for as long as the
+  daemon runs; a `p9m-` session with no run (one made by hand) is not P9's and is left alone. Stop All waits for every macro stop to settle before
+  the terminals stop, and reports `cleanup-failed` if any did not.
+- **The failure note (S7).** A run that ends with a code other than 0 (or could not start) parks one note in its chat:
+  a fixed P9 line, then the macro's name and the last 40 lines (at most 4000 characters) of its output in a fence
+  longer than any inside, with `[P9:` inside quoted so it cannot pass as P9's own line. The run's end, its chat event
+  and the note are one database transaction; the note joins the chat and its listeners wake only after it commits, so
+  a rolled-back end leaves no half of it and the retry parks it once. A chat deleted meanwhile gets no event or note.
 
 ## Repository checks
 
