@@ -75,7 +75,7 @@ test('a file P9 cannot fully read is never rewritten: a save or delete is refuse
   const { project, macros, file, save } = await setup();
   const keep = (await save({ name: 'Keep' })).macro;
   const [entry] = JSON.parse(await readFile(file, 'utf8'));
-  for (const text of ['{ not json', JSON.stringify([entry, { ...entry, id: randomUUID(), kind: 'nope' }])]) {
+  for (const text of ['{ not json', JSON.stringify([entry, { ...entry, id: randomUUID(), kind: 'nope' }]), JSON.stringify([entry, { ...entry, name: 'Twin' }])]) {
     await writeFile(file, text);
     assert.equal((await save({ name: 'Other' })).error, 'macros-file-invalid', text.slice(0, 20));
     assert.equal((await macros.remove(project, keep.id)).error, 'macros-file-invalid');
@@ -93,23 +93,33 @@ test('fields of the wrong type are refused, not coerced, and a stored one is lef
   assert.deepEqual((await macros.list(project)).macros.map((m) => m.name), ['Good']);
 });
 
-test('a failed trust write: the save and the delete still answer what the file now holds', async () => {
-  const { project, db, macros, save } = await setup();
-  const a = (await save({ name: 'A' })).macro;
+test('a failed trust write: a save stands untrusted, a delete is refused whole, and the answers match the list', async () => {
+  const { project, db, macros, file, save } = await setup();
+  const a = (await save({ name: 'A' })).macro, body = { name: 'A', kind: 'command', command: 'true' };
   db.exec("CREATE TRIGGER no_insert BEFORE INSERT ON prefs BEGIN SELECT RAISE(ABORT, 'refused'); END");
   db.exec("CREATE TRIGGER no_update BEFORE UPDATE ON prefs BEGIN SELECT RAISE(ABORT, 'refused'); END");
   const b = await save({ name: 'B' });
   assert.equal(b.status, 200);
   assert.equal(b.macro.trusted, false, 'saved, but its hash was not kept');
+  assert.equal((await macros.save(project, a.id, body)).macro.trusted, true, 'an unchanged save answers what the list says');
   assert.deepEqual((await macros.list(project)).macros.map((m) => [m.name, m.trusted]), [['A', true], ['B', false]]);
-  assert.equal((await macros.remove(project, a.id)).status, 200, 'the file no longer has it, so the delete happened');
-  assert.deepEqual((await macros.list(project)).macros.map((m) => m.name), ['B']);
+  const before = await readFile(file, 'utf8');
+  assert.equal((await macros.save(project, a.id, { ...body, command: 'false' })).error, 'macros-trust-failed', 'an edit drops the old approval first, or is not made');
+  assert.equal(await readFile(file, 'utf8'), before);
+  assert.equal((await macros.remove(project, a.id)).error, 'macros-trust-failed', 'trust is removed before the entry, or not at all');
+  assert.equal(await readFile(file, 'utf8'), before);
+  db.exec('DROP TRIGGER no_insert; DROP TRIGGER no_update');
+  assert.equal((await macros.remove(project, a.id)).status, 200);
+  await writeFile(file, before);
+  assert.deepEqual((await macros.list(project)).macros.map((m) => [m.name, m.trusted]), [['A', false], ['B', false]], 'a deleted entry put back by hand is not trusted');
 });
 
-test('a preview address may name the default port, but must name one', async () => {
+test('a preview address is http(s) on this machine; with no port written, its port is the scheme\'s', async () => {
   const { save } = await setup();
-  for (const url of ['http://localhost:80', 'https://localhost:443', 'http://127.0.0.1:5173/app', 'http://[::1]:8080']) assert.equal((await save({ url })).status, 200, url);
-  for (const url of ['http://localhost', 'http://[::1]/', 'http://localhost/:80']) assert.equal((await save({ url })).error, 'bad-url', url);
+  for (const url of ['http://localhost', 'http://localhost:80', 'https://localhost:443', 'http://127.0.0.1:5173/app', 'http://[::1]:8080', 'http://localhost\\x:80'])
+    assert.equal((await save({ url })).status, 200, url);
+  for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000'])
+    assert.equal((await save({ url })).error, 'bad-url', url);
 });
 
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {

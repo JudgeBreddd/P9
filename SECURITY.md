@@ -1659,12 +1659,14 @@ or the phone) comes later and adds its rules here.
   tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
   Saving one macro in P9 trusts only that one: an entry edited outside P9 stays untrusted until it is itself saved, and
   a delete drops its hash. The map is written after the file, so a crash between the two leaves the entry untrusted,
-  never the reverse; a failed hash write leaves the saved entry untrusted and the save still stands. When runs come, a run names the `rev` it was shown and hooks run only trusted entries.
+  never the reverse: a hash is added after the file holds the entry and removed before the file loses it. An edit
+  removes the old hash first. A failed hash write leaves a new entry standing untrusted, and refuses an edit or a delete
+  with the file untouched. When runs come, a run names the `rev` it was shown and hooks run only trusted entries.
 - **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60 with no control
   characters (a newline included: refused on save, and an entry with one in the file is left out), so a name can later
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
-  http(s) on localhost, 127.0.0.1 or [::1] with a port. Prompt macros refuse the hook and preview switches.
+  http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
 
 ## Repository checks
 

@@ -16,8 +16,9 @@ const plain = (v) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v); // a name is one line: no
 // Ctrl, Alt or Meta with a letter, digit or F key (Shift alone would take a typed capital), or an F key alone.
 const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,4}(?:[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(k)
   && new Set(k.split('+')).size === k.split('+').length && (/(Ctrl|Alt|Meta)\+/.test(k) || /(^|\+)F\d+$/.test(k));
-const urlOk = (u) => { if (typeof u !== 'string') return false; try { const x = new URL(u); return u.length <= 2000 && ['http:', 'https:'].includes(x.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname)
-  && /^https?:\/\/[^/?#]*:\d+(?:[/?#]|$)/i.test(u) && !x.username && !x.password; } catch { return false; } }; // a port as written: URL drops a default one
+// http(s) on this machine. With no port written, the port is the scheme's (80 or 443), as the URL itself means.
+const urlOk = (u) => { if (typeof u !== 'string') return false; try { const x = new URL(u); return u.length <= 2000 && ['http:', 'https:'].includes(x.protocol)
+  && ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) && !x.username && !x.password; } catch { return false; } };
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';
@@ -51,22 +52,23 @@ export function createMacros({ db, home, record }) {
     try { text = await readFile(fileOf(project), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true }; }
     try { list = JSON.parse(text); } catch {}
     const macros = Array.isArray(list) ? list.filter((m) => !macroError(m, true)) : [];
-    return { macros, whole: Array.isArray(list) && macros.length === list.length };
+    // Two entries with one id: a save or delete by that id would change both.
+    return { macros, whole: Array.isArray(list) && macros.length === list.length && new Set(macros.map((m) => m.id)).size === macros.length };
   }
   const hashes = (project) => { try { return Object(JSON.parse(pref('macros-hash:' + project))); } catch { return {}; } };
   const listed = (project, macros) => { const kept = hashes(project); return macros.map((m) => ({ ...m, rev: revOf(m), trusted: kept[m.id] === revOf(m) })); };
-  // saved: the one entry P9 is saving now; every other entry keeps the hash it had, so a save never trusts a hand edit.
-  const write = async (project, list, saved) => {
+  // Trust is added only after the file holds the entry, and removed before the file loses it, so a crash or a failed
+  // write between the two leaves an entry untrusted, never the reverse. saved: the one entry P9 is saving now; every
+  // other entry keeps the hash it had, so a save never trusts a hand edit.
+  const trust = (project, list, saved) => {
     const old = hashes(project), kept = Object.fromEntries(list.filter((m) => typeof old[m.id] === 'string').map((m) => [m.id, old[m.id]]));
     if (saved) kept[saved.id] = revOf(saved);
-    await replace(fileOf(project), JSON.stringify(list, null, 2) + '\n');
-    // After the file: a crash between leaves an entry untrusted, never the reverse. The file is the change the user asked
-    // for, so a failed hash write does not undo it; the saved entry then lists untrusted.
     try { put('macros-hash:' + project, JSON.stringify(kept)); return true; } catch (error) {
       console.error(JSON.stringify({ event: 'P9_MACROS_HASH_FAILED', project, error: String(error.code ?? error.message).slice(0, 200) }));
       return false;
     }
   };
+  const write = (project, list) => replace(fileOf(project), JSON.stringify(list, null, 2) + '\n');
   // Saves one at a time, so two edits never lose one another.
   let saving = Promise.resolve();
   const serial = (fn) => { const next = saving.then(fn); saving = next.catch(() => {}); return next; };
@@ -83,14 +85,20 @@ export function createMacros({ db, home, record }) {
       if (body.key && others.some((m) => m.key === body.key)) return refused(409, 'key-taken');
       for (const hook of ['setup', 'settle']) if (body[hook] && others.some((m) => m[hook])) return refused(409, hook + '-taken');
       const at = macros.findIndex((m) => m.id === mid);
-      const kept = await write(id, at < 0 ? [...macros, macro] : macros.map((m) => (m.id === mid ? macro : m)), macro);
-      return { status: 200, macro: { ...macro, rev: revOf(macro), trusted: kept } };
+      const next = at < 0 ? [...macros, macro] : macros.map((m) => (m.id === mid ? macro : m));
+      // An edit loses the old entry: its approval goes first, as on delete. An unchanged save loses nothing.
+      if (at >= 0 && revOf(macros[at]) !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
+      await write(id, next);
+      trust(id, next, macro); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
+      return { status: 200, macro: listed(id, [macro])[0] };
     }),
     remove: async (id, mid) => (await project(id)) ?? serial(async () => {
       const { macros, whole } = await read(id);
       if (!whole) return refused(409, 'macros-file-invalid');
       if (!macros.some((m) => m.id === mid)) return refused(404, 'unknown-macro');
-      await write(id, macros.filter((m) => m.id !== mid));
+      const next = macros.filter((m) => m.id !== mid);
+      if (!trust(id, next)) return refused(500, 'macros-trust-failed');
+      await write(id, next);
       return { status: 200, removed: mid };
     }),
   };
