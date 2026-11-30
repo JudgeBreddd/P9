@@ -14,7 +14,7 @@ const projectRoot = () => { const v = outer.S.view, s = outer.S.sessions.find(x 
 const fileRoot = () => ({ project: projectRoot, workspace: () => '',
   needs: () => outer.live.waitDir, ideas: () => '_ideas' })[outer.files.scope]();
 // #626 r1: a project's listings are read by its ID, which Locate keeps while the folder behind it changes; each is kept with
-// the folder it was read from (from), so one from the old folder is read again and a read started before Locate is dropped.
+// the folder it was read from (from), so one from the old folder (a listing or a failed read) is read again and a read started before Locate is dropped.
 const folderOf = id => outer.S.projects?.find(x => x.id === id)?.work.folder;
 async function loadDir(dir) {
   outer.files.dirs[dir] = 'loading';
@@ -27,7 +27,8 @@ async function loadDir(dir) {
 }
 function liveTree(dir, depth, q, cur) {
   const pm = /^:project-files\/([0-9a-f-]{36})(?:\/|$)/.exec(dir);
-  if (pm && Array.isArray(outer.files.dirs[dir]) && outer.files.from?.[dir] !== folderOf(pm[1])) delete outer.files.dirs[dir];
+  // #626 r2: a failed read (an error object) is dropped as a listing is; only a read still in flight is left to land.
+  if (pm && outer.files.dirs[dir] && outer.files.dirs[dir] !== 'loading' && outer.files.from?.[dir] !== folderOf(pm[1])) delete outer.files.dirs[dir];
   const got = outer.files.dirs[dir], pad = `style="padding-left:${6 + depth * 12}px"`;
   if (!got || got === 'loading') { if (!got) loadDir(dir); return `<p class="sm muted" ${pad}>Loading…</p>`; }
   if (got.error) return `<p class="sm muted" ${pad}>Not readable: ${esc(got.error)}</p>`;

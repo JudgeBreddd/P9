@@ -469,6 +469,20 @@ test('O309: a folder project at an absolute path lists and opens its files in Cu
   assert.notEqual(first, 'Business ledger', 'the old folder\'s copy is shown on open');
   await page.waitForFunction(() => document.querySelector('#mdlBody textarea')?.value === 'Moved ledger', null, { timeout: 10000 })
     .catch(async () => assert.fail('the old folder\'s copy is shown: ' + await page.locator('#mdlBody textarea').inputValue().catch(() => '(none)')));
+  // #626 r2: the folder goes missing with a cold tree, so it shows Not readable; a Locate then lists the new folder, not the
+  // failed read kept from the old one.
+  await page.keyboard.press('Escape');
+  const again = moved + '-again'; t.after(() => rm(again, { recursive: true, force: true }));
+  await rename(moved, again); await writeFile(path.join(again, 'third.txt'), 'Third');
+  await page.locator(`#navList [data-proj="${p.id}"]`).click();
+  await page.locator('#fileScope').selectOption('workspace'); await page.locator('#fileScope').selectOption('project');
+  await page.locator('#tree', { hasText: 'Not readable' }).waitFor({ timeout: 12000 });
+  await page.locator('#projPage .missing', { hasText: 'Folder not found' }).waitFor({ timeout: 10000 });
+  await pickNext(again);
+  await page.locator('#projPage [data-pj=locate]').click();
+  await page.locator('#tree [data-lfile]', { hasText: 'third.txt' }).waitFor({ timeout: 12000 })
+    .catch(async () => assert.fail('the failed read survives Locate: ' + await page.locator('#tree').innerText()));
+  assert.equal(await treeRoot(page), again, 'the tree names the located folder');
   const traversal = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: '../x' }));
   assert.equal(traversal.status, 400, JSON.stringify(traversal));
   // Outside Unrestricted an absolute folder is refused, as a chat start there is.
