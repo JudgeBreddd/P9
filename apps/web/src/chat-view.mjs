@@ -394,6 +394,7 @@ async function macroOutput(s, mid) {
 }
 // The card's menu buttons carry data-more="pcard": the panel's window click leaves open a menu a [data-more] opened (panel.mjs),
 // and a non-empty value, as closeMenu reads an empty one as a node.
+// ponytail: no key hint in the menu until PR3 binds macro keys; a hint for a key that does nothing reads as live.
 function macroMenu(s, b) {
   if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu();
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)), list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
@@ -401,7 +402,7 @@ function macroMenu(s, b) {
   const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
   const r = b.getBoundingClientRect();
   outer.openMenu(`<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
-    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" title="${esc(off ? NEED_TMUX : m.kind === 'prompt' ? 'Sends: ' + m.text : 'Runs: ' + m.command)}"${off ? ' disabled' : ''}>${macroIcon(m)}<span>${esc(m.name)}</span>${m.key ? `<kbd>${esc(m.key)}</kbd>` : ''}${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" title="${esc(off ? NEED_TMUX : m.kind === 'prompt' ? 'Sends: ' + m.text : 'Runs: ' + m.command)}"${off ? ' disabled' : ''}>${macroIcon(m)}<span>${esc(m.name)}</span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. Open this menu again to try again.' : 'No macros in this project yet.'}</div>` : '')
     + `<button role="menuitem" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`

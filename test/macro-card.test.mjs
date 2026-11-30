@@ -31,8 +31,25 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   const shot = name => shotAt(page, app, name);
   const card = page.locator('.pane[data-id="s-claude-1"] > .pcard');
   const set = patch => page.evaluate(p => window.__sprint.set('s-claude-1', p), patch);
-  const open = async () => { if (await card.getAttribute('data-folded') === 'true') await card.locator('[data-sprint-fold]').click(); };
-  await sizeTo(app, 1400, 900); await settle(page, 1400);
+  const open = async () => assert.equal(await card.getAttribute('data-folded'), 'false', 'the card folded itself at 2000 px');
+  const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); // placement runs a frame after a resize
+  // The default, with no fold chosen, at normal window widths with and without the welcome card: the card is folded or
+  // clear of the 760 px text column (.col). It must never sit open over the chat's text.
+  const cover = () => card.evaluate(c => { const b = c.getBoundingClientRect(), col = c.closest('.pane').querySelector('.col')?.getBoundingClientRect();
+    return { col: !!col, folded: c.dataset.folded, auto: c.dataset.auto, over: !!col && b.left < col.right && b.right > col.left && b.top < col.bottom && b.bottom > col.top }; });
+  await sizeTo(app, 1200, 900); await settle(page, 1200);
+  await card.waitFor({ timeout: 5000 });
+  for (const [welcome, widths] of [[true, [1280, 1400, 1600]], [false, [1400, 1280, 1600]]]) { // each step changes the width, so placement runs again
+    await page.locator('#cards').evaluate((e, on) => { e.style.visibility = on ? '' : 'hidden'; }, welcome);
+    for (const w of widths) {
+      await sizeTo(app, w, 900); await settle(page, w); await frames();
+      const c = await cover();
+      assert.ok(c.col && c.auto === 'true' && (c.folded === 'true' || !c.over), `${w} px, welcome card ${welcome ? 'shown' : 'hidden'}: ${JSON.stringify(c)}`);
+      if (w === 1400) await shot(welcome ? 'macro-card-1400-default' : 'macro-card-1400-default-no-welcome');
+    }
+  }
+  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
+  await sizeTo(app, 1400, 900); await settle(page, 1400); await frames();
 
   // Placement: one card per pane, at the pane's top right, inside it; it folds itself where it would cover the text column.
   await card.waitFor({ timeout: 5000 });
@@ -49,11 +66,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await page.locator('.pane[data-id="s-claude-1"] > .pcard[data-folded="false"]').waitFor({ timeout: 5000 }); // the pane's resize is seen a frame later
   assert.deepEqual({ ...(await place()), right: await card.evaluate(c => Math.round(c.closest('.pane').getBoundingClientRect().right - c.getBoundingClientRect().right)) },
     { top: 46, inside: true, apart: true, folded: 'false', auto: 'true', right: 18 }, '2000 px: room beside the column, so it opens');
-  await card.locator('[data-sprint-fold]').click();
-  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
-  await sizeTo(app, 1400, 900); await settle(page, 1400); await page.waitForTimeout(200);
-  assert.equal((await place()).auto, 'false', 'a fold the person chose is kept');
-  await card.locator('[data-sprint-fold]').click();
+  // The states below are shot here, at 2000 px with the stack empty, where the card is open by default (no hand unfold).
 
   // No project: the reason, and Move to a project… opens the chat menu with its project list.
   assert.equal(await card.locator('.pc-main').isDisabled(), true);
@@ -77,7 +90,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   const menu = page.locator('.lp-menu.pc-menu');
   await menu.waitFor({ timeout: 5000 });
   assert.deepEqual(await menu.locator('[data-pc-item] span').allInnerTexts(), ['Build', 'Review diff', 'Serve']);
-  assert.equal(await menu.locator('[data-pc-item] kbd').innerText(), 'Ctrl+Shift+B');
+  assert.equal(await menu.locator('kbd').count(), 0, 'a key hint for a key that does nothing until PR3');
   assert.equal(await menu.locator('button:has-text("Add macro")').isDisabled(), true);
   assert.match(await menu.innerText(), /Project Controls[\s\S]*Sprint Setup[\s\S]*Open in Dev Focus[\s\S]*Runs on /);
   await shot('macro-card-menu');
@@ -126,6 +139,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await shot('macro-card-sprint-light');
   await page.click('#themeBtn'); await page.click('[data-theme-pick="event-horizon-prime"]'); await page.keyboard.press('Escape');
 
+  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
   // Phone width: a pane under 600 px folds the card and keeps its run/stop button; the menu is a sheet across the pane's foot.
   await sizeTo(app, 1000, 800); await settle(page, 1000);
   await page.click('#chats .pane [data-tool="split"]');
@@ -133,7 +147,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   const narrow = page.locator('#chats .pane > .pcard').first();
   const pane = await narrow.evaluate(c => c.closest('.pane').getBoundingClientRect().toJSON());
   assert.ok(pane.width < 600, 'the pane is not narrow: ' + pane.width);
-  if (await narrow.getAttribute('data-auto') === 'true') assert.equal(await narrow.getAttribute('data-folded'), 'true');
+  assert.deepEqual([await narrow.getAttribute('data-auto'), await narrow.getAttribute('data-folded')], ['true', 'true'], 'a narrow pane leaves the card open');
   assert.equal(await narrow.locator('.pc-main').isVisible(), true, 'folded, the run/stop button is gone');
   await narrow.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
   const sheet = await menu.evaluate(m => ({ sheet: m.classList.contains('pc-sheet'), ...m.getBoundingClientRect().toJSON() }));
@@ -142,6 +156,10 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await shot('macro-card-phone-sheet');
   await page.keyboard.press('Escape');
   await shot('macro-card-phone-folded');
+  // A fold the person chose is kept across a resize: open it by hand at phone width, then widen and narrow again.
+  await narrow.locator('[data-sprint-fold]').click();
+  await sizeTo(app, 1100, 800); await settle(page, 1100); await frames();
+  assert.deepEqual([await narrow.getAttribute('data-auto'), await narrow.getAttribute('data-folded')], ['false', 'false'], 'a fold the person chose is not kept');
   assert.deepEqual(errors, []);
 });
 
