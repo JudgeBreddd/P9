@@ -71,9 +71,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // Trust is added only after the file holds the entry, and removed before the file loses it, so a crash or a failed
   // write between the two leaves an entry untrusted, never the reverse. saved: the one entry P9 is saving now; every
   // other entry keeps the hash it had, so a save never trusts a hand edit.
-  const trust = (project, list, saved) => {
+  const trust = (project, list, ...saved) => {
     const old = hashes(project), kept = Object.fromEntries(list.filter((m) => typeof old[m.id] === 'string').map((m) => [m.id, old[m.id]]));
-    if (saved) kept[saved.id] = revOf(saved);
+    for (const m of saved) kept[m.id] = revOf(m);
     try { put('macros-hash:' + project, JSON.stringify(kept)); return true; } catch (error) {
       console.error(JSON.stringify({ event: 'P9_MACROS_HASH_FAILED', project, error: String(error.code ?? error.message).slice(0, 200) }));
       return false;
@@ -88,21 +88,32 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   const store = {
     // last: the macro this project last ran or sent (the card's split button), kept in prefs.
     list: async (id) => (await project(id)) ?? (async ({ macros, whole }) => ({ status: 200, macros: listed(id, macros), last: pref('macro-last:' + id), ...(!whole && { damaged: true }) }))(await read(id)),
-    save: async (id, mid, body) => (await project(id)) ?? serial(async () => {
+    // rev: an edit's, the entry as the form opened it (left out for a new macro); a changed or gone entry is refused.
+    // The setup and settle roles are one macro's each: saving one with a role takes it (setup with its wait) from the
+    // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
+    save: async (id, mid, body, rev) => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
-      if (!ID.test(mid ?? '') || error) return refused(400, error ?? 'request-refused');
+      if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
       const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by: 'user' };
       if (!whole) return refused(409, 'macros-file-invalid');
+      const was = macros.find((m) => m.id === mid);
+      if (rev !== undefined && !was) return refused(404, 'unknown-macro');
+      if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
       if (others.length >= LIMITS.macros) return refused(409, 'too-many-macros');
       if (body.key && others.some((m) => m.key === body.key)) return refused(409, 'key-taken');
-      for (const hook of ['setup', 'settle']) if (body[hook] && others.some((m) => m[hook])) return refused(409, hook + '-taken');
-      const at = macros.findIndex((m) => m.id === mid);
-      const next = at < 0 ? [...macros, macro] : macros.map((m) => (m.id === mid ? macro : m));
+      const roles = ['setup', 'settle'].filter((k) => body[k]), drop = roles.includes('setup') ? [...roles, 'wait'] : roles;
+      const kept = hashes(id), released = [];
+      const next = [...macros.map((m) => {
+        if (m.id === mid) return macro;
+        if (!roles.some((k) => m[k])) return m;
+        const r = Object.fromEntries(Object.entries(m).filter(([k]) => !drop.includes(k)));
+        if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
+        return r;
+      }), ...(was ? [] : [macro])];
       // An approval this save does not match goes first, as on delete, whatever the file holds now.
-      const old = hashes(id)[mid];
-      if (old !== undefined && old !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
+      if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       await write(id, next);
-      trust(id, next, macro); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
+      trust(id, next, macro, ...released); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
       return { status: 200, macro: listed(id, [macro])[0] };
     }),
     remove: async (id, mid) => (await project(id)) ?? serial(async () => {

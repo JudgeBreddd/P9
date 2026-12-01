@@ -1664,7 +1664,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 - **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60 with no control
   characters (a newline included: refused on save, and an entry with one in the file is left out), so a name can later
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
-  may be the setup one and one the settle one. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
+  may be the setup one and one the settle one: saving another with that role takes it (setup with its wait) from the
+  first, which keeps its trust only if it had it. An edit names the `rev` it opened, and a changed entry is refused 409. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
   http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
 - **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
   P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in

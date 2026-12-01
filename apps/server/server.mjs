@@ -658,7 +658,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // U11 Macros: the list on both listeners (the phone runs them); editing a project's macros is the desktop's.
   const desktop = (c, fn) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : fn());
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
-  api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), await json(c)))));
+  // rev: an edit's, the entry as the form opened it; the rest is the macro.
+  api.put('/projects/:id/macros/:mid', async (c) => desktop(c, async () => { const { rev, ...body } = Object(await json(c));
+    return reply(c, await macros.save(c.req.param('id'), c.req.param('mid'), body, rev)); }));
   api.delete('/projects/:id/macros/:mid', async (c) => desktop(c, async () => reply(c, await macros.remove(c.req.param('id'), c.req.param('mid')))));
   // trigger: the phone's runs are 'phone' whatever the body says; the desktop sends click or key.
   api.post('/chat/:id/macros/:mid/run', async (c) => {
