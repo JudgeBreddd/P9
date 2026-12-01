@@ -1713,8 +1713,13 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
-- **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only: its macros, whether each changed
-  outside P9, and that chat's latest runs. It only reads, so it is allowed while the agent lock is on and during peer help.
+- **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only (a project id passed as an argument is
+  ignored): its macros, whether each changed outside P9, and that chat's latest runs. Both come back through explicit field
+  lists, so a field the store gains later is not handed out unlisted. A macro keeps its command or prompt text, so the
+  agent knows what it does. A run is metadata only (id, macro, name, trigger, state, why, exit code, start and end
+  times): its output tail is withheld, since command output can hold secrets, and so are its tmux session and pane. A
+  chat moved to another project while the macros were read gets `project-changed` and no macros. It only reads, so it is
+  allowed while the agent lock is on and during peer help.
   Agents cannot add or run macros (that is PR6b's). An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
 
