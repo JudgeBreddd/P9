@@ -7,12 +7,14 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { remoteDaemon, http, authenticated, root } from './helpers.mjs';
+
+const held = () => { let free; const gate = new Promise((resolve) => { free = resolve; }); return { gate, free }; };
 import { phone } from './phone-c16-helpers.mjs';
 
 const shot = async (page, name) => { await page.waitForTimeout(400); /* the sheet's .22 s rise */ const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs and stops a command macro with the listed rev and run (dark, light)', { timeout: 120000 }, async (t) => {
+test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs and stops a command macro with the listed rev and run (dark, light)', { timeout: 180000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }) });
   const desk = (route, method = 'GET', body) => http({ socketPath: server.credentials.socketPath, route, method,
     headers: { ...authenticated(server.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
@@ -37,27 +39,38 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
 
   // The runs: answered here. The list is the daemon's as read above, with Lint marked added by an agent (the store's label;
   // Chromium here cannot reach the daemon's host name to fetch it itself, and the label is the server's, tested in mcp.test.mjs).
-  const sent = [];
-  let runs = [];
-  await page.route('**/chat/*/macro-runs', (route) => json(route, 200, { runs }));
-  await page.route(`**/projects/${project}/macros`, (route) => json(route, 200, { ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m)) }));
-  const started = Date.now();
-  await page.route('**/chat/*/macros/*/run', (route) => { sent.push(['run', route.request().url().split('/').at(-2), route.request().postDataJSON()]);
-    runs = [{ id: 'run-1', macro: serve, state: 'running', trigger: 'phone', started }]; return json(route, 201, { run: runs[0] }); });
-  await page.route('**/chat/*/macros/*/stop', (route) => { sent.push(['stop', route.request().url().split('/').at(-2), route.request().postDataJSON()]);
-    runs = [{ ...runs[0], state: 'stopped', ended: Date.now() }]; return json(route, 200, { run: runs[0] }); });
+  // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
+  const sent = [], started = Date.now();
+  let runs = [], n = 0, listReads = 0, failList = 0, holdRuns = null, holdRun = null, runAnswer = null;
+  let list = () => ({ ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m)) });
+  const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
+  const waitOn = (h) => { h.reached(); return h.gate; };
+  await page.route('**/chat/*/macro-runs', async (route) => { const snap = runs; if (holdRuns) { const h = holdRuns; holdRuns = null; await waitOn(h); } return json(route, 200, { runs: snap }); });
+  await page.route(`**/projects/${project}/macros`, (route) => { listReads++; if (failList > 0) { failList--; return route.abort(); } return json(route, 200, list()); });
+  await page.route('**/chat/*/macros/*/run', async (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['run', mid, route.request().postDataJSON()]);
+    if (holdRun) { const h = holdRun; holdRun = null; await waitOn(h); }
+    if (runAnswer) return json(route, ...runAnswer);
+    const run = { id: 'run-' + ++n, macro: mid, state: 'running', trigger: 'phone', started: started + n };
+    runs = [...runs.filter((r) => r.macro !== mid), run]; return json(route, 201, { run }); });
+  await page.route('**/chat/*/macros/*/stop', (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['stop', mid, route.request().postDataJSON()]);
+    const run = { ...runs.find((r) => r.macro === mid), state: 'stopped', ended: Date.now() }; runs = runs.map((r) => (r.macro === mid ? run : r)); return json(route, 200, { run }); });
 
-  const theme = async (pick) => {
+  const setTheme = async (pick) => {
     await page.goto(server.origin + '/phone/');
     await page.click('[data-nav="chat"]');
     await page.click('[data-bar="chat"] #themeBtn');
     await page.click('#themeMenu [data-theme-pick="' + pick + '"]');
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), pick);
-    await page.goto(server.origin + '/phone/#chat=' + chat);
-    await page.waitForSelector('#chips [data-macros]', { timeout: 15000 });
   };
+  const theme = async (pick) => { await setTheme(pick); await page.goto(server.origin + '/phone/#chat=' + chat); await page.waitForSelector('#chips [data-macros]', { timeout: 15000 }); };
   const rows = () => page.locator('#sheetBody .macro-row').evaluateAll((all) => all.map((row) => [row.querySelector('b').textContent, row.querySelector('code').textContent, row.querySelector('small').textContent, row.querySelector('button').textContent, row.querySelector('button').disabled]));
+  const until = async (check, what) => { for (const end = Date.now() + 10000; Date.now() < end; await page.waitForTimeout(100)) if (check()) return; throw new Error('never: ' + what); };
+  // Each round-1 subtest starts from a sheet opened afresh with nothing running.
+  const fresh = async () => { runs = []; if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
+    await page.click('#chips [data-macros]'); await page.waitForSelector(`#sheetBody [data-macro-run="${serve}"]`); await page.waitForSelector(`#sheetBody [data-macro-run="${lint}"]`); };
+  // run_macro's approval as macro-tools.mjs words it, with two spaces inside quoted arguments.
+  const APPROVAL = 'P9 macros: run "Copy" from the project "Site" in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nSwitches: Run when the chat settles: off; Open preview on run: off';
 
   await theme('event-horizon-prime');
   await shot(page, 'u11-phone-macros-chip-dark');
@@ -77,12 +90,32 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   assert.match((await rows())[0][2], /^Stopped · /);
   await shot(page, 'u11-phone-macros-stopped-dark');
 
+  await t.test('r1 B6: an older read of the runs landing after a newer one never takes a running macro back to Run', async () => {
+    await fresh(); const h = hold(); holdRuns = h;
+    await page.click(`#sheetBody [data-macro-run="${serve}"]`); // the read after this press is held: Serve's run only
+    await h.at;
+    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${lint}"]:not([disabled])`);
+    h.free();
+    await page.waitForTimeout(600);
+    assert.deepEqual((await rows()).map((row) => row[3]), ['Stop', 'Stop'], 'both still running once the older read landed');
+  });
+  await t.test('r1 B5: a late Run answer leaves alone a sheet opened since', async () => {
+    await fresh(); const h = hold(); holdRun = h;
+    await page.click(`#sheetBody [data-macro-run="${serve}"]`);
+    await h.at;
+    await page.keyboard.press('Escape'); // Macros closes; another sheet opens in its place
+    await page.evaluate(() => dispatchEvent(new CustomEvent('p9-sheet', { detail: { title: 'Plan', html: '<p id="planBody">The plan</p>' } })));
+    h.free();
+    await page.waitForTimeout(800);
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheet').open, document.querySelector('#sheetTitle').textContent, !!document.querySelector('#planBody')]), [true, 'Plan', true]);
+  });
+
   // Light: the same sheet with the run going; a refusal (here the macro changed meanwhile) says why above the list.
-  runs = [];
-  await page.unroute('**/chat/*/macros/*/run');
-  await page.route('**/chat/*/macros/*/run', (route) => json(route, 409, { error: 'macro-changed' }));
-  await page.unroute(`**/projects/${project}/macros`); // and Serve's file entry changed outside P9 (untrusted), as the list says then
-  await page.route(`**/projects/${project}/macros`, (route) => json(route, 200, { ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m.id === serve ? { ...m, trusted: false } : m)) }));
+  if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
+  runs = []; runAnswer = [409, { error: 'macro-changed' }];
+  // and Serve's file entry changed outside P9 (untrusted), as the list says then
+  list = () => ({ ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m.id === serve ? { ...m, trusted: false } : m)) });
   await theme('daylight');
   await page.click('#chips [data-macros]');
   await page.waitForSelector('#sheetBody .macro-row');
@@ -91,10 +124,30 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   assert.equal(await page.locator('#sheetBody .macro-said').innerText(), 'Not run. It changed since this list was read: check the command and run it again.');
   await shot(page, 'u11-phone-macros-refused-light');
   assert.match((await rows())[0][2], /Not run in this chat yet · Changed outside P9$/);
-  runs = [{ id: 'run-2', macro: serve, state: 'running', trigger: 'phone', started }];
+  runs = [{ id: 'run-9', macro: serve, state: 'running', trigger: 'phone', started }];
   await page.keyboard.press('Escape'); // the sheet is a dialog; opened again, it reads the runs again
   await page.click('#chips [data-macros]');
   await page.waitForSelector(`#sheetBody [data-macro-stop="${serve}"]`);
   await shot(page, 'u11-phone-macros-running-light');
+  await page.keyboard.press('Escape');
+  await t.test('r1 B7: a failed read of the chip\'s count stores nothing; the next redraw asks again and the chip shows', async () => {
+    failList = 1; const before = listReads;
+    await page.reload(); // a fresh page: no count read yet
+    await until(() => listReads > before && failList === 0, 'the count read');
+    // A redraw (one is sure here: an approval arrives in the chat, B3's below) asks again; a stored zero never would.
+    assert.equal((await desk(`/chat/${chat}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ title: APPROVAL, kind: 'execute' }) })).status, 202);
+    await page.waitForSelector('#chips [data-macros]', { timeout: 10000 });
+  });
+  await t.test('r1 B3 phone: an approval keeps two spaces inside a quoted argument', async () => {
+    const ask = page.locator('#events .msg.ask.open > div').first();
+    await ask.waitFor({ timeout: 15000 });
+    assert.equal(await ask.innerText(), APPROVAL, 'the approval reads exactly as sent');
+    await ask.scrollIntoViewIfNeeded();
+    await shot(page, 'u11-phone-approval-spaces-light');
+    await theme('event-horizon-prime');
+    await page.locator('#events .msg.ask.open > div').first().scrollIntoViewIfNeeded();
+    await shot(page, 'u11-phone-approval-spaces-dark');
+  });
+
   console.log('PASS U11 PR6 phone: PUT, new PUT and DELETE 403 desktop-only; sheet listed 2 command macros (prompt left out), ran with rev, stopped the shown run, said why a run was refused');
 });

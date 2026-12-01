@@ -1,6 +1,8 @@
-// U11 PR6: the macro tools of the P9 MCP server (SECURITY.md § Macros, S4). list_macros reads; add_macro and run_macro
-// follow run_script's rules: refused while the agent lock is on, the user allows each one in the chat first (Unrestricted
-// acts without asking), the approval shows the whole macro, never cut, and what runs or is saved is what the user saw.
+// U11 PR6: the macro tools of the P9 MCP server (SECURITY.md § Macros, S4). list_macros reads. run_macro follows
+// run_script's rules: refused while the agent lock is on, the user allows each run in the chat first (Unrestricted runs
+// without asking), the approval shows the whole macro, never cut. add_macro adds only in Unrestricted (lock and File
+// protection off), so it never asks. The store checks both again at the point of action (#650 r1 1, 2, 4): the project
+// the user saw, the lock, File protection for an add, and for a run the entry as the file holds it then.
 import { randomUUID } from 'node:crypto';
 import { macroError } from './macros.mjs';
 
@@ -37,6 +39,7 @@ const shown = (m) => [
 ].join('\n');
 // The approval is refused rather than cut (run_script's rule): over this the user could not read it all.
 const TOO_LONG = 5000;
+const CHANGED = { error: 'changed-since-allowed', detail: 'The macro or the chat\'s project changed after the user allowed it; nothing ran. Call again to ask with what it holds now.' };
 const ADDS = ['name', 'kind', 'command', 'text', 'icon', 'url', 'settle', 'openPreview'];
 
 // chat: chat.mjs's (lock, loose, approve, macroLink, projects). macros: macros.mjs's store. protection: File protection's state.
@@ -50,6 +53,9 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     return record ? { row, record } : { error: 'unknown-project' };
   };
   const failed = ({ status: _, ...rest }) => rest;
+  // Read by the store with nothing awaited before its write or claim: why the agent may not act now, or null.
+  const still = (conversation, project, adding) => () => chat.lock(conversation).on ? 'agent-lock-on'
+    : adding && protection() ? 'file-protection-on' : at(conversation)?.project !== project ? 'changed-since-allowed' : null;
   const ask = (conversation, title, signal) => allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal);
 
   async function list(conversation) {
@@ -61,7 +67,7 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     return { project: found.record.name, macros: listed.macros, ...(listed.damaged && { damaged: true, detail: 'macros.json holds entries P9 cannot read; P9 saves nothing over it until it is fixed.' }), runs: runs ?? [], ...(refused && { refused }) };
   }
 
-  async function add(conversation, args, signal) {
+  async function add(conversation, args) {
     if (chat.lock(conversation).on) return { error: 'agent-lock-on' };
     // Only the fields the tool lists: a key, or a switch such as setup or afterTurn, is the user's to set in the form.
     const extra = Object.keys(Object(args)).filter((k) => !ADDS.includes(k));
@@ -74,15 +80,9 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     const wrong = macroError(body);
     if (wrong) return { error: wrong, detail: 'Fields as the tool lists them; command for kind command, text for kind prompt; a prompt macro has no url or switches.' };
     const TAKEN = { error: 'role-taken', detail: 'Another macro runs when the chat settles; nothing was added. The user moves that switch in the macro form.' };
-    if (body.settle && (await macros.list(found.row.project)).macros?.some((m) => m.settle)) return TAKEN; // asked again by the save, after the yes
-    const title = 'P9 macros: add the ' + body.kind + ' macro ' + JSON.stringify(body.name) + ' to the project ' + JSON.stringify(found.record.name) + ', marked as added by an agent.\n' + shown(body);
-    if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; add it in the macro form' };
-    // ponytail: today File protection off with the lock off is Unrestricted, so this ask is not reached; it stays so an
-    // add asks as run_script does if Unrestricted ever narrows (the unit tests drive it with a stand-in).
-    if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
-    // The project the user saw: a chat moved meanwhile adds nothing.
-    if (at(conversation)?.project !== found.row.project) return { error: 'changed-since-allowed', detail: 'The chat moved to another project after the user allowed it; nothing was added.' };
-    const saved = await macros.save(found.row.project, randomUUID(), body, undefined, 'agent');
+    // The lock and File protection are off here, which is Unrestricted: an add asks no one. The store checks both again,
+    // and that the chat is still in this project, just before it writes.
+    const saved = await macros.save(found.row.project, randomUUID(), body, undefined, 'agent', still(conversation, found.row.project, true));
     if (saved.error === 'role-taken') return TAKEN;
     return saved.error ? failed(saved) : { action: 'added', macro: saved.macro };
   }
@@ -102,17 +102,17 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
     if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The entry the user saw (its rev): one changed or deleted since, or a chat moved to another project, runs nothing.
-    const started = await macros.run(conversation, id, 'agent', macro.rev);
-    if (['macro-changed', 'unknown-macro'].includes(started.error)) return { error: 'changed-since-allowed', detail: 'The macro changed after the user allowed it; nothing ran. Call again to ask with what it holds now.' };
+    const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false));
+    if (['macro-changed', 'unknown-macro', 'chat-changed', 'changed-since-allowed'].includes(started.error)) return CHANGED;
     if (!started.run) return failed(started);
     const until = Date.now() + WAIT_MS;
     let now = started.run;
     while (LIVE.includes(now.state) && Date.now() < until && !signal?.aborted) {
       await wait(250);
-      now = macros.runs(conversation).runs?.find((r) => r.id === started.run.id) ?? now;
+      now = macros.runOf(started.run.id) ?? now;
     }
     return { run: now, ...(LIVE.includes(now.state) && { detail: 'Still running: list_macros shows its state later; the user stops it from the card.' }) };
   }
 
-  return { list_macros: (_args, conversation) => list(conversation), add_macro: (args, conversation, signal) => add(conversation, args, signal), run_macro: (args, conversation, signal) => run(conversation, args, signal) };
+  return { list_macros: (_args, conversation) => list(conversation), add_macro: (args, conversation) => add(conversation, args), run_macro: (args, conversation, signal) => run(conversation, args, signal) };
 }
