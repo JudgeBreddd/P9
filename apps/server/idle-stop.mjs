@@ -3,7 +3,7 @@
 // resumes it, as any stopped chat's does. 61 minutes by default: past the 1 h prompt cache, so the resume pays no
 // cache it still had. Run every 5 minutes and when the setting is saved (server.mjs). "Used" is the chat list's own
 // (auto-archive.mjs): its newest message or agent event. Left running: a chat working, waiting on an answer, compacting,
-// in an unprompted run or with a background task open (chat.idleLive); one with a worker not stopped, or whose
+// in an unprompted run or with a background task still open, per chat.idleLive; one with a worker not stopped, or whose
 // sprint is paused; one a scheduled prompt (not paused) is from or to.
 import { unsettled } from './delegate.mjs';
 
