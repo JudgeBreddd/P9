@@ -10,6 +10,7 @@ import { stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserBus } from './process-tree.mjs';
+import { canonKey } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 4000, live: 8, lines: 40, tail: 4000 };
@@ -91,21 +92,25 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     // rev: an edit's, the entry as the form opened it (left out for a new macro); a changed or gone entry is refused.
     // The setup and settle roles are one macro's each: saving one with a role takes it (setup with its wait) from the
     // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
+    // A key is stored in canonKey's one order and compared that way with every entry, hand-written ones too (#647 r1 6).
+    // released: the macros a role was taken from, by name, for the form's notice.
     save: async (id, mid, body, rev) => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
+      if (body.key) body = { ...body, key: canonKey(body.key) };
       const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by: 'user' };
       if (!whole) return refused(409, 'macros-file-invalid');
       const was = macros.find((m) => m.id === mid);
       if (rev !== undefined && !was) return refused(404, 'unknown-macro');
       if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
       if (others.length >= LIMITS.macros) return refused(409, 'too-many-macros');
-      if (body.key && others.some((m) => m.key === body.key)) return refused(409, 'key-taken');
+      if (body.key && others.some((m) => m.key && canonKey(m.key) === body.key)) return refused(409, 'key-taken');
       const roles = ['setup', 'settle'].filter((k) => body[k]), drop = roles.includes('setup') ? [...roles, 'wait'] : roles;
-      const kept = hashes(id), released = [];
+      const kept = hashes(id), released = [], lost = [];
       const next = [...macros.map((m) => {
         if (m.id === mid) return macro;
         if (!roles.some((k) => m[k])) return m;
+        lost.push({ name: m.name, roles: roles.filter((k) => m[k]) });
         const r = Object.fromEntries(Object.entries(m).filter(([k]) => !drop.includes(k)));
         if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
         return r;
@@ -114,12 +119,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       await write(id, next);
       trust(id, next, macro, ...released); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
-      return { status: 200, macro: listed(id, [macro])[0] };
+      return { status: 200, macro: listed(id, [macro])[0], released: lost };
     }),
-    remove: async (id, mid) => (await project(id)) ?? serial(async () => {
-      const { macros, whole } = await read(id);
+    // rev: as on save, the entry as the form opened it; one changed since is refused and stays (#647 r1 5).
+    remove: async (id, mid, rev) => (await project(id)) ?? serial(async () => {
+      if (rev !== undefined && typeof rev !== 'string') return refused(400, 'request-refused');
+      const { macros, whole } = await read(id), was = macros.find((m) => m.id === mid);
       if (!whole) return refused(409, 'macros-file-invalid');
-      if (!macros.some((m) => m.id === mid)) return refused(404, 'unknown-macro');
+      if (!was) return refused(404, 'unknown-macro');
+      if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
       const next = macros.filter((m) => m.id !== mid);
       if (!trust(id, next)) return refused(500, 'macros-trust-failed');
       await write(id, next);
