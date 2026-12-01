@@ -417,7 +417,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   // #633: each chat's own temp folder, <ownership>/tmp/<12 of its id> (on disk; the state folder and /tmp can be RAM). Every
   // agent gets it as TMPDIR/TMP/TEMP and is told it (systemPrompt, or its first prompt). Kept across stops (the idle stop
-  // must not take an agent's work), removed when the chat is archived or deleted. Short, so a socket made under it fits
+  // must not take an agent's work, so no stop removes it), removed when the chat is deleted or archived with no agent running;
+  // a chat archived while its agent ran loses it at P9's next start (sweepTmp). Short, so a socket made under it fits
   // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
   const tmpRoot = ownership && path.join(ownership, 'tmp');
   const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
@@ -430,6 +431,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return dir;
   };
   const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rmSync(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }); };
+  // #633: at start (no agent runs yet), the folders of archived or deleted chats go: those archived while running, or left by a crash.
+  const sweepTmp = () => {
+    if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+    const keep = new Set(db.prepare('SELECT id FROM conversations WHERE archived IS NULL OR archived = 0').all().map((c) => tmpName(c.id)));
+    for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) try { rmSync(path.join(tmpRoot, name), { recursive: true, force: true }); } catch {}
+  };
   const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is archived or deleted.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
@@ -1591,8 +1598,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const result = session ? await stopSession(id, session) : proc ? await endTree(proc) : wasFailed ? await sweep() : 'stopped';
       settle(id, proc, result);
       emit(id, 'stopped', { result });
-      // #633: a chat archived while its agent ran keeps its temp folder until now, its agent's last use of it.
-      if (row(id)?.archived) try { dropTmp(id); } catch {}
       // U11 hooks: a real Stop (not shutdown's, nor a quiet one) runs the settle macro (macros.mjs).
       if (result === 'stopped' && !closing && !quiet) { try { macroHook?.settle(id); } catch {} }
       return result;
@@ -1860,7 +1865,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} if (!live.has(id) && !stops.has(id)) try { dropTmp(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} if (!live.has(id) && !stops.has(id) && !failed.has(id) && row(id)?.state !== 'cleanup-failed') try { dropTmp(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);
@@ -2331,7 +2336,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
         session.heard?.forEach((m) => { m.copied = true; });
-        const tmpNote = session.tmpNote; session.tmpNote = null; tmpNoteSent = tmpNote;
+        // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
+        const command = bare || (prompt[0]?.type === 'text' && prompt[0].text.trimStart().startsWith('/'));
+        const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
         return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(
@@ -2823,5 +2830,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return stopAll();
     },
   };
+  try { sweepTmp(); } catch {} // #633: never stops P9 starting
   return api;
 }

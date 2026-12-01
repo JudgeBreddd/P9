@@ -1680,7 +1680,7 @@ test('resume: a chat last in Full access comes back in it for a message with no 
 
 // #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
 // (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
-test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop, removed on archive', async (t) => {
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop, removed on archive or delete', async (t) => {
   const instance = await start(t);
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
   const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
@@ -1698,11 +1698,10 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.ok(again.seen.some((event) => event.type === 'resumed'));
   assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
   assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
-  // Archived while its agent runs: the folder stays until the agent stops (review of #651).
+  // Archived while its agent runs: no stop takes the folder (the owner can still message it); P9's next start does.
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
-  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress', 'a live archived chat keeps its folder');
   assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
-  assert.equal(existsSync(dir), false, 'removed once the archived chat stops');
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress', 'a stop never takes the folder');
   // An agent that takes no systemPrompt is told once, in its first prompt after each start.
   await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
   const other = await create(instance, 'claude');
@@ -1713,7 +1712,13 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.equal(next.note, 'none');
   assert.ok(existsSync(otherDir));
   assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
-  assert.equal((await call(instance, `/chat/${other}/delete`, 'POST', {})).status, 200);
-  assert.equal(existsSync(otherDir), false, 'removed on delete');
-  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, removed on archive once stopped and on delete');
+  assert.equal((await call(instance, `/chat/${other}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal(existsSync(otherDir), false, 'removed when archived with no agent running');
+  const third = await create(instance, 'claude'), thirdDir = path.join(root, third.replace(/-/g, '').slice(0, 12));
+  await probe(third, next.cursor);
+  assert.ok(existsSync(thirdDir));
+  assert.equal((await call(instance, `/chat/${third}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${third}/delete`, 'POST', {})).status, 200);
+  assert.equal(existsSync(thirdDir), false, 'removed on delete');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, removed on delete and on archive when not running');
 });
