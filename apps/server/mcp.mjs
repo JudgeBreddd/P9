@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { authority } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile } from './mission.mjs';
@@ -566,7 +567,6 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     // The command the user allowed, not one the file holds now.
     const again = await lookup(id);
     if (!again || JSON.stringify(argv(again)) !== JSON.stringify(argv(item))) return { error: 'changed-since-allowed', detail: 'The button changed after the user allowed it; nothing ran.' };
-    if (signal?.aborted) return { error: 'cancelled', detail: 'The agent dropped the call; nothing ran.' };
     const { status: code, ...started } = await currentMission().run(id, { ...(args ? { args } : {}), confirm: true });
     if (!started.run) return started;
     const until = Date.now() + WAIT_MS;
@@ -784,7 +784,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!(typeof id === 'string' || Number.isSafeInteger(id))) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
     const key = conversation + '\0' + JSON.stringify(id), controller = new AbortController();
     inflight.set(key, controller);
-    try { return { jsonrpc: '2.0', id, result: await dispatch(conversation, method, params, AbortSignal.any([signal, controller.signal])) }; }
+    // A dropped or cancelled call fails the same last-moment check a revoked phone does (authority.mjs): Mission's launch and
+    // guarded save and the settings writer call stillAuthorized() right before they act, so a call ended meanwhile acts on nothing.
+    const ended = AbortSignal.any([signal, controller.signal]);
+    try { return { jsonrpc: '2.0', id, result: await authority.run(() => !ended.aborted, () => dispatch(conversation, method, params, ended)) }; }
     catch (error) { return { jsonrpc: '2.0', id, error: error.rpc ?? { code: -32603, message: String(error.message ?? 'Internal error').slice(0, 200) } }; }
     finally { if (inflight.get(key) === controller) inflight.delete(key); }
   }

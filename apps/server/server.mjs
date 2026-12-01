@@ -928,6 +928,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (next.error) return next;
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
+      stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
       await replaceSettings(disk.text, parsed);
       return { settings: parsed };
     });
