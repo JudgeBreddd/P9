@@ -67,7 +67,7 @@ const START = ['[P9: your instructions', '[P9: you lead this sprint', '[P9: your
 const LINES = ['[P9: from the user, in this chat.]\n\n', '[P9: a line from P9 itself, not from the user.]\n\n']; // a sender line as its own block (O109)
 // O231: what cut a call short (a steer, a restart, stop_chat) is P9's line, not the message: it goes to cut.log the same way.
 const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short'];
-const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (CUTS.some((c) => block.text.startsWith(c)) || block.text.startsWith(SPRINT) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
+const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || block.text.startsWith(SPRINT) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
 // A real w x h RGB PNG as base64 (a red-green gradient), like the image an agent makes.
 const png = (w, h) => {
   const chunk = (type, data) => { const head = Buffer.alloc(4), tail = Buffer.alloc(4), body = Buffer.concat([Buffer.from(type), data]);
@@ -77,6 +77,8 @@ const png = (w, h) => {
   ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
+let systemText = 'none'; // #633: the last session/new or session/resume systemPrompt text
+const TMP_NOTE = 'P9 gives this chat its own temporary folder: ';
 let inflight = 0, squeezes = 0, mode = 'unset', model = process.env.ANTHROPIC_MODEL ?? 'default', cwd = '', mcpServers = null, folder = '';
 // claude-home (Send to server, D14): a transcript where Claude Code keeps one, <home>/.claude/projects/<folder>/<id>.jsonl,
 // and a resume only of a session whose transcript is there (claude-agent-acp's findTranscript searches every folder).
@@ -163,7 +165,7 @@ const connection = acp.connectAgent(stream, {
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {} } },
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) } },
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
@@ -192,6 +194,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('slow-lists')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('slow-lists', 'utf8')) || 2500)); // the file may say how long, in ms
     provider('new', params);
     called('new');
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
     if (projects() && process.argv[2] === 'codex') {
       const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
@@ -209,6 +212,7 @@ const connection = acp.connectAgent(stream, {
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
     provider('resume', params);
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
     mcpServers = params.mcpServers;
@@ -402,6 +406,8 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
+    // #633: the temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
+    if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && b.text.startsWith(TMP_NOTE))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {
       const child = process.platform === 'win32'

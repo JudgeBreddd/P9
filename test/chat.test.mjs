@@ -1677,3 +1677,36 @@ test('resume: a chat last in Full access comes back in it for a message with no 
   assert.deepEqual((resumed.data.restoreNotice ?? []).filter((line) => line.startsWith('Mode:')), [], 'the lock\'s own mode was reported as a setting that could not be restored');
   console.log('PASS resume: Full access comes back for a message with no mode; with the lock on, read-only and no "could not restore" for the mode');
 });
+
+// #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
+// (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop, removed on archive', async (t) => {
+  const instance = await start(t);
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
+  const id = await create(instance, 'claude');
+  const first = await probe(id);
+  const dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  assert.equal(first.tmpdir, dir); assert.equal(first.temp, dir);
+  assert.ok(first.system.includes(dir) && first.system.includes('never in /tmp'), first.system);
+  assert.equal(first.note, 'none'); // told through the connection, so not in the prompt
+  assert.ok((await stat(dir)).isDirectory());
+  assert.ok(path.relative(path.dirname(root), dir).length <= 16, 'short, so a socket under it fits 108 bytes: ' + dir); // tmp/ + 12
+  await writeFile(path.join(dir, 'work.txt'), 'in progress');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  const again = await probe(id, first.cursor);
+  assert.ok(again.seen.some((event) => event.type === 'resumed'));
+  assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal(existsSync(dir), false);
+  // An agent that takes no systemPrompt is told once, in its first prompt after each start.
+  await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
+  const other = await create(instance, 'claude');
+  const told = await probe(other, again.cursor);
+  const otherDir = path.join(root, other.replace(/-/g, '').slice(0, 12));
+  assert.equal(told.system, 'none'); assert.ok(told.note.includes(otherDir), told.note);
+  const next = await probe(other, told.cursor);
+  assert.equal(next.note, 'none');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, removed on archive');
+});
