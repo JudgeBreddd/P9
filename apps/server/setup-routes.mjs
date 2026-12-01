@@ -10,6 +10,7 @@ import { found as onPath, wizardDependencies, placeAgents, AGENTS, adminCommand 
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
+import { STOP_MINUTES } from './idle-stop.mjs';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { childEnv, FETCH_NAMES } from './child-env.mjs';
@@ -260,6 +261,17 @@ export function setupRoutes(outer) {
     let archived = 0;
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
     return c.json({ hours, choices: ARCHIVE_HOURS, archived });
+  });
+  // Desktop only, Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
+  // STOP_MINUTES (0 never). A save runs the check at once and says how many it stopped.
+  outer.app.get('/idle-stop', (c) => c.json({ minutes: outer.chat.stopAfter(), choices: STOP_MINUTES }));
+  outer.app.post('/idle-stop', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'minutes') || !STOP_MINUTES.includes(body.minutes)) return c.json({ error: 'bad-request' }, 400);
+    const minutes = outer.chat.setStopAfter(body.minutes);
+    let stopped = 0;
+    try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
+    return c.json({ minutes, choices: STOP_MINUTES, stopped });
   });
   // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or

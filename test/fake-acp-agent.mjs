@@ -648,6 +648,12 @@ const connection = acp.connectAgent(stream, {
     // O190: "bg-usage [origin]" is "bg-marked" whose unprompted run ends with a result of its own (origin task-notification
     // unless one is named, 7 in,
     // 3 out, 500 cache read, 20 cache write), sent raw only if asked; its prompted turn's reply carries 10 in, 5 out, 900 cache read.
+    // #646: "bg-hold" starts a background command's task that never ends (only for a client that advertises asyncTasks).
+    if (text === 'bg-hold') {
+      if (asyncTasks) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'async_task_spawned', asyncTaskId: 'bash-hold', name: 'sleep', taskType: 'local_bash', description: 'sleep', showInTranscript: true, canStop: true } });
+      await say('bg-hold reply');
+      return { stopReason: 'end_turn' };
+    }
     const usage = /^bg-usage( [a-z-]+)?$/.test(text), origin = text.split(' ')[1] ?? 'task-notification';
     if (text === 'bg-marked' || usage) {
       const task = (update) => asyncTasks && connection.sessionUpdate({ sessionId, update });
