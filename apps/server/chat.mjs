@@ -4,7 +4,7 @@
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rmdir, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -417,8 +417,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   // #633: each chat's own temp folder, <ownership>/tmp/<12 of its id> (on disk; the state folder and /tmp can be RAM). Every
   // agent gets it as TMPDIR/TMP/TEMP and is told it (systemPrompt, or its first prompt). Kept across stops (the idle stop
-  // must not take an agent's work, so no stop removes it), removed when the chat is deleted or archived with no agent running;
-  // a chat archived while its agent ran loses it at P9's next start (sweepTmp). Short, so a socket made under it fits
+  // must not take an agent's work, so no stop removes it) and archives (an archived chat can be brought back or messaged),
+  // removed when the chat is deleted; P9's start sweeps any whose chat is gone (a crash mid-delete). Removed in the background:
+  // a folder of build output must not block the daemon.
   // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
   const tmpRoot = ownership && path.join(ownership, 'tmp');
   const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
@@ -430,14 +431,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (!lstatSync(dir).isDirectory()) throw new Error('tmp-not-a-folder');
     return dir;
   };
-  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rmSync(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }); };
-  // #633: at start (no agent runs yet), the folders of archived or deleted chats go: those archived while running, or left by a crash.
+  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rm(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }).catch(() => {}); };
+  // #633: at start, the folders of chats that are gone.
   const sweepTmp = () => {
     if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
-    const keep = new Set(db.prepare('SELECT id FROM conversations WHERE archived IS NULL OR archived = 0').all().map((c) => tmpName(c.id)));
-    for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) try { rmSync(path.join(tmpRoot, name), { recursive: true, force: true }); } catch {}
+    const keep = new Set(db.prepare('SELECT id FROM conversations').all().map((c) => tmpName(c.id)));
+    for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {});
   };
-  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is archived or deleted.`;
+  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
@@ -1514,7 +1515,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const _meta = profile ? { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: profiles.get(profile.id).baseUrl, ANTHROPIC_AUTH_TOKEN: await bounded(profiles.secret(profile.id)) } } } }
         : own.emitRawSDKMessages ? { claudeCode: own } : undefined;
       // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
-      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id)] } : {};
+      // #633: and its temp folder, so writing there never asks (the agent is told to use it).
+      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
       // #633: told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
       if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
       else if (tmp) session.tmpNote = tmpText(tmp);
@@ -1865,7 +1867,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} if (!live.has(id) && !stops.has(id) && !failed.has(id) && row(id)?.state !== 'cleanup-failed') try { dropTmp(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);
@@ -2337,7 +2339,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
         session.heard?.forEach((m) => { m.copied = true; });
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
-        const command = bare || (prompt[0]?.type === 'text' && prompt[0].text.trimStart().startsWith('/'));
+        const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
         return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
