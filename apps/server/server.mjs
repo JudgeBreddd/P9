@@ -149,7 +149,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose });
   const chat = createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
-  const idleStop = () => stopUnused({ chat, db: ledger.db }); // #646
+  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
+  chat.archived((id) => setImmediate(() => { try { idleStop(id); } catch { /* the 5-minute check tries again */ } })); // #646: archived = done with
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no

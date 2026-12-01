@@ -1442,6 +1442,7 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
   await old(100);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  await old(3); // #654: archived chats stop on archive, so the stop setting below needs one idle chat that is not archived
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-archive-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
@@ -1469,12 +1470,12 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   assert.equal(await note.textContent(), 'Archived 1 chat unused for 48 hours. They are on the Archived page.');
   assert.equal(await page.locator('#setArchive [data-archive-after]').inputValue(), '48');
   assert.equal((await call(instance, '/auto-archive')).hours, 48, 'P9 did not keep the setting');
-  // #646: Stop idle chats after, in the same group: 61 minutes until set, saved to P9. The three chats are all 60+ hours idle.
+  // #646: Stop idle chats after, in the same group: 61 minutes until set, saved to P9. The 3-hour chat stops; the archived ones stopped when archived.
   const stop = page.locator('#setArchive [data-stop-after]:not([disabled])');
   assert.deepEqual(await stop.evaluate((s) => [s.value, [...s.options].map((o) => o.textContent)]), ['61', ['Never', '61 minutes', '2 hours', '4 hours', '1 day']]);
   await stop.selectOption('120');
   await page.locator('#setArchive [data-stop-note]').waitFor({ timeout: 10000 });
-  assert.match(await page.locator('#setArchive [data-stop-note]').textContent(), /^Stopped [1-3] idle chats?\. A message starts one again\.$/);
+  assert.match(await page.locator('#setArchive [data-stop-note]').textContent(), /^Stopped [12] idle chats?\. A message starts one again\.$/);
   assert.equal((await call(instance, '/idle-stop')).minutes, 120, 'P9 did not keep the stop setting');
   // Settings' open-time reads (controller.mjs setLoad) can draw it again mid-shot on a slow machine: "not attached".
   let shot; for (let i = 0; !shot; i += 1) shot = await page.locator('#setArchive').screenshot({ type: 'png' }).catch((e) => { if (i >= 4 || !/not attached/.test(e.message)) throw e; });
