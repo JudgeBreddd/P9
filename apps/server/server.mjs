@@ -180,8 +180,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
-  // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): preview.sock (0600) beside it, the tunnel's third forward.
-  const preview = transport === 'unix' && state ? previewSock(path.join(state, 'preview.sock'), macros.previewHost) : null;
+  // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
+  const preview = transport === 'unix' && state ? previewSock(path.join(state, 'pv.sock'), macros.previewAllowed) : null;
   // File protection (threat model row 4): on unless the desktop turned it off; createChat made the prefs table.
   // v0.1.6 U5: no read or write reaches inside P9's own folders, whatever root a request names.
   guardFolders(state, recovery, ownership && (() => { try { return realpathSync.native(ownership); } catch { return ownership; } })());

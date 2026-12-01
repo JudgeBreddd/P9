@@ -848,7 +848,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!fromApp(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
     if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn };
     const mine = ++intent;
-    endDock();
+    endDock(); outer.closePreview(); // the preview's relay was the old machine's
     // O8: a Connect right after Disconnect waits for that stop, then starts P9 again, unless a newer ask came meanwhile.
     if (stopping.has(args[0])) { await stopping.get(args[0]); if (mine !== intent) return { ok: true, superseded: true }; }
     await useServer(args[0]);
@@ -866,7 +866,7 @@ export async function createDesktop({ state, open } = {}) {
     const host = serverHost;
     if (!host) return { ok: false };
     ++intent;
-    endDock();
+    endDock(); outer.closePreview();
     await useServer(null);
     devFolder = null; devServing = null; devRoot = null;
     if (devView) reopenDev();

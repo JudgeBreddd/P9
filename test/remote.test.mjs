@@ -3,7 +3,7 @@
 // forwards a Unix socket the way OpenSSH's -L does, so everything but the network hop is the real thing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } from '../apps/desktop/remote.mjs';
-import { askPreview, previewRelay } from '../apps/server/preview-sock.mjs';
+import { askPreview, previewRelay, previewSock } from '../apps/server/preview-sock.mjs';
+import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
@@ -63,6 +64,10 @@ test('Server mode: the forward, its files and the ssh it runs', { skip }, async 
   const tunnel = calls.find(c => c.argv.includes('-L'));
   assert.equal(tunnel.argv[tunnel.argv.indexOf('-L') + 1], saved.socketPath + ':' + path.join(s.server, 'p9-foundation', 'daemon.sock'));
   assert.ok(tunnel.argv.includes('StreamLocalBindMask=0177') && tunnel.argv.includes('ExitOnForwardFailure=yes'));
+  // #649 r1 9: no socket name, here or on the server, is longer than editor.sock's: a state folder that fit the Unix socket
+  // path limit before the preview still fits, and ExitOnForwardFailure does not take the whole tunnel down.
+  const names = [...tunnel.argv.flatMap((arg, i) => arg === '-L' ? tunnel.argv[i + 1].split(':') : []), ...await readdir(instance.state)].map(n => path.basename(n)).filter(n => n.endsWith('.sock'));
+  assert.ok(names.length >= 4 && names.every(n => n.length <= 'editor.sock'.length), JSON.stringify(names));
   // close() removes the folder and is not a drop.
   await server.close();
   assert.ok(await gone(server.state));
@@ -86,7 +91,7 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
   const tunnel = (await s.calls()).find(c => c.argv.includes('-L'));
   const ls = tunnel.argv.flatMap((arg, i) => arg === '-L' ? [tunnel.argv[i + 1]] : []);
   assert.deepEqual(ls.map(l => l.replace(/:\d+:/, ':P:')), ['127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'daemon.sock'),
-    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock'), '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'preview.sock')]);
+    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock')], '#649 r1 1: no preview forward on the Windows loopback port');
   assert.equal(forwardPath('C:\\Users\\a\\p9-server\\h', 'daemon', true), forwardPath('c:\\users\\a\\p9-server\\h', 'daemon', true));
   assert.match(forwardPath('C:\\x', 'editor', true), /^\\\\\.\\pipe\\p9-remote-[0-9a-f]{20}-editor$/);
   await server.close();
@@ -94,39 +99,145 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
   await assert.rejects(http({ socketPath: saved.socketPath, headers: authenticated(saved) }), 'the relay ends with the tunnel');
 });
 
-// U11 macro preview (SECURITY.md § Macros S9): the tunnel's third forward carries the server daemon's preview.sock, which joins
-// a connection only to a saved macro's preview port; the desktop relay (the one preview-ipc.mjs makes) serves the page here.
-test('Server mode macro preview: preview.sock is 0600, refuses a port no saved macro names, and the relay serves a saved one', { skip, timeout: 60000 }, async (t) => {
+// U11 macro preview (SECURITY.md § Macros S9): the tunnel's third forward carries the server daemon's pv.sock, which joins a
+// connection only to a saved macro's exact preview host and port; the desktop relay binds that same host and port here.
+const freePort = () => new Promise(resolve => { const l = net.createServer().listen(0, '127.0.0.1', () => { const p = l.address().port; l.close(() => resolve(p)); }); });
+const macroCall = instance => (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method, body: body && JSON.stringify(body),
+  headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() } }).then(r => ({ status: r.status, body: JSON.parse(r.text) }));
+test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and port; the relay keeps the address and its close cuts every connection', { skip, timeout: 60000 }, async (t) => {
   const instance = await daemon(t), s = await stage(instance);
-  const page = createServer((req, res) => res.end('page ' + req.url));
+  let pageCut;
+  const cut = new Promise(resolve => { pageCut = resolve; });
+  const page = createServer((req, res) => { if (req.url !== '/hold') return res.end('page ' + req.url + ' ' + req.headers.host); req.socket.once('close', pageCut); res.write('held'); });
   await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
-  t.after(() => page.close());
-  const port = page.address().port, idle = createServer();
-  await new Promise(resolve => idle.listen(0, '127.0.0.1', resolve));
-  const unused = idle.address().port; idle.close(); // a port nothing listens on, and that no macro names
-  const call = (route, method, body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method, body: JSON.stringify(body),
-    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() } }).then(r => ({ status: r.status, body: JSON.parse(r.text) }));
+  t.after(() => { page.closeAllConnections(); page.close(); });
+  const port = page.address().port, call = macroCall(instance);
   const project = (await call('/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
-  assert.equal(await mode(path.join(instance.state, 'preview.sock')), 0o600, 'preview.sock is not owner-only');
+  assert.equal(await mode(path.join(instance.state, 'pv.sock')), 0o600, 'pv.sock is not owner-only');
   const server = await connectServer({ host: 'test-host', ssh: s.ssh, runtime: s.local });
   t.after(() => server.close());
-  const sock = forwardPath(server.state, 'preview');
-  assert.equal(await askPreview(sock, port), 'refused', 'a port before any macro names it');
-  const put = await call(`/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url: `http://localhost:${port}/app` });
+  const sock = forwardPath(server.state, 'pv');
+  assert.equal(await askPreview(sock, '127.0.0.1', port), 'refused', 'a port before any macro names it');
+  const put = await call(`/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url: `http://127.0.0.1:${port}/app` });
   assert.equal(put.status, 200, JSON.stringify(put.body));
-  assert.equal(await askPreview(sock, port), 'ok');
-  assert.equal(await askPreview(sock, unused), 'refused', 'a port no macro names');
-  // The relay binds 127.0.0.1 and carries the page (the server's own port is the page's here, so it takes another).
-  const relay = await previewRelay(sock, port);
+  assert.equal(await askPreview(sock, '127.0.0.1', port), 'ok');
+  // #649 r1 5: the exact pair. The same port on the other loopback or under localhost is not that macro's; nor is port 0.
+  for (const [host, p] of [['::1', port], ['localhost', port], ['127.0.0.1', port === 65535 ? 1 : port + 1], ['127.0.0.1', 0]])
+    assert.equal(await askPreview(sock, host, p), 'refused', host + ' ' + p);
+  // The relay, through a pv.sock (the real previewSock) whose connect reaches the page: here the page and the relay share
+  // one machine, so a free port stands for the saved one.
+  const saved = await freePort(), file = path.join(s.directory, 'pv.sock');
+  const stand = previewSock(file, async (h, p) => h === '127.0.0.1' && p === saved, () => net.connect(port, '127.0.0.1'));
+  t.after(() => stand.close());
+  await once(stand, 'listening');
+  const relay = await previewRelay(file, '127.0.0.1', saved);
   t.after(() => relay.close());
-  assert.equal(relay.address().address, '127.0.0.1');
-  const got = await fetch(`http://127.0.0.1:${relay.address().port}/app?x=1`).then(r => r.text());
-  assert.equal(got, 'page /app?x=1');
-  // A relay made for a port no macro names serves nothing: the daemon's refusal closes the page's connection.
-  const wrong = await previewRelay(sock, unused);
-  t.after(() => wrong.close());
-  await assert.rejects(fetch(`http://127.0.0.1:${wrong.address().port}/`), 'the relay served a refused port');
-  console.log('PASS remote preview: 0600, refused before the macro and for another port, served through the third forward');
+  // #649 r1 7: the page sees its own address in Host.
+  assert.equal(await fetch(`http://127.0.0.1:${saved}/app?x=1`).then(r => r.text()), `page /app?x=1 127.0.0.1:${saved}`);
+  await assert.rejects(previewRelay(file, '127.0.0.1', saved), /preview-port-in-use/, 'a taken port got another one');
+  // #649 r1 2: close cuts a connection already carried, here and at the page, not only new ones.
+  const held = net.connect(saved, '127.0.0.1');
+  held.write('GET /hold HTTP/1.1\r\nHost: x\r\n\r\n');
+  await once(held, 'data');
+  const ended = once(held, 'close');
+  relay.close();
+  const late = ms => new Promise((_, reject) => setTimeout(reject, ms, new Error('a carried connection outlived the close')));
+  await Promise.race([Promise.all([ended, cut]), late(3000)]);
+  // #649 r1 10: the handshake. A peer that leaves mid-line costs nothing; a first line split across writes, the page's bytes
+  // in its last chunk, still joins.
+  const quit = net.connect(file);
+  quit.write('127.0.'); quit.destroy();
+  const raw = net.connect(file);
+  raw.write('127.0.0.1 ');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  raw.write(saved + '\nGET /split HTTP/1.0\r\n\r\n');
+  let text = '';
+  raw.on('data', d => { text += d; });
+  await once(raw, 'close');
+  assert.match(text, /^ok\nHTTP\/1\.1 200 [\s\S]*page \/split/);
+  console.log('PASS remote preview: 0600, the exact pair, Host kept, in use refused, close cuts carried connections, split handshake');
+});
+
+// #649 r1 3, 7 and the in-use line, in the window: the view loads the saved address itself, so the page's Host and an absolute
+// redirect back to it work; a port in use here is said, with no other port; a machine switch landing while an open still
+// waits on the tunnel leaves no view and no relay. The page and the relay share this machine, so the server's pv.sock is
+// swapped for one (the real previewSock) whose connect reaches the page's own port.
+test('Server mode macro preview in the window: the saved address, a port in use, a reload while it opens, a switch', { skip, timeout: 120000 }, async (t) => {
+  const markers = async ({ workspace }) => {
+    for (const marker of ['uuid-sessions', 'claude-home']) await writeFile(path.join(workspace, marker), '');
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+  };
+  const local = await daemon(t), remote = await daemon(t, undefined, false, markers), s = await stage(remote), call = macroCall(remote);
+  const saved = await freePort(), url = `http://localhost:${saved}/`, hosts = [];
+  const site = createServer((req, res) => {
+    hosts.push(req.headers.host);
+    if (req.url === '/go') { res.writeHead(302, { location: url + 'landed' }); return res.end(); }
+    res.setHeader('content-type', 'text/html'); res.end('<title>Shop</title><h1>Shop ' + req.url + '</h1>');
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => { site.closeAllConnections(); site.close(); });
+  let wait = 0;
+  const stand = previewSock(path.join(remote.state, 'pv.sock'), async (h, p) => { await new Promise(r => setTimeout(r, wait)); return h === 'localhost' && p === saved; },
+    () => net.connect(site.address().port, '127.0.0.1'));
+  t.after(() => stand.close());
+  const project = (await call('/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id, macro = randomUUID();
+  assert.equal((await call(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url })).status, 200);
+  const id = (await call('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  const profile = path.join(s.directory, 'profile');
+  await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' }); // the setup toast would cover the line in the shot
+  const size = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(360, 500); b.setContentSize(w, h); }, [w, h]);
+  await size(1400, 900);
+  const view = () => app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith(o))?.webContents.getURL() ?? null, url);
+  const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
+  const bindable = () => new Promise(resolve => { const l = net.createServer().once('error', () => resolve(false)).listen(saved, '127.0.0.1', () => l.close(() => resolve(true))); });
+  // A port this computer already uses: one plain line, no view, no other port.
+  const taken = net.createServer();
+  await new Promise(resolve => taken.listen(saved, '127.0.0.1', resolve));
+  const card = page.locator('.pane[data-id="' + id + '"] > .pcard');
+  await card.locator('[data-pc-menu]').click({ timeout: 30000 });
+  await page.locator(`.lp-menu.pc-menu [data-pc-preview="${macro}"]`).click();
+  const note = page.locator('#side .pv-note');
+  await until(() => note.isVisible(), 'no line for a port in use');
+  assert.equal(await note.innerText(), `Port ${saved} is in use on this computer. Close what uses it, then Reload.`);
+  assert.equal(await view(), null, 'a view opened on another port');
+  await size(390, 844);
+  await page.waitForFunction(() => innerWidth === 390, null, { timeout: 10000 });
+  await page.waitForTimeout(400);
+  if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-in-use-phone ' + (await page.screenshot()).toString('base64'));
+  await size(1400, 900);
+  await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
+  // Freed, Reload opens the saved address itself: its own Host, and an absolute redirect back to it is the same origin.
+  await new Promise(resolve => taken.close(resolve));
+  await page.locator('#side [data-pv-reload]').click();
+  await until(async () => (await view()) === url, 'the saved address did not load as itself');
+  assert.ok(hosts.length && hosts.every(h => h === 'localhost:' + saved), JSON.stringify(hosts));
+  await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript('location.href = "/go"; 1'), url);
+  await until(async () => (await view()) === url + 'landed', 'an absolute redirect back to the saved address was blocked');
+  // A reload of the window while a Reload still waits on the server's answer: nothing is left once it answers. (A switch
+  // in that wait also ends the tunnel, so the ask itself fails; the reload keeps the tunnel up.)
+  wait = 2000;
+  await page.locator('#side [data-pv-reload]').click();
+  await page.waitForTimeout(300);
+  await page.reload();
+  await page.waitForTimeout(3000);
+  assert.equal(await view(), null, 'a view opened after the window reloaded');
+  assert.equal(await bindable(), true, 'a relay was left on the saved port after the reload');
+  // A machine switch with the page open ends the view and its relay.
+  wait = 0;
+  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  await until(async () => (await view()) === url, 'the page did not open again');
+  await page.evaluate(() => window.p9.server(null));
+  await until(async () => !(await view()), 'the view outlived the switch');
+  assert.equal(await bindable(), true, 'a relay was left on the saved port after the switch');
 });
 
 test('Server mode: host names ssh would read as options are refused before ssh runs', { skip }, async () => {
@@ -1274,7 +1385,7 @@ test('Server mode Dev Focus: the server\'s daemon runs one editor on editor.sock
   assert.deepEqual(tunnel.argv.flatMap((arg, i) => (arg === '-L' ? [tunnel.argv[i + 1]] : [])), [
     path.join(server.state, 'daemon.sock') + ':' + path.join(s.server, 'p9-foundation', 'daemon.sock'),
     path.join(server.state, 'editor.sock') + ':' + path.join(s.server, 'p9-foundation', 'editor.sock'),
-    path.join(server.state, 'preview.sock') + ':' + path.join(s.server, 'p9-foundation', 'preview.sock')]);
+    path.join(server.state, 'pv.sock') + ':' + path.join(s.server, 'p9-foundation', 'pv.sock')]);
   // Desktop only and exact: the route takes {} and nothing else.
   assert.equal((await daemonRequest(server.state, 'POST', '/dev/editor', { path: '/' })).status, 400);
   const started = await daemonRequest(server.state, 'POST', '/dev/editor', {}, undefined, 60000);

@@ -1,6 +1,6 @@
 // U11 PR5, the macro preview (preview-panel.mjs, preview-ipc.mjs; SECURITY.md § Macros S8). Real Electron with the sample
 // data and a stand-in daemon (window.__sprint.call); the page is a real http server on 127.0.0.1 in this test. The remote
-// path (preview.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode macro preview".
+// path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode macro preview".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -47,7 +47,7 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
     const win = BrowserWindow.getAllWindows()[0], v = win.contentView.children.find(c => c.webContents?.getURL().startsWith(o));
     return v ? { url: v.webContents.getURL(), visible: v.getVisible(), bounds: v.getBounds(), zoom: win.webContents.getZoomFactor() } : null;
   }, origin);
-  const until = async (fn, what, ms = 10000) => { for (const end = Date.now() + ms; ; await page.waitForTimeout(100)) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
+  const until = async (fn, what, ms = 10000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
   const inView = js => app.evaluate(({ webContents }, [o, js]) => webContents.getAllWebContents().find(w => w.getURL().startsWith(o)).executeJavaScript(js, true), [origin, js]);
   // A shot of the window with the views on it: capturePage takes one web page, so the view's own capture is drawn over the
   // window's at its bounds.
@@ -123,7 +123,7 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(360, 500)); // the desktop's 720 px floor; a phone has none
     await sizeTo(app, 390, 844);
     await page.waitForFunction(() => innerWidth === 390, null, { timeout: 10000 });
-    const phone = await until(async () => { const v = await view(), a = await page.evaluate(() => Math.round(document.querySelector('#side .pv-area').getBoundingClientRect().width)); return v?.visible && v.bounds.width === Math.round(a * v.zoom) && v; }, 'the view did not follow the panel to phone width');
+    const phone = await until(async () => { const v = await view(), a = await page.evaluate(() => Math.round(document.querySelector('#side .pv-area').getBoundingClientRect().width)); return v?.visible && v.bounds.width === Math.round(a * v.zoom) && v.bounds.x + v.bounds.width <= Math.round(390 * v.zoom) && v; }, 'the view did not follow the panel to phone width');
     assert.ok(phone.bounds.width <= 390, JSON.stringify(phone.bounds));
     await shot('macro-preview-phone');
     await page.locator('#side [data-side-close]').click();
@@ -137,5 +137,27 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
     await until(async () => (await view())?.visible, 'the menu\'s Open preview did not open the page');
     assert.equal(await page.evaluate(() => window.__pv.runs.length), runs, 'Open preview ran the macro');
     assert.deepEqual(errors, []);
+    await page.locator('#side [data-side-close]').click();
+    await until(async () => !(await view()), 'the view outlived the panel');
+  });
+
+  const at = { visible: true, url: origin + '/', x: 0, y: 0, width: 300, height: 300 }, ask = p => page.evaluate(p => window.p9.preview(p), p);
+  await t.test('#649 r1 4: each open has its own storage; nothing of the last one is left', async () => {
+    await ask(at); await until(view, 'no view');
+    await inView('localStorage.setItem("k", "1"); 1');
+    await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
+    await ask(at); await until(view, 'no view');
+    assert.equal(await inView('localStorage.getItem("k")'), null, 'the last open\'s storage was kept');
+  });
+
+  await t.test('#649 r1 3: a reload of the window ends the view', async () => {
+    await page.reload(); await shellReady(page, { timeout: 15000 });
+    await until(async () => !(await view()), 'the view outlived a reload of the window');
+  });
+
+  await t.test('#649 r1 3: a crash of the window\'s page ends the view', async () => {
+    await ask(at); await until(view, 'no view');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
+    await until(async () => !(await view()), 'the view outlived the window\'s page');
   });
 });

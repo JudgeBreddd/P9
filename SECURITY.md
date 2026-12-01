@@ -1666,7 +1666,7 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one: saving another with that role takes it (setup with its wait) from the
   first, which keeps its trust only if it had it. An edit names the `rev` it opened, and a changed entry is refused 409. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
-  http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
+  http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443); port 0 is refused. Prompt macros refuse the hook and preview switches.
 - **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
   P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in
   the same tmux call that makes the session, so an instant exit keeps its code. Its folder is the chat's start folder,
@@ -1714,16 +1714,22 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
 - **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as `p9:cards`). It loads
-  only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs in its own non-persist
-  partition with the sandbox on and no preload, and denies every permission, `window.open`, downloads and `<webview>`. The
+  only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
+  preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
+  storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
   main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
-  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu.
-- **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `preview.sock` (mode 0600, its state
-  folder) is the tunnel's third forward. A connection's first line names a port; the daemon joins it to that port only
-  when a saved macro of any project has a preview address with that port, on the host that address names, and answers
-  `refused` otherwise. The desktop relay binds 127.0.0.1 only (that port when free, else any) and writes the port it was
-  made for, so the view reaches nothing else on the server. Same trust as the Dev Focus relay (row 50): any local process
-  can use the relay while the panel is open. A server from before the preview has no `preview.sock`; the panel says so.
+  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. It
+  closes with its panel, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
+  when one of those lands is dropped.
+- **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
+  folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
+  line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
+  host and port, and answers `refused` otherwise. The desktop relay binds that same address here (localhost: 127.0.0.1
+  and ::1), so the view loads the saved address unchanged; a port in use here, or under 1024, is said in the panel, never
+  swapped for another. Same trust as the Dev Focus relay (row 50): any local process can use the relay while the panel is
+  open. Closing the preview ends the relay and every connection it carried, at both ends. Windows has no remote preview
+  yet: its tunnel forwards over loopback ports any local process could reach for the whole connection, so it carries no
+  `pv.sock` and the panel says so. A server from before the preview has no `pv.sock`; the panel says so.
 
 ## Repository checks
 

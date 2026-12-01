@@ -195,12 +195,13 @@ test('a preview address is http(s) on this machine; with no port written, its po
   const { save } = await setup();
   for (const url of ['http://localhost', 'http://localhost:80', 'https://localhost:443', 'http://127.0.0.1:5173/app', 'http://[::1]:8080', 'http://localhost\\x:80'])
     assert.equal((await save({ url })).status, 200, url);
-  for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000'])
+  // #649 r1 6: an explicit port 0 is not the scheme's port; it is refused like any port outside 1-65535.
+  for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000', 'http://localhost:0', 'https://[::1]:00/', 'http://127.0.0.1:65536'])
     assert.equal((await save({ url })).error, 'bad-url', url);
-  // U11 preview (S8, S9): the same check gives the view its address and preview.sock its port and host.
+  // U11 preview (S8, S9): the same check gives the view its address and pv.sock its host and port.
   assert.deepEqual(['http://localhost', 'https://localhost', 'http://[::1]:8080/x'].map((u) => { const p = previewUrl(u); return [p.host, p.port]; }),
     [['localhost', 80], ['localhost', 443], ['::1', 8080]]);
-  for (const url of ['http://example.com:3000', 'http://user@localhost:3000', 'ws://localhost:3000', 'http://localhost/' + 'x'.repeat(2000), 7]) assert.equal(previewUrl(url), null, url);
+  for (const url of ['http://example.com:3000', 'http://user@localhost:3000', 'ws://localhost:3000', 'http://localhost/' + 'x'.repeat(2000), 'http://localhost:0/', 7]) assert.equal(previewUrl(url), null, url);
 });
 
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {

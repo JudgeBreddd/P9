@@ -466,14 +466,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       const results = await Promise.allSettled(liveRows().map((row) => stop(row.chat, row.macro)));
       return results.every((r) => r.status === 'fulfilled' && r.value.status === 200) ? 'stopped' : 'cleanup-failed';
     },
-    // S9: preview.sock's only answer. The host of a saved macro (any project) whose preview address has this port, or null.
-    async previewHost(port) {
+    // U11 preview (S9): a saved macro of any project has a preview address of exactly this host and port.
+    async previewAllowed(host, port) {
       for (const id of home ? await readdir(home).catch(() => []) : []) {
         if (!ID.test(id) || !await record(id)) continue;
-        const at = (await read(id).catch(() => ({ macros: [] }))).macros.map((m) => previewUrl(m.url)).find((u) => u?.port === port);
-        if (at) return at.host;
+        if ((await read(id).catch(() => ({ macros: [] }))).macros.some((m) => { const u = previewUrl(m.url); return u?.host === host && u.port === port; })) return true;
       }
-      return null;
+      return false;
     },
     tick, // tests: one poll now
     recovered: () => recovered,
