@@ -1,6 +1,21 @@
 {
   "name": "Moon",
-  "about": "Tonight's moon as seen from the northern half of the world: its shape, how much is lit, and the days to the next full moon",
+  "about": "Tonight's moon: its shape, how much is lit, and the days to the next full moon. Set your half of the world in its Settings",
   "author": "K9",
-  "size": { "w": 3, "h": 3 }
+  "size": {
+    "w": 3,
+    "h": 3
+  },
+  "settings": [
+    {
+      "id": "half",
+      "label": "Half of the world",
+      "type": "choice",
+      "options": [
+        "Northern",
+        "Southern"
+      ],
+      "default": "Northern"
+    }
+  ]
 }

@@ -24,10 +24,12 @@
 <div id="line"></div>
 <script>
   // No data: it reads only the device clock, so it works in any space.
-  // Weeks start on the day your language and region start them; the week number is the ISO one (Monday weeks).
+  // Weeks start on the day its setting says (window.p9settings.start), else the day your language and region start
+  // them; the week number is the ISO one (Monday weeks).
   const lang = navigator.language;
   const loc = new Intl.Locale(lang);
-  const firstDay = ((loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo) || {}).firstDay || 1; // 1 = Monday ... 7 = Sunday
+  const pick = { Sunday: 7, Monday: 1 }[(window.p9settings || {}).start];
+  const firstDay = pick || ((loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo) || {}).firstDay || 1; // 1 = Monday ... 7 = Sunday
   const isoWeek = (d) => {
     const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
     t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));

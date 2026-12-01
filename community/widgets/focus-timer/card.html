@@ -26,10 +26,14 @@
   </div>
 </div>
 <script>
-  // No data and no storage (the frame has none): the timer lives only in this tile, so it starts over if the page
-  // reloads or the tile changes view. It counts to a fixed end time, so a slow or hidden tab doesn't make it drift.
-  const LEN = { Focus: 25 * 60000, Break: 5 * 60000 };
+  // Its lengths come from its settings (window.p9settings), and it keeps where it is with p9keep, so a reload or a
+  // view change picks up where it was (window.p9kept). Both are optional: without them it runs 25 / 5 and forgets.
+  // It counts to a fixed end time, so a slow or hidden tab doesn't make it drift.
+  const S = window.p9settings || {}, keep = window.p9keep || (() => {});
+  const mins = (v, d) => (Number.isFinite(v) && v > 0 ? v : d) * 60000;
+  const LEN = { Focus: mins(S.focus, 25), Break: mins(S.break, 5) };
   let mode = 'Focus', left = LEN.Focus, end = 0, tick = 0;
+  const save = () => keep({ mode, left, end, len: LEN[mode] });
   const $ = (id) => document.getElementById(id);
   const mmss = (ms) => { const s = Math.ceil(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
   const draw = () => {
@@ -42,7 +46,7 @@
     if (end && ms === 0) finish();
   };
   const stop = () => { clearInterval(tick); tick = 0; };
-  const set = (m) => { stop(); mode = m; left = LEN[m]; end = 0; draw(); };
+  const set = (m) => { stop(); mode = m; left = LEN[m]; end = 0; draw(); save(); };
   const finish = () => {
     const was = mode;
     set(was === 'Focus' ? 'Break' : 'Focus');
@@ -52,9 +56,15 @@
     $('say').textContent = '';
     if (end) { left = Math.max(0, end - Date.now()); end = 0; stop(); }
     else { end = Date.now() + left; tick = setInterval(draw, 250); }
-    draw();
+    draw(); save();
   };
   $('reset').onclick = () => { $('say').textContent = ''; set(mode); };
   $('swap').onclick = () => { $('say').textContent = ''; set(mode === 'Focus' ? 'Break' : 'Focus'); };
+  // Pick up where it was, unless its lengths were changed since (then it starts fresh).
+  const k = window.p9kept;
+  if (k && LEN[k.mode] === k.len && Number.isFinite(k.left) && Number.isFinite(k.end)) {
+    mode = k.mode; left = Math.min(Math.max(0, k.left), LEN[mode]); end = k.end > 0 ? k.end : 0;
+    if (end) tick = setInterval(draw, 250);
+  } else if (k) save(); // its lengths changed: forget the old place
   draw();
 </script>

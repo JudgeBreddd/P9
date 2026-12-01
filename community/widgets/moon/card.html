@@ -22,6 +22,8 @@
 </div>
 <script>
   // No data: worked out from the device clock with the average moon cycle, so it can be up to about a day off.
+  // Its one setting (window.p9settings.half): from the southern half of the world the moon is seen mirrored.
+  const south = (window.p9settings || {}).half === 'Southern';
   const P = 29.530588853;                      // days from one new moon to the next, on average
   const NEW = Date.UTC(2000, 0, 6, 18, 14);    // a known new moon
   const NAMES = [[0.0339, 'New moon'], [0.216, 'Waxing crescent'], [0.284, 'First quarter'], [0.466, 'Waxing gibbous'],
@@ -33,6 +35,7 @@
     // bulges toward the lit side for a crescent and away from it for a gibbous moon.
     const waxing = f < 0.5, crescent = lit < 0.5;
     const s1 = waxing ? 1 : 0, s2 = waxing ? (crescent ? 0 : 1) : (crescent ? 1 : 0);
+    if (south) document.getElementById('lit').setAttribute('transform', 'scale(-1 1)');
     document.getElementById('lit').setAttribute('d', 'M0 ' + -r + ' A' + r + ' ' + r + ' 0 0 ' + s1 + ' 0 ' + r + ' A' + rx + ' ' + r + ' 0 0 ' + s2 + ' 0 ' + -r + 'Z');
     const name = NAMES.find(([end]) => f < end)[1], pct = Math.round(lit * 100);
     const toFull = Math.round((((P / 2 - age) % P) + P) % P);
