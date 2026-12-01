@@ -4,6 +4,8 @@
 import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
+import { macroForm, keyHint } from './macro-form.mjs';
+import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
 // chat, an agent's dot, a time as its age, and the one run merge applyChat uses too.
@@ -70,6 +72,7 @@ function refillMenu(match) {
 }
 function setMacros(pid, list) {
   PCARD.macros.set(pid, list);
+  macroKeys();
   refillMenu(s => projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid);
   renderChats();
 }
@@ -89,10 +92,10 @@ async function saveGoal(s, value) {
   renderChats();
 }
 // "Last run" is the daemon's (#645 B4): a started run or a recorded macro message marks it, and the list is read again.
-async function runMacro(s, m) {
+async function runMacro(s, m, trigger = 'click') {
   if (m.kind === 'prompt') { const sent = s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }); if (['macro-changed', 'unknown-macro'].includes(sent)) reloadList(s); return; } // #645 R2-2: any refusal of the shown macro
   if (!s.live) return;
-  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }, { quiet: true });
+  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger }, { quiet: true });
   if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); }
   // #645 fresh 6: a run's macros-need-tmux (one failed unit query can say it) is told, not kept: the next click asks again.
   else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }
@@ -112,18 +115,41 @@ async function macroOutput(s, run) {
   const r = await outer.liveChat.call('macroOutput', { id: s.id, macro: run.macro, run: run.id }, { quiet: true });
   if (r.body?.terminal) outer.showTerminal(r.body.terminal); else macroFail(r, 'Output did not open');
 }
+// U11 PR3: Add macro and each row's gear open the form. A file P9 could not read whole is never written (the daemon
+// refuses it too), and the list must have loaded, so the form's key and role checks see every entry.
+const DAMAGED = 'Some entries in this project\'s macros file could not be read, so P9 does not change the file.';
+const addOff = (project, list) => !project || !list || list.failed || list.damaged;
+function openForm(s, project, m) {
+  const list = project && PCARD.macros.get(project.id); if (addOff(project, list) && !m) return;
+  macroForm(outer, { project, macros: list?.macros ?? [], macro: m, saved: () => reloadList(s), run: x => runMacro(sess(s.id) ?? s, x) });
+}
+// U11 PR3: each macro with a key is a registry entry (commands.mjs), and every macro a palette row, for a chat of its project:
+// the chat holding the focus, or for the palette the one that held it last (lastFocus: the palette's own box is not a chat).
+// A key or a palette row runs the macro it was made from, with that rev (a palette row outlives a reread): one changed since
+// is refused, told, and the list read again registers them anew. One changed outside P9 opens the menu that shows it.
+let lastFocus = null;
+addEventListener('focusin', e => { if (!e.target.closest?.('#palette')) lastFocus = e.target; });
+addEventListener('focusout', e => { if (!e.relatedTarget && !e.target.closest?.('#palette')) lastFocus = null; });
+const chatAt = e => { const p = (e ? e.target : lastFocus)?.closest?.('.pane[data-id]'), s = p && sess(p.dataset.id); return s?.live && !s.stub && !macroBare(s, !!p.closest('#mdlBody')) ? s : null; };
+function macroKeys() {
+  outer.cmds?.set('macros', [...PCARD.macros].flatMap(([pid, l]) => (l.macros ?? []).map(m => [m.name, e => {
+    const s = chatAt(e); if (!s) return;
+    if (m.trusted !== false) return runMacro(s, m, e ? 'key' : 'click');
+    const b = document.querySelector(`.pane[data-id="${CSS.escape(s.id)}"] [data-pc-menu]`);
+    b ? macroMenu(s, b) : outer.toast({ kind: 'macro', txt: m.name + ' was changed outside P9. Check what it runs in the macros menu first.', level: 'warn' }, true);
+  }, { hint: m.key ? keyHint(m.key) + ' · Macro' : 'Macro', ...(m.key && { key: e => canonKey(e) === canonKey(m.key) }), when: e => { const s = chatAt(e); return !!s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid; } }])));
+}
 // The card's menu button carries data-more="pcard-<chat>": the panel's window click leaves open a menu a [data-more] opened,
 // and closeMenu finds its opener by it wherever it is (panel.mjs, #645 N11).
-// ponytail: no key hint in the menu until PR3 binds macro keys; a hint for a key that does nothing reads as live.
 // Each row shows what it runs or sends (#645 B1, S3): a hand-edited entry (trusted false) says so.
 function fillMenu(menu, s) {
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)), list = project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
   const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
   const dev = outer.focusOn?.('dev');
   menu.innerHTML = `<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
-    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}</button>`; }).join('')
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button><button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
-    + `<button role="menuitem" data-pc-key="add" disabled>${svg.plus}<span>Add macro</span></button><div class="note">${project ? 'Adding and editing macros is not in this version yet.' : 'Macros belong to a project. Move this chat to one first.'}</div>`
+    + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
     + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
     + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
@@ -131,6 +157,8 @@ function fillMenu(menu, s) {
   const done = fn => () => { outer.closeMenu(true); fn(); };
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
+  menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
+  menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
   menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
 }
@@ -165,6 +193,8 @@ function sprintSection(s, workers, project) {
 }
 // bare: the chat dialog (#mdlBody). #645 r6 3: it keeps the sprint section, as the sprint card had there; the macro head,
 // its menu, the goal and the runs are the panes' only.
+// No macro actions (card, keys, Ctrl K) in the chat dialog or an archived chat: an archived chat runs nothing.
+const macroBare = (s, bare) => !!bare || !!s.archived;
 function macroCard(s, bare) {
   if (s.stub) return '';
   // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats).
@@ -172,7 +202,7 @@ function macroCard(s, bare) {
   // #645 r7, main's rule: an archived lead (its pane stays open) keeps the sprint section while a worker is left, and only
   // that: an archived chat runs nothing, so it gets the dialog's sprint-only card.
   if (s.archived && !workers.length) return '';
-  bare ||= s.archived;
+  bare = macroBare(s, bare);
   if (bare ? !workers.length && !s.sprintClosed : !s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (!bare) loadCard(s, project);
   const list = !bare && project && PCARD.macros.get(project.id), macros = list?.macros ?? [];
@@ -180,7 +210,7 @@ function macroCard(s, bare) {
   const main = macros.find(m => m.id === list?.last) ?? macros[0], live = main && last.get(main.id), on = live && LIVE.includes(live.state);
   const refusedMain = main?.kind === 'command' && s.mrefused;
   const head = !project ? `<button type="button" class="pc-main" disabled title="This chat has no project">${svg.play}<span>No project</span></button>`
-    : !main ? `<button type="button" class="pc-main" disabled title="Adding macros is not in this version yet">${svg.plus}<span>${list ? 'Add macro' : 'Macros'}</span></button>`
+    : !main ? `<button type="button" class="pc-main" data-pc-add${addOff(project, list) ? ` disabled title="${list?.damaged ? DAMAGED : 'The macros did not load yet'}"` : ' title="Add a command or prompt for this project"'}>${svg.plus}<span>${list ? 'Add macro' : 'Macros'}</span></button>`
     : on ? `<button type="button" class="pc-main" data-pc-stop="${esc(live.id)}" data-state="${live.state}"${live.state === 'running' ? ` title="Stop ${esc(main.name)}"` : ` disabled title="${live.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>${svg.stop}<span>${esc(main.name)}</span>${since(live.started)}</button>`
     // #645 B1: one changed outside P9 never runs from here; the button opens the menu, which shows what it runs.
     : main.trusted === false ? `<button type="button" class="pc-main" data-pc-check data-more="pccheck-${esc(s.id)}" aria-haspopup="menu" title="${esc(main.name)} was changed outside P9: check what it runs in the menu">${macroIcon(main)}<span>${esc(main.name)}</span><em class="pc-edited">Check</em></button>`
@@ -235,6 +265,7 @@ function wire(p, s, bare) {
   p.querySelectorAll('[data-pc-out]').forEach(b => b.onclick = () => macroOutput(s, runOf(b.dataset.pcOut)));
   p.querySelectorAll('[data-pc-tail]').forEach(b => b.onclick = () => { PCARD.tails.has(b.dataset.pcTail) ? PCARD.tails.delete(b.dataset.pcTail) : PCARD.tails.add(b.dataset.pcTail); renderChats(); });
   p.querySelectorAll('[data-pc-menu]').forEach(b => b.onclick = () => macroMenu(s, b));
+  p.querySelectorAll('.pc-main[data-pc-add]').forEach(b => b.onclick = () => openForm(s, projectOf(s, (outer.S.projects || []).filter(p => !p.archived))));
   p.querySelectorAll('[data-pc-check]').forEach(b => b.onclick = () => macroMenu(s, b));
   p.querySelectorAll('[data-pc-move]').forEach(b => b.onclick = () => { const r = b.getBoundingClientRect(); outer.chatMenu(s.id, { x: r.left, y: r.bottom + 4 }, b); });
   const goal = p.querySelector('[name=pcGoal]');

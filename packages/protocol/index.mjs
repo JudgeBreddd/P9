@@ -64,3 +64,13 @@ export function paceOf(w, mins, now = Date.now()) {
   const elapsed = Math.min(1, Math.max(0, (len - (w.resetsAt - now)) / len)), gap = w.usedPercent - elapsed * 100;
   return { elapsed, gap, state: gap > PACE_GAP ? 'ahead' : gap < -PACE_GAP ? 'headroom' : 'on' };
 }
+// U11 macro keys: one written form of a shortcut (Ctrl, Alt, Shift, Meta, then the key), shared by the form's capture, the
+// key match and the daemon's store, so two orders are one key. From a key press: null for a held key's repeats, for AltGr
+// (its Ctrl+Alt types a character) and for a key a macro cannot use.
+const MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
+export function canonKey(x) {
+  if (typeof x === 'string') { const p = x.split('+'); return [...MODS.filter((m) => p.includes(m)), p.at(-1)].join('+'); }
+  if (!x || x.repeat || x.getModifierState?.('AltGraph')) return null;
+  const k = /^Key([A-Z])$/.exec(x.code)?.[1] ?? /^Digit(\d)$/.exec(x.code)?.[1] ?? (/^F([1-9]|1[0-2])$/.test(x.code) ? x.code : null);
+  return k && [x.ctrlKey && 'Ctrl', x.altKey && 'Alt', x.shiftKey && 'Shift', x.metaKey && 'Meta', k].filter(Boolean).join('+');
+}

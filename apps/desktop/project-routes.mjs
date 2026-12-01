@@ -45,6 +45,9 @@ export const projectRoutes = (uuid) => {
     search: ({ q, ...rest }) => typeof q === 'string' && q.length <= 200 && !Object.keys(rest).length && ['GET', '/chat/search?' + new URLSearchParams({ q })], // O200
     // U11 Macros (SECURITY.md § Macros): a project's list, and a chat's runs, Run, Stop, Output and goal line (the card).
     macros: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/projects/' + id + '/macros'],
+    // U11 PR3: the form's save (rev: the entry as the form opened it, left out for a new one) and Delete.
+    saveMacro: ({ id, macro, rev, fields, ...rest }) => uuid(id) && uuid(macro) && body(fields) && (rev === undefined || typeof rev === 'string') && !Object.keys(rest).length && ['PUT', '/projects/' + id + '/macros/' + macro, { ...fields, ...(rev !== undefined && { rev }) }],
+    deleteMacro: ({ id, macro, rev, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && !Object.keys(rest).length && ['DELETE', '/projects/' + id + '/macros/' + macro + '?' + new URLSearchParams({ rev })],
     macroRuns: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/macro-runs`],
     runMacro: ({ id, macro, rev, trigger, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && ['click', 'key'].includes(trigger) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/run`, { rev, trigger }],
     stopMacro: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/stop`, { run }],
