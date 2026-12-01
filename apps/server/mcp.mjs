@@ -5,6 +5,7 @@
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
+import { MACRO_TOOLS, createMacroTools } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -128,6 +129,7 @@ export const TOOLS = [
     input({ id: cardIdField, kind: { type: 'string', enum: KINDS }, text: { type: 'string', description: 'Markdown, at most ' + MAX_TEXT + ' bytes of UTF-8.' } }, ['id', 'kind', 'text'])],
   ['unpin_card', 'Remove a card pinned in this chat.', input({ id: cardIdField }, ['id'])],
   ...DELEGATE_TOOLS(input),
+  ...MACRO_TOOLS(input),
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 
 const RESOURCES = [
@@ -151,9 +153,9 @@ const spaceWords = (subject, error) => (error === 'empty'
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
-const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat']);
+const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros']);
 
-export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage }) {
+export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
 
   const need = () => { const settings = current(); if (!settings) throw new Error('settings-missing'); return settings; };
@@ -610,6 +612,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
+    ...(macros && createMacroTools({ chat, macros })),
     describe_mission: () => describeMission(),
     validate_registry: (args) => validate('registry', args.text),
     validate_space: (args) => validate('space', args.text),

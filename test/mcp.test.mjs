@@ -8,6 +8,7 @@ import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollD
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 import { parseSettings } from '../apps/server/mission.mjs';
+import { createMacroTools } from '../apps/server/macro-tools.mjs';
 // The real MCP SDK client (a dependency of the Claude adapter), so P9's hand-written server is held to what clients send.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
@@ -48,8 +49,8 @@ async function until(instance, match, after = 0) {
   throw new Error('event-timeout');
 }
 // A chat, the MCP entry its agent was handed, and the SDK client started from exactly that entry.
-async function agent(t, instance, provider = 'claude') {
-  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider });
+async function agent(t, instance, provider = 'claude', project) {
+  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider, ...(project && { project }) });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
   const { hit, cursor } = await until(instance, (event) => event.conversation === conversation && event.data?.content?.text?.startsWith('mcp:'));
   const [entry] = JSON.parse(hit.data.content.text.slice(4));
@@ -72,7 +73,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 63); // + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 64); // + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -781,4 +782,63 @@ test('MC-6 MC-9: add_section with set writes a whole section once; a bad button,
   const shown = (await call(instance, '/mission')).body;
   assert.equal(shown.space.find((entry) => entry.id === 'home').refresh, 300);
   assert.ok(shown.scripts.some((item) => item.id === 'home-up' && item.section === 'home'));
+});
+
+// U11 PR6a (SECURITY.md § Macros, S4): list_macros over real MCP reads the calling chat's project, under the agent lock too.
+test('U11 PR6a MCP list_macros: reads the chat\'s project, empty and with a macro saved on the desktop, under the agent lock too', async (t) => {
+  const instance = await start(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const { tool } = await agent(t, instance, 'claude', project);
+  assert.deepEqual(await tool('list_macros'), { project: 'Site', macros: [], runs: [], refused: 'macros-need-tmux', isError: false });
+  const saved = await call(instance, `/projects/${project}/macros/${globalThis.crypto.randomUUID()}`, 'PUT', { name: 'Check', kind: 'command', command: 'pnpm lint' },
+    { ...authenticated(instance.credentials), 'x-p9-op': globalThis.crypto.randomUUID() });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const listed = await tool('list_macros');
+  assert.deepEqual([listed.isError, listed.macros.map((m) => [m.name, m.kind, m.command, m.by])], [false, [['Check', 'command', 'pnpm lint', 'user']]], JSON.stringify(listed));
+  // A project id passed as an argument is ignored: the chat's own project is the only one read.
+  const other = (await call(instance, '/projects', 'POST', { name: 'Other', work: { kind: 'p9' } })).body.project.id;
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  assert.equal((await call(instance, `/projects/${other}/macros/${globalThis.crypto.randomUUID()}`, 'PUT', { name: 'Leak', kind: 'command', command: 'cat secrets' },
+    { ...authenticated(instance.credentials), 'x-p9-op': globalThis.crypto.randomUUID() })).status, 200);
+  const foreign = await tool('list_macros', { project: other });
+  assert.deepEqual([foreign.project, foreign.macros.map((m) => m.name)], ['Site', ['Check']], JSON.stringify(foreign));
+  // A chat in no project has no macros.
+  const loose = await agent(t, instance);
+  assert.equal((await loose.tool('list_macros')).error, 'no-project');
+});
+
+// U11 PR6a cut r1: list_macros hands back allowlisted fields only. A run's output tail (which can hold a secret), its tmux
+// session and pane, and any store field not listed never reach the agent.
+test('U11 PR6a list_macros unit: runs are metadata only, the output tail and unlisted fields are withheld', async () => {
+  const chat = { macroLink: { row: () => ({ project: 'p1' }) }, projects: { record: async () => ({ name: 'Site' }) } };
+  const macros = {
+    list: async () => ({ status: 200, macros: [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true, later: 'unlisted' }], last: 'm1' }),
+    runs: () => ({ status: 200, runs: [{ id: 'run1', chat: 'c1', project: 'p1', macro: 'm1', name: 'Deploy', command: 'make deploy', trigger: 'click', state: 'exited', why: 'exit',
+      session: 'p9-macro-x', pane: '%3', code: 0, tail: 'done\nTOKEN=FAKE-SECRET-7f3a91', started: 1, ended: 2, epoch: null }] }),
+  };
+  const result = await createMacroTools({ chat, macros }).list_macros({}, 'c1');
+  assert.deepEqual(result.runs, [{ id: 'run1', macro: 'm1', name: 'Deploy', trigger: 'click', state: 'exited', why: 'exit', code: 0, started: 1, ended: 2 }]);
+  assert.ok(!JSON.stringify(result).includes('FAKE-SECRET-7f3a91'), 'the output tail is withheld');
+  assert.deepEqual(result.macros, [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true }], 'unlisted macro fields are dropped');
+});
+
+// U11 PR6a cut r1: a chat moved to another project while its macros were read gets project-changed, never the old macros.
+test('U11 PR6a list_macros unit: a chat moved during the read gets project-changed and none of the old project\'s macros', async () => {
+  let project = 'old', release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let asked = false;
+  const chat = { macroLink: { row: () => ({ project }) }, projects: { record: async (id) => ({ name: id === 'old' ? 'Old' : 'New' }) } };
+  const macros = {
+    list: (id) => { asked = id; return held.then(() => ({ status: 200, macros: [{ id: 'm-old', name: 'Old deploy', kind: 'command', command: 'old-secret-deploy' }] })); },
+    runs: () => ({ status: 200, runs: [] }),
+  };
+  const pending = createMacroTools({ chat, macros }).list_macros({}, 'c1');
+  while (!asked) await new Promise(setImmediate);
+  assert.equal(asked, 'old');
+  project = 'new';
+  release();
+  const result = await pending;
+  assert.equal(result.error, 'project-changed', JSON.stringify(result));
+  assert.ok(!JSON.stringify(result).includes('old-secret-deploy') && !result.macros, 'none of the old project\'s macros');
 });
