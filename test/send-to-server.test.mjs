@@ -215,10 +215,14 @@ test('Send to server: the unused-chats check leaves a chat just moved in and the
   const { id } = await chat(laptop, 'hello');
   age(id);
   assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  // #654: the archive stops its idle agent; a move waits for that stop to end ("The chat is stopping").
+  for (let i = 0; i < 100 && (await listed(laptop, id)).state !== 'stopped'; i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await listed(laptop, id)).state, 'stopped', 'the archive stopped its agent');
   assert.equal((await call(laptop, '/chat/' + id + '/archive', 'POST', { archived: false })).status, 200);
   age(id);
   assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 0 })).status, 200);
-  assert.equal((await move(id)).status, 200);
+  const sent = await move(id);
+  assert.equal(sent.status, 200, JSON.stringify(sent));
   const moved = (await events(server, id)).filter((e) => e.type === 'archived');
   assert.equal(moved.length, 2, JSON.stringify(moved));
   const checks = await Promise.all([server, laptop].map((instance) => call(instance, '/auto-archive', 'POST', { hours: 72 })));
