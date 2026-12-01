@@ -347,7 +347,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
     // Read-only names are workspace paths; the second root has none.
     if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery);
+    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
@@ -716,7 +716,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { message = await c.req.json(); } catch { return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     // The caller closing its request (the relay exiting, the agent cancelling or ending) cancels an approval still waiting.
     const ended = new AbortController();
-    c.env.outgoing.once('close', () => ended.abort());
+    // close also follows a sent answer; only a request closed before its answer was written is a cancel. Work the call queued
+    // (a message, a paused sprint's prompt) keeps this check, so it must stay true after a normal answer.
+    c.env.outgoing.once('close', () => { if (!c.env.outgoing.writableFinished) ended.abort(); });
     await reloadSettings(); // as on every Mission request (M2), so an agent's settings.json edit counts at once
     if (!chat.mcpConversation(token)) return c.json({ error: 'login-required' }, 401); // the chat stopped while the body came in
     const answer = await mcp.handle(conversation, message, ended.signal);

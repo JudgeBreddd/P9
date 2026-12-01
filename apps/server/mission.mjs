@@ -585,7 +585,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const content = pieces.join('');
     if (!oneLineChange(file.content, content, kind === 'mark' ? 'mark' : 'review')) return refused;
     stillAuthorized();
-    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery);
+    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery, stillAuthorized);
     if (saved.kind !== 'saved') return { status: saved.kind === 'conflict' ? 409 : 500, ...saved };
     // O238: the write changed files the section's tiles and cards may read, so their next ask runs again, past the 30 s answer.
     for (const section of (await registry()).space) if ((section.checklists ?? []).some((record) => record.id === body.id)) for (const record of [...(section.data ?? []), ...(section.cards ?? [])]) tileRuns.delete(record.id);
@@ -607,7 +607,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const target = await notesRoot(body.root);
     if (target.error) return target;
     stillAuthorized();
-    const result = await guardedSave(target.root, body.path, body.hash, body.content, recovery);
+    const result = await guardedSave(target.root, body.path, body.hash, body.content, recovery, stillAuthorized);
     return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
   }
   async function notesCreate(body) {
@@ -840,7 +840,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (!EMPTY_ANSWER.test(current.content)) return { status: 409, error: 'no-empty-answer-line' };
     const content = current.content.replace(EMPTY_ANSWER, () => `A. ${body.answer.trim()}`);
     stillAuthorized();
-    const result = await guardedSave(workspace, relative, body.hash, content, recovery);
+    const result = await guardedSave(workspace, relative, body.hash, content, recovery, stillAuthorized);
     return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
   }
 
