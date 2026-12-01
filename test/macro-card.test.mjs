@@ -1,4 +1,4 @@
-// U11 Macros PR2, the card (chat-view.mjs macroCard): the sprint card generalized to every chat pane. The first test is
+// U11 Macros PR2, the card (macro-card.mjs macroCard, loaded by chat-view.mjs): the sprint card generalized to every chat pane. The first test is
 // real Electron with the sample data, its states handed in through the test door (window.__sprint); the second is the
 // real daemon and the fake agent: a prompt macro sent from the card carries its id, and the goal line is kept.
 import test from 'node:test';
@@ -255,7 +255,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   // Sprint: workers add the sprint section at the bottom, with Sprint view beside its title; the macros stay on top.
   await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: m[2].id }), MACROS);
   await set({ mrefused: null, mruns: [run(SERVE, 'Serve', 'running')] });
-  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Opus 5.5', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
+  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Default', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
   assert.equal(await card.locator('.pc-sprint .pc-sec').textContent(), 'SprintSprint view');
   assert.equal(await card.locator('.pc-sprint ~ *').count(), 0, 'the sprint section is not last');
   assert.equal(await card.locator('.pc-main[data-pc-stop]').count(), 1);
@@ -304,7 +304,7 @@ test('#645 r6 3: with Chat Focus off, a sprint lead opened from another focus ke
   await navRow.evaluate(b => b.click()); // Chat Focus off: the chat opens as a dialog
   const lead = page.locator('#mdl[open] #mdlBody .pane[data-id="s-claude-1"]');
   await lead.waitFor({ timeout: 10000 });
-  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Opus 5.5', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
+  await page.evaluate(() => window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', state: 'running', pending: null, live: false, model: 'Default', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', task: { item: 'A1 login form' }, events: [{ t: 'agent', text: 'On it.' }] }));
   const row = lead.locator('> .pcard .sp-row[data-sprint-open="w-1"]');
   await row.waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
   assert.equal(await row.count(), 1, 'the chat dialog has no sprint section');
