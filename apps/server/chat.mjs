@@ -2715,6 +2715,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
+    isLive: (id) => live.has(id),
+    // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
+    idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); return stopConversation(id, { quiet: true }).finally(() => idling.delete(id)); },

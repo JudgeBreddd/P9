@@ -2,10 +2,13 @@
 // minutes is stopped the quiet way (no settle macro), which frees its agent, relay and MCP servers. Its next prompt
 // resumes it, as any stopped chat's does. 61 minutes by default: past the 1 h prompt cache, so the resume pays no
 // cache it still had. Run every 5 minutes and when the setting is saved (server.mjs). "Used" is the chat list's own
-// (auto-archive.mjs): its newest message or agent event. Left running: a chat working, waiting on an answer, compacting,
-// in an unprompted run or with a background task still open, per chat.idleLive; one with a worker not stopped, or whose
-// sprint is paused; a worker whose lead is running and was used or is busy (a chat and its workers count as one, as in
-// auto-archive.mjs); one a scheduled prompt (not paused) is from or to.
+// (auto-archive.mjs): its newest message or agent event. A chat and its workers count as one, as in auto-archive.mjs:
+// the whole family stops together, and only when every running member is idle per chat.idleLive (not working, waiting
+// on an answer, compacting, in an unprompted run, with a background task open), none was used within the minutes, none
+// is in a paused sprint or a scheduled prompt (not paused), and none has an unsettled delegation. So a worker never loses
+// its place while its lead is in use.
+// ponytail: Claude chats only. Codex sends no background-task marks, so a Codex chat with a background terminal would
+// look idle and lose it; Codex memory is the shared-process change's job. Add Codex once it reports its tasks.
 import { unsettled } from './delegate.mjs';
 
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
@@ -16,20 +19,22 @@ export function idleStop({ chat, db, now = Date.now() }) {
   if (!minutes) return [];
   const ids = chat.idleLive();
   if (!ids.length) return [];
-  const before = now - minutes * 60_000, all = chat.list();
+  const before = now - minutes * 60_000, all = chat.list(), idle = new Set(ids);
   const byId = new Map(all.map((c) => [c.id, c]));
-  const busyParents = new Set(all.filter((c) => !['stopped', 'moved'].includes(c.state) && c.parent).map((c) => c.parent));
+  const root = (c) => { for (let n = 0; c.parent && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
+  const families = new Map();
+  for (const c of all) { const r = root(c); if (!families.has(r)) families.set(r, []); families.get(r).push(c); }
   let scheduled = new Set();
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
-  const idleSet = new Set(ids), done = [];
+  const quiet = (c) => idle.has(c.id) && c.provider === 'claude' && c.used <= before && !c.waiting && !c.unprompted && !c.paused && !scheduled.has(c.id)
+    && ((info) => !!info && !unsettled(info))(chat.info(c.id));
+  const done = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c || c.used > before || c.waiting || c.unprompted || c.paused || busyParents.has(id) || scheduled.has(id)) continue;
-    const lead = c.parent && byId.get(c.parent);
-    if (lead && !['stopped', 'moved'].includes(lead.state) && (lead.used > before || !idleSet.has(lead.id))) continue;
-    const info = chat.info(id);
-    if (!info || unsettled(info)) continue;
-    if (chat.stopIdle(id)) done.push(id);
+    if (!c || done.includes(id)) continue;
+    const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
+    if (family.some((m) => m.used > before) || !running.every(quiet)) continue;
+    for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id);
   }
   return done;
 }

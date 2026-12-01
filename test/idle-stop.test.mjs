@@ -26,23 +26,25 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   for (const id of [old, fresh]) await said(id, 'hello');
   await said(waiting, 'ask', 'question');
   await said(bg, 'bg-hold');
-  // A chat and the worker its agent opened, both idle: the worker stops, then at the next check the chat above it.
+  // Codex sends no background-task marks, so its chats are left to run.
+  const codex = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await said(codex, 'hello');
+  // A chat and the worker its agent opened, both idle: they stop together.
   const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   for (const id of [parent, child]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   // A worker idle past the minutes under a lead used just now: they count as one, so the worker keeps its place.
   const b = await agent(t, instance), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
   for (const id of [lead, kept]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
-  for (const id of [old, waiting, bg, parent, child, kept]) age(id);
+  for (const id of [old, waiting, bg, parent, child, kept, codex]) age(id);
 
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).body.stopped, 0);
   assert.equal(await state(old), 'live', 'Never stopped a chat');
 
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
-  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 2], JSON.stringify(saved.body));
-  assert.deepEqual(await settled([old, child, fresh, waiting, bg, parent]), ['stopped', 'stopped', 'live', 'live', 'live', 'live'], 'old, child, fresh, waiting, bg, parent');
-  // The next check takes the chat whose worker stopped in the last one.
-  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 1);
-  assert.deepEqual(await settled([parent, waiting, bg, lead, kept]), ['stopped', 'live', 'live', 'live', 'live'], 'parent, waiting, bg, lead, kept');
+  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 3], JSON.stringify(saved.body));
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex');
+  // The next check finds nothing new.
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
   assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');
 
   // A message into a stopped chat resumes it where it left off.
@@ -50,5 +52,5 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   await said(old, 'again', 'resumed');
   for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
-  console.log('PASS #646: 3 of 8 chats stopped over two checks (old, worker, then its lead); fresh, waiting, background-task chats and a worker under a used lead ran on; a message resumed one');
+  console.log('PASS #646: 3 of 9 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead and a Codex chat ran on; a message resumed one');
 });

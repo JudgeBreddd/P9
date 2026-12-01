@@ -238,6 +238,8 @@ export function createDelegate({ chat, allowed, usage }) {
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Delegation. Do the work in this chat, or ask the user to turn them on.' };
   const tooMany = (set) => ({ error: 'too-many-chats', detail: 'At most ' + set.max + ' running workers per chat (the user sets this in Settings > Delegation), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' });
+  // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
+  const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
   const running = (caller, family) => family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state)).length;
   // O174: a sprint lead is a chat with a Start record (sprint-start:<id>, its plan hash), open and not closed. Its chats are
   // the sprint's, not Delegation's: Settings > Delegation's Off, Workers per chat and rows (places) do not apply to them,
@@ -1119,7 +1121,7 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
-    const place = target.parent && ['stopped', 'moved'].includes(target.state) ? take(target.parent, args.chat) : null;
+    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(args.when && args.when !== 'auto' && { when: args.when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
@@ -1230,7 +1232,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // A stopped worker starts again to compact, so it takes a place under Workers per chat like send_chat (daemon-7),
     // held until the start is through and released on every outcome.
     const target = chat.info(args.chat);
-    const place = target?.parent && ['stopped', 'moved'].includes(target.state) ? take(target.parent, args.chat) : null;
+    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
     if (place?.error) return place;
     const result = await chat.command(args.chat, '/compact', caller).finally(() => place?.release());
     return result.status === 202 ? { chat: args.chat, action: 'compacting' } : { error: result.error };
@@ -1386,7 +1388,7 @@ export function createDelegate({ chat, allowed, usage }) {
       // S13: a paused sprint's worker takes no question (chat.mjs refuses it too); said now, not as an answer that never came.
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
-      const place = it?.parent && ['stopped', 'moved'].includes(it.state) ? take(it.parent, args.chat) : null;
+      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent, args.chat) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at its Workers per chat limit. Ask again later, or work it out yourself.' };
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});
