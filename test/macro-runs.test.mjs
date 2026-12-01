@@ -330,9 +330,10 @@ test('test 7: on the real chat ledger a failed exit write commits nothing and wa
   assert.match(log.split('\n')[0], /strict-tail/, 'with the first prompt after it');
 });
 
-test('test 7b: a chat deleted with a live run: the row ends with no event, no note and no throw', async (t) => {
+// A settle run (U11 hooks): a deleted chat's other runs are stopped by the poll (macro-hooks test 5).
+test('test 7b: a chat deleted with a live settle run: the row ends with no event, no note and no throw', async (t) => {
   const s = await setup(t), macros = make(s);
-  const started = await go(s, macros, await saved(s, macros, { command: 'sleep 0.3; exit 3' }));
+  const started = await go(s, macros, await saved(s, macros, { command: 'sleep 0.3; exit 3' }), 'settle');
   s.chats.delete(s.chat);
   const row = await ended(s, macros, started.run.id);
   assert.deepEqual([row.state, row.code], ['failed', 3]);

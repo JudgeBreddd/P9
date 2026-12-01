@@ -728,6 +728,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       }
     } finally { delivering.delete(lead); }
   }
+  // The cursor of the chat's newest user event, 0 for none: a hook's epoch (macros.mjs), read at the event.
+  const epochOf = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+  let macroHook = null; // createMacros().hooks (server.mjs: chat.macroHooks)
+  // U11 hooks: a chat's lifecycle generation, two counters: stop (Stop, archive, delete's stop, a move to another project)
+  // and turn (each prompt, as it claims the chat).
+  // A hook run carries what it read at its event, and its claim refuses once that has moved (macros.mjs run, #648 r2).
+  // ponytail: in memory, never pruned (two numbers per chat stopped or prompted since start); a restart ends every pending hook anyway.
+  const gens = new Map(), bump = (id, kind) => { const g = gens.get(id) ?? { stop: 0, turn: 0 }; g[kind] += 1; gens.set(id, g); };
   // The name of the mode last set on a chat's agent (its 'mode' event), so a sender not running still has one.
   const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
   // A7 sprint rules (SECURITY.md § Delegate): one text per parent chat, the sprint folder's rules.md (D3; before it, prefs
@@ -1552,8 +1560,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // One Stop per conversation: a second Stop (or shutdown) waits for the same cleanup, and the row stays 'stopping'
   // until it ends. The row then holds the real outcome; cleanup-failed keeps refusing prompts until a later Stop
   // confirms the scope is empty.
-  function stopConversation(id) {
+  // quiet: a handoff or a Send to remote, whose work goes on there: no settle hook.
+  function stopConversation(id, { quiet = false } = {}) {
     if (stops.has(id)) return stops.get(id);
+    bump(id, 'stop'); // a hook run still in preflight is refused at its claim
     const session = live.get(id), proc = session?.proc ?? failed.get(id), wasFailed = row(id)?.state === 'cleanup-failed';
     if (session) session.stopping = true;
     setState(id, 'stopping');
@@ -1561,6 +1571,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const result = session ? await stopSession(id, session) : proc ? await endTree(proc) : wasFailed ? await sweep() : 'stopped';
       settle(id, proc, result);
       emit(id, 'stopped', { result });
+      // U11 hooks: a real Stop (not shutdown's, nor a quiet one) runs the settle macro (macros.mjs).
+      if (result === 'stopped' && !closing && !quiet) { try { macroHook?.settle(id); } catch {} }
       return result;
     })().finally(() => stops.delete(id)));
     return stops.get(id);
@@ -1826,7 +1838,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);
@@ -2124,6 +2136,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (!['idle', 'running', 'stopped'].includes(row(id).state)) { release(); return refused(409, row(id).state); }
       }
       setState(id, 'turn');
+      bump(id, 'turn'); // U11 hooks: a settle asked before this prompt claimed the chat never starts (#648 r1b 2)
       const claim = randomUUID(); claims.set(id, claim);
       // O10: and the failed Send to remote's note, which a command does not carry or use up (its user event says command).
       const note = [movedNote(db, id), bare ? null : failedMoveNote(db, id)].filter(Boolean).join('') || null; // read before this message's own user event
@@ -2453,7 +2466,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       }
       const cwd = await startOf(conversation).catch(() => null);
       if (!cwd) return refused(409, 'folder-unavailable');
-      const result = await stopConversation(id);
+      const result = await stopConversation(id, { quiet: true }); // its work goes on in the terminal: no settle
       if (result !== 'stopped') return { status: 500, result };
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
@@ -2475,7 +2488,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         mode: (session?.back ?? session?.mode) ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === (session.back ?? session.mode)) ?? null : null,
         model: session?.models?.current ?? null, effort: effort ? { id: effort.id, value: effort.current } : null,
         profile: c.provider === 'claude' ? profileOf(id) : null, asks, busy: Boolean(session && (session.held.length || session.queued.length)), compacting: Boolean(session?.compacting), ...(goalNow(id) && { goal: goalNow(id) }),
-        asked: db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0 };
+        asked: epochOf(id) };
     },
     turnEnded: (hook) => { turnEndedHooks.add(hook); },
     turnFailed: (hook) => { turnFailedHooks.add(hook); },
@@ -2495,7 +2508,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       record: appendEvent, publish, park: parkStrict,
+      epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
+      gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
+      closing: () => closing, // shutdown has begun: a hook run still in preflight is refused at its claim
     },
+    macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     lastMode,
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
@@ -2727,7 +2744,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, workspace, ownership, row, emit, stopConversation, recovered, loose });
+      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose });
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
     })(),

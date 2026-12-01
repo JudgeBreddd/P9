@@ -489,12 +489,14 @@ test('O267 review 15: an Interrupt held while a start sets its model comes back 
 
 // #540 review 16 (O267b): a held message another chat or P9 sent (from) that comes back unsent is told as not sent; only
 // the user's own goes back in the box. Both are written into the ledger as the daemon writes them.
-test('O267b: a handed-back message another chat sent is told as not sent, not put in the box', { timeout: 120000 }, async (t) => {
+// #648: one a sprint Resume sent (why resumed) was sent, so it gets no notice.
+test('O267b: a handed-back message another chat sent is told as not sent, not put in the box; a resumed one is not told', { timeout: 120000 }, async (t) => {
   const { instance, id, launch, open, ends } = await setup(t, 'o267b-from');
   await until(async () => await ends() === 1, 'hello answered');
   const { page } = await launch(), chat = await open(page);
   const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
   const add = (data) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, 'unheld', JSON.stringify(data), Date.now());
+  add({ id: 'q-sent', text: 'sent at Resume', why: 'resumed' });
   add({ id: 'q-other', text: 'from another chat', why: 'stopped', from: 'p9' });
   add({ id: 'q-mine', text: 'mine', why: 'cancelled' });
   db.close();
@@ -502,5 +504,6 @@ test('O267b: a handed-back message another chat sent is told as not sent, not pu
   await until(async () => (await box()).includes('mine'), 'the user\'s own came back into the box');
   assert.equal(await box(), 'mine', 'the other chat\'s message stayed out of the box');
   await chat.pane.locator('.hist').getByText('Not sent (stopped): from another chat').waitFor({ timeout: 10000 });
+  assert.equal(await chat.pane.locator('.hist').getByText('sent at Resume').count(), 0, 'a message Resume sent was told as not sent');
   console.log('PASS O267b from: the box got only ' + JSON.stringify(await box()) + '; the other chat\'s message was told as not sent');
 });
