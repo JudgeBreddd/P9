@@ -230,7 +230,7 @@ async function preserveDraft(root, recovery, record) {
 
 // A new file only (Mission's New idea): the name must not exist (O_EXCL / FILE_CREATE), so it never replaces anything,
 // and the parent walk is the same no-symlink walk as resolveSafe. A failed write removes the half-written file.
-// A Buffer is written as it is (Mission's Brain dump files: the caller checked its name and size).
+// A Buffer is written as it is (Mission's Quick note files: the caller checked its name and size).
 export async function createFile(root, relative, content) {
   if (!Buffer.isBuffer(content)) {
     if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');
@@ -323,7 +323,8 @@ export async function renameFile(root, relative, name) {
 export async function moveFile(root, relative, to) {
   const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
   if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
-  const safe = await resolveSafe(root, relative), handles = [];
+  // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
+  const safe = await resolveSafe(root, relative, Infinity), handles = [];
   try {
     let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     handles.push(parent);
@@ -337,7 +338,12 @@ export async function moveFile(root, relative, to) {
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
     await link(safe.anchored, target);
     if ((await lstat(target)).ino !== safe.stat.ino) throw new Error('path-changed');
-    await unlink(safe.anchored);
+    try { await unlink(safe.anchored); } catch (error) {
+      // The source could not be removed (say its folder is read-only): take the new name away again, so the file is not
+      // left with two links, which every guarded read refuses. If that fails too, say so rather than the first error.
+      try { if ((await lstat(target)).ino === safe.stat.ino) await unlink(target); } catch { throw new Error('move-half-done', { cause: error }); }
+      throw error;
+    }
     await parent.sync();
     await safe.parent.sync();
   } finally { await Promise.all(handles.map((handle) => handle.close())); await safe.close(); }

@@ -151,7 +151,17 @@ absolute paths, names starting with a dot (`.obsidian`, `.git`) and links that l
 File protection there as in the workspace. A folder that holds the workspace, the home folder or P9's recovery folder
 is refused. Saves use the same guarded save as workspace files: a note changed on disk since you opened it is never
 overwritten without your say. Rename keeps the note in its folder and refuses a name that exists. The preview shows a
-note's HTML, links and images as text. A paired phone has the same access to the folder as the desktop.
+note's HTML, links and images as text. A paired phone has the same access to the folder as the desktop, except for the
+two writes below.
+
+A section's Quick note folder can also take one file of any type (`POST /mission/notes/attach`): a photo, a PDF, a
+document, an archive, a script or a page, kept as its bytes, at most 8 MiB. P9 checks the name, not the content: one
+name directly in that folder, not hidden, no control or reserved characters, not a name Windows keeps for a device
+(CON, NUL, COM1, ...) and not ending in a dot or space, and not a name File protection keeps. An existing name is
+refused, never replaced, and the file is never made executable on Linux or macOS. P9 never runs a kept file or shows it
+as a page: the file view reads it as text, and only image bytes are drawn as an image. On Windows a kept `.exe` is still
+an `.exe` to Explorer, as a downloaded one is. A folder list with `archive` can move one file it lists into that
+subfolder and back (`POST /mission/folder/archive`), never over a name. Both are desktop only: a paired phone gets 403.
 Chat Focus has a separate read-only exception for a validated In P9 project's files (threat model row MC-18).
 
 ## Mission pages with other schemes

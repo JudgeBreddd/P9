@@ -560,13 +560,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
   api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
   api.post('/mission/checklist', async (c) => reply(c, await mission.checklistSet(await json(c))));
-  api.post('/mission/folder/archive', async (c) => reply(c, await mission.folderArchive(await json(c))));
+  // Desktop only, like held-text: the phone has no Archive control, and a move is a write the phone has no need to make.
+  api.post('/mission/folder/archive', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.folderArchive(await json(c)))));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));
   api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
-  api.post('/mission/notes/attach', async (c) => reply(c, await mission.notesAttach(await json(c))));
+  // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
+  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
   api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));

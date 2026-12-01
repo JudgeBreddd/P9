@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
-// An app's repo and folder (K9 phase 8): repo is a GitHub link checked by the registry; folder is the app's cwd as a
+// An app's repo and folder: repo is a GitHub link checked by the registry; folder is the app's cwd as a
 // workspace path, given only when that folder is inside the workspace.
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting' };
 const APPS = [

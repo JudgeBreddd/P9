@@ -313,6 +313,10 @@ jobs:
       - name: Windows notes test
         if: ${{ !cancelled() && !inputs.files }}
         run: node --test test/mission-notes.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+      - name: Windows Quick note files and folder archive tests
+        if: ${{ !cancelled() && !inputs.files }}
+        # createFile with bytes, and renameNamed into another folder's handle (win32.mjs); the mode-bit checks skip on Windows.
+        run: node --test test/mission-notes-attach.test.mjs test/mission-folder-archive.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows file guard test
         if: ${{ !cancelled() && !inputs.files }}
         # BL9: Windows PowerShell 5.1 started from this pwsh 7 step inherits its module folders and fails to load Get-Acl's

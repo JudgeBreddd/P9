@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, readdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
-// Mission folder archive (K9 phase 8): a folder list with archive moves one of its files into that subfolder, and back.
+// Mission folder archive: a folder list with archive moves one of its files into that subfolder, and back.
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [{ title: 'Ideas', folders: [
   { id: 'ideas', title: 'Ideas', path: 'ideas', pattern: '*.md', archive: '_archive' },
@@ -88,10 +88,48 @@ test('folder archive: moves one listed file into the archive folder and back, ne
   assert.deepEqual([r.status, r.body.path], [200, 'old/v.md']);
   assert.deepEqual(await names(path.join(instance.directory, 'vault', 'old')), ['v.md']);
   assert.deepEqual((await archive(instance, { id: 'vault-ideas', path: 'old/v.md', back: true })).body.path, 'v.md');
+
+  // A recursive list does not walk its own archive folder: the archived file leaves the list and the count drops.
+  const deep = async () => (await call(instance, '/mission/folder?id=deep')).body;
+  const before = await deep();
+  assert.ok(before.files.some((f) => f.path === 'ideas/sub/deep.md'), 'subfolders are still walked');
+  r = await archive(instance, { id: 'deep', path: 'ideas/b.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_archive/b.md']);
+  const after = await deep();
+  assert.ok(!after.files.some((f) => f.path.includes('_archive')), JSON.stringify(after.files.map((f) => f.path)));
+  assert.equal(after.total, before.total - 1);
+  assert.equal((await archive(instance, { id: 'deep', path: 'ideas/_archive/b.md', back: true })).status, 200);
+
+  // Any size moves: a 3 MiB file is over the 2 MiB read limit, and a move reads no bytes.
+  const big = Buffer.alloc(3 * 1024 * 1024, 120);
+  await writeFile(path.join(ideas, 'big.md'), big);
+  r = await archive(instance, { id: 'ideas', path: 'ideas/big.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_archive/big.md']);
+  assert.ok((await readFile(path.join(box, 'big.md'))).equals(big));
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/big.md', back: true })).status, 200);
+  assert.ok((await readFile(path.join(ideas, 'big.md'))).equals(big));
+});
+
+// A source folder that cannot lose a name (read-only) while the archive folder can gain one: the move is undone, so the file
+// is not left with two links. POSIX modes only, and root ignores them.
+test('folder archive: a failed move leaves one file, in its old place', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'POSIX modes, not root' }, async (t) => {
+  const { chmod, stat } = await import('node:fs/promises');
+  const instance = await daemon(t, undefined, false, seed);
+  const ideas = path.join(instance.workspace, 'ideas'), box = path.join(ideas, '_archive');
+  await mkdir(box);
+  await chmod(ideas, 0o555);
+  t.after(() => chmod(ideas, 0o755));
+  const r = await archive(instance, { id: 'ideas', path: 'ideas/a.md' });
+  assert.equal(r.status, 403, JSON.stringify(r.body));
+  await chmod(ideas, 0o755);
+  assert.deepEqual(await names(box), [], 'the new link was taken away');
+  assert.equal((await stat(path.join(ideas, 'a.md'))).nlink, 1);
+  assert.equal((await call(instance, '/mission/folder/file?' + new URLSearchParams({ id: 'ideas', path: 'ideas/a.md' }))).status, 200, 'it still opens');
 });
 
 test('folder archive: the space check accepts a subfolder name only', async (t) => {
   const { FOLDER } = await import('../apps/server/mission-fields.mjs');
-  for (const good of ['_archive', 'old', 'Archive 2026']) assert.ok(FOLDER.archive.check(good), good);
-  for (const bad of ['', '.', '..', '.hidden', 'a/b', 'a\\b', '../x', 'C:', 'x'.repeat(65), 3, null]) assert.ok(!FOLDER.archive.check(bad), String(bad));
+  for (const good of ['_archive', 'old', 'Archive 2026', 'console']) assert.ok(FOLDER.archive.check(good), good);
+  for (const bad of ['', '.', '..', '.hidden', 'a/b', 'a\\b', '../x', 'C:', 'x'.repeat(65), 3, null,
+    'aux', 'NUL.d', 'com1 ', 'old.', 'old ', 'old\nfiles', 'tab\tname', '_private', 'Secrets']) assert.ok(!FOLDER.archive.check(bad), JSON.stringify(bad));
 });

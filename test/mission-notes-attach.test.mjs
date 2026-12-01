@@ -5,7 +5,7 @@ import { mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
-// Brain dump files (K9 phase 8): POST /mission/notes/attach {root, path, data} writes one new file of any type directly
+// Quick note files: POST /mission/notes/attach {root, path, data} writes one new file of any type directly
 // in a section's quick_note folder, as its bytes, never a replace, never executable, at most 8 MiB.
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [
@@ -57,7 +57,7 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   assert.equal(await readFile(path.join(inbox, 'taken.png'), 'utf8'), 'the first one\n');
 
   // Names Windows keeps for devices or cannot open (any case, with or without an ending), and names ending in a dot or space.
-  for (const name of ['CON', 'nul.txt', 'Aux.pdf', 'com1', 'LPT9.png', 'x.', 'x ', 'report.pdf.']) {
+  for (const name of ['CON', 'nul.txt', 'Aux.pdf', 'com1', 'LPT9.png', 'x.', 'x ', 'report.pdf.', 'con .txt', 'NUL  .tar.gz', 'line\nbreak.png', 'tab\there.png']) {
     r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(PNG) });
     assert.deepEqual([r.status, r.body.error], [400, 'request-refused'], name);
   }

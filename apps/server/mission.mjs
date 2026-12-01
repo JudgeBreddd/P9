@@ -10,7 +10,7 @@ import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fs
 import { readFile, listDirectory, guardedSave, createFile, createDirectory, renameFile, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
-import { ID, web, problem, unknownFields, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf } from './mission-fields.mjs';
+import { ID, web, problem, unknownFields, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf, portableName } from './mission-fields.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -474,7 +474,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   }
   // Folder lists (threat model row M2-a): a space item names a folder in the workspace or a notes root. The walk is
   // listDirectory's (no links, no locked names) with the notes limits; only names and times are read, plus, for match,
-  // the newest FOLDER_MATCHED files through readFile. A file opens only when this walk lists it.
+  // the newest FOLDER_MATCHED files through readFile. A file opens only when this walk lists it, and archive moves only one it lists.
   const FOLDER_MATCHED = 200;
   // Wall 15: a card's folder is listed under the card's ID, so the card can open its own files and no others.
   const folderItem = async (id) => (await registry()).space.flatMap((section) => [...section.folders, ...(section.cards ?? []).filter((card) => card.folder).map((card) => ({ ...card.folder, id: card.id }))]).find((folder) => folder.id === id);
@@ -492,7 +492,8 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
-        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH) folders.push(relative); }
+        // A list's own archive folder is not walked: an archived file leaves the list.
+        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && !(folder === base && entry.name === item.archive)) folders.push(relative); }
         else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs });
       }
     }
@@ -512,7 +513,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const { root, ...list } = await folderFiles(id);
     return list;
   }
-  // Folder archive (K9 phase 8): a folder list with archive moves one file listed directly in its folder into that subfolder;
+  // Folder archive: a folder list with archive moves one file listed directly in its folder into that subfolder;
   // back: true moves a file directly in the subfolder back. Either way a name already there is refused (409), never replaced.
   async function folderArchive(body) {
     if (!(fields(body, 'id,path') || (fields(body, 'back,id,path') && body.back === true)) || typeof body.path !== 'string' || body.path.length > 1024) return refused;
@@ -664,18 +665,16 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       throw error;
     }
   }
-  // Any file into a Quick note folder (K9 phase 8, Brain dump: photos, PDFs, documents, anything): one new file directly in
+  // Any file into a Quick note folder (photos, PDFs, documents, anything): one new file directly in
   // a section's quick_note folder, never a replace, never executable (createFile opens it 0644 under the umask). data is base64; at most 8 MiB (the
   // base64 fits under the body limit). P9 never renders a kept file as a page: /files answers JSON text and /files/image
   // checks image bytes itself, so an .html or .svg kept here is only bytes on disk.
   const ATTACH_LIMIT = 8 * 1024 * 1024;
-  // Names Windows keeps for devices, or that end in a dot or space: Explorer, sync tools and Node could not open or remove them.
-  const windowsOdd = (name) => /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i.test(name) || /[. ]$/.test(name);
   async function notesAttach(body) {
     if (!fields(body, 'data,path,root') || typeof body.root !== 'string' || typeof body.path !== 'string' || body.path.length > 1024 || typeof body.data !== 'string') return refused;
     const at = body.path.lastIndexOf('/'), name = body.path.slice(at + 1);
     const quick = (await registry()).space.some((section) => section.quick_note?.root === body.root && section.quick_note.path === body.path.slice(0, Math.max(at, 0)));
-    if (!quick || !name || name.length > 103 || name.startsWith('.') || /[\x00-\x1f\x7f\\:*?"<>|#^[\]]/.test(name) || windowsOdd(name)) return refused;
+    if (!quick || name.length > 103 || !portableName(name) || /[#^[\]]/.test(name)) return refused;
     if (body.data.length > Math.ceil(ATTACH_LIMIT / 3) * 4) return { status: 413, error: 'too-large' };
     if (body.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return refused;
     const bytes = Buffer.from(body.data, 'base64');
