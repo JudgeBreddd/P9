@@ -1681,7 +1681,7 @@ test('resume: a chat last in Full access comes back in it for a message with no 
 
 // #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
 // (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
-test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop and an archive, removed on delete', async (t) => {
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop and an archive, removed on delete or at the next start once archived', async (t) => {
   const instance = await start(t);
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
   const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
@@ -1722,5 +1722,13 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.equal((await call(instance, `/chat/${third}/delete`, 'POST', {})).status, 200);
   for (let i = 0; i < 50 && existsSync(thirdDir); i += 1) await new Promise((r) => setTimeout(r, 100)); // removed in the background
   assert.equal(existsSync(thirdDir), false, 'removed on delete');
-  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, kept across stop and archive, removed on delete');
+  // At the next start, archived chats' folders and folders of chats that are gone are removed; an open chat's stays.
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  const stray = path.join(root, 'aaaaaaaaaaaa'); await mkdir(stray);
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  const second = await restart(t, instance, 'state-2');
+  assert.ok(second);
+  for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray)); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(otherDir), existsSync(stray), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, 'in progress'], 'archived and gone removed at start; open kept');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop and archive, removed on delete, archived and leftover folders removed at the next start');
 });

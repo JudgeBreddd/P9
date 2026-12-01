@@ -432,13 +432,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return dir;
   };
   const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rm(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }).catch(() => {}); };
-  // #633: at start, the folders of chats that are gone.
+  // #633: at start (no agent runs yet), the folders of chats that are gone or archived, so archived chats hold no disk.
   const sweepTmp = () => {
     if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
-    const keep = new Set(db.prepare('SELECT id FROM conversations').all().map((c) => tmpName(c.id)));
+    const keep = new Set(db.prepare('SELECT id FROM conversations WHERE archived = 0').all().map((c) => tmpName(c.id)));
     for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {});
   };
-  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted.`;
+  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or archived and P9 restarts.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
