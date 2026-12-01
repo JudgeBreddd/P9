@@ -160,12 +160,14 @@ is trusted as you chose.
 
 ## P9 MCP server
 
-The agent in each of P9's chats gets a `p9` MCP server (threat model row 33). It reaches the daemon only through the
-desktop socket or pipe with a random token for that chat, which dies when the chat stops; the phone listener has no
-`/mcp` route. An agent in a P9 chat can change Mission buttons only while you let it edit files (not under the agent
+The agent in each of P9's chats gets a `p9` MCP server (threat model row 33), with a random token for that chat, which
+dies when the chat stops. An agent that takes HTTP MCP (Claude and Codex) calls the daemon's MCP listener itself: it is
+bound to 127.0.0.1 on a free port, serves only `/mcp`, needs the chat's token, and refuses any request that carries an
+Origin header, so a web page cannot use it. Any other agent gets a small relay that reaches the daemon through the
+desktop socket or pipe with the same token. The phone listener has no `/mcp` route. An agent in a P9 chat can change Mission buttons only while you let it edit files (not under the agent
 lock or File protection), never over an edit you made since its last read, and runs nothing without your yes in that
 chat: running a script and answering a needs-you item raise the chat's own approval prompt. An agent that can run
-shell commands can read its relay's token, as it can read the desktop's own connection file.
+shell commands can read its chat's token, as it can read the desktop's own connection file.
 
 The agent can pin text cards above its own chat's composer with `pin_card` and remove them with `unpin_card` (threat model
 row 42). A card is text only, at most 8 KB, and renders like an agent reply: raw HTML shows as text, a link as its text

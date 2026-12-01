@@ -165,7 +165,7 @@ const connection = acp.connectAgent(stream, {
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) } },
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.

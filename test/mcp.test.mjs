@@ -12,6 +12,7 @@ import { createMacroTools } from '../apps/server/macro-tools.mjs';
 // The real MCP SDK client (a dependency of the Claude adapter), so P9's hand-written server is held to what clients send.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
+import { StreamableHTTPClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const hash = (text) => createHash('sha256').update(text).digest('hex');
@@ -91,6 +92,45 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   await call(instance, `/chat/${conversation}/stop`, 'POST', {});
   assert.equal((await mcp(entry.env[1].value)).status, 401);
   console.log('PASS MCP: SDK client initialized and listed 37 tools; wrong, missing, cookie-only and stopped-chat tokens all 401');
+});
+
+test('MCP over HTTP (O316): an agent that takes HTTP MCP gets the loopback URL and its token, no relay; the SDK client works; a page, a wrong or a stopped token is refused', async (t) => {
+  const instance = await start(t);
+  await writeFile(path.join(instance.workspace, 'mcp-http'), ''); // the fake agent says it takes HTTP MCP
+  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'codex' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
+  const { hit } = await until(instance, (event) => event.conversation === conversation && event.data?.content?.text?.startsWith('mcp:'));
+  const [entry] = JSON.parse(hit.data.content.text.slice(4));
+  assert.equal(entry.type, 'http');
+  assert.equal(entry.name, 'p9');
+  assert.equal(entry.command, undefined, 'no relay process');
+  const url = new URL(entry.url);
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.equal(url.pathname, '/mcp');
+  assert.deepEqual(entry.headers.map(({ name }) => name), ['x-p9-mcp']);
+  const token = entry.headers[0].value;
+  assert.match(token, /^[0-9a-f]{64}$/);
+  const client = new Client({ name: 'p9-test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { 'x-p9-mcp': token } } }));
+  t.after(() => client.close());
+  assert.equal(client.getServerVersion().name, 'p9');
+  assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'validate_registry'));
+  const result = await client.callTool({ name: 'validate_registry', arguments: { text: '{"scripts":[{"id":"Bad"}]}' } });
+  assert.equal(JSON.parse(result.content[0].text).invalid[0].reason, 'malformed-record');
+
+  const post = (headers, body = { jsonrpc: '2.0', id: 1, method: 'ping' }, route = '/mcp', method = 'POST') => fetch(new URL(route, url), { method,
+    headers: { 'content-type': 'application/json', ...headers }, ...(method === 'POST' && { body: JSON.stringify(body) }) });
+  assert.equal((await post({ 'x-p9-mcp': token })).status, 200);
+  assert.equal((await post({ 'x-p9-mcp': token }, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+  assert.equal((await post({ 'x-p9-mcp': token, origin: 'http://127.0.0.1:' + url.port })).status, 403, 'a web page is refused even with the token');
+  for (const bad of [undefined, randomBytes(32).toString('hex'), token.toUpperCase()]) assert.equal((await post(bad === undefined ? {} : { 'x-p9-mcp': bad })).status, 401, String(bad));
+  assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/mcp', 'GET')).status, 405);
+  assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/health', 'GET')).status, 404, 'only /mcp is served here');
+  // The desktop socket's own /mcp still takes the relay's way in, with the same token.
+  assert.equal((await call(instance, '/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'ping' }, { 'x-p9-mcp': token })).status, 200);
+  await call(instance, `/chat/${conversation}/stop`, 'POST', {});
+  assert.equal((await post({ 'x-p9-mcp': token })).status, 401);
+  console.log('PASS MCP over HTTP: loopback ' + url.host + ', SDK client listed and called tools; Origin 403, bad/stopped token 401, GET 405');
 });
 
 test('MCP writes: File protection and the agent lock refuse them; the parser, a stale hash and a clashing ID keep the file', async (t) => {
