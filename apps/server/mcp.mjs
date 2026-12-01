@@ -545,7 +545,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return item && (await currentMission().named([item]))[0];
   };
   // Unrestricted mode (v0.1.6 U3, threat model row 33): the user turned the asks off, so the tool acts; every other check stays.
-  const allowed = (conversation, request, signal) => chat.loose(conversation) || chat.approve(conversation, request, signal);
+  // A call its agent already dropped (signal aborted: the HTTP request or relay closed) acts on nothing, even after a yes.
+  const allowed = async (conversation, request, signal) => !signal?.aborted
+    && (chat.loose(conversation) || await chat.approve(conversation, request, signal)) && !signal?.aborted;
   async function runScript(conversation, { id, args }, signal) {
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(id, 64) || (args !== undefined && !Array.isArray(args))) return { error: 'request-refused' };
@@ -564,6 +566,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     // The command the user allowed, not one the file holds now.
     const again = await lookup(id);
     if (!again || JSON.stringify(argv(again)) !== JSON.stringify(argv(item))) return { error: 'changed-since-allowed', detail: 'The button changed after the user allowed it; nothing ran.' };
+    if (signal?.aborted) return { error: 'cancelled', detail: 'The agent dropped the call; nothing ran.' };
     const { status: code, ...started } = await currentMission().run(id, { ...(args ? { args } : {}), confirm: true });
     if (!started.run) return started;
     const until = Date.now() + WAIT_MS;

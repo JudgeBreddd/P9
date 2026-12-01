@@ -718,6 +718,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const ended = new AbortController();
     c.env.outgoing.once('close', () => ended.abort());
     await reloadSettings(); // as on every Mission request (M2), so an agent's settings.json edit counts at once
+    if (!chat.mcpConversation(token)) return c.json({ error: 'login-required' }, 401); // the chat stopped while the body came in
     const answer = await mcp.handle(conversation, message, ended.signal);
     return answer ? c.json(answer) : c.body(null, accepted);
   };
@@ -1024,7 +1025,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const mcpApp = new Hono();
   mcpApp.onError(onError);
   mcpApp.use('*', hardening, async (c, next) => (c.req.header('origin') !== undefined ? c.json({ error: 'forbidden' }, 403) : next()));
-  mcpApp.post('/mcp', limit, (c) => mcpPost(c, c.req.header('x-p9-mcp'), 202));
+  // The token before the body: a caller without one (another local account) never gets the body read or held.
+  mcpApp.post('/mcp', (c, next) => (chat.mcpConversation(c.req.header('x-p9-mcp')) ? next() : c.json({ error: 'login-required' }, 401)), limit,
+    (c) => mcpPost(c, c.req.header('x-p9-mcp'), 202));
   mcpApp.all('/mcp', (c) => c.body(null, 405, { allow: 'POST' }));
   mcpApp.all('*', (c) => c.json({ error: 'not-found' }, 404));
   server.mcp = createServer(options, getRequestListener(mcpApp.fetch));

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, access, stat, readdir, unlink } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { request as httpRequest } from 'node:http';
 import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
@@ -125,12 +126,20 @@ test('MCP over HTTP (O316): an agent that takes HTTP MCP gets the loopback URL a
   assert.equal((await post({ 'x-p9-mcp': token, origin: 'http://127.0.0.1:' + url.port })).status, 403, 'a web page is refused even with the token');
   for (const bad of [undefined, randomBytes(32).toString('hex'), token.toUpperCase()]) assert.equal((await post(bad === undefined ? {} : { 'x-p9-mcp': bad })).status, 401, String(bad));
   assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/mcp', 'GET')).status, 405);
+  // No token, a body that never ends: refused before the body is read, so another local account cannot make P9 hold it.
+  const early = await new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method: 'POST', headers: { 'content-type': 'application/json', 'transfer-encoding': 'chunked' } }, resolve);
+    request.on('error', reject);
+    request.write('{"jsonrpc":"2.0",');
+  });
+  assert.equal(early.statusCode, 401);
+  early.destroy();
   assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/health', 'GET')).status, 404, 'only /mcp is served here');
   // The desktop socket's own /mcp still takes the relay's way in, with the same token.
   assert.equal((await call(instance, '/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'ping' }, { 'x-p9-mcp': token })).status, 200);
   await call(instance, `/chat/${conversation}/stop`, 'POST', {});
   assert.equal((await post({ 'x-p9-mcp': token })).status, 401);
-  console.log('PASS MCP over HTTP: loopback ' + url.host + ', SDK client listed and called tools; Origin 403, bad/stopped token 401, GET 405');
+  console.log('PASS MCP over HTTP: loopback ' + url.host + ', SDK client listed and called tools; Origin 403, bad/stopped token 401, tokenless open body 401 unread, GET 405');
 });
 
 test('MCP writes: File protection and the agent lock refuse them; the parser, a stale hash and a clashing ID keep the file', async (t) => {
