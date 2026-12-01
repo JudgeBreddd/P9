@@ -285,6 +285,7 @@ function trim(update) {
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath, state, ownership }) {
+  let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
@@ -1408,10 +1409,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
-    // mcpToken: what this chat's MCP relay sends (mcp.mjs); it lives only in the relay's environment and this map.
+    // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
     const session = { id: conversation.id, provider: conversation.provider, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
-    const mcpServers = socketPath ? [{ name: 'p9', command: process.execPath, args: [mcpRelay],
-      env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }] : [];
+    // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
+    // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
+    const mcpServers = () => (!socketPath ? []
+      : httpMcp && session.capabilities?.mcpCapabilities?.http ? [{ type: 'http', name: 'p9', url: httpMcp, headers: [{ name: 'x-p9-mcp', value: session.mcpToken }] }]
+      : [{ name: 'p9', command: process.execPath, args: [mcpRelay], env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }]);
     session.exited = new Promise((resolve) => {
       proc.child.once('exit', (code, signal) => {
         resolve();
@@ -1541,7 +1545,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
       else if (tmp) session.tmpNote = tmpText(tmp);
       if (conversation.session) {
-        const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers, ...extra, ...(_meta && { _meta }) }));
+        const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
         session.sessionId = conversation.session;
         // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
@@ -1563,7 +1567,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
         if (session.models) emit(conversation.id, 'config', configOf(session));
       } else {
-        const created = await bounded(session.agent.newSession({ cwd, mcpServers, ...extra, ...(_meta && { _meta }) }));
+        const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.sessionId = created.sessionId;
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
@@ -1933,7 +1937,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       try { return { status: 200, mimeType: type, data: (await readFile(path.join(imageDir, hash + EXT[type]))).toString('base64') }; }
       catch { return refused(404, 'not-found'); }
     },
-    // The P9 MCP server (mcp.mjs): which live chat a relay's token belongs to, or null.
+    // O316: the loopback MCP listener's URL (main.mjs), once it is bound; chats started after get it.
+    mcpUrl(url) { httpMcp = url; },
+    // The P9 MCP server (mcp.mjs): which live chat a relay's or agent's token belongs to, or null.
     mcpConversation(token) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
       let found = null;

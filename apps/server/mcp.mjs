@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile } from './mission.mjs';
@@ -267,7 +268,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     catch (error) { return { file, ...unparsable(error) }; }
     if (done.accepted && !done.accepted(all)) return { error: 'not-accepted', detail: 'Mission Control would drop it.', file, invalid: all.invalid };
     if (before !== undefined && !await keep(file, before)) return { error: 'save-failed', file, detail: 'P9 could not keep a copy of the space before adding section ids, so nothing was written.' };
-    const saved = await guardedSave(...(which === 'space' ? spaceAt(workspace, file) : [workspace, file]), disk.hash, text, recovery);
+    const saved = await guardedSave(...(which === 'space' ? spaceAt(workspace, file) : [workspace, file]), disk.hash, text, recovery, stillAuthorized);
     if (saved.kind === 'conflict') return { error: saved.reason, file, ...(saved.diskHash ? { diskHash: saved.diskHash } : {}) };
     if (saved.kind !== 'saved') return { error: 'save-failed', file, code: saved.code };
     return { file, ...done.changed, hash: saved.hash };
@@ -545,7 +546,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return item && (await currentMission().named([item]))[0];
   };
   // Unrestricted mode (v0.1.6 U3, threat model row 33): the user turned the asks off, so the tool acts; every other check stays.
-  const allowed = (conversation, request, signal) => chat.loose(conversation) || chat.approve(conversation, request, signal);
+  // A call its agent already dropped (signal aborted: the HTTP request or relay closed) acts on nothing, even after a yes.
+  const allowed = async (conversation, request, signal) => !signal?.aborted
+    && (chat.loose(conversation) || await chat.approve(conversation, request, signal)) && !signal?.aborted;
   async function runScript(conversation, { id, args }, signal) {
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(id, 64) || (args !== undefined && !Array.isArray(args))) return { error: 'request-refused' };
@@ -781,7 +784,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!(typeof id === 'string' || Number.isSafeInteger(id))) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
     const key = conversation + '\0' + JSON.stringify(id), controller = new AbortController();
     inflight.set(key, controller);
-    try { return { jsonrpc: '2.0', id, result: await dispatch(conversation, method, params, AbortSignal.any([signal, controller.signal])) }; }
+    // A dropped or cancelled call fails the same last-moment check a revoked phone does (authority.mjs): Mission's launch and
+    // guarded save and the settings writer call stillAuthorized() right before they act, so a call ended meanwhile acts on nothing.
+    const ended = AbortSignal.any([signal, controller.signal]);
+    try { return { jsonrpc: '2.0', id, result: await authority.run(() => !ended.aborted, () => dispatch(conversation, method, params, ended)) }; }
     catch (error) { return { jsonrpc: '2.0', id, error: error.rpc ?? { code: -32603, message: String(error.message ?? 'Internal error').slice(0, 200) } }; }
     finally { if (inflight.get(key) === controller) inflight.delete(key); }
   }

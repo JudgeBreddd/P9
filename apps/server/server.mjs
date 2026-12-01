@@ -347,7 +347,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
     // Read-only names are workspace paths; the second root has none.
     if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery);
+    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
@@ -706,20 +706,25 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
 
   const app = new Hono();
   app.onError(onError);
-  // The P9 MCP server (mcp.mjs): a chat's relay over the desktop socket, with that chat's token instead of the desktop
-  // cookie, so it comes before the desktop check. A stopped chat's token stops working.
-  app.post('/mcp', hardening, limit, async (c) => {
-    const conversation = ['unix', 'pipe'].includes(transport) ? chat.mcpConversation(c.req.header('x-p9-mcp')) : null;
+  // The P9 MCP server (mcp.mjs), with a chat's token instead of the desktop cookie, so it comes before the desktop check.
+  // A stopped chat's token stops working. Reached two ways: a chat's relay over the desktop socket (agents without HTTP
+  // MCP), and the loopback listener below (O316), which the agent itself calls, so no relay process runs per chat.
+  const mcpPost = async (c, token, accepted) => {
+    const conversation = chat.mcpConversation(token);
     if (!conversation) return c.json({ error: 'login-required' }, 401);
     let message;
     try { message = await c.req.json(); } catch { return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-    // The relay exits when its agent is done with it, which closes this request and cancels an approval still waiting.
+    // The caller closing its request (the relay exiting, the agent cancelling or ending) cancels an approval still waiting.
     const ended = new AbortController();
-    c.env.outgoing.once('close', () => ended.abort());
+    // close also follows a sent answer; only a request closed before its answer was written is a cancel. Work the call queued
+    // (a message, a paused sprint's prompt) keeps this check, so it must stay true after a normal answer.
+    c.env.outgoing.once('close', () => { if (!c.env.outgoing.writableFinished) ended.abort(); });
     await reloadSettings(); // as on every Mission request (M2), so an agent's settings.json edit counts at once
+    if (!chat.mcpConversation(token)) return c.json({ error: 'login-required' }, 401); // the chat stopped while the body came in
     const answer = await mcp.handle(conversation, message, ended.signal);
-    return answer ? c.json(answer) : c.body(null, 204);
-  });
+    return answer ? c.json(answer) : c.body(null, accepted);
+  };
+  app.post('/mcp', hardening, limit, (c) => (['unix', 'pipe'].includes(transport) ? mcpPost(c, c.req.header('x-p9-mcp'), 204) : c.json({ error: 'login-required' }, 401)));
   // O189: a running sprint script's note or queued prompt to its sprint's chats (sprint-hooks.mjs say), with its run's
   // token instead of the desktop cookie. Like /mcp: the desktop socket or pipe only, never the phone's listener.
   app.post('/script', hardening, limit, async (c) => {
@@ -925,6 +930,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (next.error) return next;
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
+      stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
       await replaceSettings(disk.text, parsed);
       return { settings: parsed };
     });
@@ -1016,6 +1022,18 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); clearInterval(archiveTimers[2]); });
   if (auth) server.remote = remoteListener();
+  // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
+  // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
+  // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
+  const mcpApp = new Hono();
+  mcpApp.onError(onError);
+  mcpApp.use('*', hardening, async (c, next) => (c.req.header('origin') !== undefined ? c.json({ error: 'forbidden' }, 403) : next()));
+  // The token before the body: a caller without one (another local account) never gets the body read or held.
+  mcpApp.post('/mcp', (c, next) => (chat.mcpConversation(c.req.header('x-p9-mcp')) ? next() : c.json({ error: 'login-required' }, 401)), limit,
+    (c) => mcpPost(c, c.req.header('x-p9-mcp'), 202));
+  mcpApp.all('/mcp', (c) => c.body(null, 405, { allow: 'POST' }));
+  mcpApp.all('*', (c) => c.json({ error: 'not-found' }, 404));
+  server.mcp = createServer(options, getRequestListener(mcpApp.fetch));
   server.editor = editor;
   return server;
 

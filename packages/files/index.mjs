@@ -325,7 +325,9 @@ function isPathConflict(error) {
     || ['unsafe-file', 'path-changed', 'binary-or-oversize'].includes(error.message);
 }
 
-export async function guardedSave(root, relative, expectedHash, content, recovery) {
+// ready (optional): run after any earlier save of the same file finishes and right before this one starts; it throws to
+// cancel, so a caller gone while it waited in line (a revoked device, a dropped agent call) writes nothing.
+export async function guardedSave(root, relative, expectedHash, content, recovery, ready) {
   if (typeof content !== 'string' || typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('invalid-save');
   if (!content.isWellFormed()) throw new Error('invalid-save');
   textFrom(Buffer.from(content));
@@ -333,7 +335,7 @@ export async function guardedSave(root, relative, expectedHash, content, recover
   // The daemon supplies its canonical startup root; do not follow a later root swap.
   const canonicalRoot = path.resolve(root);
   const key = path.join(canonicalRoot, relative);
-  const operation = (pending.get(key) ?? Promise.resolve()).then(() => save(canonicalRoot, relative, expectedHash, content, recovery));
+  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery); });
   const settled = operation.catch(() => {});
   pending.set(key, settled);
   try { return await operation; }

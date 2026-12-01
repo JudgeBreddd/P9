@@ -200,6 +200,11 @@ try {
       server.remote.listen(remote.port, '127.0.0.1', resolve);
     });
   }
+  // O316: the MCP listener for agents that take HTTP. A free port on 127.0.0.1; if it cannot bind, chats keep the relay.
+  try {
+    await new Promise((resolve, reject) => { server.mcp.once('error', reject); server.mcp.listen(0, '127.0.0.1', resolve); });
+    server.chat.mcpUrl('http://127.0.0.1:' + server.mcp.address().port + '/mcp');
+  } catch (error) { console.error(JSON.stringify({ event: 'P9_MCP_LISTEN_FAILED', code: String(error?.code ?? 'unknown').slice(0, 40) })); }
   if (!windows) await chmod(socketPath, 0o600);
   else lockPipe({ host: windowsHost, pipe: socketPath, env: childEnv() });
   // A second process must bind successfully before it may create credentials.
@@ -229,6 +234,7 @@ function stop() {
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
+  if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
   const usage = Promise.all(Object.values(polls).map((poll) => poll.close()));
   server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
@@ -241,6 +247,7 @@ function stop() {
       await drainSaves();
       await usage; // W2 FIX1: a usage read still opening closes its process before the exit
       server.closeAllConnections();
+      server.mcp.closeAllConnections();
       await gone;
       if (windows) await new Promise((resolve) => workspaceLock.close(resolve));
       else await workspaceLock?.close();

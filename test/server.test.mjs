@@ -57,7 +57,10 @@ test('real daemon: owner permissions, full-route login matrix, origin, CSRF and 
   assert.equal((await http({ socketPath, headers })).status, 200);
 
   const tcp = execFileSync('ss', ['-ltnpH'], { encoding: 'utf8' });
-  assert.equal(tcp.includes(`pid=${instance.child.pid},`), false, 'production has no TCP listener');
+  // O316: the one TCP listener is the MCP one, on 127.0.0.1 (SECURITY.md, P9 MCP server).
+  const mine = tcp.split('\n').filter((line) => line.includes(`pid=${instance.child.pid},`));
+  assert.equal(mine.length, 1, 'production has one TCP listener, the MCP one: ' + mine.join(' | '));
+  assert.match(mine[0], /\s127\.0\.0\.1:\d+\s/, 'and it is on 127.0.0.1 only: ' + mine[0]);
   const unix = execFileSync('ss', ['-lxnpH'], { encoding: 'utf8' });
   const owned = unix.split('\n').filter((line) => line.includes(`pid=${instance.child.pid},`));
   assert.equal(owned.length, 1);
