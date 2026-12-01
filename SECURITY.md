@@ -5,8 +5,11 @@ Every request, including HEAD, OPTIONS, unknown routes and WebSocket upgrades, n
 a desktop cookie. HTTP requests require the exact P9 host and origin. Mutating
 requests and upgrades also need a separate CSRF token. Nothing is publicly exempt.
 
-Production does not bind TCP unless Phase 10's opt-in loopback listener is turned on (see
-below); there, passkeys, enrollment, lock, revoke and reset are built. Tailscale deployment
+Production tries to bind one TCP listener of its own: the MCP listener on 127.0.0.1 (IPv4
+loopback, a random port), which serves only `POST /mcp` with a chat's token. If that bind
+fails, the daemon logs it and chats fall back to the stdio relay. Any other TCP needs Phase
+10's opt-in loopback listener (see below); there, passkeys, enrollment, lock, revoke and
+reset are built. Tailscale deployment
 is Phase 11.
 Proxy identity headers and a loopback source address never authenticate a caller.
 
@@ -247,7 +250,7 @@ belong to their later gates. Static build files are trusted installed applicatio
 The remote listener exists only when the daemon starts with `--remote-port` and
 `--remote-origin` (https, or `http://localhost` / `*.localhost` for tests). It binds
 127.0.0.1 only; `tailscale serve` is the one thing that puts it on the tailnet over HTTPS.
-Without both flags the only TCP listener is the MCP one on 127.0.0.1 (see P9 MCP server above), which serves only `/mcp` with a chat's token.
+Without both flags the only TCP listener is the MCP one on 127.0.0.1 (see the top of this file and P9 MCP server above): it serves only `POST /mcp` with a chat's token, and if its bind fails there is none and chats use the relay.
 
 Identity on that port is a per-device passkey (WebAuthn, user verification required,
 RP ID = the origin's host). Tailscale identity headers and `X-Forwarded-For` are never
