@@ -3,7 +3,6 @@
 // session in P9's own tmux server (terminals.mjs), so a run outlives a daemon restart. A failed run parks the end of its
 // output in the chat once. Prompt macros are stored here; sending them is the ordinary send path.
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -66,14 +65,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // The entries P9 can use, and whether that is the whole file. An entry that would be refused on save (a hand edit) is
   // left out of the list, and then the file is never written over: a save or delete would lose what P9 could not read.
   async function read(project) {
-    let text;
+    let text, list;
     try { text = await readFile(fileOf(project)); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true }; }
-    return parse(text);
-  }
-  // The file as it is now, read with nothing awaited (a claim's last look, below); null when it cannot be read.
-  const readNow = (project) => { try { return parse(readFileSync(fileOf(project))); } catch (error) { return error.code === 'ENOENT' ? { macros: [], whole: true } : null; } };
-  function parse(text) {
-    let list;
     try { list = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(text)); } catch {} // a byte that is not UTF-8 is damage, not U+FFFD
     const macros = Array.isArray(list) ? list.filter((m) => !macroError(m, true)) : [];
     // Two entries with one id: a save or delete by that id would change both.
@@ -343,9 +336,6 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       const now = link.row(chat) ?? hook?.at;
       if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state)) return refused(409, 'chat-changed');
       stillAuthorized();
-      // The entry as the file holds it now, for every trigger: a hand edit since the read above runs nothing (the trust hash
-      // would not see it; #650 r1 4). A file that cannot be read now refuses the run.
-      if (!readNow(at.project)?.macros.some((m) => m.id === mid && revOf(m) === rev)) return refused(409, 'macro-changed');
       const kept = hashes(at.project)[mid];
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
       if (hook && link.closing()) return refused(503, 'shutting-down');

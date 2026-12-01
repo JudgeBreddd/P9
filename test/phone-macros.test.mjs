@@ -40,11 +40,11 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   // The runs: answered here. The list is the daemon's as read above; another project's is empty.
   // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
   const sent = [], started = Date.now();
-  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null;
+  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0;
   let list = () => listed;
   const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
   const waitOn = (h) => { h.reached(); return h.gate; };
-  await page.route('**/chat/*/macro-runs', async (route) => { const snap = runs; if (holdRuns) { const h = holdRuns; holdRuns = null; await waitOn(h); } return json(route, 200, { runs: snap }); });
+  await page.route('**/chat/*/macro-runs', async (route) => { if (failRuns > 0) { failRuns--; return route.abort(); } const snap = runs; if (holdRuns) { const h = holdRuns; holdRuns = null; await waitOn(h); } return json(route, 200, { runs: snap }); });
   await page.route('**/projects/*/macros', (route) => json(route, 200, route.request().url().includes(project) ? list() : { macros: [] }));
   await page.route('**/chat/*/macros/*/run', async (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['run', mid, route.request().postDataJSON()]);
     if (holdRun) { const h = holdRun; holdRun = null; await waitOn(h); }
@@ -153,6 +153,26 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     await theme('event-horizon-prime');
     await page.locator('#events .msg.ask.open > div').first().scrollIntoViewIfNeeded();
     await shot(page, 'u11-phone-approval-spaces-dark');
+  });
+  // #650a r1 2: the run's end (a macro event) arrives, the read after it fails, the next one is healthy, and no other event
+  // follows. The sheet still goes back to Run, without being opened again. The event is handed to the phone's live read
+  // (wait=8000) here: the dev space has no tmux unit to end a real run. Last subtest: its cursor is past every real one.
+  await t.test('#650a r1 2: a failed read after a run ends is tried again: the sheet goes back to Run with no further events and no reopening', async () => {
+    let inject = null;
+    const live = (url) => url.pathname.endsWith('/chat/events') && url.searchParams.get('wait') === '8000';
+    await page.route(live, (route) => { if (!inject) return route.continue(); const event = inject; inject = null; return json(route, 200, { events: [event], cursor: String(event.cursor) }); });
+    runs = [{ id: 'run-20', macro: serve, state: 'running', trigger: 'phone', started }];
+    await page.click('#chips [data-macros]');
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${serve}"]`);
+    const ended = { ...runs[0], state: 'exited', code: 0, ended: Date.now() };
+    runs = [ended]; failRuns = 1;
+    inject = { cursor: 1e9, conversation: chat, type: 'macro', data: { run: ended } };
+    for (const end = Date.now() + 20000; Date.now() < end && (inject || failRuns);) await page.waitForTimeout(100);
+    assert.deepEqual([inject, failRuns], [null, 0], 'the run\'s end arrived and the read after it failed');
+    const back = page.locator(`#sheetBody [data-macro-run="${serve}"]`);
+    for (const end = Date.now() + 8000; Date.now() < end && !(await back.count());) await page.waitForTimeout(100);
+    assert.equal(await back.count(), 1, 'back to Run without the sheet opened again');
+    assert.match((await rows())[0][2], /^Finished · /);
   });
 
   console.log('PASS U11 PR6 phone: PUT, new PUT and DELETE 403 desktop-only; sheet listed 2 command macros (prompt left out), ran with rev, stopped the shown run, said why a run was refused');

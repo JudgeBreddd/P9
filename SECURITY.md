@@ -1715,10 +1715,7 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
 - **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only: its macros, whether each changed
   outside P9, and that chat's latest runs. It only reads, so it is allowed while the agent lock is on and during peer help.
-  Agents cannot add or run macros (that is PR6b's). Every run's claim, whatever started it (click, key, phone or the
-  settle hook), reads macros.json again with nothing awaited before it acts: an entry that no longer has the `rev` the run
-  was started with (a hand edit since the read leaves the trust hash alone) runs nothing (409 `macro-changed`), and a
-  file that cannot be read then refuses the run. An approval's text, on the desktop and the phone, is shown with its
+  Agents cannot add or run macros (that is PR6b's). An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
 - **The phone (S10, PR6a).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
   macros with their whole command and runs or stops them through the same run and stop routes (trigger `phone`, whatever

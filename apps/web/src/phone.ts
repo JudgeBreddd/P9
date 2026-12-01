@@ -882,7 +882,7 @@ function render() {
   const macros = !!project;
   // The open Macros sheet follows its chat's runs (each start and end is a macro event); another chat shown closes it.
   const shownMacros = macroSheet;
-  if (macroShown(shownMacros)) { if (picked !== shownMacros.chat) sheet.close(); else if (macroEvents(picked) !== shownMacros.seen) void readMacros(shownMacros); }
+  if (macroShown(shownMacros)) { if (picked !== shownMacros.chat) sheet.close(); else if (!shownMacros.asking && macroEvents(picked) !== shownMacros.seen) void readMacros(shownMacros); }
   chips.hidden = !plan.length && !showCards && !macros;
   chips.innerHTML = (macros ? '<button type="button" class="chip" data-macros>Macros ▸</button>' : '') + (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
   const run = digest().get(picked)?.run ?? 'idle';
@@ -1022,8 +1022,9 @@ async function openProject(id: string) {
 // Adding, editing and deleting them stay on the desktop (403 on this listener); a prompt macro is the desktop card's.
 const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet (#650 r1 5, 6): a reply acts only while this opening is still the open sheet. Its runs
-// are merged (mergeRun), so an older read never takes a run back; the list is the newest read's.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string };
+// are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
+// events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
+type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number };
 let macroSheet: MacroSheet | null = null;
 const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen;
 const macroEvents = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
@@ -1032,18 +1033,29 @@ const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'ru
   : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
 function openMacros(chat: string, project: string) {
   openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '' });
+  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0 });
 }
 async function readMacros(o: MacroSheet) {
-  const n = ++o.reads;
-  o.seen = macroEvents(o.chat);
+  const n = ++o.reads, seen = macroEvents(o.chat);
   let list: Json, runs: Json;
+  o.asking++;
   try { [list, runs] = await Promise.all([request('/projects/' + encodeURIComponent(o.project) + '/macros'), request('/chat/' + encodeURIComponent(o.chat) + '/macro-runs')]); }
-  catch { if (macroShown(o) && !o.list) one('#sheetBody').innerHTML = '<p class="empty">The macros could not be read. Close and open this sheet to try again.</p>'; return; }
+  catch {
+    o.asking--;
+    if (!macroShown(o)) return;
+    // Tried again in 2 s while this opening is shown, 5 times in a row at most; a new macro event or press asks again after.
+    const again = o.tries++ < 5;
+    if (again) setTimeout(() => { if (macroShown(o)) void readMacros(o); }, 2000);
+    if (!o.list) one('#sheetBody').innerHTML = `<p class="empty">The macros could not be read. ${again ? 'Trying again…' : 'Close and open this sheet to try again.'}</p>`;
+    return;
+  }
+  o.asking--;
   if (!macroShown(o)) return; // closed, or opened for something else meanwhile
+  o.tries = 0;
   for (const r of (runs.runs ?? []) as Json[]) o.runs = mergeRun(o.runs, r);
-  if (n > o.landed) { o.landed = n; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; }
+  if (n > o.landed) { o.landed = n; o.seen = seen; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; }
   drawMacros(o);
+  if (!o.asking && macroEvents(o.chat) !== o.seen) void readMacros(o); // an event that came while this read was out
 }
 function drawMacros(o: MacroSheet) {
   if (!o.list) return;

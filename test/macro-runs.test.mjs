@@ -788,17 +788,3 @@ test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phon
   assert.deepEqual((await call('/terminals')).body.terminals.filter((x) => x.id === terminal).map((x) => x.state), ['stopped']);
   db.exec('DROP TRIGGER no_stop');
 });
-
-test('U11 PR6a: macros.json edited by hand while a click run looks up its folders runs nothing, not the command read before', async (t) => {
-  const s = await setup(t), { gate, free } = held(), { gate: at, free: reached } = held();
-  const macros = make(s, { link: { ...s.link, cwd: async () => { reached(); await gate; return s.dir; } } });
-  const m = await saved(s, macros, { command: 'echo old > edited.txt' });
-  const pending = go(s, macros, m);
-  await at;
-  const file = path.join(s.dir, 'projects', s.project, 'macros.json');
-  await writeFile(file, (await readFile(file, 'utf8')).replace('echo old', 'echo new')); // the saved trust hash is left as it was
-  free();
-  const ran = await pending;
-  assert.equal(ran.error, 'macro-changed', JSON.stringify(ran));
-  assert.deepEqual([runs(s).length, existsSync(path.join(s.dir, 'edited.txt'))], [0, false]);
-});
