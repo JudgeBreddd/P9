@@ -322,10 +322,14 @@ test('O210: the phone shows a project\'s sprints, and Ask to start / close types
   assert.equal(await prompt(), `Close the sprint "Run" (sprint ${own}) with close_sprint.`);
   await page.unroute('**/projects/' + site);
 
-  // A question of several lines (start_sprint's, one script per line) is drawn line by line.
-  assert.equal((await call(server, '/chat/' + asker + '/prompt', { text: 'perm-json ' + JSON.stringify({ title: 'Start it. Scripts, one per line:\na (after-close): node a.mjs\nb (after-close): node b.mjs' }) })).status, 202);
+  // A question of several lines (start_sprint's, one script per line) is drawn line by line, and its spaces are kept
+  // (#650 r1 3: two spaces inside a quoted argument stay two, so it reads as it will run).
+  const question = 'Start it. Scripts, one per line:\na (after-close): node a.mjs\nb (after-close): cp "two  spaces.txt" "/tmp/out  dir/"';
+  assert.equal((await call(server, '/chat/' + asker + '/prompt', { text: 'perm-json ' + JSON.stringify({ title: question }) })).status, 202);
   await page.waitForSelector('#events .msg.ask.open', { timeout: 15000 });
-  assert.equal(await page.locator('#events .msg.ask.open > div').first().innerText(), 'Start it. Scripts, one per line:\na (after-close): node a.mjs\nb (after-close): node b.mjs');
+  assert.equal(await page.locator('#events .msg.ask.open > div').first().innerText(), question);
+  await page.locator('#events .msg.ask.open').scrollIntoViewIfNeeded();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-approval-spaces ' + (await page.screenshot()).toString('base64'));
 
   // O210 fix1 (Reviewer on #402): a reply for a sheet no longer open is dropped. Empty's GET is held; the sheet is closed
   // and Site's opened and drawn; Empty's reply then arrives and must not replace Site's rows, or Ask would go to Empty.

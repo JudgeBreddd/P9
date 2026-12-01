@@ -1717,9 +1717,6 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   outside P9, and that chat's latest runs. It only reads, so it is allowed while the agent lock is on and during peer help.
   Agents cannot add or run macros (that is PR6b's). An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
-- **The phone (S10, PR6a).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
-  macros with their whole command and runs or stops them through the same run and stop routes (trigger `phone`, whatever
-  the body says). Saving and deleting answer 403 `desktop-only` on the phone listener; prompt macros are not offered there.
 
 ## Repository checks
 

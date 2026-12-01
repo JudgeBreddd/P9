@@ -1,7 +1,7 @@
 import './phone-errors';  // O128: first, so it hears errors from everything after it
 import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open Plan sheet follows updates, keeping scroll and focus (O311)
 import type { EditorView } from 'codemirror';
-import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, mergeRun } from './helpers.mjs';
+import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
 import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
@@ -877,14 +877,8 @@ function render() {
   // O109: the pinned cards' chip can be closed; it stays closed for this chat until a card is added, changed or removed.
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
   const showCards = cards > 0 && pinSig !== localStorage.getItem('p9-pins-closed:' + picked);
-  // U11 PR6a: the Macros chip, on every project chat; a project with no macros opens the sheet's empty state.
-  const project = String(state.conversations.find((c) => c.id === picked)?.project ?? '');
-  const macros = !!project;
-  // The open Macros sheet follows its chat's runs (each start and end is a macro event); another chat shown closes it.
-  const shownMacros = macroSheet;
-  if (macroShown(shownMacros)) { if (picked !== shownMacros.chat) sheet.close(); else if (!shownMacros.asking && macroEvents(picked) !== shownMacros.seen) void readMacros(shownMacros); }
-  chips.hidden = !plan.length && !showCards && !macros;
-  chips.innerHTML = (macros ? '<button type="button" class="chip" data-macros>Macros ▸</button>' : '') + (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
+  chips.hidden = !plan.length && !showCards;
+  chips.innerHTML = (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
   const run = digest().get(picked)?.run ?? 'idle';
   // O59: the header names the model in #model, so this chat's picks are drawn first (else it names the last chat's model).
   renderPicks(picked);
@@ -995,8 +989,6 @@ one<HTMLElement>('#chips').onclick = (event) => {
   const target = event.target as Element;
   if (target.closest('[data-chip-close]')) { try { localStorage.setItem('p9-pins-closed:' + openId, pinSig); } catch {} render(); return; }
   if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; pinChat = openId; }
-  const project = String(state.conversations.find((c) => c.id === openId)?.project ?? '');
-  if (target.closest('[data-macros]') && project) void openMacros(openId, project);
 };
 one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target as Element).closest<HTMLElement>('[data-chip],[data-chat],[data-project]'); if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project); };
 // O210 (plan A): a project's heading opens its sprints, read from GET /projects/:id on the phone's own listener. Each
@@ -1017,69 +1009,6 @@ async function openProject(id: string) {
     return `<div class="sprint-row" data-sprint="${escape(s.lead)}"><span class="t"><b>${escape(s.title)}</b><small>${escape(said(s))}</small></span>${ask ? `<button type="button" class="quiet" data-sprint-ask="${ask}" data-lead="${escape(s.lead)}">Ask to ${ask}</button>` : ''}</div>`; }).join('')
     + '<p class="muted">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>'
     : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>';
-}
-// U11 PR6 (SECURITY.md § Macros, S10): a project chat's command macros, run and stopped here with the desktop's routes.
-// Adding, editing and deleting them stay on the desktop (403 on this listener); a prompt macro is the desktop card's.
-const LIVE_RUN = ['starting', 'running', 'ending'];
-// One opening of the Macros sheet (#650 r1 5, 6): a reply acts only while this opening is still the open sheet. Its runs
-// are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
-// events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number };
-let macroSheet: MacroSheet | null = null;
-const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen;
-const macroEvents = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
-const ENDED: Record<string, string> = { exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
-const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'running' ? 'Running since ' + clock(r.started) : r.state === 'starting' ? 'Starting…'
-  : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
-function openMacros(chat: string, project: string) {
-  openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0 });
-}
-async function readMacros(o: MacroSheet) {
-  const n = ++o.reads, seen = macroEvents(o.chat);
-  let list: Json, runs: Json;
-  o.asking++;
-  try { [list, runs] = await Promise.all([request('/projects/' + encodeURIComponent(o.project) + '/macros'), request('/chat/' + encodeURIComponent(o.chat) + '/macro-runs')]); }
-  catch {
-    o.asking--;
-    if (!macroShown(o)) return;
-    // Tried again in 2 s while this opening is shown, 5 times in a row at most; a new macro event or press asks again after.
-    const again = o.tries++ < 5;
-    if (again) setTimeout(() => { if (macroShown(o)) void readMacros(o); }, 2000);
-    if (!o.list) one('#sheetBody').innerHTML = `<p class="empty">The macros could not be read. ${again ? 'Trying again…' : 'Close and open this sheet to try again.'}</p>`;
-    return;
-  }
-  o.asking--;
-  if (!macroShown(o)) return; // closed, or opened for something else meanwhile
-  o.tries = 0;
-  for (const r of (runs.runs ?? []) as Json[]) o.runs = mergeRun(o.runs, r);
-  if (n > o.landed) { o.landed = n; o.seen = seen; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; }
-  drawMacros(o);
-  if (!o.asking && macroEvents(o.chat) !== o.seen) void readMacros(o); // an event that came while this read was out
-}
-function drawMacros(o: MacroSheet) {
-  if (!o.list) return;
-  const off = o.refused ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id);
-  morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
-      + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${off}>Run</button>`) + '</div>'; }).join('')
-    : '<p class="empty">No command macros in this project.</p>')
-    + `<p class="muted">${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
-}
-// Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
-const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
-  running: 'It is already running.', starting: 'It is starting.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
-async function macroPress(button: HTMLButtonElement) {
-  const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!);
-  button.disabled = true;
-  let error = '', ran: Json | null = null;
-  try { const result = await mutate(path + (run ? '/run' : '/stop'), run ? { rev: button.dataset.rev } : { run: button.dataset.run }); if (result.status >= 400) error = String(result.body.error ?? result.status); else ran = (result.body.run as Json | undefined) ?? null; }
-  catch (failure) { error = (failure as Error).message; }
-  if (!macroShown(o)) return; // a late reply leaves alone the sheet opened since
-  if (ran) o.runs = mergeRun(o.runs, ran);
-  o.said = error ? (run ? 'Not run. ' : 'Not stopped. ') + (MACRO_SAID[error] ?? error) : '';
-  drawMacros(o);
-  await readMacros(o);
 }
 // L3, P3: a turn that runs can be stopped from the top bar: a labelled Stop beside its working spinner (the composer's send button turns into Stop
 // only when the box is empty and nothing is queued). The route is the composer's and the desktop's: POST /chat/:id/cancel.
@@ -1118,8 +1047,6 @@ one('#sheetBody').addEventListener('click', async (event) => {
     const made = await madeChat(agent, make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {});
     if (made) openChat(made);
   }
-  const press = target.closest<HTMLButtonElement>('[data-macro-run],[data-macro-stop]');
-  if (press && macroShown(macroSheet) && !press.disabled) { void macroPress(press); return; }
   const ask = target.closest<HTMLElement>('[data-sprint-ask]'), open = projectOpen;
   if (ask && open) {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);
