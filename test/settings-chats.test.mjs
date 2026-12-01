@@ -991,7 +991,7 @@ test('Interrupt and send: a queued message sent with the bolt, or Ctrl+Enter, re
   await slowTurn(2);
   await box.fill('right now'); await box.press('Control+Enter');
   await agentSaid('echo:right now');
-  assert.deepEqual(await pane.evaluate((p) => ({ users: [...p.querySelectorAll('.msg.user')].map((m) => m.lastChild.textContent), queue: p.querySelectorAll('.queue .q').length })),
+  assert.deepEqual(await pane.evaluate((p) => ({ users: [...p.querySelectorAll('.msg.user:not([data-from])')].map((m) => m.lastChild.textContent), queue: p.querySelectorAll('.queue .q').length })),
     { users: ['hello', 'slow', 'queued one', 'slow', 'right now'], queue: 0 });
   // A prompt the daemon refuses (over 100,000 characters) comes back to the box instead of vanishing.
   const long = 'x'.repeat(100001);
