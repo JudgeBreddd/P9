@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
-// Brain dump photos and PDFs (K9 phase 8): POST /mission/notes/attach {root, path, data} writes one new image or PDF
-// directly in a section's quick_note folder; the type is the file's first bytes, never a replace, at most 8 MiB.
+// Brain dump files (K9 phase 8): POST /mission/notes/attach {root, path, data} writes one new file of any type directly
+// in a section's quick_note folder, as its bytes, never a replace, never executable, at most 8 MiB.
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [
   { title: 'Brain dump', quick_note: { root: 'vault', path: 'inbox' } },
@@ -35,14 +35,20 @@ const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(4
 const PDF = Buffer.from('%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n');
 const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(30)]);
 
-test('notes attach: a photo or PDF lands in the quick note folder, checked by its bytes, never replacing', async (t) => {
+test('notes attach: any file lands in the quick note folder as its bytes, never replacing', async (t) => {
   const instance = await daemon(t, undefined, false, seed);
   const inbox = path.join(instance.directory, 'vault', 'inbox');
 
-  for (const [name, bytes] of [['Receipt.png', PNG], ['IMG 0042.JPG', JPG], ['Lease.pdf', PDF], ['From phone.heic', HEIC]]) {
+  // Any type, as it is: photos, PDFs, documents, archives, scripts, a page, no ending, a name that says one type and holds another.
+  const KEPT = [['Receipt.png', PNG], ['IMG 0042.JPG', JPG], ['Lease.pdf', PDF], ['From phone.heic', HEIC],
+    ['notes.txt', Buffer.from('hello there, this is text')], ['lease.docx', Buffer.from('PK\x03\x04 word file')],
+    ['backup.tar.gz', Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3])], ['run.exe', Buffer.from('MZ\x90\x00')], ['setup.sh', Buffer.from('#!/bin/sh\necho hi\n')],
+    ['page.html', Buffer.from('<html><script>alert(1)</script></html>')], ['no-ending', PNG], ['fake.png', PDF], ['one.bin', Buffer.from([0])]];
+  for (const [name, bytes] of KEPT) {
     const r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(bytes) });
     assert.deepEqual(r, { status: 201, body: { path: 'inbox/' + name, hash: sha(bytes) } }, name);
     assert.ok((await readFile(path.join(inbox, name))).equals(bytes), name + ' has the same bytes');
+    if (process.platform !== 'win32') assert.equal((await stat(path.join(inbox, name))).mode & 0o111, 0, name + ' is not executable');
   }
 
   // Never replaces: the name is taken, the old file stays.
@@ -50,21 +56,14 @@ test('notes attach: a photo or PDF lands in the quick note folder, checked by it
   assert.deepEqual([r.status, r.body.error], [409, 'exists']);
   assert.equal(await readFile(path.join(inbox, 'taken.png'), 'utf8'), 'the first one\n');
 
-  // The type: a name P9 does not take, or bytes that are not what the name says.
-  for (const [name, bytes, error] of [['notes.txt', Buffer.from('hello there, this is text'), 'unsupported-type'], ['run.exe', PNG, 'unsupported-type'],
-    ['page.html', Buffer.from('<html><script>alert(1)</script></html>'), 'unsupported-type'], ['no-ending', PNG, 'unsupported-type'],
-    ['fake.png', PDF, 'not-that-type'], ['fake.pdf', Buffer.from('<html><body>not a pdf</body></html>'), 'not-that-type'], ['tiny.png', Buffer.from('89504e47', 'hex'), 'not-that-type']]) {
-    r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(bytes) });
-    assert.deepEqual([r.status, r.body.error], [415, error], name);
-  }
 
   // Size: over 8 MiB is refused before it is decoded or written.
   r = await call(instance, { root: 'vault', path: 'inbox/huge.pdf', data: 'A'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 4) });
   assert.deepEqual([r.status, r.body.error], [413, 'too-large']);
 
-  // Refused: not base64, not the quick note folder, a subfolder, climbing out, a dot name, odd characters, extra or missing keys.
+  // Refused: empty, not base64, not the quick note folder, a subfolder, climbing out, a dot name, odd characters, extra or missing keys.
   for (const body of [
-    { root: 'vault', path: 'inbox/x.png', data: 'not base64!' }, { root: 'vault', path: 'inbox/x.png', data: b64(PNG).slice(1) },
+    { root: 'vault', path: 'inbox/empty.txt', data: '' }, { root: 'vault', path: 'inbox/x.png', data: 'not base64!' }, { root: 'vault', path: 'inbox/x.png', data: b64(PNG).slice(1) },
     { root: 'vault', path: 'other/x.png', data: b64(PNG) }, { root: 'vault', path: 'inbox/sub/x.png', data: b64(PNG) },
     { root: 'vault', path: 'inbox/../x.png', data: b64(PNG) }, { root: 'vault', path: '../x.png', data: b64(PNG) }, { root: 'vault', path: '/etc/x.png', data: b64(PNG) },
     { root: 'vault', path: 'inbox/.x.png', data: b64(PNG) }, { root: 'vault', path: 'inbox/a:b.png', data: b64(PNG) }, { root: 'vault', path: 'inbox/', data: b64(PNG) },
@@ -79,7 +78,7 @@ test('notes attach: a photo or PDF lands in the quick note folder, checked by it
   assert.deepEqual([r.status, r.body.error], [404, 'no-such-folder']);
 
   // Nothing else was written anywhere.
-  assert.deepEqual((await readdir(inbox)).sort(), ['From phone.heic', 'IMG 0042.JPG', 'Lease.pdf', 'Receipt.png', 'sub', 'taken.png']);
+  assert.deepEqual((await readdir(inbox)).sort(), [...KEPT.map(([name]) => name), 'sub', 'taken.png'].sort());
   assert.deepEqual(await readdir(path.join(inbox, 'sub')), []);
   assert.deepEqual(await readdir(path.join(instance.directory, 'vault', 'other')), []);
   assert.deepEqual((await readdir(path.join(instance.directory, 'vault'))).sort(), ['inbox', 'other']);

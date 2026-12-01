@@ -664,31 +664,21 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       throw error;
     }
   }
-  // A photo or PDF into a Quick note folder (K9 phase 8, Brain dump): one new file directly in a section's quick_note
-  // folder, never a replace. data is base64. The type is read from the file's first bytes, not from what the page says,
-  // and the name's ending must match it; at most 8 MiB (the base64 fits under the body limit).
+  // Any file into a Quick note folder (K9 phase 8, Brain dump: photos, PDFs, documents, anything): one new file directly in
+  // a section's quick_note folder, never a replace, never executable (createFile opens it 0644 under the umask). data is base64; at most 8 MiB (the
+  // base64 fits under the body limit). P9 never renders a kept file as a page: /files answers JSON text and /files/image
+  // checks image bytes itself, so an .html or .svg kept here is only bytes on disk.
   const ATTACH_LIMIT = 8 * 1024 * 1024;
-  const ascii = (bytes, from, to) => bytes.subarray(from, to).toString('latin1');
-  const ATTACH = [
-    [/\.png$/i, (b) => ascii(b, 0, 8) === '\x89PNG\r\n\x1a\n'],
-    [/\.jpe?g$/i, (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
-    [/\.gif$/i, (b) => /^GIF8[79]a$/.test(ascii(b, 0, 6))],
-    [/\.webp$/i, (b) => ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 12) === 'WEBP'],
-    [/\.hei[cf]$/i, (b) => ascii(b, 4, 8) === 'ftyp' && /^(heic|heix|heim|heis|hevc|mif1|msf1)$/.test(ascii(b, 8, 12))],
-    [/\.pdf$/i, (b) => ascii(b, 0, 5) === '%PDF-'],
-  ];
   async function notesAttach(body) {
     if (!fields(body, 'data,path,root') || typeof body.root !== 'string' || typeof body.path !== 'string' || body.path.length > 1024 || typeof body.data !== 'string') return refused;
     const at = body.path.lastIndexOf('/'), name = body.path.slice(at + 1);
     const quick = (await registry()).space.some((section) => section.quick_note?.root === body.root && section.quick_note.path === body.path.slice(0, Math.max(at, 0)));
     if (!quick || !name || name.length > 103 || name.startsWith('.') || /[\x00-\x1f\x7f\\:*?"<>|#^[\]]/.test(name)) return refused;
-    const kind = ATTACH.find(([ending]) => ending.test(name));
-    if (!kind) return { status: 415, error: 'unsupported-type' };
     if (body.data.length > Math.ceil(ATTACH_LIMIT / 3) * 4) return { status: 413, error: 'too-large' };
     if (body.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return refused;
     const bytes = Buffer.from(body.data, 'base64');
     if (bytes.length > ATTACH_LIMIT) return { status: 413, error: 'too-large' };
-    if (bytes.length < 12 || !kind[1](bytes)) return { status: 415, error: 'not-that-type' };
+    if (!bytes.length) return refused;
     const target = await namedRoot(body.root);
     if (target.error) return target;
     stillAuthorized();
