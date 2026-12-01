@@ -13,6 +13,7 @@ import { createMacros } from '../apps/server/macros.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
+import { idleStop } from '../apps/server/idle-stop.mjs';
 
 const exec = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -267,4 +268,18 @@ test('test 11: a chat moved to another project while its settle run is in prefli
   assert.deepEqual(s.rows('settle'), [], 'it ran in the other project');
   assert.deepEqual(log.map((l) => l.why), ['lifecycle-changed']);
   assert.deepEqual(await s.lines(), []);
+});
+
+test('test 12: archiving an idle chat runs its settle macro before the archive stops its agent (#654 r1 1)', async (t) => {
+  const s = await daemon(t), log = refusals(t), id = await s.open();
+  s.chat.archived((chat) => setImmediate(() => idleStop({ chat: s.chat, db: s.db, only: chat }))); // as server.mjs
+  await s.save({ name: 'A', command: `echo A >> ${s.dir}/hook.log`, settle: true });
+  await turn(s, id, 'one');
+  assert.ok(s.chat.isLive(id));
+  assert.equal(s.chat.projects.chats.archive(id, { archived: true }).status, 200);
+  await ended(s, 'settle', 1);
+  await until('the archive stopped the agent', () => !s.chat.isLive(id), 10000, s);
+  assert.deepEqual(log.map((l) => l.why), [], 'the stop cancelled the settle macro');
+  assert.deepEqual(await s.lines(), ['A']);
+  console.log('PASS #654: an archived idle chat ran its settle macro, then its agent stopped');
 });
