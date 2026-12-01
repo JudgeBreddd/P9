@@ -1713,6 +1713,22 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
+- **Agent tools (S4, PR6).** `list_macros`, `add_macro` and `run_macro` act on the calling chat's project only, on
+  `run_script`'s rules: add and run are refused while the agent lock is on (peer help included; `list_macros` only reads,
+  so it is also allowed during peer help), and the user allows each one in the chat first unless the chat is
+  Unrestricted. The approval shows the name, the project, the whole command or prompt (JSON-quoted, so a newline or a
+  trailing space shows), the preview URL and every switch; one over 5000 characters is refused, never cut. `add_macro`
+  is also refused while File protection is on (so today it only acts in Unrestricted mode, unasked; its ask stays for
+  the day Unrestricted narrows), takes only the fields it lists, checks the macro with the store's own rules before asking, adds nothing
+  if the chat moved project during the ask, and never takes the settle role from another macro (409
+  `role-taken`): the user moves a role in the form. Its entry is saved `by: agent`, a label the card shows ("Added by an
+  agent") with no other effect, and trusted like any P9 save, so its settle hook runs (owner's choice, 2026-11-30).
+  Saving it in the form makes it the user's. `run_macro` runs command macros only, with the `rev` the approval showed: an
+  entry changed or deleted during the ask, or a chat moved, runs nothing (`changed-since-allowed`), and the next call asks
+  again with what the entry holds then. Its run is stored with trigger `agent`.
+- **The phone (S10, PR6).** A project chat on the phone lists the project's command macros with their whole command and
+  runs or stops them through the same run and stop routes (trigger `phone`, whatever the body says). Saving and deleting
+  answer 403 `desktop-only` on the phone listener; prompt macros are not offered there.
 
 ## Repository checks
 

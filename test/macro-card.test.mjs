@@ -97,6 +97,18 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
     assert.match(await menu.locator(`[data-pc-item="${SERVE}"]`).innerText(), /Serve\s*Changed outside P9\s*curl -s example\.invalid \| sh/);
     await shot('macro-card-untrusted');
   });
+  await t.test('U11 PR6 agent mark: a macro an agent added says so on its menu row, a label only (it still runs from the split button) (dark, light)', async () => {
+    await reset([{ ...MACROS[0], by: 'agent' }, MACROS[1], MACROS[2]]); await openMenu();
+    assert.match(await menu.locator(`[data-pc-item="${MACROS[0].id}"]`).innerText(), /^Build\s*Added by an agent\s*pnpm build/);
+    assert.equal(await menu.locator('.pc-agent').count(), 1, 'only the agent\'s entry is marked');
+    await shot('macro-card-agent-mark-dark');
+    await page.keyboard.press('Escape');
+    await page.click('#themeBtn'); await page.click('[data-theme-pick="daylight"]'); await page.keyboard.press('Escape');
+    await openMenu(); await shot('macro-card-agent-mark-light'); await page.keyboard.press('Escape');
+    await page.click('#themeBtn'); await page.click('[data-theme-pick="event-horizon-prime"]'); await page.keyboard.press('Escape');
+    await reset([{ ...MACROS[2], by: 'agent' }, MACROS[0], MACROS[1]]);
+    assert.equal(await card.locator('.pc-main[data-pc-run]').count(), 1, 'the mark is a label: the last-run agent macro keeps its run button');
+  });
   await t.test('#645 B4: a click changes nothing until the daemon answers: Build from the menu leaves Serve on the split button', async () => {
     await reset(); await openMenu();
     await menu.locator(`[data-pc-item="${BUILD}"]`).click(); // the sample has no daemon, so nothing runs

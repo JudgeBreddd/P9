@@ -783,7 +783,7 @@ function route(id: string) {
   if (changed) { one('#events').replaceChildren(); windowSize = 60; seenItems = 0; stuck = true; one<HTMLElement>('#jump').hidden = true; }
   render();
 }
-function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
+function openChat(id: string) { macroCount.clear(); window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
 const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean; stale?: boolean }>();
@@ -877,8 +877,14 @@ function render() {
   // O109: the pinned cards' chip can be closed; it stays closed for this chat until a card is added, changed or removed.
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
   const showCards = cards > 0 && pinSig !== localStorage.getItem('p9-pins-closed:' + picked);
-  chips.hidden = !plan.length && !showCards;
-  chips.innerHTML = (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
+  // U11 PR6: the Macros chip, on a project chat whose project has a command macro (read once per chat opened).
+  const project = String(state.conversations.find((c) => c.id === picked)?.project ?? '');
+  if (project && !macroCount.has(project)) { macroCount.set(project, 0); request('/projects/' + encodeURIComponent(project) + '/macros').then((b) => { macroCount.set(project, ((b.macros ?? []) as Json[]).filter((m) => m.kind === 'command').length); if (openId === picked) render(); }, () => {}); }
+  const macros = !!project && (macroCount.get(project) ?? 0) > 0;
+  // The open Macros sheet follows its chat's runs (each start and end is a macro event); another chat shown closes it.
+  if (sheet.open && macroGen === sheetGen) { if (picked !== macroAt.chat) sheet.close(); else if (macroEvents(picked) !== macroSeen) void openMacros(picked, macroAt.project); }
+  chips.hidden = !plan.length && !showCards && !macros;
+  chips.innerHTML = (macros ? '<button type="button" class="chip" data-macros>Macros ▸</button>' : '') + (plan.length ? ((p) => `<button type="button" class="chip plan-chip" data-chip>Plan ${p.done}/${plan.length} · <span class="chip-now">${esc(p.now)}</span> ▸</button>`)(planNow(plan)) : '') + (showCards ? `<button type="button" class="chip" data-chip>${cards} pinned ▸</button><button type="button" class="chip close" data-chip-close aria-label="Close the pinned cards until a new one comes">×</button>` : '');
   const run = digest().get(picked)?.run ?? 'idle';
   // O59: the header names the model in #model, so this chat's picks are drawn first (else it names the last chat's model).
   renderPicks(picked);
@@ -989,6 +995,8 @@ one<HTMLElement>('#chips').onclick = (event) => {
   const target = event.target as Element;
   if (target.closest('[data-chip-close]')) { try { localStorage.setItem('p9-pins-closed:' + openId, pinSig); } catch {} render(); return; }
   if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; pinChat = openId; }
+  const project = String(state.conversations.find((c) => c.id === openId)?.project ?? '');
+  if (target.closest('[data-macros]') && project) void openMacros(openId, project);
 };
 one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target as Element).closest<HTMLElement>('[data-chip],[data-chat],[data-project]'); if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project); };
 // O210 (plan A): a project's heading opens its sprints, read from GET /projects/:id on the phone's own listener. Each
@@ -1009,6 +1017,44 @@ async function openProject(id: string) {
     return `<div class="sprint-row" data-sprint="${escape(s.lead)}"><span class="t"><b>${escape(s.title)}</b><small>${escape(said(s))}</small></span>${ask ? `<button type="button" class="quiet" data-sprint-ask="${ask}" data-lead="${escape(s.lead)}">Ask to ${ask}</button>` : ''}</div>`; }).join('')
     + '<p class="muted">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>'
     : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>';
+}
+// U11 PR6 (SECURITY.md § Macros, S10): a project chat's command macros, run and stopped here with the desktop's routes.
+// Adding, editing and deleting them stay on the desktop (403 on this listener); a prompt macro is the desktop card's.
+// macroCount: each project's command macros as last read, for the chip; opening a chat reads them again.
+const macroCount = new Map<string, number>(), LIVE_RUN = ['starting', 'running', 'ending'];
+let macroGen = -1, macroAt = { chat: '', project: '' }, macroSaid = '', macroSeen = '';
+const macroEvents = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
+const ENDED: Record<string, string> = { exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
+const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'running' ? 'Running since ' + clock(r.started) : r.state === 'starting' ? 'Starting…'
+  : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
+async function openMacros(chat: string, project: string) {
+  if (!(sheet.open && macroGen === sheetGen)) { openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>'); macroGen = sheetGen; macroSaid = ''; }
+  macroAt = { chat, project }; macroSeen = macroEvents(chat);
+  const gen = sheetGen;
+  let list: Json, runs: Json;
+  try { [list, runs] = await Promise.all([request('/projects/' + encodeURIComponent(project) + '/macros'), request('/chat/' + encodeURIComponent(chat) + '/macro-runs')]); }
+  catch { if (gen === sheetGen) one('#sheetBody').innerHTML = '<p class="empty">The macros could not be read. Close and open this sheet to try again.</p>'; return; }
+  if (gen !== sheetGen) return; // closed, or opened for something else meanwhile
+  const macros = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'), off = runs.refused ? ' disabled' : '';
+  macroCount.set(project, macros.length);
+  const last = (id: unknown) => ((runs.runs ?? []) as Json[]).find((r) => r.macro === id);
+  morph(one('#sheetBody'), (macroSaid ? `<p class="macro-said" role="status">${escape(macroSaid)}</p>` : '') + (macros.length ? macros.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
+    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.by === 'agent' ? ' · <em class="macro-mark">Added by an agent</em>' : ''}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
+      + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${off}>Run</button>`) + '</div>'; }).join('')
+    : '<p class="empty">No command macros in this project.</p>')
+    + `<p class="muted">${runs.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
+}
+// Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
+const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
+  running: 'It is already running.', starting: 'It is starting.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
+async function macroPress(button: HTMLButtonElement) {
+  const { chat, project } = macroAt, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!);
+  button.disabled = true;
+  let error = '';
+  try { const result = await mutate(path + (run ? '/run' : '/stop'), run ? { rev: button.dataset.rev } : { run: button.dataset.run }); if (result.status >= 400) error = String(result.body.error ?? result.status); }
+  catch (failure) { error = (failure as Error).message; }
+  macroSaid = error ? (run ? 'Not run. ' : 'Not stopped. ') + (MACRO_SAID[error] ?? error) : '';
+  if (sheet.open && macroAt.chat === chat) await openMacros(chat, project);
 }
 // L3, P3: a turn that runs can be stopped from the top bar: a labelled Stop beside its working spinner (the composer's send button turns into Stop
 // only when the box is empty and nothing is queued). The route is the composer's and the desktop's: POST /chat/:id/cancel.
@@ -1047,6 +1093,8 @@ one('#sheetBody').addEventListener('click', async (event) => {
     const made = await madeChat(agent, make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {});
     if (made) openChat(made);
   }
+  const press = target.closest<HTMLButtonElement>('[data-macro-run],[data-macro-stop]');
+  if (press && macroGen === sheetGen && !press.disabled) { void macroPress(press); return; }
   const ask = target.closest<HTMLElement>('[data-sprint-ask]'), open = projectOpen;
   if (ask && open) {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);

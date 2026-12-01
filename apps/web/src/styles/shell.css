@@ -362,7 +362,7 @@ select option::checkmark{color:var(--primary)}
 /* #645 B1: each macro shows what it runs or sends, not only in a tooltip; one changed outside P9 says so */
 .lp-menu.pc-menu .pc-mi{display:flex;flex-direction:column;flex:1;min-width:0;gap:2px;text-align:left}
 .lp-menu.pc-menu .pc-cmd{display:block;max-height:9em;overflow:auto;font:11px/1.45 var(--font-mono,ui-monospace,monospace);color:var(--muted-foreground);white-space:pre-wrap;word-break:break-all}
-.pc-edited{font-style:normal;font-size:11px;color:var(--warn)}.pcard .pc-main .pc-edited{margin-left:6px}
+.pc-edited{font-style:normal;font-size:11px;color:var(--warn)}.pc-agent{font-style:normal;font-size:11px;color:var(--muted-foreground)}.pcard .pc-main .pc-edited{margin-left:6px}
 /* U11 PR3: a macro row's key hint and its gear (the form), beside the row's button */
 .lp-menu.pc-menu .pc-row{display:flex;align-items:flex-start;gap:2px}.lp-menu.pc-menu .pc-row>[data-pc-item]{flex:1;min-width:0}
 .lp-menu.pc-menu .pc-row kbd{flex:none;margin-left:auto}.lp-menu.pc-menu button.pc-gear{width:auto;flex:none;padding:7px}

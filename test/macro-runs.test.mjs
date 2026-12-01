@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
+import { createMacroTools } from '../apps/server/macro-tools.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { chromium } from '@playwright/test';
@@ -787,4 +788,114 @@ test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phon
   assert.equal(failed.body.components?.macros, 'cleanup-failed', JSON.stringify(failed.body));
   assert.deepEqual((await call('/terminals')).body.terminals.filter((x) => x.id === terminal).map((x) => x.state), ['stopped']);
   db.exec('DROP TRIGGER no_stop');
+});
+
+// U11 PR6: the agent tools (macro-tools.mjs) on this file's real tmux. allowed stands in for mcp.mjs's: Unrestricted (loose)
+// acts unasked; else each approval is kept and answer gives the user's reply (it may change things during the ask first).
+function agentTools(s, macros, { lock = false, loose = false, protection = false, answer = async () => true } = {}) {
+  const asked = [];
+  const chat = { lock: () => ({ on: lock }), macroLink: s.link, projects: { record: async (id) => (id === s.project ? { id, name: 'Site' } : null) } };
+  const allowed = async (_conversation, request) => loose || (asked.push(request), answer(request));
+  const tools = createMacroTools({ chat, macros, allowed, protection: () => protection });
+  return { asked, call: (name, args = {}) => tools[name](args, s.chat, new AbortController().signal) };
+}
+
+test('U11 PR6 lock refuses: run_macro and add_macro under the agent lock ask nothing and change nothing; list_macros still reads', async (t) => {
+  const s = await setup(t), macros = make(s), m = await saved(s, macros, { command: 'echo ran > lock.txt' });
+  const { asked, call } = agentTools(s, macros, { lock: true });
+  assert.equal((await call('run_macro', { id: m.id })).error, 'agent-lock-on');
+  assert.equal((await call('add_macro', { name: 'Test', kind: 'command', command: 'true' })).error, 'agent-lock-on');
+  assert.deepEqual([asked.length, runs(s).length, (await macros.list(s.project)).macros.length], [0, 0, 1]);
+  assert.deepEqual((await call('list_macros')).macros.map((x) => x.name), ['Build']);
+});
+
+test('U11 PR6 approval text uncut: run_macro and add_macro show the whole command, URL and switches; one too long to show is refused unasked', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const long = 'echo start; ' + 'printf x; '.repeat(380) + 'echo "the end"';
+  const m = await saved(s, macros, { command: long, url: 'http://localhost:5173/', openPreview: true });
+  const { asked, call } = agentTools(s, macros, { answer: async () => false });
+  assert.equal((await call('run_macro', { id: m.id })).error, 'not-allowed');
+  assert.ok(long.length > 3800 && asked[0].title.includes('Command: ' + JSON.stringify(long) + '\n'), 'the whole command, quoted');
+  assert.match(asked[0].title, /^P9 macros: run "Build" from the project "Site" in this chat's folder\.\n/);
+  assert.match(asked[0].title, /\nPreview URL: "http:\/\/localhost:5173\/"\nSwitches: Run when the chat settles: off; Open preview on run: on$/);
+  assert.equal(runs(s).length, 0, 'a no runs nothing');
+  const add = { name: 'Serve', kind: 'command', command: long, url: 'http://127.0.0.1:8080/', settle: true, openPreview: true };
+  assert.equal((await call('add_macro', add)).error, 'not-allowed');
+  assert.ok(asked[1].title.includes(JSON.stringify(long)), 'add: the whole command');
+  assert.match(asked[1].title, /^P9 macros: add the command macro "Serve" to the project "Site", marked as added by an agent\.\n/);
+  assert.match(asked[1].title, /Switches: Run when the chat settles: on; Open preview on run: on$/);
+  // Escaped for the approval, a command of newlines doubles: past 5000 characters it is refused, never cut.
+  const lines = await saved(s, macros, { name: 'Lines', command: 'echo a' + '\n'.repeat(3000) + 'echo b' });
+  assert.match((await call('run_macro', { id: lines.id })).reason, /too long to show the user in full/);
+  assert.match((await call('add_macro', { name: 'Lines', kind: 'command', command: 'echo a' + '\n'.repeat(3000) + 'echo b' })).reason, /too long to show the user in full/);
+  assert.equal(asked.length, 2, 'neither reached the user');
+});
+
+test('U11 PR6 changed-since-allowed: a macro edited during the ask runs nothing; the next call asks again and runs what it holds then', async (t) => {
+  const s = await setup(t), macros = make(s), m = await saved(s, macros, { command: 'echo first > ran.txt' });
+  let edit = true;
+  const { asked, call } = agentTools(s, macros, { answer: async () => {
+    if (edit) { edit = false; const now = (await macros.list(s.project)).macros[0]; assert.equal((await macros.save(s.project, m.id, { name: 'Build', kind: 'command', command: 'echo second > ran.txt' }, now.rev)).status, 200); }
+    return true;
+  } });
+  const changed = await call('run_macro', { id: m.id });
+  assert.equal(changed.error, 'changed-since-allowed', JSON.stringify(changed));
+  assert.equal(runs(s).length, 0, 'nothing ran');
+  assert.match(asked[0].title, /"echo first > ran\.txt"/);
+  const ran = await call('run_macro', { id: m.id });
+  assert.match(asked[1].title, /"echo second > ran\.txt"/, 'asked again with what it holds now');
+  assert.deepEqual([ran.run?.state, ran.run?.code, ran.run?.trigger], ['exited', 0, 'agent'], JSON.stringify(ran));
+  assert.equal((await readFile(path.join(s.dir, 'ran.txt'), 'utf8')).trim(), 'second');
+  // Deleted during the ask: the same answer.
+  const gone = await saved(s, macros, { name: 'Gone', command: 'echo gone > gone.txt' });
+  const del = agentTools(s, macros, { answer: async () => (await macros.remove(s.project, gone.id)).status === 200 });
+  assert.equal((await del.call('run_macro', { id: gone.id })).error, 'changed-since-allowed');
+  assert.equal(existsSync(path.join(s.dir, 'gone.txt')), false);
+});
+
+test('U11 PR6 run_macro: a prompt macro is refused unasked; Unrestricted runs without asking', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const prompt = (await macros.save(s.project, randomUUID(), { name: 'Ask', kind: 'prompt', text: 'Review' })).macro;
+  const asking = agentTools(s, macros);
+  assert.equal((await asking.call('run_macro', { id: prompt.id })).error, 'prompt-macro');
+  assert.equal((await asking.call('run_macro', { id: randomUUID() })).error, 'unknown-macro');
+  assert.equal(asking.asked.length, 0);
+  const m = await saved(s, macros, { command: 'echo loose' });
+  const loose = agentTools(s, macros, { loose: true });
+  const ran = await loose.call('run_macro', { id: m.id });
+  assert.deepEqual([ran.run?.state, loose.asked.length], ['exited', 0], JSON.stringify(ran));
+  assert.match(ran.run.tail, /loose/);
+});
+
+test('U11 PR6 add_macro: File protection and a refused field ask nothing; an added macro is the agent\'s, trusted; a moved chat adds nothing', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const body = { name: 'Test', kind: 'command', command: 'pnpm test', settle: true };
+  const locked = agentTools(s, macros, { protection: true });
+  assert.equal((await locked.call('add_macro', body)).error, 'file-protection-on');
+  const { asked, call } = agentTools(s, macros);
+  assert.equal((await call('add_macro', { ...body, key: 'Ctrl+K' })).error, 'request-refused', 'no key from an agent');
+  assert.equal((await call('add_macro', { ...body, kind: 'prompt' })).error, 'request-refused');
+  assert.equal(asked.length, 0);
+  const added = await call('add_macro', body);
+  assert.equal(added.action, 'added', JSON.stringify(added));
+  assert.deepEqual([added.macro.by, added.macro.trusted, added.macro.settle], ['agent', true, true]);
+  // The chat moved to another project during the ask: nothing is added.
+  const moving = agentTools(s, macros, { answer: async () => { s.chats.get(s.chat).project = randomUUID(); return true; } });
+  assert.equal((await moving.call('add_macro', { name: 'Late', kind: 'command', command: 'true' })).error, 'changed-since-allowed');
+  s.chats.get(s.chat).project = s.project;
+  assert.deepEqual((await macros.list(s.project)).macros.map((m) => m.name), ['Test']);
+  const loose = agentTools(s, macros, { loose: true });
+  assert.equal((await loose.call('add_macro', { name: 'Lint', kind: 'command', command: 'pnpm lint' })).action, 'added');
+  assert.equal(loose.asked.length, 0, 'Unrestricted adds without asking');
+});
+
+test('U11 PR6 role-taken: an agent never takes the settle role, asked or at the save', async (t) => {
+  const s = await setup(t), macros = make(s), first = await saved(s, macros, { name: 'Clean', command: 'true', settle: true });
+  const { asked, call } = agentTools(s, macros);
+  assert.equal((await call('add_macro', { name: 'Other', kind: 'command', command: 'true', settle: true })).error, 'role-taken');
+  assert.equal(asked.length, 0, 'refused before the user is asked');
+  // The store itself: a settle macro saved meanwhile (after the check, before the save) is not taken from either.
+  assert.equal((await macros.save(s.project, randomUUID(), { name: 'Other', kind: 'command', command: 'true', settle: true }, undefined, 'agent')).error, 'role-taken');
+  assert.deepEqual((await macros.list(s.project)).macros.map((m) => [m.name, m.settle, m.by]), [['Clean', true, 'user']]);
+  assert.equal(first.by, 'user');
 });

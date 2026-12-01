@@ -99,11 +99,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
     // A key is stored in canonKey's one order and compared that way with every entry, hand-written ones too (#647 r1 6).
     // released: the macros a role was taken from, by name, for the form's notice.
-    save: async (id, mid, body, rev) => (await project(id)) ?? serial(async () => {
+    // by: 'agent' from add_macro (macro-tools.mjs), the mark only; an agent's save never takes a role (409 role-taken).
+    save: async (id, mid, body, rev, by = 'user') => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
       if (body.key) body = { ...body, key: canonKey(body.key) };
-      const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by: 'user' };
+      const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by };
       if (!whole) return refused(409, 'macros-file-invalid');
       const was = macros.find((m) => m.id === mid);
       if (rev !== undefined && !was) return refused(404, 'unknown-macro');
@@ -120,6 +121,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
         if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
         return r;
       }), ...(was ? [] : [macro])];
+      if (by === 'agent' && lost.length) return refused(409, 'role-taken');
       // An approval this save does not match goes first, as on delete, whatever the file holds now.
       if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       await write(id, next);
