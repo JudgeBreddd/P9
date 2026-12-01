@@ -382,6 +382,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const reg = await registry(), waiting = await queue(), lasts = await lastOf();
     const strip = ({ id, title, icon, picture, desc = '', group = '', section, args = [], confirm = false, terminal = false, url = '' }) =>
       ({ id, title, ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), desc, group, ...(section ? { section } : {}), args: args.map((arg) => (typeof arg === 'string' ? arg : arg.choices ? { label: arg.label, choices: arg.choices } : arg.label)), confirm, terminal, url });
+    // An app's repo, and its folder (its cwd) as a workspace path for the file view: only when that folder is in the workspace.
+    const appOf = (record) => {
+      const where = record.cwd === undefined ? '' : path.relative(workspace, path.resolve(root(), record.cwd)).split(path.sep).join('/');
+      const folder = where && inside(workspace, path.resolve(root(), record.cwd)) ? where : '';
+      return { ...strip(record), ...(record.repo ? { repo: record.repo } : {}), ...(folder ? { folder } : {}) };
+    };
     // A button a checklist runs as its Apply is not drawn again as its own row; it still runs by ID through the checklist.
     const applies = new Set(reg.space.flatMap((section) => (section.checklists ?? []).map((item) => item.apply).filter(Boolean)));
     // A card's or data tile's feeder script and a card's title-bar buttons are not rows either; they come marked hidden, so a
@@ -391,7 +397,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     // A card file's version (its hash, cut short): an edit to the HTML changes the overview, so an open card draws again.
     const cardV = new Map();
     for (const item of reg.space.flatMap((section) => section.cards ?? [])) cardV.set(item.id, await readFile(workspace, item.html, SPACE).then((file) => file.hash.slice(0, 12), () => ''));
-    return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(strip), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
+    return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(appOf), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
      
       // Every field the parser kept goes to the page as it is (W-F), except a section's buttons (scripts above) and what P9 alone reads: a
       // log's path, a folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.

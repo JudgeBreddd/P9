@@ -62,6 +62,8 @@ export const RECORD = {
   tail: { type: 'array', items: 'string', check: strings, doc: 'Fixed arguments after the typed ones. Non-empty strings.' },
   cwd: relative('Where it runs, under settings.scripts_root (default: the workspace).'),
   url: { type: 'string', check: web, doc: 'Apps: an http(s) link opened after launch.' },
+  repo: { type: 'string', check: (value) => typeof value === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(value) && !/\/\.\.?$/.test(value),
+    doc: 'Apps: the app\'s GitHub repository, https://github.com/<owner>/<name> and nothing after it. The page shows a GitHub button that opens it.' },
   terminal: { type: 'boolean', check: flag, doc: 'Run in a new terminal window instead of capturing output.' },
   confirm: { type: 'boolean', check: flag, doc: 'Ask the user before every run.' },
   print_url: { type: 'boolean', check: flag, doc: 'Apps: run up to 30 s and open the last line it prints if it is an http(s) link.' },
