@@ -203,3 +203,33 @@ dialog.pj-dlg{max-width:min(540px,calc(100vw - 40px))}
 .pj-scripts .ss-warn{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--destructive);border-radius:8px;font-size:12.5px;line-height:1.45}
 .pj-scripts .ss-warn p{margin:0}
 .pj-scripts .ss-warn .acts{display:flex;gap:6px;justify-content:flex-end}
+/* U11 PR3: the macro form (macro-form.mjs), on this dialog's look */
+.mf-dlg [hidden]{display:none!important}
+.mf-dlg form{max-height:calc(100dvh - 40px);overflow:auto}
+/* Save, the reason a save is refused and the role note stay in view while the form scrolls */
+.mf-foot{position:sticky;bottom:-22px;z-index:1;display:grid;gap:10px;margin:0 -22px -22px;padding:12px 22px 18px;background:var(--popover);border-top:1px solid var(--border)}
+.mf-foot>.err:empty{margin-top:-10px}.mf-foot>[data-mf-roles]{margin:0;color:var(--foreground)}
+.mf-name{display:flex;gap:8px;align-items:center}.mf-name input{flex:1;min-width:0}
+.mf-ico{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:calc(var(--radius) - 2px);border:1px solid var(--border);background:transparent;color:var(--foreground);cursor:pointer}
+.mf-dlg :is(.mf-ico,.mf-icons,[data-mf-play]) svg{width:15px;height:15px}
+.mf-name [data-mf-play]{flex:none;display:inline-flex;gap:6px;align-items:center}
+.mf-icons{display:flex;flex-wrap:wrap;gap:4px;margin-top:-6px}
+.mf-icons label{position:relative;display:grid;place-items:center;width:30px;height:30px;border-radius:6px;cursor:pointer;color:var(--muted-foreground)}
+.mf-icons label:hover{background:color-mix(in oklch,var(--foreground) 5%,transparent)}
+.mf-icons label:has(input:checked){background:color-mix(in oklch,var(--primary) 14%,transparent);color:var(--foreground)}
+.mf-dlg :is(.mf-icons,.mf-seg) input{position:absolute;opacity:0;pointer-events:none}
+.mf-dlg :is(.mf-icons,.mf-seg) label:has(input:focus-visible){outline:2px solid var(--ring);outline-offset:1px}
+.mf-seg{display:inline-flex;width:max-content;padding:2px;border-radius:calc(var(--radius) - 2px);background:color-mix(in oklch,var(--foreground) 6%,transparent)}
+.mf-seg label{position:relative;padding:5px 16px;border-radius:calc(var(--radius) - 4px);font-size:13px;cursor:pointer;color:var(--muted-foreground)}
+.mf-seg label:has(input:checked){background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.18)}
+.mf-sw{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer}
+.mf-sw>span{flex:1;display:grid;gap:2px}.mf-sw b{font-weight:550;font-size:13.5px;color:var(--foreground)}.mf-sw small{font-size:12px;color:var(--muted-foreground);line-height:1.4}
+.mf-sw:has(input:disabled){cursor:default;opacity:.55}
+.mf-sw input{appearance:none;flex:none;position:relative;width:32px;height:18px;margin:0;border-radius:9px;background:color-mix(in oklch,var(--foreground) 20%,transparent);cursor:inherit;transition:background .15s}
+.mf-sw input::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.25);transition:transform .15s}
+.mf-sw input:checked{background:var(--primary)}.mf-sw input:checked::before{transform:translateX(14px)}
+.mf-sw input:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.mf-sws>.quiet{margin:6px 0 0}
+.mf-dlg .mf-del{margin-right:auto;color:var(--destructive)}
+.mf-ask{align-items:center;flex-wrap:wrap}.mf-ask span{margin-right:auto;font-size:13px;color:var(--foreground)}
+@media (prefers-reduced-motion:reduce){.mf-sw input,.mf-sw input::before{transition:none}}

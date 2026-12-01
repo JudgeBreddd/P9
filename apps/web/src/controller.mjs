@@ -30,7 +30,7 @@ let adminAsk = null;
 export function mountShell({ askAdmin } = {}) {
   // outer: mountShell's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
-    get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; },
+    get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; }, get cmds() { return cmds; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
     get addHalos() { return addHalos; }, get autoArchived() { return autoArchived; }, get readArchived() { return readArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
     get bottoms() { return bottoms; }, get busy() { return busy; }, get applyMode() { return applyMode; }, get modeShown() { return modeShown; }, get cardList() { return cardList; }, get chatImgs() { return chatImgs; },

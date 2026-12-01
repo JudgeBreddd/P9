@@ -62,11 +62,11 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await card.locator('[data-pc-move]').click();
   await page.locator('.lp-menu').waitFor({ timeout: 5000 }); await page.keyboard.press('Escape');
 
-  // Empty: a project with no macros. Add macro is shown, disabled, with a one-line hint.
+  // Empty: a project with no macros. Add macro is shown with a one-line hint (U11 PR3: it opens the form).
   await page.evaluate(() => window.__sprint.projects([{ id: 'p-shop', name: 'Shop', work: { kind: 'p9', folder: '' }, files: [], archived: false }]));
   await page.evaluate(() => window.__sprint.macros('p-shop', { macros: [], last: null }));
   await set({ project: 'p-shop' });
-  assert.deepEqual([await card.locator('.pc-main').innerText(), await card.locator('.pc-main').isDisabled()], ['Add macro', true]);
+  assert.deepEqual([await card.locator('.pc-main').innerText(), await card.locator('.pc-main').isDisabled()], ['Add macro', false]);
   assert.match(await card.locator('.pc-why').innerText(), /No macros yet/);
   await shot('macro-card-empty');
 
@@ -78,8 +78,8 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await menu.waitFor({ timeout: 5000 });
   const names = () => menu.locator('[data-pc-item] span:not(.pc-mi)').allInnerTexts();
   assert.deepEqual(await names(), ['Build', 'Review diff', 'Serve']);
-  assert.equal(await menu.locator('kbd').count(), 0, 'a key hint for a key that does nothing until PR3');
-  assert.equal(await menu.locator('button:has-text("Add macro")').isDisabled(), true);
+  assert.deepEqual(await menu.locator('kbd').allInnerTexts(), ['Ctrl Shift B'], 'U11 PR3: a macro with a key shows it');
+  assert.equal(await menu.locator('button:has-text("Add macro")').isDisabled(), false);
   assert.match(await menu.innerText(), /Project Controls[\s\S]*Sprint Setup[\s\S]*Open in Dev Focus[\s\S]*Runs on /);
   await shot('macro-card-menu');
   await page.keyboard.press('Escape');

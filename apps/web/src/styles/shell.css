@@ -363,6 +363,9 @@ select option::checkmark{color:var(--primary)}
 .lp-menu.pc-menu .pc-mi{display:flex;flex-direction:column;flex:1;min-width:0;gap:2px;text-align:left}
 .lp-menu.pc-menu .pc-cmd{display:block;max-height:9em;overflow:auto;font:11px/1.45 var(--font-mono,ui-monospace,monospace);color:var(--muted-foreground);white-space:pre-wrap;word-break:break-all}
 .pc-edited{font-style:normal;font-size:11px;color:var(--warn)}.pcard .pc-main .pc-edited{margin-left:6px}
+/* U11 PR3: a macro row's key hint and its gear (the form), beside the row's button */
+.lp-menu.pc-menu .pc-row{display:flex;align-items:flex-start;gap:2px}.lp-menu.pc-menu .pc-row>[data-pc-item]{flex:1;min-width:0}
+.lp-menu.pc-menu .pc-row kbd{flex:none;margin-left:auto}.lp-menu.pc-menu button.pc-gear{width:auto;flex:none;padding:7px}
 /* Phone width: the card folds (placeSprints) and keeps its run/stop half; the menu is a bottom sheet */
 .lp-menu.pc-sheet{bottom:0;max-width:none;max-height:70vh;overflow:auto;padding:8px 8px calc(12px + env(safe-area-inset-bottom));border-radius:calc(var(--radius) + 6px) calc(var(--radius) + 6px) 0 0}.lp-menu.pc-sheet button{padding:11px 12px}
 @media (prefers-reduced-motion:reduce){.pc-dot{animation:none!important}}
