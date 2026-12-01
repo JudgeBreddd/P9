@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } from '../apps/desktop/remote.mjs';
+import { askPreview, previewRelay } from '../apps/server/preview-sock.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
@@ -85,12 +86,47 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
   const tunnel = (await s.calls()).find(c => c.argv.includes('-L'));
   const ls = tunnel.argv.flatMap((arg, i) => arg === '-L' ? [tunnel.argv[i + 1]] : []);
   assert.deepEqual(ls.map(l => l.replace(/:\d+:/, ':P:')), ['127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'daemon.sock'),
-    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock')]);
+    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock'), '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'preview.sock')]);
   assert.equal(forwardPath('C:\\Users\\a\\p9-server\\h', 'daemon', true), forwardPath('c:\\users\\a\\p9-server\\h', 'daemon', true));
   assert.match(forwardPath('C:\\x', 'editor', true), /^\\\\\.\\pipe\\p9-remote-[0-9a-f]{20}-editor$/);
   await server.close();
   assert.ok(await gone(server.state));
   await assert.rejects(http({ socketPath: saved.socketPath, headers: authenticated(saved) }), 'the relay ends with the tunnel');
+});
+
+// U11 macro preview (SECURITY.md § Macros S9): the tunnel's third forward carries the server daemon's preview.sock, which joins
+// a connection only to a saved macro's preview port; the desktop relay (the one preview-ipc.mjs makes) serves the page here.
+test('Server mode macro preview: preview.sock is 0600, refuses a port no saved macro names, and the relay serves a saved one', { skip, timeout: 60000 }, async (t) => {
+  const instance = await daemon(t), s = await stage(instance);
+  const page = createServer((req, res) => res.end('page ' + req.url));
+  await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
+  t.after(() => page.close());
+  const port = page.address().port, idle = createServer();
+  await new Promise(resolve => idle.listen(0, '127.0.0.1', resolve));
+  const unused = idle.address().port; idle.close(); // a port nothing listens on, and that no macro names
+  const call = (route, method, body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method, body: JSON.stringify(body),
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() } }).then(r => ({ status: r.status, body: JSON.parse(r.text) }));
+  const project = (await call('/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  assert.equal(await mode(path.join(instance.state, 'preview.sock')), 0o600, 'preview.sock is not owner-only');
+  const server = await connectServer({ host: 'test-host', ssh: s.ssh, runtime: s.local });
+  t.after(() => server.close());
+  const sock = forwardPath(server.state, 'preview');
+  assert.equal(await askPreview(sock, port), 'refused', 'a port before any macro names it');
+  const put = await call(`/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url: `http://localhost:${port}/app` });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(await askPreview(sock, port), 'ok');
+  assert.equal(await askPreview(sock, unused), 'refused', 'a port no macro names');
+  // The relay binds 127.0.0.1 and carries the page (the server's own port is the page's here, so it takes another).
+  const relay = await previewRelay(sock, port);
+  t.after(() => relay.close());
+  assert.equal(relay.address().address, '127.0.0.1');
+  const got = await fetch(`http://127.0.0.1:${relay.address().port}/app?x=1`).then(r => r.text());
+  assert.equal(got, 'page /app?x=1');
+  // A relay made for a port no macro names serves nothing: the daemon's refusal closes the page's connection.
+  const wrong = await previewRelay(sock, unused);
+  t.after(() => wrong.close());
+  await assert.rejects(fetch(`http://127.0.0.1:${wrong.address().port}/`), 'the relay served a refused port');
+  console.log('PASS remote preview: 0600, refused before the macro and for another port, served through the third forward');
 });
 
 test('Server mode: host names ssh would read as options are refused before ssh runs', { skip }, async () => {
@@ -1233,11 +1269,12 @@ test('Server mode Dev Focus: the server\'s daemon runs one editor on editor.sock
   const instance = await editorDaemon(t, editor), s = await stage(instance);
   const server = await connectServer({ host: 'test-host', ssh: s.ssh, runtime: s.local });
   t.after(() => server.close());
-  // One ssh, two forwards: the daemon's socket and the editor's, both into the owner-only folder.
+  // One ssh, three forwards: the daemon's socket, the editor's and the macro preview's, all into the owner-only folder.
   const tunnel = (await s.calls()).find(c => c.argv.includes('-L'));
   assert.deepEqual(tunnel.argv.flatMap((arg, i) => (arg === '-L' ? [tunnel.argv[i + 1]] : [])), [
     path.join(server.state, 'daemon.sock') + ':' + path.join(s.server, 'p9-foundation', 'daemon.sock'),
-    path.join(server.state, 'editor.sock') + ':' + path.join(s.server, 'p9-foundation', 'editor.sock')]);
+    path.join(server.state, 'editor.sock') + ':' + path.join(s.server, 'p9-foundation', 'editor.sock'),
+    path.join(server.state, 'preview.sock') + ':' + path.join(s.server, 'p9-foundation', 'preview.sock')]);
   // Desktop only and exact: the route takes {} and nothing else.
   assert.equal((await daemonRequest(server.state, 'POST', '/dev/editor', { path: '/' })).status, 400);
   const started = await daemonRequest(server.state, 'POST', '/dev/editor', {}, undefined, 60000);
@@ -1261,7 +1298,7 @@ test('Server mode Dev Focus: the server\'s daemon runs one editor on editor.sock
   instance.child.kill('SIGTERM');
   await once(instance.child, 'exit');
   assert.ok(await refused(path.join(instance.state, 'editor.sock')), 'the editor server still answers after the daemon stopped');
-  console.log('PASS server editor: two forwards, one editor on a 0600 socket, token checked through the tunnel, writable checked there, ended with the daemon');
+  console.log('PASS server editor: three forwards, one editor on a 0600 socket, token checked through the tunnel, writable checked there, ended with the daemon');
 });
 
 test('Dev Focus in Server mode, in the window: the unavailable page names the server, Install there, then the server\'s files open and save', { skip, timeout: 300000 }, async (t) => {

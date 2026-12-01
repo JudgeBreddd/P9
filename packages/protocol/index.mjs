@@ -74,3 +74,11 @@ export function canonKey(x) {
   const k = /^Key([A-Z])$/.exec(x.code)?.[1] ?? /^Digit(\d)$/.exec(x.code)?.[1] ?? (/^F([1-9]|1[0-2])$/.test(x.code) ? x.code : null);
   return k && [x.ctrlKey && 'Ctrl', x.altKey && 'Alt', x.shiftKey && 'Shift', x.metaKey && 'Meta', k].filter(Boolean).join('+');
 }
+// U11 macro preview (SECURITY.md § Macros S8): a preview address is http(s) on this machine, no user or password, 2000
+// characters at most. -> { url, host, port } (port: the scheme's, 80 or 443, when none is written), or null. The store's
+// save check, the desktop's view and the daemon's preview.sock all read it from here.
+export function previewUrl(u) {
+  let x; try { x = typeof u === 'string' && u.length <= 2000 && new URL(u); } catch { return null; }
+  if (!x || !['http:', 'https:'].includes(x.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) || x.username || x.password) return null;
+  return { url: x, host: x.hostname.replace(/^\[|\]$/g, ''), port: Number(x.port) || (x.protocol === 'https:' ? 443 : 80) };
+}

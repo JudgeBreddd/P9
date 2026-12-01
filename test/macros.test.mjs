@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros, LIMITS } from '../apps/server/macros.mjs';
+import { previewUrl } from '../packages/protocol/index.mjs';
 import { createTerminals } from '../apps/server/terminals.mjs';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 
@@ -196,6 +197,10 @@ test('a preview address is http(s) on this machine; with no port written, its po
     assert.equal((await save({ url })).status, 200, url);
   for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000'])
     assert.equal((await save({ url })).error, 'bad-url', url);
+  // U11 preview (S8, S9): the same check gives the view its address and preview.sock its port and host.
+  assert.deepEqual(['http://localhost', 'https://localhost', 'http://[::1]:8080/x'].map((u) => { const p = previewUrl(u); return [p.host, p.port]; }),
+    [['localhost', 80], ['localhost', 443], ['::1', 8080]]);
+  for (const url of ['http://example.com:3000', 'http://user@localhost:3000', 'ws://localhost:3000', 'http://localhost/' + 'x'.repeat(2000), 7]) assert.equal(previewUrl(url), null, url);
 });
 
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {

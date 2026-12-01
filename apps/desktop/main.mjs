@@ -34,6 +34,7 @@ import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { cardsIpc } from './cards-ipc.mjs';
+import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
@@ -1348,6 +1349,7 @@ export async function createDesktop({ state, open } = {}) {
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
   });
   cardsIpc(outer);
+  previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL

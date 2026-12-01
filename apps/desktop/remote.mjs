@@ -1,5 +1,5 @@
 // Server mode (threat model row 50): the window talks to a P9 daemon on another machine through the user's own ssh.
-// One `ssh -N` forwards the server daemon's Unix socket, and its Dev Focus editor's (editor.sock), to
+// One `ssh -N` forwards the server daemon's Unix socket, its Dev Focus editor's (editor.sock) and its macro preview's (preview.sock), to
 // sockets in an owner-only folder here; that folder also gets the server's desktop.json, socket path rewritten, so every daemonRequest(state, ...) works unchanged.
 // ssh is run with fixed argv (no shell here) and BatchMode: keys or an agent only, never a password prompt. A remote with no
 // key gets one login with the password (ssh-login.mjs, threat model row 78); every call here then rides it (ControlPath).
@@ -115,7 +115,7 @@ function readServer(host, ssh, signal, script = READ) {
     let credentials;
     try { credentials = JSON.parse(rest.join('\n')); } catch { return reject(new Error('server-no-p9')); }
     if (!/^\/[\w./-]+$/.test(runtime) || runtime.includes('..') || typeof credentials?.cookie !== 'string' || typeof credentials.csrf !== 'string') return reject(new Error('server-no-p9'));
-    resolve({ remoteSocket: runtime + '/p9-foundation/daemon.sock', remoteEditor: runtime + '/p9-foundation/editor.sock', credentials: { cookie: credentials.cookie, csrf: credentials.csrf }, background: runtime.endsWith('/.local/share/p9/run'), slim });
+    resolve({ remoteSocket: runtime + '/p9-foundation/daemon.sock', remoteEditor: runtime + '/p9-foundation/editor.sock', remotePreview: runtime + '/p9-foundation/preview.sock', credentials: { cookie: credentials.cookie, csrf: credentials.csrf }, background: runtime.endsWith('/.local/share/p9/run'), slim });
   }));
 }
 
@@ -196,7 +196,8 @@ export function restartServer(host, ssh = 'ssh') {
 
 // connectServer({ host }) -> { state, host, close(), check(), background, slim }. slim: the small Temporary P9 there (U8). background: P9 there runs in background mode (row I1). check() is /health, re-reading the credentials after a server restart. state is a folder holding daemon.sock and editor.sock (the forwards) and desktop.json.
 // editor.sock answers only once Dev Focus has asked the server's daemon to start its editor (POST /dev/editor); ssh connects each forwarded socket when it is used.
-// editor: false leaves the editor forward off (the move's tunnel has no use for it).
+// editor: false leaves the editor and preview forwards off (the move's tunnel has no use for them). A server older than the
+// preview has no preview.sock: its forward stays unused (preview-ipc.mjs says server-old).
 // onDrop runs when the tunnel ends without close() (lid closed, network gone, server restarted); the caller reconnects.
 // signal: aborted when P9 quits, so a forward still waiting for /health is ended too, never left running on its own.
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
@@ -204,13 +205,14 @@ export function restartServer(host, ssh = 'ssh') {
 // reach the port; the server daemon's cookie still guards every route (threat model row 50, Windows).
 export async function connectServer({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
-  const { remoteSocket, remoteEditor, credentials, background, slim } = await readServer(host, ssh, signal);
+  const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
   const state = serverFolder(host, runtime), parent = path.dirname(state);
   await mkdir(state, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700); await chmod(state, 0o700);
-  const socketPath = forwardPath(state, 'daemon', tcp && WINDOWS), editorSocket = forwardPath(state, 'editor', tcp && WINDOWS);
+  const socketPath = forwardPath(state, 'daemon', tcp && WINDOWS), editorSocket = forwardPath(state, 'editor', tcp && WINDOWS), previewSocket = forwardPath(state, 'preview', tcp && WINDOWS);
   await rm(socketPath, { force: true });
   await rm(editorSocket, { force: true });
+  await rm(previewSocket, { force: true });
   const save = c => writeFile(path.join(state, 'desktop.json'), JSON.stringify({ ...c, socketPath }), { mode: 0o600 });
   await save(credentials);
   // A restarted server daemon has new credentials, so its /health answers 401; the forward itself survives (one ssh channel per
@@ -234,7 +236,7 @@ export async function connectServer({ host, ssh = 'ssh', runtime = process.env.X
   // Not -N: over a password login's control master (row 78) an ssh -N hands its forwards to the master and exits at once, so
   // the tunnel looked dead and P9 never connected. A session waiting on stdin keeps this ssh alive for as long as the
   // connection (its exit is still the drop), and the remote cat ends when it closes.
-  const ends = [[socketPath, remoteSocket], ...(editor ? [[editorSocket, remoteEditor]] : [])];
+  const ends = [[socketPath, remoteSocket], ...(editor ? [[editorSocket, remoteEditor], [previewSocket, remotePreview]] : [])];
   const relays = [], forwards = [];
   for (const [local, remote] of ends) {
     if (!tcp) { forwards.push('-L', local + ':' + remote); continue; }

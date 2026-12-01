@@ -1713,6 +1713,17 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
+- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as `p9:cards`). It loads
+  only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs in its own non-persist
+  partition with the sandbox on and no preload, and denies every permission, `window.open`, downloads and `<webview>`. The
+  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
+  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu.
+- **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `preview.sock` (mode 0600, its state
+  folder) is the tunnel's third forward. A connection's first line names a port; the daemon joins it to that port only
+  when a saved macro of any project has a preview address with that port, on the host that address names, and answers
+  `refused` otherwise. The desktop relay binds 127.0.0.1 only (that port when free, else any) and writes the port it was
+  made for, so the view reaches nothing else on the server. Same trust as the Dev Focus relay (row 50): any local process
+  can use the relay while the panel is open. A server from before the preview has no `preview.sock`; the panel says so.
 
 ## Repository checks
 

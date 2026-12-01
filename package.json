@@ -147,6 +147,7 @@
       "apps/server/agents.mjs",
       "apps/server/update.mjs",
       "apps/server/pieces.mjs",
+      "apps/server/preview-sock.mjs",
       "package.json",
       "!node_modules/@openai/**",
       "!node_modules/@anthropic-ai/**",
