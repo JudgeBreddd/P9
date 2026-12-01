@@ -1,0 +1,6 @@
+{
+  "name": "Focus timer",
+  "about": "A 25-minute focus timer with 5-minute breaks. It starts over if the page reloads or the tile changes view",
+  "author": "K9",
+  "size": { "w": 3, "h": 3 }
+}

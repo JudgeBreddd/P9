@@ -1,0 +1,60 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; display: grid; place-items: center; min-height: 150px; text-align: center; padding: 8px 4px; box-sizing: border-box; }
+  .mode { font-size: 13px; opacity: 0.7; }
+  .t { margin-top: 2px; font-size: 44px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .bar { margin: 8px auto 0; width: 160px; max-width: 100%; height: 6px; border-radius: 3px; background: color-mix(in oklab, currentColor 15%, transparent); overflow: hidden; }
+  .fill { height: 100%; width: 0; background: currentColor; opacity: 0.75; }
+  .btns { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  button { font: inherit; font-size: 13px; color: inherit; background: transparent; cursor: pointer; min-height: 32px;
+    padding: 4px 12px; border-radius: 8px; border: 1px solid color-mix(in oklab, currentColor 30%, transparent); }
+  button:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
+  button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  #go { border-color: currentColor; font-weight: 600; }
+  .done { margin-top: 6px; font-size: 13px; min-height: 1.3em; }
+</style>
+<div>
+  <div class="mode" id="mode">Focus</div>
+  <div class="t" id="t" role="timer" aria-live="off">25:00</div>
+  <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div></div>
+  <div class="done" id="say" role="status"></div>
+  <div class="btns">
+    <button type="button" id="go">Start</button>
+    <button type="button" id="reset">Reset</button>
+    <button type="button" id="swap">Break</button>
+  </div>
+</div>
+<script>
+  // No data and no storage (the frame has none): the timer lives only in this tile, so it starts over if the page
+  // reloads or the tile changes view. It counts to a fixed end time, so a slow or hidden tab doesn't make it drift.
+  const LEN = { Focus: 25 * 60000, Break: 5 * 60000 };
+  let mode = 'Focus', left = LEN.Focus, end = 0, tick = 0;
+  const $ = (id) => document.getElementById(id);
+  const mmss = (ms) => { const s = Math.ceil(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  const draw = () => {
+    const ms = end ? Math.max(0, end - Date.now()) : left;
+    $('t').textContent = mmss(ms);
+    $('fill').style.width = (100 - (ms / LEN[mode]) * 100) + '%';
+    $('mode').textContent = mode;
+    $('go').textContent = end ? 'Pause' : (left < LEN[mode] ? 'Resume' : 'Start');
+    $('swap').textContent = mode === 'Focus' ? 'Break' : 'Focus';
+    if (end && ms === 0) finish();
+  };
+  const stop = () => { clearInterval(tick); tick = 0; };
+  const set = (m) => { stop(); mode = m; left = LEN[m]; end = 0; draw(); };
+  const finish = () => {
+    const was = mode;
+    set(was === 'Focus' ? 'Break' : 'Focus');
+    $('say').textContent = was === 'Focus' ? 'Focus done. Time for a break.' : 'Break over. Ready to focus?';
+  };
+  $('go').onclick = () => {
+    $('say').textContent = '';
+    if (end) { left = Math.max(0, end - Date.now()); end = 0; stop(); }
+    else { end = Date.now() + left; tick = setInterval(draw, 250); }
+    draw();
+  };
+  $('reset').onclick = () => { $('say').textContent = ''; set(mode); };
+  $('swap').onclick = () => { $('say').textContent = ''; set(mode === 'Focus' ? 'Break' : 'Focus'); };
+  draw();
+</script>

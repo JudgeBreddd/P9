@@ -1,0 +1,46 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; display: grid; place-items: center; min-height: 140px; text-align: center; padding: 8px 4px; box-sizing: border-box; }
+  svg { width: 84px; height: 84px; display: block; margin: 0 auto; }
+  /* The lit part is always the bright one: on a light page the dark side is grey and the rim drawn. */
+  .dark { fill: light-dark(#55524c, color-mix(in oklab, currentColor 14%, transparent)); stroke: light-dark(#55524c, none); stroke-width: 1.5; }
+  .lit { fill: light-dark(#f6f3e8, color-mix(in oklab, currentColor 85%, transparent)); }
+  .n { margin-top: 10px; font-size: 15px; font-weight: 600; }
+  .t { margin-top: 4px; font-size: 12.5px; opacity: 0.7; }
+  /* K9's Minimal view (data-view="min"): one line, a small moon and its name. */
+  :root[data-view="min"] body { display: flex; align-items: center; gap: 8px; height: 100vh; min-height: 0; padding: 0 2px; text-align: left; }
+  :root[data-view="min"] body > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  :root[data-view="min"] svg { width: 22px; height: 22px; margin: 0; flex: none; }
+  :root[data-view="min"] .n { margin: 0; font-size: 14px; font-weight: 500; white-space: nowrap; }
+  :root[data-view="min"] .t { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<div>
+  <svg viewBox="-50 -50 100 100" role="img" id="pic"><circle class="dark" r="46"/><path class="lit" id="lit"/></svg>
+  <div class="n" id="n"></div>
+  <div class="t" id="t"></div>
+</div>
+<script>
+  // No data: worked out from the device clock with the average moon cycle, so it can be up to about a day off.
+  const P = 29.530588853;                      // days from one new moon to the next, on average
+  const NEW = Date.UTC(2000, 0, 6, 18, 14);    // a known new moon
+  const NAMES = [[0.0339, 'New moon'], [0.216, 'Waxing crescent'], [0.284, 'First quarter'], [0.466, 'Waxing gibbous'],
+    [0.534, 'Full moon'], [0.716, 'Waning gibbous'], [0.784, 'Last quarter'], [0.9661, 'Waning crescent'], [1, 'New moon']];
+  const draw = () => {
+    const age = ((((Date.now() - NEW) / 86400000) % P) + P) % P, f = age / P, th = 2 * Math.PI * f;
+    const lit = (1 - Math.cos(th)) / 2, r = 46, rx = (r * Math.abs(Math.cos(th))).toFixed(2);
+    // Lit edge: half the rim on the lit side (right while waxing), then back along the terminator, an ellipse that
+    // bulges toward the lit side for a crescent and away from it for a gibbous moon.
+    const waxing = f < 0.5, crescent = lit < 0.5;
+    const s1 = waxing ? 1 : 0, s2 = waxing ? (crescent ? 0 : 1) : (crescent ? 1 : 0);
+    document.getElementById('lit').setAttribute('d', 'M0 ' + -r + ' A' + r + ' ' + r + ' 0 0 ' + s1 + ' 0 ' + r + ' A' + rx + ' ' + r + ' 0 0 ' + s2 + ' 0 ' + -r + 'Z');
+    const name = NAMES.find(([end]) => f < end)[1], pct = Math.round(lit * 100);
+    const toFull = Math.round((((P / 2 - age) % P) + P) % P);
+    document.getElementById('n').textContent = name;
+    document.getElementById('t').textContent = pct + '% lit · ' +
+      (name === 'Full moon' ? 'full tonight' : toFull === 1 ? 'full moon tomorrow' : 'full moon in ' + toFull + ' days');
+    document.getElementById('pic').setAttribute('aria-label', name + ', ' + pct + '% lit');
+  };
+  draw();
+  setInterval(draw, 600000);
+</script>

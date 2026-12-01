@@ -1,0 +1,61 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 10px 6px; }
+  .row + .row { margin-top: 12px; }
+  .top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .top b { font-weight: 600; }
+  .top span { opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .bar { margin-top: 5px; height: 8px; border-radius: 4px; background: color-mix(in oklab, currentColor 15%, transparent); overflow: hidden; }
+  .fill { height: 100%; width: 0; border-radius: 4px; background: currentColor; opacity: 0.75; }
+  #line { display: none; }
+  /* K9's Minimal view (data-view="min"): one line of four percents. */
+  :root[data-view="min"] body { display: flex; align-items: center; box-sizing: border-box; height: 100vh; padding: 0 2px; }
+  :root[data-view="min"] .row { display: none; }
+  :root[data-view="min"] #line { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+</style>
+<div id="rows"></div>
+<div id="line"></div>
+<script>
+  // No data: it reads only the device clock, so it works in any space.
+  // The week starts on the day your language and region start it (Monday in most places, Sunday in the US).
+  const loc = new Intl.Locale(navigator.language);
+  const firstDay = ((loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo) || {}).firstDay || 1; // 1 = Monday ... 7 = Sunday
+  const DAY = 86400000;
+  const plural = (n, one) => n + ' ' + (n === 1 ? one : one + 's');
+  const leftText = (ms) => {
+    const h = Math.floor(ms / 3600000);
+    if (ms < DAY) return h >= 1 ? plural(h, 'hour') + ' left' : plural(Math.max(1, Math.ceil(ms / 60000)), 'minute') + ' left';
+    return plural(Math.floor(ms / DAY), 'day') + ' left';
+  };
+  const spans = (now) => {
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    const day0 = new Date(y, m, d), back = (now.getDay() - (firstDay % 7) + 7) % 7;
+    const week0 = new Date(y, m, d - back);
+    return [
+      ['Today', day0, new Date(y, m, d + 1)],
+      ['This week', week0, new Date(y, m, d - back + 7)],
+      ['This month', new Date(y, m, 1), new Date(y, m + 1, 1)],
+      ['This year', new Date(y, 0, 1), new Date(y + 1, 0, 1)],
+    ];
+  };
+  const rows = document.getElementById('rows');
+  rows.innerHTML = spans(new Date()).map((_, i) =>
+    '<div class="row"><div class="top"><b></b><span></span></div>' +
+    '<div class="bar" role="img"><div class="fill"></div></div></div>').join('');
+  const draw = () => {
+    const now = new Date(), parts = [];
+    spans(now).forEach(([name, from, to], i) => {
+      const pct = Math.min(100, Math.floor(((now - from) / (to - from)) * 100));
+      const row = rows.children[i];
+      row.querySelector('b').textContent = name;
+      row.querySelector('span').textContent = pct + '% gone · ' + leftText(to - now);
+      row.querySelector('.fill').style.width = pct + '%';
+      row.querySelector('.bar').setAttribute('aria-label', name + ': ' + pct + '% gone');
+      parts.push(name.replace('This ', '').replace(/^./, (c) => c.toUpperCase()) + ' ' + pct + '%');
+    });
+    document.getElementById('line').textContent = parts.join(' · ');
+  };
+  draw();
+  setInterval(draw, 60000);
+</script>
