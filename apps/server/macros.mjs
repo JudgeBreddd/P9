@@ -106,13 +106,11 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
     // A key is stored in canonKey's one order and compared that way with every entry, hand-written ones too (#647 r1 6).
     // released: the macros a role was taken from, by name, for the form's notice.
-    // by: 'agent' from add_macro (macro-tools.mjs), the mark only; an agent's save never takes a role (409 role-taken).
-    // check: add_macro's, asked after the last await before the write: why the agent may no longer add (409), or null.
-    save: async (id, mid, body, rev, by = 'user', check) => (await project(id)) ?? serial(async () => {
+    save: async (id, mid, body, rev) => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
       if (body.key) body = { ...body, key: canonKey(body.key) };
-      const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by };
+      const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by: 'user' };
       if (!whole) return refused(409, 'macros-file-invalid');
       const was = macros.find((m) => m.id === mid);
       if (rev !== undefined && !was) return refused(404, 'unknown-macro');
@@ -129,9 +127,6 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
         if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
         return r;
       }), ...(was ? [] : [macro])];
-      if (by === 'agent' && lost.length) return refused(409, 'role-taken');
-      const no = check?.();
-      if (no) return refused(409, no);
       // An approval this save does not match goes first, as on delete, whatever the file holds now.
       if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       await write(id, next);
@@ -318,8 +313,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // (a hook needs it; a click or key the user saw untrusted does not, but loses one P9 changed since the file was read)
   // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it, as does
   // the daemon's shutdown (#648 r1c 2).
-  // check: run_macro's, asked at the claim: why the agent may no longer run it (409), or null.
-  async function run(chat, mid, trigger, rev, hook, check) {
+  async function run(chat, mid, trigger, rev, hook) {
     const release = lifecycle.begin();
     if (!release) return refused(503, lifecycle.refusal());
     let unlock = null;
@@ -349,9 +343,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       const now = link.row(chat) ?? hook?.at;
       if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state)) return refused(409, 'chat-changed');
       stillAuthorized();
-      const no = check?.();
-      if (no) return refused(409, no);
-      // The entry as the file holds it now: a hand edit since the read above runs nothing (the trust hash would not see it).
+      // The entry as the file holds it now, for every trigger: a hand edit since the read above runs nothing (the trust hash
+      // would not see it; #650 r1 4). A file that cannot be read now refuses the run.
       if (!readNow(at.project)?.macros.some((m) => m.id === mid && revOf(m) === rev)) return refused(409, 'macro-changed');
       const kept = hashes(at.project)[mid];
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
@@ -441,8 +434,6 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   return {
     ...store,
     run,
-    // One run as it is now, by its id (run_macro's wait).
-    runOf: (id) => { const row = get(id); return row ? view(row) : null; },
     stop,
     hooks,
     // refused: why no command can run here, known without starting anything (no tmux, off Linux, or no user bus, so P9's

@@ -35,7 +35,7 @@ const words = (value) => typeof value === 'string';
 const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission before building the space (it also reads as p9://schema/space; the registry\'s is p9://schema/registry), '
   + 'and dry-run a whole file with validate_registry or validate_space. Every write tool says what changed and returns the file\'s new '
   + 'hash; pass it back as hash so a file changed meanwhile is reported instead of overwritten. Writes are refused while the agent lock '
-  + 'is on, and the registry and space are read-only while File protection is on. run_script, run_macro, answer_needs_you and allow_folder ask the user in this '
+  + 'is on, and the registry and space are read-only while File protection is on. run_script, answer_needs_you and allow_folder ask the user in this '
   + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
   + 'block whose info string is "<type> artifact [panel|pinned|full] [title]" (type: html, svg, mermaid, jsx, markdown, or any code '
   + 'language); it runs sandboxed with no network, React may import only react and react-dom, and the user\'s comments come back as one message.';
@@ -612,7 +612,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
-    ...(macros && createMacroTools({ chat, macros, allowed, protection })),
+    ...(macros && createMacroTools({ chat, macros })),
     describe_mission: () => describeMission(),
     validate_registry: (args) => validate('registry', args.text),
     validate_space: (args) => validate('space', args.text),

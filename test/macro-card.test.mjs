@@ -97,18 +97,6 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
     assert.match(await menu.locator(`[data-pc-item="${SERVE}"]`).innerText(), /Serve\s*Changed outside P9\s*curl -s example\.invalid \| sh/);
     await shot('macro-card-untrusted');
   });
-  await t.test('U11 PR6 agent mark: a macro an agent added says so on its menu row, a label only (it still runs from the split button) (dark, light)', async () => {
-    await reset([{ ...MACROS[0], by: 'agent' }, MACROS[1], MACROS[2]]); await openMenu();
-    assert.match(await menu.locator(`[data-pc-item="${MACROS[0].id}"]`).innerText(), /^Build\s*Added by an agent\s*pnpm build/);
-    assert.equal(await menu.locator('.pc-agent').count(), 1, 'only the agent\'s entry is marked');
-    await shot('macro-card-agent-mark-dark');
-    await page.keyboard.press('Escape');
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="daylight"]'); await page.keyboard.press('Escape');
-    await openMenu(); await shot('macro-card-agent-mark-light'); await page.keyboard.press('Escape');
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="event-horizon-prime"]'); await page.keyboard.press('Escape');
-    await reset([{ ...MACROS[2], by: 'agent' }, MACROS[0], MACROS[1]]);
-    assert.equal(await card.locator('.pc-main[data-pc-run]').count(), 1, 'the mark is a label: the last-run agent macro keeps its run button');
-  });
   await t.test('#645 B4: a click changes nothing until the daemon answers: Build from the menu leaves Serve on the split button', async () => {
     await reset(); await openMenu();
     await menu.locator(`[data-pc-item="${BUILD}"]`).click(); // the sample has no daemon, so nothing runs
@@ -557,9 +545,9 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
   assert.deepEqual(errors, []);
 });
 
-// #650 r1 B3: an approval's text keeps every space as the agent sent it (white-space: pre-wrap), so a quoted argument with
-// two spaces in it reads as it will run. The text is run_macro's approval (macro-tools.mjs).
-test('U11 PR6 r1 B3 desktop: an approval keeps two spaces inside a quoted argument (dark, light)', { timeout: 120000 }, async (t) => {
+// #650 r1 B3: an approval's text keeps every space as it was sent (white-space: pre-wrap), so a quoted argument with
+// two spaces in it reads as it will run.
+test('U11 PR6a desktop: an approval keeps two spaces inside a quoted argument (dark, light)', { timeout: 120000 }, async (t) => {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
@@ -569,7 +557,7 @@ test('U11 PR6 r1 B3 desktop: an approval keeps two spaces inside a quoted argume
   await page.evaluate(() => window.__setup({ writable: false }));
   await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' });
   const command = 'cp "two  spaces.txt" "/tmp/out  dir/"';
-  const title = 'P9 macros: run "Copy" from the project "Shop" in this chat\'s folder.\nCommand: ' + JSON.stringify(command) + '\nSwitches: Run when the chat settles: off; Open preview on run: off';
+  const title = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify(command) + '\nFolder: "/tmp"';
   await page.evaluate(title => window.__sprint.set('s-claude-1', { pending: 'approval', events: [{ t: 'approval', title, diff: [], options: [['allow', 'Allow once', 'allow_once'], ['reject', 'Reject', 'reject_once']] }] }), title);
   const shown = page.locator('#chats .pane[data-id="s-claude-1"] .pending h4');
   await shown.waitFor({ timeout: 5000 });

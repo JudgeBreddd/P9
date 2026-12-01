@@ -1,4 +1,4 @@
-// U11 PR6 (SECURITY.md § Macros, S10): the phone's macros. A project chat shows a Macros chip; its sheet lists the
+// U11 PR6a (SECURITY.md § Macros, S10): the phone's macros. Every project chat shows a Macros chip; its sheet lists the
 // project's command macros with their whole command, and Run and Stop go to the desktop's run and stop routes. Saving and
 // deleting answer 403 on the phone listener. The dev space has no tmux unit, so the runs list, run and stop are answered
 // here (their request bodies are kept and checked); the macro list and the 403s are the daemon's own.
@@ -37,16 +37,15 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   const listed = (await server.remote(`/projects/${project}/macros`, { session })).body;
   assert.deepEqual(listed.macros.map((m) => [m.name, m.command ?? m.text]), [['Serve', command], ['Lint', 'pnpm lint'], ['Review', 'Review the diff']], 'the phone reads the list; nothing changed');
 
-  // The runs: answered here. The list is the daemon's as read above, with Lint marked added by an agent (the store's label;
-  // Chromium here cannot reach the daemon's host name to fetch it itself, and the label is the server's, tested in mcp.test.mjs).
+  // The runs: answered here. The list is the daemon's as read above; another project's is empty.
   // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
   const sent = [], started = Date.now();
-  let runs = [], n = 0, listReads = 0, failList = 0, holdRuns = null, holdRun = null, runAnswer = null;
-  let list = () => ({ ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m)) });
+  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null;
+  let list = () => listed;
   const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
   const waitOn = (h) => { h.reached(); return h.gate; };
   await page.route('**/chat/*/macro-runs', async (route) => { const snap = runs; if (holdRuns) { const h = holdRuns; holdRuns = null; await waitOn(h); } return json(route, 200, { runs: snap }); });
-  await page.route(`**/projects/${project}/macros`, (route) => { listReads++; if (failList > 0) { failList--; return route.abort(); } return json(route, 200, list()); });
+  await page.route('**/projects/*/macros', (route) => json(route, 200, route.request().url().includes(project) ? list() : { macros: [] }));
   await page.route('**/chat/*/macros/*/run', async (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['run', mid, route.request().postDataJSON()]);
     if (holdRun) { const h = holdRun; holdRun = null; await waitOn(h); }
     if (runAnswer) return json(route, ...runAnswer);
@@ -65,18 +64,17 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   };
   const theme = async (pick) => { await setTheme(pick); await page.goto(server.origin + '/phone/#chat=' + chat); await page.waitForSelector('#chips [data-macros]', { timeout: 15000 }); };
   const rows = () => page.locator('#sheetBody .macro-row').evaluateAll((all) => all.map((row) => [row.querySelector('b').textContent, row.querySelector('code').textContent, row.querySelector('small').textContent, row.querySelector('button').textContent, row.querySelector('button').disabled]));
-  const until = async (check, what) => { for (const end = Date.now() + 10000; Date.now() < end; await page.waitForTimeout(100)) if (check()) return; throw new Error('never: ' + what); };
   // Each round-1 subtest starts from a sheet opened afresh with nothing running.
   const fresh = async () => { runs = []; if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
     await page.click('#chips [data-macros]'); await page.waitForSelector(`#sheetBody [data-macro-run="${serve}"]`); await page.waitForSelector(`#sheetBody [data-macro-run="${lint}"]`); };
-  // run_macro's approval as macro-tools.mjs words it, with two spaces inside quoted arguments.
-  const APPROVAL = 'P9 macros: run "Copy" from the project "Site" in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nSwitches: Run when the chat settles: off; Open preview on run: off';
+  // An approval with two spaces inside quoted arguments.
+  const APPROVAL = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nFolder: "/tmp"';
 
   await theme('event-horizon-prime');
   await shot(page, 'u11-phone-macros-chip-dark');
   await page.click('#chips [data-macros]');
   await page.waitForSelector('#sheetBody .macro-row');
-  assert.deepEqual(await rows(), [['Serve', command, 'Not run in this chat yet', 'Run', false], ['Lint', 'pnpm lint', 'Not run in this chat yet · Added by an agent', 'Run', false]], 'command macros only, each command whole');
+  assert.deepEqual(await rows(), [['Serve', command, 'Not run in this chat yet', 'Run', false], ['Lint', 'pnpm lint', 'Not run in this chat yet', 'Run', false]], 'command macros only, each command whole');
   const code = await page.locator('#sheetBody .macro-cmd').first().evaluate((n) => ({ fits: n.scrollWidth <= n.clientWidth, right: n.getBoundingClientRect().right }));
   assert.ok(code.fits && code.right <= 390, 'the command wraps inside the phone: ' + JSON.stringify(code));
   await page.click(`#sheetBody [data-macro-run="${serve}"]`);
@@ -110,12 +108,27 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     await page.waitForTimeout(800);
     assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheet').open, document.querySelector('#sheetTitle').textContent, !!document.querySelector('#planBody')]), [true, 'Plan', true]);
   });
+  await t.test('#650 r2 3 chip: on every project chat with nothing read first, a project with no macros opens the empty sheet; none on a chat in no project', async () => {
+    if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
+    const notes = (await desk('/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project.id;
+    const empty = (await desk('/chat', 'POST', { provider: 'claude', project: notes })).body.conversation;
+    const bare = (await desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+    assert.equal((await desk(`/chat/${bare}/prompt`, 'POST', { text: 'hello' })).status, 202);
+    await page.goto(server.origin + '/phone/#chat=' + empty);
+    await page.click('#chips [data-macros]');
+    await page.waitForFunction(() => document.querySelector('#sheetBody .empty')?.textContent === 'No command macros in this project.');
+    await shot(page, 'u11-phone-macros-empty-dark');
+    await page.keyboard.press('Escape');
+    await page.goto(server.origin + '/phone/#chat=' + bare);
+    await page.waitForSelector('#events .msg');
+    assert.equal(await page.locator('#chips [data-macros]').count(), 0, 'no project, no Macros chip');
+  });
 
   // Light: the same sheet with the run going; a refusal (here the macro changed meanwhile) says why above the list.
   if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
   runs = []; runAnswer = [409, { error: 'macro-changed' }];
   // and Serve's file entry changed outside P9 (untrusted), as the list says then
-  list = () => ({ ...listed, macros: listed.macros.map((m) => (m.id === lint ? { ...m, by: 'agent' } : m.id === serve ? { ...m, trusted: false } : m)) });
+  list = () => ({ ...listed, macros: listed.macros.map((m) => (m.id === serve ? { ...m, trusted: false } : m)) });
   await theme('daylight');
   await page.click('#chips [data-macros]');
   await page.waitForSelector('#sheetBody .macro-row');
@@ -130,15 +143,8 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   await page.waitForSelector(`#sheetBody [data-macro-stop="${serve}"]`);
   await shot(page, 'u11-phone-macros-running-light');
   await page.keyboard.press('Escape');
-  await t.test('r1 B7: a failed read of the chip\'s count stores nothing; the next redraw asks again and the chip shows', async () => {
-    failList = 1; const before = listReads;
-    await page.reload(); // a fresh page: no count read yet
-    await until(() => listReads > before && failList === 0, 'the count read');
-    // A redraw (one is sure here: an approval arrives in the chat, B3's below) asks again; a stored zero never would.
-    assert.equal((await desk(`/chat/${chat}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ title: APPROVAL, kind: 'execute' }) })).status, 202);
-    await page.waitForSelector('#chips [data-macros]', { timeout: 10000 });
-  });
   await t.test('r1 B3 phone: an approval keeps two spaces inside a quoted argument', async () => {
+    assert.equal((await desk(`/chat/${chat}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ title: APPROVAL, kind: 'execute' }) })).status, 202);
     const ask = page.locator('#events .msg.ask.open > div').first();
     await ask.waitFor({ timeout: 15000 });
     assert.equal(await ask.innerText(), APPROVAL, 'the approval reads exactly as sent');

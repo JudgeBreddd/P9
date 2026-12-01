@@ -783,7 +783,7 @@ function route(id: string) {
   if (changed) { one('#events').replaceChildren(); windowSize = 60; seenItems = 0; stuck = true; one<HTMLElement>('#jump').hidden = true; }
   render();
 }
-function openChat(id: string) { macroCount.clear(); window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
+function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
 const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean; stale?: boolean }>();
@@ -877,11 +877,9 @@ function render() {
   // O109: the pinned cards' chip can be closed; it stays closed for this chat until a card is added, changed or removed.
   pinSig = cards ? JSON.stringify([...strip.cards!.values()]) : '';
   const showCards = cards > 0 && pinSig !== localStorage.getItem('p9-pins-closed:' + picked);
-  // U11 PR6: the Macros chip, on a project chat whose project has a command macro (read once per chat opened).
+  // U11 PR6a: the Macros chip, on every project chat; a project with no macros opens the sheet's empty state.
   const project = String(state.conversations.find((c) => c.id === picked)?.project ?? '');
-  // A failed read stores nothing, so the next redraw asks again (#650 r1 7).
-  if (project && !macroCount.has(project) && !macroAsking.has(project)) { macroAsking.add(project); request('/projects/' + encodeURIComponent(project) + '/macros').then((b) => { macroAsking.delete(project); macroCount.set(project, ((b.macros ?? []) as Json[]).filter((m) => m.kind === 'command').length); if (openId === picked) render(); }, () => macroAsking.delete(project)); }
-  const macros = !!project && (macroCount.get(project) ?? 0) > 0;
+  const macros = !!project;
   // The open Macros sheet follows its chat's runs (each start and end is a macro event); another chat shown closes it.
   const shownMacros = macroSheet;
   if (macroShown(shownMacros)) { if (picked !== shownMacros.chat) sheet.close(); else if (macroEvents(picked) !== shownMacros.seen) void readMacros(shownMacros); }
@@ -1022,8 +1020,7 @@ async function openProject(id: string) {
 }
 // U11 PR6 (SECURITY.md § Macros, S10): a project chat's command macros, run and stopped here with the desktop's routes.
 // Adding, editing and deleting them stay on the desktop (403 on this listener); a prompt macro is the desktop card's.
-// macroCount: each project's command macros as last read, for the chip; opening a chat reads them again.
-const macroCount = new Map<string, number>(), macroAsking = new Set<string>(), LIVE_RUN = ['starting', 'running', 'ending'];
+const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet (#650 r1 5, 6): a reply acts only while this opening is still the open sheet. Its runs
 // are merged (mergeRun), so an older read never takes a run back; the list is the newest read's.
 type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string };
@@ -1045,14 +1042,14 @@ async function readMacros(o: MacroSheet) {
   catch { if (macroShown(o) && !o.list) one('#sheetBody').innerHTML = '<p class="empty">The macros could not be read. Close and open this sheet to try again.</p>'; return; }
   if (!macroShown(o)) return; // closed, or opened for something else meanwhile
   for (const r of (runs.runs ?? []) as Json[]) o.runs = mergeRun(o.runs, r);
-  if (n > o.landed) { o.landed = n; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; macroCount.set(o.project, o.list.length); }
+  if (n > o.landed) { o.landed = n; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; }
   drawMacros(o);
 }
 function drawMacros(o: MacroSheet) {
   if (!o.list) return;
   const off = o.refused ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id);
   morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.by === 'agent' ? ' · <em class="macro-mark">Added by an agent</em>' : ''}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
+    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
       + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${off}>Run</button>`) + '</div>'; }).join('')
     : '<p class="empty">No command macros in this project.</p>')
     + `<p class="muted">${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
