@@ -4,8 +4,9 @@
 export const WHATS_NEW = {
   version: '0.1.9-beta.21',
   changes: [
-    "Claude chats idle 61 minutes stop with their workers to free memory; a message resumes them. Settings > Chat Focus.",
-    "Archiving a chat stops its agent once it is idle, never mid-turn, and removes its temp folder.",
+    "Claude chats idle 61 minutes (the default; Settings > Chat Focus) stop with their workers to free memory.",
+    "A message to a stopped chat starts it again where it left off.",
+    "Archiving a Claude chat stops its agent once it is idle, never mid-turn, and removes its temp folder.",
     "Each chat has its own temp folder on disk, so agents no longer fill /tmp (memory on some servers).",
     "A chat's temp folder goes when the chat is deleted; leftover folders are cleared at start and every hour.",
     "Changes tab: Open in Dev opens a changed file at its first changed line; Send to chat puts it in the message box.",
@@ -16,6 +17,9 @@ export const WHATS_NEW = {
     "Macros: a card on every chat pane runs the project's macros. Add or edit them there, set keys, find them in Ctrl K.",
     "A project's settle macro runs on its own when a chat is stopped, archived or deleted.",
     "The goal line follows the agent's own goal; /goal status typed during a turn no longer replaces it.",
+    "Chats: Archived sits above the footer, and a pinned chat stays in view.",
+    "Ctrl K lists Chat Focus, Dev Focus and Mission Control rows only while that focus is on.",
+    "A message to a chat the unused-chats check archived brings back its lead and workers too.",
     "Phone: the Comment button sits above a selection, clear of the phone's own Copy menu.",
     "Quick zoom key presses each take a step; a settings change made during a save is no longer lost.",
   ],
