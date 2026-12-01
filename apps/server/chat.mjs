@@ -3,8 +3,8 @@
 // agent-first-workspace (_engine/acp-connection.ts, os-process.ts, provider-service.ts); the adapter
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rmdir, unlink } from 'node:fs/promises';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -415,6 +415,42 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (!lstatSync(dir).isDirectory()) throw new Error('attachments-not-a-folder');
     return dir;
   };
+  // #633: each chat's own temp folder, <ownership>/tmp/<12 of its id> (on disk; the state folder and /tmp can be RAM). Every
+  // agent gets it as TMPDIR/TMP/TEMP and is told it (systemPrompt, or its first prompt). Kept across stops (the idle stop
+  // must not take an agent's work, so no stop removes it) and archives (an archived chat can be brought back or messaged),
+  // removed when the chat is deleted; P9's start sweeps any whose chat is gone (a crash mid-delete). Removed in the background:
+  // a folder of build output must not block the daemon.
+  // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
+  const tmpRoot = ownership && path.join(ownership, 'tmp');
+  const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
+  const tmpOf = (id) => {
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');
+    const dir = path.join(tmpRoot, tmpName(id));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw new Error('tmp-not-a-folder');
+    return dir;
+  };
+  // Renamed aside at once, then removed in the background: a chat started right after gets a fresh folder, never one
+  // being removed under it.
+  const trash = (name) => {
+    const gone = path.join(tmpRoot, `.gone-${name}-${randomUUID().slice(0, 8)}`);
+    try { renameSync(path.join(tmpRoot, name), gone); } catch { return; }
+    rm(gone, { recursive: true, force: true }).catch(() => {});
+  };
+  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) trash(tmpName(id)); };
+  // #633: at start and then hourly, the folders of chats that are gone or archived, so archived chats hold no disk. An
+  // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
+  const sweepTmp = () => {
+    if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+    const keep = new Set(db.prepare("SELECT id FROM conversations WHERE archived = 0 OR state IN ('running', 'turn', 'stopping', 'moving')").all()
+      .map((c) => c.id).concat([...live.keys()]).map(tmpName));
+    for (const name of readdirSync(tmpRoot)) {
+      if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) trash(name);
+      else if (/^\.gone-[0-9a-f]{12}-[0-9a-f]{8}$/.test(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {}); // left by a crash mid-remove
+    }
+  };
+  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
@@ -1357,7 +1393,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
-    const env = { ...ENV[conversation.provider],
+    let tmp = null; try { tmp = tmpRoot ? tmpOf(conversation.id) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
+    const env = { ...ENV[conversation.provider], ...(tmp && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
@@ -1490,7 +1527,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const _meta = profile ? { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: profiles.get(profile.id).baseUrl, ANTHROPIC_AUTH_TOKEN: await bounded(profiles.secret(profile.id)) } } } }
         : own.emitRawSDKMessages ? { claudeCode: own } : undefined;
       // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
-      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id)] } : {};
+      // #633: and its temp folder, so writing there never asks (the agent is told to use it).
+      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
+      // #633: told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
+      if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
+      else if (tmp) session.tmpNote = tmpText(tmp);
       if (conversation.session) {
         const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers, ...extra, ...(_meta && { _meta }) }));
         session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
@@ -1843,6 +1884,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
+      try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
@@ -2295,6 +2337,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };
+      let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       const dispatch = async () => {
         await shellFrom;
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
@@ -2307,7 +2350,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
         session.heard?.forEach((m) => { m.copied = true; });
-        return session.agent.prompt({ sessionId: session.sessionId, prompt });
+        // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
+        const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
+        const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
+        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
@@ -2323,6 +2369,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           untake(id, turn); // O214: a failed turn is not a message that arrived
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
+          if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } if (session.turn === turn && !session.stopping && !error?.told) emit(id, 'error', { message: profileError(error, session), ends: true }); },
       ).finally(() => {
         if (session.turn !== turn) return;
@@ -2797,5 +2844,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return stopAll();
     },
   };
+  try { sweepTmp(); } catch {} // #633: never stops P9 starting
+  setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }

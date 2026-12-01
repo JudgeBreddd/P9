@@ -720,6 +720,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const id = await create(instance), other = await create(instance);
   const b64 = (text) => Buffer.from(text).toString('base64');
   const attachments = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments'), mine = path.join(attachments, id);
+  const tmp = path.join(path.dirname(attachments), 'tmp', id.replace(/-/g, '').slice(0, 12)); // #633: its temp folder too
   const send = (chat, body) => json(call(instance, `/chat/${chat}/prompt`, 'POST', { text: '', ...body }));
   assert.equal((await send(id, { text: 'take', files: [{ name: 'notes.txt', data: b64('hello') }, { name: 'empty.bin', data: '' }] })).status, 202);
   let { hit, seen, cursor } = await until(instance, said(id, 'echo:'));
@@ -728,7 +729,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   assert.equal(await readFile(path.join(mine, 'notes.txt'), 'utf8'), 'hello');
   if (process.platform !== 'win32') assert.deepEqual([(await stat(mine)).mode & 0o777, (await stat(path.join(mine, 'notes.txt'))).mode & 0o777], [0o700, 0o600]);
   const dirs = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine], 'the agent may open and save there');
+  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine, tmp], 'the agent may open and save there');
   cursor = (await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, cursor - 1)).cursor;
   // The same name again, and a name the agent made a link to a file outside: neither is overwritten or followed.
   await writeFile(path.join(instance.directory, 'outside.txt'), 'keep');
@@ -763,7 +764,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const back = await until(second, said(id, 'echo:after'), 0);
   assert.equal(back.hit.data.content.text, `echo:after[file later.txt ${pathToFileURL(path.join(mine, 'later.txt')).href}]`);
   const resumed = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((d) => d.what === 'resume');
-  assert.deepEqual(resumed.at(-1)?.dirs, [mine]);
+  assert.deepEqual(resumed.at(-1)?.dirs, [mine, tmp]);
   console.log('PASS files: saved 0600 in a 0700 chat folder, sent as links, clash and link renamed, 13 bad shapes 400, 8 MiB+ 413 plainly, delete took only its chat folder, resume carried the folder');
 });
 
@@ -1676,4 +1677,81 @@ test('resume: a chat last in Full access comes back in it for a message with no 
   assert.ok(resumed, 'the held chat resumed');
   assert.deepEqual((resumed.data.restoreNotice ?? []).filter((line) => line.startsWith('Mode:')), [], 'the lock\'s own mode was reported as a setting that could not be restored');
   console.log('PASS resume: Full access comes back for a message with no mode; with the lock on, read-only and no "could not restore" for the mode');
+});
+
+// #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
+// (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop and an archive, removed on delete or at the next start once archived', async (t) => {
+  const instance = await start(t);
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
+  const id = await create(instance, 'claude');
+  const first = await probe(id);
+  const dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  assert.equal(first.tmpdir, dir); assert.equal(first.temp, dir);
+  assert.ok(first.system.includes(dir) && first.system.includes('never in /tmp'), first.system);
+  assert.equal(first.note, 'none'); // told through the connection, so not in the prompt
+  assert.ok((await stat(dir)).isDirectory());
+  assert.ok(path.relative(path.dirname(root), dir).length <= 16, 'short, so a socket under it fits 108 bytes: ' + dir); // tmp/ + 12
+  await writeFile(path.join(dir, 'work.txt'), 'in progress');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  const again = await probe(id, first.cursor);
+  assert.ok(again.seen.some((event) => event.type === 'resumed'));
+  assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
+  // Archived: no stop or archive takes the folder (an archived chat can be brought back or messaged).
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress', 'a stop never takes the folder');
+  // An agent that takes no systemPrompt is told once, in its first prompt after each start.
+  await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
+  const other = await create(instance, 'claude');
+  const told = await probe(other, again.cursor);
+  const otherDir = path.join(root, other.replace(/-/g, '').slice(0, 12));
+  assert.equal(told.system, 'none'); assert.ok(told.note.includes(otherDir), told.note);
+  const next = await probe(other, told.cursor);
+  assert.equal(next.note, 'none');
+  assert.ok(existsSync(otherDir));
+  assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${other}/archive`, 'POST', { archived: true })).status, 200);
+  assert.ok(existsSync(otherDir), 'an archived chat keeps its folder');
+  const third = await create(instance, 'claude'), thirdDir = path.join(root, third.replace(/-/g, '').slice(0, 12));
+  await probe(third, next.cursor);
+  assert.ok(existsSync(thirdDir));
+  assert.equal((await call(instance, `/chat/${third}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${third}/delete`, 'POST', {})).status, 200);
+  for (let i = 0; i < 50 && existsSync(thirdDir); i += 1) await new Promise((r) => setTimeout(r, 100)); // removed in the background
+  assert.equal(existsSync(thirdDir), false, 'removed on delete');
+  // At the next start, archived chats' folders and folders of chats that are gone are removed; an open chat's stays.
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  const stray = path.join(root, 'aaaaaaaaaaaa'); await mkdir(stray);
+  const half = path.join(root, '.gone-bbbbbbbbbbbb-12345678'); await mkdir(half); // a remove cut short by a crash
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  const second = await restart(t, instance, 'state-2');
+  assert.ok(second);
+  for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop and archive, removed on delete, archived and leftover folders removed at the next start');
+});
+
+test('#633 the hourly sweep removes an archived chat\'s temp folder once its agent is gone, and keeps it while the agent runs', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
+  const first = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id);
+  assert.ok(existsSync(dir));
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  await new Promise((r) => setTimeout(r, 1500)); // five sweeps
+  assert.ok(existsSync(dir), 'kept while its agent runs');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(dir), false, 'removed once archived with no agent');
+  // A message to the archived chat after the sweep gets a fresh folder, never one being removed under it.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
+  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, first.cursor);
+  assert.ok(existsSync(dir), 'a fresh folder for the resumed chat');
+  for (let i = 0; i < 50 && (await readdir(root)).some((n) => n.startsWith('.gone-')); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual((await readdir(root)).filter((n) => n.startsWith('.gone-')), [], 'the renamed folder is removed');
+  console.log('PASS #633 hourly sweep: an archived chat keeps its folder while its agent runs, loses it once stopped, and a message after gets a fresh one');
 });
