@@ -27,17 +27,18 @@ const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prom
   'macro-changed': 'This macro changed since the form opened. Cancel and open it again to see the change.', 'unknown-macro': 'This macro is gone from the project.',
   'desktop-only': 'Macros are added and edited in the desktop app.', 'request-refused': 'P9 refused this macro. Check each field.' };
 
+// The dialog while its request is out. Escape is refused at its keydown: a refused cancel event lets the next Escape through.
+let shut = null;
+addEventListener('keydown', e => { if (e.key === 'Escape' && shut?.open) e.preventDefault(); }, true);
+
 // project: {id, name}; macros: its list as the card has it; macro: the one to edit (none: a new one).
 // saved(m): after a save (m) or a delete (null); run(m): the play button's run, after its save.
 export function macroForm(outer, { project, macros, macro, saved, run }) {
-  // A new dialog per open, gone on close: an answer to an earlier one acts only while its own form is open (live()).
-  document.getElementById('mfDlg')?.remove();
-  const dlg = document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'mfDlg', className: 'pj-dlg mf-dlg' })), live = () => dlg.open;
-  dlg.onclose = () => dlg.remove();
+  const dlg = document.getElementById('mfDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'mfDlg', className: 'pj-dlg mf-dlg' }));
   const m = macro ?? { kind: 'command' }, id = macro?.id ?? crypto.randomUUID(), icon = m.icon ?? '';
   const ico = k => svg[k] ?? (m.kind === 'prompt' ? svg.send : svg.play);
   dlg.setAttribute('aria-labelledby', 'mfT');
-  dlg.innerHTML = `<form novalidate><h2 id="mfT">${macro ? 'Edit macro' : 'Add macro'}</h2>
+  dlg.innerHTML = `<form novalidate><fieldset class="mf-all"><h2 id="mfT">${macro ? 'Edit macro' : 'Add macro'}</h2>
     <p class="body2">A command or prompt for every chat in <b>${esc(project.name)}</b>.</p>
     <div class="mf-name"><button type="button" class="mf-ico" data-mf-icon aria-expanded="false" aria-label="Icon" title="Icon">${ico(icon)}</button>
       <input data-slot="input" name="name" maxlength="60" value="${esc(m.name ?? '')}" placeholder="Name" aria-label="Name" autocomplete="off">
@@ -51,7 +52,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
       <p class="quiet">P9 keeps these switches with the macro. Acting on them comes in a later update.</p></fieldset>
     <div class="mf-foot"><p class="quiet" data-mf-roles hidden></p><p class="err" role="alert"></p>
     <div class="btns">${macro ? `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" class="mf-del" data-mf-delete>Delete</button>` : ''}<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-size="sm">Save</button></div>
-    <div class="btns mf-ask" data-mf-ask hidden><span>Delete “${esc(m.name ?? '')}”? It goes from every chat in this project.</span><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-keep>Keep it</button><button type="button" data-slot="button" data-variant="destructive" data-size="sm" data-mf-confirm>Delete macro</button></div></div></form>`;
+    <div class="btns mf-ask" data-mf-ask hidden><span>Delete “${esc(m.name ?? '')}”? It goes from every chat in this project.</span><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-keep>Keep it</button><button type="button" data-slot="button" data-variant="destructive" data-size="sm" data-mf-confirm>Delete macro</button></div></div></fieldset></form>`;
   const f = dlg.querySelector('form'), el = n => f.elements[n], err = f.querySelector('.err'), roles = f.querySelector('[data-mf-roles]');
   const kind = () => el('kind').value, others = macros.filter(x => x.id !== id);
   // Wait needs Run on chat start, Open preview a URL; the role note names the macro a save takes the role from.
@@ -83,23 +84,22 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     if (!x.key) return null;
     const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canonKey(o.key) === x.key);
     return own ? `${keyHint(x.key)} is P9's key for “${own}”. Pick another key.` : dup ? `“${dup.name}” already uses ${x.key}. Pick another key.` : null; };
-  // One change at a time: Save, Save and run and Delete share the lock and their buttons wait while one is out.
+  // While Save, Save and run or Delete is out the form is shut: every field and button off (the fieldset) and Escape refused
+  // (shut), so the answer always meets the form that asked and nothing typed meanwhile is lost.
   let busy = false;
-  const lock = on => { busy = on; f.querySelectorAll('[type=submit],[data-mf-play],[data-mf-delete],[data-mf-confirm]').forEach(b => b.disabled = on); };
+  const all = f.querySelector('.mf-all'), lock = on => { busy = on; all.disabled = on; shut = on ? dlg : null; };
   const send = async (action, body, fail) => {
     lock(true);
-    try {
-      const r = await outer.liveChat.call(action, { id: project.id, macro: id, ...body }, { quiet: true });
-      if (r.status === 200) return live() ? (dlg.close(), r.body) : { ...r.body, gone: true }; // gone: cancelled meanwhile
-      if (live()) err.textContent = WHY[r.body?.error] ?? `${fail} (${r.body?.error || r.status}).`;
-    } finally { lock(false); }
+    const r = await outer.liveChat.call(action, { id: project.id, macro: id, ...body }, { quiet: true }).finally(() => lock(false));
+    if (r.status === 200) { dlg.close(); return r.body; }
+    err.textContent = WHY[r.body?.error] ?? `${fail} (${r.body?.error || r.status}).`;
   };
   const save = async () => {
     const x = fields(), no = why(x); if (no || busy) { err.textContent = no ?? ''; return null; }
     const ok = await send('saveMacro', { ...(macro && { rev: macro.rev }), fields: x }, 'Not saved'); if (!ok) return null;
     const SAYS = { setup: 'stops running on chat start', settle: 'stops running when the chat settles' };
     for (const g of ok.released ?? []) outer.toast({ kind: 'macro', txt: `“${g.name}” ${g.roles.map(k => SAYS[k]).join(' and ')}.` }, true);
-    saved(ok.macro); return ok.gone ? null : ok.macro;
+    saved(ok.macro); return ok.macro;
   };
   f.onsubmit = e => { e.preventDefault(); save(); };
   f.querySelector('[data-mf-play]').onclick = async () => { const s = await save(); if (s) run(s); }; // the rev the save answered

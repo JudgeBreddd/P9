@@ -43,6 +43,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
       if (action === 'saveMacro' && c.hold) return new Promise(res => { c.release = () => res(ok); });
       if (action === 'saveMacro') return ok;
       if (action === 'deleteMacro') return { status: 200, body: { removed: body.macro } };
+      if (action === 'runMacro' && c.revs?.[body.macro] && c.revs[body.macro] !== body.rev) return { status: 409, body: { error: 'macro-changed' } };
       if (action === 'runMacro') return { status: 409, body: { error: 'running' } };
       return { status: 200, body: {} }; }); }, [MACROS]);
   await page.evaluate(() => window.__sprint.projects([{ id: 'p-shop', name: 'Shop', work: { kind: 'p9', folder: '' }, files: [], archived: false }, { id: 'p-other', name: 'Other', work: { kind: 'p9', folder: '' }, files: [], archived: false }]));
@@ -53,7 +54,8 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
   const openMenu = async () => { if (await menu.count()) return; await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 }); };
   const addForm = async () => { await openMenu(); await menu.locator('[data-pc-key="add"]').click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const capture = async combo => { await dlg.locator('[name=key]').focus(); await page.keyboard.press('Backspace'); await page.keyboard.press(combo); };
-  const reset = () => page.evaluate(m => { window.__mf.release?.(); Object.assign(window.__mf, { hold: false, stale: false, failRead: false, release: null }); document.getElementById('mfDlg')?.close(); window.__sprint.macros('p-shop', { macros: m, last: null }); }, MACROS);
+  const reset = () => page.evaluate(async m => { const c = window.__mf; if (c.release) { c.release(); await new Promise(r => setTimeout(r, 100)); }
+    Object.assign(c, { hold: false, stale: false, failRead: false, release: null, revs: null }); c.lists['p-shop'] = m; document.getElementById('mfDlg')?.close(); window.__sprint.macros('p-shop', { macros: m, last: null }); }, MACROS);
   const editBuild = async () => { await openMenu(); await menu.locator(`[data-pc-edit="${BUILD}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const fill = async (name, body) => { await dlg.locator('[name=name]').fill(name); await dlg.locator('[name=body]').fill(body); };
 
@@ -245,14 +247,18 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     } finally { await page.evaluate(() => { window.__sprint.set('w-1', { archived: true, live: false }); window.__sprint.set('s-claude-1', { archived: false }); }); }
   });
 
-  await t.test('blocker 4: a held save\'s answer cannot close or change the form opened after it', async () => {
+  await t.test('r2 blocker 1: while a save is out the form is shut: no typing, Escape or Cancel; the answer closes it with what was saved', async () => {
     await reset(); await clear(); await page.evaluate(() => { window.__mf.hold = true; }); await editBuild();
     await dlg.locator('[type=submit]').click(); await page.waitForFunction(() => window.__mf.release, null, { timeout: 5000 });
-    await dlg.locator('[data-mf-cancel]').click();
-    await addForm(); await dlg.locator('[name=name]').fill('Newer');
-    await page.evaluate(() => window.__mf.release()); await page.waitForTimeout(400);
-    assert.deepEqual([await dlg.isVisible(), await dlg.locator('[name=name]').inputValue(), await err.innerText()], [true, 'Newer', ''], 'the old answer changed the newer form');
-    await dlg.locator('[data-mf-cancel]').click();
+    await dlg.locator('[name=body]').click({ force: true, timeout: 1000 }).catch(() => {}); await page.keyboard.type(' --watch');
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // twice: the second Escape may close past a refused cancel
+    await dlg.locator('[data-mf-cancel]').click({ force: true, timeout: 1000 }).catch(() => {});
+    const now = () => page.evaluate(() => { const d = document.getElementById('mfDlg'); return [!!d?.open, d?.querySelector('[name=body]')?.value ?? null]; });
+    assert.deepEqual(await now(), [true, 'pnpm build'], 'a held save let the form change or close');
+    await page.evaluate(() => window.__mf.release());
+    await page.waitForFunction(() => !document.getElementById('mfDlg')?.open, null, { timeout: 5000 });
+    assert.deepEqual((await calls('saveMacro')).map(b => b.fields.command), ['pnpm build']);
+    await reset();
   });
 
   await t.test('blocker 4: Delete waits for a held save: one change goes, not two', async () => {
@@ -261,6 +267,32 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await dlg.evaluate(d => { d.querySelector('[data-mf-delete]').click(); d.querySelector('[data-mf-confirm]').click(); });
     await page.waitForTimeout(300);
     assert.deepEqual([(await calls('saveMacro')).length, (await calls('deleteMacro')).length], [1, 0], 'Delete went while the save was in flight');
+    await reset();
+  });
+
+  await t.test('r2 blocker 2: a Ctrl K row and a key send the rev they were drawn with; one changed since is refused, told and read again', async () => {
+    await reset(); await clear(); await page.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+    const box = pane.locator('textarea').first();
+    await box.focus(); await box.press('Control+k'); await page.locator('#palette[open]').waitFor({ timeout: 5000 });
+    // Underneath the open palette: Build becomes Build all (another command, rev r7), and the card reads it.
+    await page.evaluate(([m, id]) => { const n = m.map(x => x.id === id ? { ...x, name: 'Build all', command: 'pnpm build:all', rev: 'r7' } : x);
+      Object.assign(window.__mf, { revs: { [id]: 'r7' } }); window.__mf.lists['p-shop'] = n; window.__sprint.macros('p-shop', { macros: n, last: null }); }, [MACROS, BUILD]);
+    await clear();
+    await page.locator('#palList li', { hasText: /^Build\s*Ctrl/ }).click();
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'runMacro'), null, { timeout: 5000 });
+    assert.deepEqual((await calls('runMacro')).map(b => b.rev), ['r1'], 'the old row ran the macro\'s newer rev');
+    await page.waitForFunction(() => /changed since the card read it/.test(document.getElementById('toasts')?.textContent), null, { timeout: 5000 });
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'macros'), null, { timeout: 5000 });
+    await box.focus(); await box.press('Control+k'); await page.locator('#palette[open]').waitFor({ timeout: 5000 });
+    const rows = await page.locator('#palList li').allInnerTexts(); await page.keyboard.press('Escape');
+    assert.ok(rows.some(x => /^Build all/.test(x)), 'Ctrl K did not read the new name: ' + JSON.stringify(rows));
+    // The key: changed in the file only (rev r8). The key sends the rev it was registered with, is refused, and the list read
+    // again registers it anew: the next press sends r8.
+    await page.evaluate(([m, id]) => { window.__mf.revs = { [id]: 'r8' }; window.__mf.lists['p-shop'] = m.map(x => x.id === id ? { ...x, name: 'Build fast', rev: 'r8' } : x); }, [MACROS, BUILD]);
+    await clear(); await box.focus(); await page.keyboard.press('Control+Shift+B');
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'macros'), null, { timeout: 5000 }); await page.waitForTimeout(300);
+    await box.focus(); await page.keyboard.press('Control+Shift+B'); await page.waitForTimeout(300);
+    assert.deepEqual((await calls('runMacro')).map(b => b.rev), ['r7', 'r8']);
     await reset();
   });
 

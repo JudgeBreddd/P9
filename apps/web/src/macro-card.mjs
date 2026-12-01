@@ -125,17 +125,18 @@ function openForm(s, project, m) {
 }
 // U11 PR3: each macro with a key is a registry entry (commands.mjs), and every macro a palette row, for a chat of its project:
 // the chat holding the focus, or for the palette the one that held it last (lastFocus: the palette's own box is not a chat).
-// A key runs it as a click does, with the rev the list has now; one changed outside P9 opens the menu that shows it.
+// A key or a palette row runs the macro it was made from, with that rev (a palette row outlives a reread): one changed since
+// is refused, told, and the list read again registers them anew. One changed outside P9 opens the menu that shows it.
 let lastFocus = null;
 addEventListener('focusin', e => { if (!e.target.closest?.('#palette')) lastFocus = e.target; });
 addEventListener('focusout', e => { if (!e.relatedTarget && !e.target.closest?.('#palette')) lastFocus = null; });
 const chatAt = e => { const p = (e ? e.target : lastFocus)?.closest?.('.pane[data-id]'), s = p && sess(p.dataset.id); return s?.live && !s.stub && !macroBare(s, !!p.closest('#mdlBody')) ? s : null; };
 function macroKeys() {
   outer.cmds?.set('macros', [...PCARD.macros].flatMap(([pid, l]) => (l.macros ?? []).map(m => [m.name, e => {
-    const s = chatAt(e), now = PCARD.macros.get(pid)?.macros?.find(x => x.id === m.id); if (!s || !now) return;
-    if (now.trusted !== false) return runMacro(s, now, e ? 'key' : 'click');
+    const s = chatAt(e); if (!s) return;
+    if (m.trusted !== false) return runMacro(s, m, e ? 'key' : 'click');
     const b = document.querySelector(`.pane[data-id="${CSS.escape(s.id)}"] [data-pc-menu]`);
-    b ? macroMenu(s, b) : outer.toast({ kind: 'macro', txt: now.name + ' was changed outside P9. Check what it runs in the macros menu first.', level: 'warn' }, true);
+    b ? macroMenu(s, b) : outer.toast({ kind: 'macro', txt: m.name + ' was changed outside P9. Check what it runs in the macros menu first.', level: 'warn' }, true);
   }, { hint: m.key ? keyHint(m.key) + ' · Macro' : 'Macro', ...(m.key && { key: e => canonKey(e) === canonKey(m.key) }), when: e => { const s = chatAt(e); return !!s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid; } }])));
 }
 // The card's menu button carries data-more="pcard-<chat>": the panel's window click leaves open a menu a [data-more] opened,
