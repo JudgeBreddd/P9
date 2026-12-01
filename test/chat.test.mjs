@@ -1734,24 +1734,29 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop and archive, removed on delete, archived and leftover folders removed at the next start');
 });
 
-test('#633 the hourly sweep removes an archived chat\'s temp folder once its agent is gone, and keeps it while the agent runs', async (t) => {
+test('#633 an archived chat\'s temp folder is removed once its agent stops (#646: at its turn\'s end), never while it works; a message after gets a fresh one', async (t) => {
   const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
   const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
   const first = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id);
   assert.ok(existsSync(dir));
+  // Archived mid-turn: the turn runs on and keeps its folder through five sweeps; at its end the agent stops and the folder goes.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'gate' });
+  const gated = await until(instance, (event) => event.type === 'update' && event.conversation === id, first.cursor);
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
-  await new Promise((r) => setTimeout(r, 1500)); // five sweeps
-  assert.ok(existsSync(dir), 'kept while its agent runs');
-  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(existsSync(dir), 'kept while its agent works');
+  await writeFile(path.join(instance.workspace, 'go'), '');
+  const ended = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, gated.cursor);
+  await unlink(path.join(instance.workspace, 'go'));
   for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
-  assert.equal(existsSync(dir), false, 'removed once archived with no agent');
-  // A message to the archived chat after the sweep gets a fresh folder, never one being removed under it.
+  assert.equal(existsSync(dir), false, 'removed once the archived chat\'s agent stopped');
+  // A message to the archived chat after gets a fresh folder, never one being removed under it.
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
-  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, first.cursor);
+  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, ended.cursor);
   assert.ok(existsSync(dir), 'a fresh folder for the resumed chat');
   for (let i = 0; i < 50 && (await readdir(root)).some((n) => n.startsWith('.gone-')); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual((await readdir(root)).filter((n) => n.startsWith('.gone-')), [], 'the renamed folder is removed');
-  console.log('PASS #633 hourly sweep: an archived chat keeps its folder while its agent runs, loses it once stopped, and a message after gets a fresh one');
+  console.log('PASS #633 archived: the folder kept while the agent worked, removed when it stopped at its turn end, and a message after got a fresh one');
 });
