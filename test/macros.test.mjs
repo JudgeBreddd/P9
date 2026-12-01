@@ -161,8 +161,15 @@ test('a terminal folder named with tmux formats is used as it is and runs nothin
     const folder = path.join(dir, name);
     await mkdir(folder);
     const { terminal } = await terminals.create({}, { cwd: folder });
-    const { stdout } = await tmux(['display-message', '-p', '-t', '=p9-' + terminal + ':', '#{pane_current_path}']);
-    assert.equal(stdout.trim(), await realpath(folder), name);
+    // Polled, not read once: right after new-session a loaded CI runner can still report the server's home as the pane's
+    // path. A folder tmux refused stays wrong for the whole 5 s, so this still fails on a real escape bug.
+    const want = await realpath(folder);
+    let got;
+    for (const end = Date.now() + 5000; ; await new Promise((resolve) => setTimeout(resolve, 50))) {
+      got = (await tmux(['display-message', '-p', '-t', '=p9-' + terminal + ':', '#{pane_current_path}'])).stdout.trim();
+      if (got === want || Date.now() > end) break;
+    }
+    assert.equal(got, want, name);
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(existsSync(path.join(tmp, 'p9-marker')), false, 'the #(...) job never ran');
