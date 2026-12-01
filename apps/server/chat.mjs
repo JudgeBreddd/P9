@@ -432,13 +432,17 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return dir;
   };
   const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rm(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }).catch(() => {}); };
-  // #633: at start (no agent runs yet), the folders of chats that are gone or archived, so archived chats hold no disk.
+  // #633: at start and then hourly, the folders of chats that are gone or archived, so archived chats hold no disk. An
+  // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
+  // ponytail: a prompt to an archived chat landing in the same instant as the sweep's rm could lose its fresh folder; the
+  // agent then falls back to the system's temp for that turn.
   const sweepTmp = () => {
     if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
-    const keep = new Set(db.prepare('SELECT id FROM conversations WHERE archived = 0').all().map((c) => tmpName(c.id)));
+    const keep = new Set(db.prepare("SELECT id FROM conversations WHERE archived = 0 OR state IN ('running', 'turn', 'stopping', 'moving')").all()
+      .map((c) => c.id).concat([...live.keys()]).map(tmpName));
     for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {});
   };
-  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or archived and P9 restarts.`;
+  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
@@ -2833,5 +2837,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     },
   };
   try { sweepTmp(); } catch {} // #633: never stops P9 starting
+  setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }
