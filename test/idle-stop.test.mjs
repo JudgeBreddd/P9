@@ -35,14 +35,18 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   // A worker idle past the minutes under a lead used just now: they count as one, so the worker keeps its place.
   const b = await agent(t, instance), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
   for (const id of [lead, kept]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
-  for (const id of [old, waiting, bg, parent, child, kept, codex]) age(id);
+  // A sprint worker (opened with an item) and its lead, both idle: kept, so Sprint View keeps its buttons.
+  const sp = await agent(t, instance), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
+  assert.ok(sWorker, 'no sprint worker');
+  for (const id of [sLead, sWorker]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
+  for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker]) age(id);
 
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).body.stopped, 0);
   assert.equal(await state(old), 'live', 'Never stopped a chat');
 
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
   assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 3], JSON.stringify(saved.body));
-  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex');
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
   // The next check finds nothing new.
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
   assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');
@@ -52,5 +56,5 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   await said(old, 'again', 'resumed');
   for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
-  console.log('PASS #646: 3 of 9 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead and a Codex chat ran on; a message resumed one');
+  console.log('PASS #646: 3 of 11 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead a Codex chat and a sprint ran on; a message resumed one');
 });

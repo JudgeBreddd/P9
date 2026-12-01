@@ -2014,7 +2014,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
       // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
-      if (idling.has(id)) await stops.get(id)?.catch(() => {});
+      // A stop that could not confirm its cleanup is tried once more here, not left for a Stop the user never pressed.
+      if (idling.has(id)) { await stops.get(id)?.catch(() => {}); if (row(id)?.state === 'cleanup-failed') await stopConversation(id, { quiet: true }).catch(() => {}); }
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
@@ -2720,7 +2721,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
-    stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); return stopConversation(id, { quiet: true }).finally(() => idling.delete(id)); },
+    stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true }).finally(() => idling.delete(id)); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
     setSlot: (id, n) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('slot:' + id, String(n)); },
