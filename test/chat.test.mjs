@@ -1698,8 +1698,11 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.ok(again.seen.some((event) => event.type === 'resumed'));
   assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
   assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
+  // Archived while its agent runs: the folder stays until the agent stops (review of #651).
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
-  assert.equal(existsSync(dir), false);
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress', 'a live archived chat keeps its folder');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  assert.equal(existsSync(dir), false, 'removed once the archived chat stops');
   // An agent that takes no systemPrompt is told once, in its first prompt after each start.
   await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
   const other = await create(instance, 'claude');
@@ -1708,5 +1711,9 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.equal(told.system, 'none'); assert.ok(told.note.includes(otherDir), told.note);
   const next = await probe(other, told.cursor);
   assert.equal(next.note, 'none');
-  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, removed on archive');
+  assert.ok(existsSync(otherDir));
+  assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${other}/delete`, 'POST', {})).status, 200);
+  assert.equal(existsSync(otherDir), false, 'removed on delete');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop, removed on archive once stopped and on delete');
 });
