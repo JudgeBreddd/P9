@@ -471,14 +471,10 @@ test('Delegate F2: archive_chat archives and brings back a chat the caller start
   await pause(500);
   assert.equal((await told(instance, a.conversation)).length, had, 'an archived parent was sent a turn-end line');
   await call(instance, `/chat/${a.conversation}/archive`, 'POST', { archived: false });
-  // #646: archiving stopped the parent's agent; a message resumes it, with a new P9 connection.
-  const from = (await events(instance, a.conversation)).at(-1).cursor;
-  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mcp' });
-  const back = await connect(t, instance, a.conversation, from);
-  await back.tool('send_chat', { chat: made.chat, text: 'late' });
+  await a.tool('send_chat', { chat: made.chat, text: 'late' });
   await until(instance, (event) => event.conversation === a.conversation && ['note', 'user'].includes(event.type) && event.data.from === 'p9', (await events(instance, a.conversation)).at(-1).cursor);
   await call(instance, '/agent-lock', 'POST', { on: true });
-  assert.equal((await back.tool('archive_chat', { chat: made.chat })).error, 'agent-lock-on');
+  assert.equal((await a.tool('archive_chat', { chat: made.chat })).error, 'agent-lock-on');
   assert.equal(await archived(made.chat), false);
   console.log('PASS Delegate F2 archive_chat');
 });
