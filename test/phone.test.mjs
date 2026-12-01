@@ -112,7 +112,7 @@ test('Phase 11: phone editor, offline cursor replay, operation retry and usage s
   // "No new recorded events." once the phone had a saved cursor).
   await page.fill('#prompt', 'late'); await page.click('#composer button');
   await page.waitForSelector('#events article:has-text("late reply")', { timeout: 10000 });
-  const labels = () => page.locator('#events > article').evaluateAll((items) => items.map((item) => item.dataset.kind));
+  const labels = () => page.locator('#events > article:not([data-from])').evaluateAll((items) => items.map((item) => item.dataset.kind));
   assert.deepEqual(await labels(), ['user', 'agent']);
   await page.reload();
   await page.waitForSelector('#events article:has-text("late reply")');

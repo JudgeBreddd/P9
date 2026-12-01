@@ -1782,7 +1782,9 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   // #600 r1: a selection at the history's bottom edge gets the button above it, not over the message box under the history.
   await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
   await page.evaluate(() => { const h = document.querySelector('#chatBody'), sel = getSelection().getRangeAt(0).getBoundingClientRect();
-    h.style.flex = 'none'; h.style.height = (sel.bottom + 20 - h.getBoundingClientRect().top) + 'px'; getSelection().removeAllRanges(); });
+    h.style.flex = 'none'; h.style.height = (sel.bottom + 20 - h.getBoundingClientRect().top) + 'px';
+    // The shrink can scroll the history (a P9 line above the reply, #653, moves it lower): put the selection back at the bottom edge.
+    h.scrollTop += getSelection().getRangeAt(0).getBoundingClientRect().bottom + 20 - h.getBoundingClientRect().bottom; getSelection().removeAllRanges(); });
   await reselect();
   at = await rects(); assert.ok(at.hist.bottom - at.sel.bottom < 40, 'set up: no room under the selection inside the history ' + JSON.stringify(at));
   assert.ok(at.pop.bottom <= at.hist.bottom && at.pop.top < at.sel.top, 'above, inside the history ' + JSON.stringify(at));

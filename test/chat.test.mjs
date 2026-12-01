@@ -55,7 +55,7 @@ test('a turn streams through the event log; reconnecting from any cursor gives t
   // turn-end the test waited for (main went red on that race). The test checks the turn's own events, up to that turn-end.
   const { seen: batch, cursor: ended } = await until(instance, (event) => event.type === 'turn-end');
   const seen = batch.filter((event) => event.cursor <= ended);
-  assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'update'), ['created', 'user', 'connected', 'config', 'mode', 'turn-end']); // MC-3: a prompt naming no mode says the one it runs in
+  assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'update' && type !== 'uncapped'), ['created', 'user', 'connected', 'config', 'mode', 'turn-end']); // MC-3: a prompt naming no mode says the one it runs in
   assert.ok(seen.some(said(id, 'echo:hello')));
   const cursors = seen.map((event) => event.cursor);
   assert.deepEqual(cursors, [...new Set(cursors)].sort((a, b) => a - b));
