@@ -1,7 +1,7 @@
 <!doctype html>
 <style>
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { margin: 0; display: grid; place-items: center; min-height: 150px; text-align: center; padding: 8px 4px; box-sizing: border-box; }
+  body { margin: 0; display: grid; place-items: center; text-align: center; padding: 8px 4px; box-sizing: border-box; }
   .mode { font-size: 13px; opacity: 0.7; }
   .t { margin-top: 2px; font-size: 44px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .bar { margin: 8px auto 0; width: 160px; max-width: 100%; height: 6px; border-radius: 3px; background: color-mix(in oklab, currentColor 15%, transparent); overflow: hidden; }
@@ -9,6 +9,7 @@
   .btns { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
   button { font: inherit; font-size: 13px; color: inherit; background: transparent; cursor: pointer; min-height: 32px;
     padding: 4px 12px; border-radius: 8px; border: 1px solid color-mix(in oklab, currentColor 30%, transparent); }
+  @media (pointer: coarse) { button { min-height: 44px; } }
   button:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
   button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   #go { border-color: currentColor; font-weight: 600; }
