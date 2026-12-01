@@ -1902,7 +1902,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
-      gauges.delete(id); parked.delete(id); claims.delete(id);
+      gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });

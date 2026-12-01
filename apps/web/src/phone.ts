@@ -505,7 +505,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     // A moved chat's first message also carried P9's note about the folder: shown, so the history has what the agent was told.
     if (kind === 'user' && typeof data.note === 'string') add('note', 'P9 told the agent · ' + data.note.trim());
     if (kind === 'user') add('user', data.text, { sent: (Array.isArray(data.images) ? data.images : []).map((image: Json) => String(image?.hash)).filter((hash: string) => /^[0-9a-f]{64}$/.test(hash)), files: (Array.isArray(data.files) ? data.files : []).map((file: Json) => String(file?.name)), who: sentBy(data) });
-    else if (kind === 'note') add('user', data.text, { who: sentBy({ ...data, info: true }) }); // another chat's note, waiting for this chat's next message
+    else if (kind === 'note' || kind === 'uncapped') add('user', data.text, { who: sentBy({ ...data, info: true }) }); // another chat's note, waiting for this chat's next message
     else if (kind === 'update') {
       const update = String(data.sessionUpdate), text = (data.content as Json | undefined)?.text ?? '';
       if (update === 'agent_message_chunk' || update === 'agent_thought_chunk') {

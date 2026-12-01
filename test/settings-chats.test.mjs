@@ -272,7 +272,7 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   const echoed = await pane.locator('.msg.agent', { hasText: 'echo:describe this[image image/jpeg' }).last().textContent({ timeout: 15000 });
   assert.match(echoed, /\[image image\/jpeg \d+\]/);
   assert.deepEqual([await pane.locator('.attach').count(), await box.inputValue()], [0, '']);
-  assert.match(await pane.locator('.msg.user').last().textContent(), /1 image/);
+  assert.match(await pane.locator('.msg.user:not([data-from])').last().textContent(), /1 image/);
   await shot('attach-sent.png');
   // A pasted screenshot and a file dropped on the chat attach the same way (pasted screenshots did not attach).
   // Synthetic events, so the test never touches the desktop clipboard.
