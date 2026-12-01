@@ -43,7 +43,7 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   const KEPT = [['Receipt.png', PNG], ['IMG 0042.JPG', JPG], ['Lease.pdf', PDF], ['From phone.heic', HEIC],
     ['notes.txt', Buffer.from('hello there, this is text')], ['lease.docx', Buffer.from('PK\x03\x04 word file')],
     ['backup.tar.gz', Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3])], ['run.exe', Buffer.from('MZ\x90\x00')], ['setup.sh', Buffer.from('#!/bin/sh\necho hi\n')],
-    ['page.html', Buffer.from('<html><script>alert(1)</script></html>')], ['no-ending', PNG], ['fake.png', PDF], ['one.bin', Buffer.from([0])]];
+    ['page.html', Buffer.from('<html><script>alert(1)</script></html>')], ['no-ending', PNG], ['fake.png', PDF], ['one.bin', Buffer.from([0])], ['console.txt', Buffer.from('a device name inside a longer name is fine')]];
   for (const [name, bytes] of KEPT) {
     const r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(bytes) });
     assert.deepEqual(r, { status: 201, body: { path: 'inbox/' + name, hash: sha(bytes) } }, name);
@@ -56,6 +56,11 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   assert.deepEqual([r.status, r.body.error], [409, 'exists']);
   assert.equal(await readFile(path.join(inbox, 'taken.png'), 'utf8'), 'the first one\n');
 
+  // Names Windows keeps for devices or cannot open (any case, with or without an ending), and names ending in a dot or space.
+  for (const name of ['CON', 'nul.txt', 'Aux.pdf', 'com1', 'LPT9.png', 'x.', 'x ', 'report.pdf.']) {
+    r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(PNG) });
+    assert.deepEqual([r.status, r.body.error], [400, 'request-refused'], name);
+  }
 
   // Size: over 8 MiB is refused before it is decoded or written.
   r = await call(instance, { root: 'vault', path: 'inbox/huge.pdf', data: 'A'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 4) });

@@ -230,7 +230,7 @@ async function preserveDraft(root, recovery, record) {
 
 // A new file only (Mission's New idea): the name must not exist (O_EXCL / FILE_CREATE), so it never replaces anything,
 // and the parent walk is the same no-symlink walk as resolveSafe. A failed write removes the half-written file.
-// A Buffer is written as it is (Mission's Brain dump photos and PDFs: the caller checked its type and size).
+// A Buffer is written as it is (Mission's Brain dump files: the caller checked its name and size).
 export async function createFile(root, relative, content) {
   if (!Buffer.isBuffer(content)) {
     if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');

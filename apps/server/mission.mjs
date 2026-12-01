@@ -669,11 +669,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // base64 fits under the body limit). P9 never renders a kept file as a page: /files answers JSON text and /files/image
   // checks image bytes itself, so an .html or .svg kept here is only bytes on disk.
   const ATTACH_LIMIT = 8 * 1024 * 1024;
+  // Names Windows keeps for devices, or that end in a dot or space: Explorer, sync tools and Node could not open or remove them.
+  const windowsOdd = (name) => /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i.test(name) || /[. ]$/.test(name);
   async function notesAttach(body) {
     if (!fields(body, 'data,path,root') || typeof body.root !== 'string' || typeof body.path !== 'string' || body.path.length > 1024 || typeof body.data !== 'string') return refused;
     const at = body.path.lastIndexOf('/'), name = body.path.slice(at + 1);
     const quick = (await registry()).space.some((section) => section.quick_note?.root === body.root && section.quick_note.path === body.path.slice(0, Math.max(at, 0)));
-    if (!quick || !name || name.length > 103 || name.startsWith('.') || /[\x00-\x1f\x7f\\:*?"<>|#^[\]]/.test(name)) return refused;
+    if (!quick || !name || name.length > 103 || name.startsWith('.') || /[\x00-\x1f\x7f\\:*?"<>|#^[\]]/.test(name) || windowsOdd(name)) return refused;
     if (body.data.length > Math.ceil(ATTACH_LIMIT / 3) * 4) return { status: 413, error: 'too-large' };
     if (body.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return refused;
     const bytes = Buffer.from(body.data, 'base64');
@@ -686,6 +688,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { status: 404, error: 'no-such-folder' };
+      if (error.message === 'locked-path') return refused; // a name File protection keeps (secrets, _private, ...)
       throw error;
     }
   }
