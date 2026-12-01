@@ -1843,7 +1843,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {}
+      // #646: an archived chat is done with, so its agent stops and frees its memory; the quiet way, as the settle macro ran
+      // just above. Unarchiving or a message resumes it, as any stopped chat.
+      if (['idle', 'running', 'turn'].includes(row(id)?.state)) stopConversation(id, { quiet: true }).catch(() => {}); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);

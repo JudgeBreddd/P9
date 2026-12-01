@@ -58,3 +58,21 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
   console.log('PASS #646: 3 of 11 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead a Codex chat and a sprint ran on; a message resumed one');
 });
+
+test('#646: archiving a chat stops its agent; a message after unarchiving resumes it', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const has = async (type) => (await events(instance, id)).some((e) => e.type === type);
+  const state = async () => (await rows(instance)).find((c) => c.id === id).state;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+  for (let i = 0; i < 300 && !(await has('turn-end')); i += 1) await pause(100);
+  assert.ok(['idle', 'running'].includes(await state()), 'running before');
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  for (let i = 0; i < 100 && (await state()) !== 'stopped'; i += 1) await pause(100);
+  assert.equal(await state(), 'stopped', 'archive stopped the agent');
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'again' })).status, 202);
+  for (let i = 0; i < 300 && !(await has('resumed')); i += 1) await pause(100);
+  assert.ok(await has('resumed'), 'resumed after unarchive');
+  console.log('PASS #646 archive: the agent stopped on archive and resumed on the next message');
+});
