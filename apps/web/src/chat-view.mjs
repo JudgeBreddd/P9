@@ -322,11 +322,12 @@ const sprintFields = (s, c) => Object.assign(s, { task: c.task ?? null, ready: c
 const shelved = id => outer.S.sessions.some(k => k.archived && 'ready-' + k.id === id);
 const since = at => at ? `<time data-since="${at}">${ageOf(at)}</time>` : '';
 // U11 (#645): the macro card loads with the first chat pane drawn (macro-card.mjs), so the shell's startup JS carries none of
-// it; that pane draws without the card and again once it has loaded. A failed load says so in that chat (noLoad) and is not
-// tried again, as shots.mjs. Until it loads no card is drawn, so nothing waits on it; a macro event still lands (mergeRun).
+// it; that pane draws without the card and again once it has loaded. A failed load says so once in a toast, never in a chat's
+// history (an empty chat would lose its welcome and folder picker), and is not tried again: CARD stays the settled promise,
+// so later draws neither import nor toast. Until it loads no card is drawn, so nothing waits on it; a macro event still lands (mergeRun).
 let CARD; // the loading import, then macro-card.mjs's card
-const loadCard = id => CARD ??= import('./macro-card.mjs').then(m => { CARD = m.installCard(outer, { renderChats, sess, kin, show, agentDot, since, mergeRun }); renderChats(); return CARD; }, () => noLoad(id));
-const macroCard = (s, bare) => CARD?.draw ? CARD.draw(s, bare) : (s.stub || loadCard(s.id), '');
+const loadCard = () => CARD ??= import('./macro-card.mjs').then(m => { CARD = m.installCard(outer, { renderChats, sess, kin, show, agentDot, since, mergeRun }); renderChats(); return CARD; }, () => outer.toast({ kind: 'load', txt: NO_LOAD, level: 'bad' }));
+const macroCard = (s, bare) => CARD?.draw ? CARD.draw(s, bare) : (s.stub || loadCard(), '');
 const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
 const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats(),
   projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => Promise.resolve(loadCard()).then(c => c?.setMacros(project, list)),

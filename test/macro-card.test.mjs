@@ -287,6 +287,39 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   assert.deepEqual(errors, []);
 });
 
+// #645 review: a macro card that fails to load on an empty chat with no project says so in a toast, once; it never adds a
+// notice to the chat's history, so the welcome screen and its starting-folder picker stay. The window loads over p9://,
+// which page.route does not see: the main process's session holds the chunk, and a reload gives a window that imports it fresh.
+test('U11 card: a failed card load on an empty chat with no project is a toast once and keeps the folder picker', { timeout: 120000 }, async (t) => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  t.after(async () => { await app.close(); await rm(profile, { recursive: true, force: true }); });
+  const page = await app.firstWindow({ timeout: 15000 });
+  await shellReady(page, { timeout: 15000 });
+  await app.evaluate(({ session }) => { globalThis.u11Held = []; session.defaultSession.webRequest.onBeforeRequest((d, cb) => /\/macro-card[^/]*\.m?js(\?|$)/.test(d.url) ? globalThis.u11Held.push(cb) : cb({})); });
+  const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
+  await page.reload(); await shellReady(page, { timeout: 15000 });
+  await page.evaluate(() => window.__setup({ writable: false }));
+  assert.equal(await app.evaluate(() => new Promise(r => { const t0 = Date.now(), go = () => globalThis.u11Held.length || Date.now() - t0 > 8000 ? r(globalThis.u11Held.length > 0) : setTimeout(go, 50); go(); })), true, 'the card\'s chunk was never requested');
+  // The first chat shown becomes an empty, live chat with no project while its card is still loading.
+  await page.evaluate(() => window.__sprint.set('s-claude-1', { events: [], project: null, live: true, sent: false, session: null }));
+  const pane = page.locator('#chats .pane[data-id="s-claude-1"]');
+  await pane.locator('.welcome [data-chat-folder]').waitFor({ timeout: 5000 });
+  await page.evaluate(() => { window.u11Toasts = 0; new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.textContent?.includes('Reload P9 (Ctrl R)')) window.u11Toasts++; }).observe(document.querySelector('#toasts'), { childList: true }); });
+  await app.evaluate(() => { for (const cb of globalThis.u11Held) cb({ cancel: true }); });
+  await page.waitForFunction(() => window.u11Toasts > 0 || document.querySelector('#chats .pane[data-id="s-claude-1"] .notice'), null, { timeout: 8000 });
+  const state = () => pane.evaluate(p => ({ folder: p.querySelectorAll('.welcome [data-chat-folder]').length, history: !!p.querySelector('.chat-folder-readonly'), notice: p.querySelector('.notice')?.textContent ?? null, toasts: window.u11Toasts }));
+  assert.deepEqual(await state(), { folder: 1, history: false, notice: null, toasts: 1 }, 'the failed load must not put a notice in the empty chat\'s history (the folder picker goes)');
+  for (let i = 0; i < 3; i++) { await page.evaluate(() => window.__sprint.render()); await page.waitForTimeout(150); }
+  assert.deepEqual(await state(), { folder: 1, history: false, notice: null, toasts: 1 }, 'redraws must not show the toast again');
+  // The sample has no daemon, so main answers the pick before its dialog: count the page's ask for it instead (a cancel).
+  await app.evaluate(({ ipcMain }) => { globalThis.u11Asked = 0; ipcMain.removeHandler('p9:pick-folder'); ipcMain.handle('p9:pick-folder', () => { globalThis.u11Asked++; }); });
+  await pane.locator('.welcome [data-chat-folder]').click();
+  assert.equal(await app.evaluate(() => new Promise(r => { const t0 = Date.now(), go = () => globalThis.u11Asked || Date.now() - t0 > 5000 ? r(globalThis.u11Asked) : setTimeout(go, 50); go(); })), 1, 'the folder picker did not open');
+  assert.deepEqual(errors, []);
+});
+
 test('#645 r6 3: with Chat Focus off, a sprint lead opened from another focus keeps its sprint section in the chat dialog; a worker row opens the worker', { timeout: 90000 }, async (t) => {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-dialog-'));
   await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: false, dev: false, mission: true }, name: '' }));
