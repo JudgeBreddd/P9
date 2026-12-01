@@ -13,13 +13,9 @@ const OWN = [['Save (the editor, and a chat box\'s drafts)', k => /(Ctrl|Meta)\+
   ['Paste as plain text', k => /(Ctrl|Meta)\+/.test(k) && k.includes('Shift+') && k.endsWith('+V')],
   ['Select, copy, cut, paste, undo or redo in a text box', k => /^(Ctrl|Meta)\+(Shift\+)?[ACVXYZ]$/.test(k)]];
 const ICONS = ['play', 'bolt', 'term', 'send', 'check', 'files', 'search', 'history', 'edit', 'copy', 'ext', 'gear'];
-const SWITCHES = [['setup', 'Run on chat start', 'When a chat in this project starts. One macro per project has this.'],
-  ['wait', 'Wait for it', 'Holds the chat\'s first prompt until this is running. Needs Run on chat start.'],
-  ['settle', 'Run when the chat settles', 'When the agent is done and nothing is queued. One macro per project has this.'],
-  ['stopOnSettle', 'Stop when the chat settles', 'Stops this run when the agent is done.'],
-  ['afterTurn', 'Run after each turn', 'Every time the agent finishes a turn.'],
+const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archive or delete the chat. One macro per project has this.'],
   ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
-const PROMPT_NO = 'A prompt macro sends on a click, its key or chat start only: turn off the other switches and clear the preview URL.';
+const PROMPT_NO = 'A prompt macro sends on a click or its key only: turn off the other switches and clear the preview URL.';
 const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
   'bad-url': 'The preview URL must be http or https on this computer (localhost, 127.0.0.1 or [::1]).',
   'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
@@ -49,17 +45,17 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     <label><span data-mf-body-label>${m.kind === 'prompt' ? 'Prompt' : 'Command'}</span><textarea data-slot="textarea" name="body" maxlength="4000" rows="3" spellcheck="false">${esc((m.kind === 'prompt' ? m.text : m.command) ?? '')}</textarea></label>
     <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page on this computer that the command serves.</span></label>
     <fieldset class="mf-sws"><legend>When it runs</legend>${SWITCHES.map(([k, b, s]) => `<label class="mf-sw"><span><b>${b}</b><small>${s}</small></span><input type="checkbox" role="switch" name="${k}"${m[k] ? ' checked' : ''}></label>`).join('')}
-      <p class="quiet">P9 keeps these switches with the macro. Acting on them comes in a later update.</p></fieldset>
+      <p class="quiet">P9 keeps Open preview with the macro. Opening the page comes in a later update.</p></fieldset>
     <div class="mf-foot"><p class="quiet" data-mf-roles hidden></p><p class="err" role="alert"></p>
     <div class="btns">${macro ? `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" class="mf-del" data-mf-delete>Delete</button>` : ''}<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-size="sm">Save</button></div>
     <div class="btns mf-ask" data-mf-ask hidden><span>Delete “${esc(m.name ?? '')}”? It goes from every chat in this project.</span><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-keep>Keep it</button><button type="button" data-slot="button" data-variant="destructive" data-size="sm" data-mf-confirm>Delete macro</button></div></div></fieldset></form>`;
   const f = dlg.querySelector('form'), el = n => f.elements[n], err = f.querySelector('.err'), roles = f.querySelector('[data-mf-roles]');
   const kind = () => el('kind').value, others = macros.filter(x => x.id !== id);
-  // Wait needs Run on chat start, Open preview a URL; the role note names the macro a save takes the role from.
+  // Open preview needs a URL; the role note names the macro a save takes the role from.
   const sync = () => {
-    for (const [sw, on] of [['wait', el('setup').checked], ['openPreview', !!el('url').value.trim()]]) { el(sw).disabled = !on; if (!on) el(sw).checked = false; }
+    const on = !!el('url').value.trim(); el('openPreview').disabled = !on; if (!on) el('openPreview').checked = false;
     f.querySelector('[data-mf-body-label]').textContent = kind() === 'prompt' ? 'Prompt' : 'Command';
-    const takes = [['setup', 'stops running on chat start'], ['settle', 'stops running when the chat settles']].flatMap(([k, t]) => el(k).checked ? others.filter(x => x[k]).map(x => `“${x.name}” ${t}.`) : []);
+    const takes = [['settle', 'stops running when the chat settles']].flatMap(([k, t]) => el(k).checked ? others.filter(x => x[k]).map(x => `“${x.name}” ${t}.`) : []);
     roles.hidden = !takes.length; roles.textContent = takes.length ? 'Saving this: ' + takes.join(' ') : '';
   };
   f.oninput = f.onchange = () => { err.textContent = ''; sync(); };
@@ -80,7 +76,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     return out; };
   const why = x => { if (!x.name) return 'Give it a name.';
     if (!(x.command ?? x.text)) return x.kind === 'prompt' ? 'Write the prompt it sends.' : 'Write the command it runs.';
-    if (x.kind === 'prompt' && (x.url || ['wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'].some(s => x[s]))) return PROMPT_NO;
+    if (x.kind === 'prompt' && (x.url || ['settle', 'openPreview'].some(s => x[s]))) return PROMPT_NO;
     if (!x.key) return null;
     const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canonKey(o.key) === x.key);
     return own ? `${keyHint(x.key)} is P9's key for “${own}”. Pick another key.` : dup ? `“${dup.name}” already uses ${x.key}. Pick another key.` : null; };
@@ -97,7 +93,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
   const save = async () => {
     const x = fields(), no = why(x); if (no || busy) { err.textContent = no ?? ''; return null; }
     const ok = await send('saveMacro', { ...(macro && { rev: macro.rev }), fields: x }, 'Not saved'); if (!ok) return null;
-    const SAYS = { setup: 'stops running on chat start', settle: 'stops running when the chat settles' };
+    const SAYS = { settle: 'stops running when the chat settles' };
     for (const g of ok.released ?? []) outer.toast({ kind: 'macro', txt: `“${g.name}” ${g.roles.map(k => SAYS[k]).join(' and ')}.` }, true);
     saved(ok.macro); return ok.macro;
   };

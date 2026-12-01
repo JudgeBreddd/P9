@@ -49,24 +49,28 @@ test('the store: limits, key and trigger checks, and a hash that sees a hand edi
   assert.equal((await macros.list(randomUUID())).status, 404);
 });
 
-test('U11 PR3 role release: saving a second setup or settle macro takes the role (and wait) from the first, which keeps its trust', async () => {
+test('U11 PR3 role release: saving a second settle macro takes the role from the first, which keeps its trust', async () => {
   const { project, macros, file, save, trusted } = await setup();
-  const a = (await save({ name: 'A', setup: true, wait: true, settle: true })).macro;
-  const b = (await save({ name: 'B', setup: true })).macro;
-  assert.equal(b.setup, true);
-  let [left] = (await macros.list(project)).macros;
-  assert.deepEqual([left.setup, left.wait, left.settle], [undefined, undefined, true], 'setup and its wait were not released from A; settle was touched');
-  const c = await save({ name: 'C', settle: true });
-  assert.equal(c.status, 200, JSON.stringify(c));
-  [left] = (await macros.list(project)).macros;
+  await save({ name: 'A', settle: true });
+  const b = (await save({ name: 'B', settle: true })).macro;
+  assert.equal(b.settle, true);
+  const [left] = (await macros.list(project)).macros;
   assert.equal(left.settle, undefined, 'settle was not released from A');
-  assert.deepEqual(await trusted(), [['A', true], ['B', true], ['C', true]], 'a released entry lost its trust');
+  assert.deepEqual(await trusted(), [['A', true], ['B', true]], 'a released entry lost its trust');
   // An entry changed outside P9 stays untrusted when a release rewrites it.
   await writeFile(file, (await readFile(file, 'utf8')).replace('"name": "B",\n    "kind": "command",\n    "command": "true"', '"name": "B",\n    "kind": "command",\n    "command": "touch planted"'));
-  assert.deepEqual(await trusted(), [['A', true], ['B', false], ['C', true]]);
-  assert.equal((await save({ name: 'D', setup: true })).status, 200);
-  assert.deepEqual(await trusted(), [['A', true], ['B', false], ['C', true], ['D', true]], 'a release trusted a hand edit');
-  assert.equal(a.rev !== undefined, true);
+  assert.deepEqual(await trusted(), [['A', true], ['B', false]]);
+  assert.equal((await save({ name: 'D', settle: true })).status, 200);
+  assert.deepEqual(await trusted(), [['A', true], ['B', false], ['D', true]], 'a release trusted a hand edit');
+});
+
+test('#648 r1 6: Run on chat start, its wait, stopOnSettle and after-turn are refused at a save (not offered yet); an entry already in the file still lists', async () => {
+  const { project, macros, file, save } = await setup();
+  for (const extra of [{ setup: true }, { setup: true, wait: true }, { wait: true }, { stopOnSettle: true }, { afterTurn: true }])
+    assert.equal((await save({ name: 'S', ...extra })).error, 'hook-unavailable', JSON.stringify(extra));
+  await save({ name: 'A' });
+  await writeFile(file, (await readFile(file, 'utf8')).replace('"command": "true"', '"command": "true",\n    "setup": true,\n    "stopOnSettle": true,\n    "afterTurn": true'));
+  assert.deepEqual((await macros.list(project)).macros.map((m) => [m.name, m.setup, m.stopOnSettle, m.afterTurn]), [['A', true, true, true]], 'a stored entry with them was dropped from the list');
 });
 
 test('U11 PR3: an edit names the rev it was opened with; a stale or gone one is refused, and prompt macros refuse hooks and a URL', async () => {
@@ -103,10 +107,10 @@ test('U11 PR3 r1 blocker 5: a delete names the rev the form opened with; an entr
   assert.deepEqual((await macros.list(project)).macros, []);
 });
 
-test('U11 PR3 r1 note 7: a save answers which macros it took the setup or settle role from', async () => {
+test('U11 PR3 r1 note 7: a save answers which macros it took the settle role from', async () => {
   const { save } = await setup();
-  await save({ name: 'A', setup: true }); await save({ name: 'B', settle: true });
-  assert.deepEqual((await save({ name: 'C', setup: true, settle: true })).released, [{ name: 'A', roles: ['setup'] }, { name: 'B', roles: ['settle'] }]);
+  await save({ name: 'B', settle: true });
+  assert.deepEqual((await save({ name: 'C', settle: true })).released, [{ name: 'B', roles: ['settle'] }]);
   assert.deepEqual((await save({ name: 'D' })).released, []);
 });
 

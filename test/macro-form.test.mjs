@@ -39,7 +39,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
       if (action === 'macros' && c.failRead) return { status: 500, body: {} };
       if (action === 'macros') return { status: 200, body: { macros: c.lists[body.id] ?? [], last: null } };
       if (action === 'saveMacro' && c.stale) return { status: 409, body: { error: 'macro-changed' } };
-      const ok = { status: 200, body: { macro: { ...body.fields, id: body.macro, rev: 'r9', trusted: true }, released: body.fields?.setup ? [{ name: 'Serve', roles: ['setup'] }] : [] } };
+      const ok = { status: 200, body: { macro: { ...body.fields, id: body.macro, rev: 'r9', trusted: true }, released: body.fields?.settle ? [{ name: 'Lint', roles: ['settle'] }] : [] } };
       if (action === 'saveMacro' && c.hold) return new Promise(res => { c.release = () => res(ok); });
       if (action === 'saveMacro') return ok;
       if (action === 'deleteMacro') return { status: 200, body: { removed: body.macro } };
@@ -59,19 +59,14 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
   const editBuild = async () => { await openMenu(); await menu.locator(`[data-pc-edit="${BUILD}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const fill = async (name, body) => { await dlg.locator('[name=name]').fill(name); await dlg.locator('[name=body]').fill(body); };
 
-  await t.test('Add macro opens the form: fields in order, Wait off until Run on chat start, Open preview off until a URL, a click outside keeps it open', async () => {
+  await t.test('Add macro opens the form: fields in order (settle is the one hook), Open preview off until a URL, a click outside keeps it open', async () => {
     await addForm();
     assert.equal(await dlg.locator('h2').innerText(), 'Add macro');
     const order = await dlg.evaluate(d => [...d.querySelectorAll('[name],[data-mf-icon]')].map(x => x.name || 'icon').filter((n, i, a) => a.indexOf(n) === i)); // the icon button opens the icon radios
-    assert.deepEqual(order, ['icon', 'name', 'kind', 'key', 'body', 'url', 'setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview']);
+    assert.deepEqual(order, ['icon', 'name', 'kind', 'key', 'body', 'url', 'settle', 'openPreview']);
     assert.equal(await dlg.locator('[name=url]').getAttribute('placeholder'), 'http://localhost:5173');
     assert.equal(await dlg.locator('[name=name]').getAttribute('maxlength'), '60');
     assert.equal(await dlg.locator('[data-mf-delete]').isVisible(), false, 'a new macro has Delete');
-    assert.equal(await dlg.locator('[name=wait]').isDisabled(), true);
-    await dlg.locator('[name=setup]').check();
-    assert.equal(await dlg.locator('[name=wait]').isDisabled(), false);
-    await dlg.locator('[name=wait]').check(); await dlg.locator('[name=setup]').uncheck();
-    assert.deepEqual([await dlg.locator('[name=wait]').isDisabled(), await dlg.locator('[name=wait]').isChecked()], [true, false], 'Wait stayed on without Run on chat start');
     assert.equal(await dlg.locator('[name=openPreview]').isDisabled(), true);
     await dlg.locator('[name=url]').fill('http://localhost:5173');
     assert.equal(await dlg.locator('[name=openPreview]').isDisabled(), false);
@@ -110,19 +105,19 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await dlg.locator('[data-mf-cancel]').click();
   });
 
-  await t.test('role release: a second Run on chat start says before the save that it takes the role from Serve, and the save sends it', async () => {
+  await t.test('role release: a second Run when the chat settles says before the save that it takes the role from Lint, and the save sends it', async () => {
     await clear(); await addForm(); await fill('Install', 'pnpm install');
     assert.equal(await dlg.locator('[data-mf-roles]').isVisible(), false);
-    await dlg.locator('[name=setup]').check();
-    assert.match(await dlg.locator('[data-mf-roles]').innerText(), /“Serve” stops running on chat start/);
+    await dlg.locator('[name=settle]').check();
+    assert.match(await dlg.locator('[data-mf-roles]').innerText(), /“Lint” stops running when the chat settles/);
     await shot('macro-form-role');
     await dlg.locator('[type=submit]').click();
     await dlg.waitFor({ state: 'hidden', timeout: 5000 });
     const [sent] = await calls('saveMacro');
-    assert.deepEqual([sent.id, sent.rev, sent.fields], ['p-shop', undefined, { name: 'Install', kind: 'command', command: 'pnpm install', setup: true }]);
+    assert.deepEqual([sent.id, sent.rev, sent.fields], ['p-shop', undefined, { name: 'Install', kind: 'command', command: 'pnpm install', settle: true }]);
     await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'macros'), null, { timeout: 5000 });
-    await page.waitForFunction(() => /“Serve” stops running on chat start/.test(document.getElementById('toasts')?.textContent), null, { timeout: 5000 }).catch(() => {});
-    assert.match(await page.locator('#toasts').textContent(), /“Serve” stops running on chat start/, 'note 7: no notice from the save\'s answer');
+    await page.waitForFunction(() => /“Lint” stops running when the chat settles/.test(document.getElementById('toasts')?.textContent), null, { timeout: 5000 }).catch(() => {});
+    assert.match(await page.locator('#toasts').textContent(), /“Lint” stops running when the chat settles/, 'note 7: no notice from the save\'s answer');
   });
 
   await t.test('note 9: the settle role note names the macro that has it', async () => {
@@ -314,6 +309,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     const box = await dlg.evaluate(d => d.getBoundingClientRect().toJSON());
     assert.ok(box.left >= 0 && box.right <= 420, JSON.stringify(box));
     await shot('macro-form-phone');
+    await dlg.locator('[name=settle]').scrollIntoViewIfNeeded(); await shot('macro-form-phone-hooks'); // the hook switches
     await dlg.locator('[data-mf-cancel]').click();
   });
   assert.deepEqual(errors, []);

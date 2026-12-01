@@ -46,7 +46,9 @@ async function addNew(folder, name, bytes) {
 // Step 1b (threat model row N1b): the stored folder of a chat that starts in its In P9 project's own files/. Not a path:
 // ':' is refused in every workspace-relative folder, and it is never absolute, so no client can send it as one.
 export const IN_P9 = ':project-files';
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, recovered, remove, sprintFiles }) {
+// settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
+// (its pending hooks are refused).
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -368,6 +370,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
+      moved?.(id);
       emit(id, 'project', { project: body.project });
       return { status: 200, project: body.project };
     },
@@ -385,6 +388,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
       emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
+      if (body.archived) settled?.(id);
       return { status: 200, archived: body.archived };
     },
     // O302: the owner's message or note, once taken, to a chat the unused-chats check archived (it may still be open in a

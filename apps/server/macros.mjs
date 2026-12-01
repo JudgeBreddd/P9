@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
-import { stillAuthorized } from './authority.mjs';
+import { authority, stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserBus } from './process-tree.mjs';
@@ -38,9 +38,13 @@ export function macroError(m, stored = false) {
   if (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon))) return 'request-refused';
   if (m.key !== undefined && !keyOk(m.key)) return 'bad-key';
   if (m.url !== undefined && !urlOk(m.url)) return 'bad-url';
-  // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent,
-  // phone and setup. wait holds a chat's first prompt for the setup run, so it needs setup.
+  // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent
+  // and phone.
   if (m.kind === 'prompt' && (m.settle || m.afterTurn || m.stopOnSettle || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';
+  // Run on chat start and its wait come with the durable hold (U11 PR4b); stopOnSettle and after-turn wait on a design
+  // decision. Until then a save asking for them is refused, and an entry that has them (hand-written, or saved before)
+  // lists, but none of them runs.
+  if (!stored && (m.setup || m.wait || m.stopOnSettle || m.afterTurn)) return 'hook-unavailable';
   if (m.wait && !m.setup) return 'request-refused';
   return null;
 }
@@ -48,10 +52,11 @@ export function macroError(m, stored = false) {
 // db: the ledger's (prefs is createChat's). home: <ownership>/projects. record: projects.mjs's (a project's record, or null).
 // link: chat.macroLink. tmux, ensureServer, serverState: terminals.mjs's; none (off Linux, or no tmux) refuses every run, and
 // so does a unit that is not active once ensureServer is done (no user bus, a failed query): a run's tmux server must be
-// P9's systemd unit, whose state is the proof of "no server".
+// P9's systemd unit, whose state is the proof of "no server". settleMs: how long a deleted chat's settle run may clean up
+// before the poll stops it (B3).
 // The file is written whole by replace(). Each entry's hash (its rev) as P9 last saved it is kept in prefs, not in the
 // file, so an entry changed outside P9 lists as trusted: false until it is saved in P9 again (S3).
-export function createMacros({ db, home, record, link, lifecycle, tmux, ensureServer = async () => {}, serverState = async () => 'query-failed' }) {
+export function createMacros({ db, home, record, link, lifecycle, tmux, ensureServer = async () => {}, serverState = async () => 'query-failed', settleMs = 600000 }) {
   const pref = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? null;
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
   const revOf = (macro) => createHash('sha256').update(JSON.stringify(macro)).digest('hex');
@@ -143,6 +148,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       name TEXT NOT NULL, command TEXT NOT NULL, trigger TEXT NOT NULL, state TEXT NOT NULL, why TEXT, session TEXT NOT NULL,
       pane TEXT, code INTEGER, tail TEXT, started INTEGER NOT NULL, ended INTEGER);
     CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_live ON macro_runs (chat, macro) WHERE state IN ('starting', 'running', 'ending');`);
+  // U11 hooks: a hook run's epoch (the chat's newest user cursor at its event; NULL for a click, key, agent or phone run).
+  // One claim per (chat, macro, trigger, epoch): the tx1 INSERT is the claim (design note O282 hooks, rule 1).
+  if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === 'epoch')) db.exec('ALTER TABLE macro_runs ADD COLUMN epoch INTEGER');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_hook ON macro_runs (chat, macro, trigger, epoch) WHERE epoch IS NOT NULL');
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
   const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
   const view = ({ session: _, pane: __, ...run }) => run;
@@ -245,8 +254,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     if (row.state === 'starting') toEnding(row.id, 'starting', 'lost');
     if (row.state === 'running') {
       const pane = paneOf(now, row);
-      if (pane && !pane.dead) return;
-      if (!pane) toEnding(row.id, 'running', 'lost');
+      // B3: a run whose chat was deleted is stopped, except that chat's settle run, which has settleMs to clean up.
+      if (pane && !pane.dead && (link.row(row.chat) || (row.trigger === 'settle' && Date.now() - row.started < settleMs))) return;
+      if (pane && !pane.dead) toEnding(row.id, 'running', 'stop');
+      else if (!pane) toEnding(row.id, 'running', 'lost');
       else {
         let tail;
         try { tail = await capture(row); } catch { if (!misses.has(row.id)) return void misses.add(row.id); tail = UNREAD; }
@@ -287,7 +298,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // order is the design note's: begin, tmux ready, the chat read and the project's lock, the folders, the chat read
   // again, tx1 (the lock is let go), tmux, tx2. A Locate or Settings save holding the lock refuses the run; one that
   // comes after tx1 leaves the run the folders it read.
-  async function run(chat, mid, trigger, rev) {
+  // hook (hooks, below): { epoch } claims (chat, macro, trigger, epoch) at tx1; gen is the chat's lifecycle generation at
+  // the hook's event ({ stop, turn }); at, a settle's snapshot of the chat row, stands in for the row once the chat is
+  // deleted, and lets the run fall back to the project folder.
+  // The claim is the one checkpoint (#648 r2): just before tx1, with nothing awaited between, it reads the approval again
+  // (a hook needs it; a click or key the user saw untrusted does not, but loses one P9 changed since the file was read)
+  // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it.
+  async function run(chat, mid, trigger, rev, hook) {
     const release = lifecycle.begin();
     if (!release) return refused(503, lifecycle.refusal());
     let unlock = null;
@@ -296,7 +313,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       try { await ready(); await ensureServer(); } catch (error) { return refused(503, error.message === 'tmux-not-found' ? 'macros-need-tmux' : 'tmux-unavailable'); }
       // Only a server P9's unit owns (no user bus or a failed query is not active): tmux would otherwise start one of its own.
       if (await serverState().catch(() => 'query-failed') !== 'active') return refused(503, 'macros-need-tmux');
-      const at = link.row(chat);
+      const at = link.row(chat) ?? hook?.at;
       if (!at) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(at.state)) return refused(409, 'chat-moving');
       if (!at.project || !home) return refused(409, 'no-project');
@@ -307,12 +324,19 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       if (!same.length) return refused(404, 'unknown-macro');
       if (!macro) return refused(409, 'macro-changed');
       if (macro.kind !== 'command') return refused(409, 'prompt-macro');
+      const approved = hashes(at.project)[mid] === rev;
       let cwd, folder;
-      try { [cwd, folder] = await Promise.all([link.cwd(at), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
+      // Only a deleted chat's settle (its row gone, the snapshot standing in) may fall back to the project folder; a chat that
+      // still exists runs in its own folder or not at all (#648 r1 9).
+      try { [cwd, folder] = await Promise.all([link.cwd(at).catch((error) => { if (!hook?.at || link.row(chat)) throw error; return null; }), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
+      if (!(cwd ??= folder)) return refused(409, 'folder-unavailable');
       // Nothing is awaited from here to tx1. A chat deleted, moved or given another folder meanwhile is refused.
-      const now = link.row(chat);
+      const now = link.row(chat) ?? hook?.at;
       if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state)) return refused(409, 'chat-changed');
       stillAuthorized();
+      const kept = hashes(at.project)[mid];
+      if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
+      if (hook && Object.entries(hook.gen).some(([k, v]) => link.gen(chat)[k] !== v)) return refused(409, 'lifecycle-changed');
       const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
       if (liveRows().length >= LIMITS.live) return refused(429, 'too-many-runs');
@@ -326,8 +350,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       const args = ['-N', 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
         '--', '/bin/sh', '-c', 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"', childEnv().SHELL || '/bin/sh', macro.command + '\n', ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
-      db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?)")
-        .run(id, chat, at.project, mid, macro.name, macro.command, trigger, session, Date.now());
+      try {
+        db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)")
+          .run(id, chat, at.project, mid, macro.name, macro.command, trigger, session, Date.now(), hook?.epoch ?? null);
+      } catch (error) { if (/macro_runs\.epoch/.test(error.message)) return refused(409, 'hook-fired'); throw error; } // claimed already
       unlock();
       launching.add(id);
       watch();
@@ -345,7 +371,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       finally { launching.delete(id); }
       const started = get(id);
       try { put('macro-last:' + at.project, mid); } catch {} // the card's split button; a failed write only forgets it
-      try { link.record(chat, 'macro', { run: view(started) }); link.publish(chat, 'macro'); } catch {} // the card's own; its end is the one kept
+      if (link.row(chat)) try { link.record(chat, 'macro', { run: view(started) }); link.publish(chat, 'macro'); } catch {} // the card's own; its end is the one kept
       return { status: 201, run: view(started) };
     } finally { unlock?.(); release(); }
   }
@@ -367,10 +393,44 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     } catch { return refused(500, 'cleanup-failed'); }
   }
 
+  // ---- Hooks (design note O282 hooks). chat.mjs calls them at the event, with nothing awaited: each reads the chat row
+  // and epoch then and takes a lifecycle slot (none during Stop All or an update, so nothing starts after the terminals'
+  // Stop All ends the tmux server). Only trusted entries run (S3); every skip or refusal is logged once, never retried.
+  const hookLog = (chat, macro, trigger, epoch, why) => console.error(JSON.stringify({ event: 'P9_MACRO_HOOK_REFUSED', chat, macro, trigger, epoch, why }));
+  // job(at, trusted): what the hook does with the project's entries. Hooks are P9's, not a phone request's (rule 4).
+  function hook(chat, trigger, epoch, job) {
+    const at = link.row(chat);
+    if (!at?.project || !home) return null;
+    const release = lifecycle.begin();
+    if (!release) return void hookLog(chat, null, trigger, epoch, lifecycle.refusal());
+    return authority.exit(async () => {
+      try {
+        const { macros } = await read(at.project), kept = hashes(at.project);
+        const trusted = (role) => macros.filter((m) => m[role] && (kept[m.id] === revOf(m) || void hookLog(chat, m.id, trigger, epoch, 'untrusted')));
+        return await job(at, trusted);
+      } catch (error) { hookLog(chat, null, trigger, epoch, String(error.message).slice(0, 200)); } finally { release(); }
+    });
+  }
+  const fire = async (chat, m, trigger, epoch, gen, at) => {
+    const r = await run(chat, m.id, trigger, revOf(m), { epoch, gen, at }).catch((error) => refused(500, String(error.message).slice(0, 200)));
+    if (r.status !== 201) hookLog(chat, m.id, trigger, epoch, r.error);
+    return r;
+  };
+  const hooks = {
+    // A real Stop, an archive or a delete's stop: the settle macro runs with the chat as it was now. A chat stopped before
+    // its first message does not settle.
+    settle(chat) {
+      const epoch = link.epoch(chat), gen = link.gen(chat);
+      if (!epoch) return null;
+      return hook(chat, 'settle', epoch, async (at, trusted) => { for (const m of trusted('settle')) await fire(chat, m, 'settle', epoch, gen, at); });
+    },
+  };
+
   return {
     ...store,
     run,
     stop,
+    hooks,
     // refused: why no command can run here, known without starting anything (no tmux, off Linux, or no user bus, so P9's
     // tmux unit cannot be asked). A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
     // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
