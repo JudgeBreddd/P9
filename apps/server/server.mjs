@@ -566,6 +566,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));
   api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
+  api.post('/mission/notes/attach', async (c) => reply(c, await mission.notesAttach(await json(c))));
   api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
