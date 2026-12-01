@@ -19,7 +19,8 @@ import { TASK_MARKS } from './agents.mjs';
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
-export function idleStop({ chat, db, now = Date.now() }) {
+// only: just the family of that chat (an archive or an archived chat's turn end), not a whole pass.
+export function idleStop({ chat, db, now = Date.now(), only }) {
   const minutes = chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
@@ -36,7 +37,7 @@ export function idleStop({ chat, db, now = Date.now() }) {
   const done = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c || done.includes(id)) continue;
+    if (!c || done.includes(id) || (only && root(c) !== root(byId.get(only) ?? c))) continue;
     const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
     if (family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
     for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id);
