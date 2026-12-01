@@ -2820,7 +2820,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose });
+      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
+        idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
     })(),

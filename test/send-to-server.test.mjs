@@ -215,9 +215,7 @@ test('Send to server: the unused-chats check leaves a chat just moved in and the
   const { id } = await chat(laptop, 'hello');
   age(id);
   assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
-  // #654: the archive stops its idle agent; a move waits for that stop to end ("The chat is stopping").
-  for (let i = 0; i < 100 && (await listed(laptop, id)).state !== 'stopped'; i += 1) await new Promise((r) => setTimeout(r, 100));
-  assert.equal((await listed(laptop, id)).state, 'stopped', 'the archive stopped its agent');
+  // #654: the archive stops its idle agent; the move below, sent while that stop may still run, waits for it (no 409 stopping).
   assert.equal((await call(laptop, '/chat/' + id + '/archive', 'POST', { archived: false })).status, 200);
   age(id);
   assert.equal((await call(laptop, '/auto-archive', 'POST', { hours: 0 })).status, 200);
