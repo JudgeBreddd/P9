@@ -247,7 +247,7 @@ belong to their later gates. Static build files are trusted installed applicatio
 The remote listener exists only when the daemon starts with `--remote-port` and
 `--remote-origin` (https, or `http://localhost` / `*.localhost` for tests). It binds
 127.0.0.1 only; `tailscale serve` is the one thing that puts it on the tailnet over HTTPS.
-Without both flags there is no TCP listener at all.
+Without both flags the only TCP listener is the MCP one on 127.0.0.1 (see P9 MCP server above), which serves only `/mcp` with a chat's token.
 
 Identity on that port is a per-device passkey (WebAuthn, user verification required,
 RP ID = the origin's host). Tailscale identity headers and `X-Forwarded-For` are never

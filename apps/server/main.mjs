@@ -234,7 +234,7 @@ function stop() {
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
-  if (server.mcp.listening) { server.mcp.close(); server.mcp.closeAllConnections(); }
+  if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
   const usage = Promise.all(Object.values(polls).map((poll) => poll.close()));
   server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
@@ -247,6 +247,7 @@ function stop() {
       await drainSaves();
       await usage; // W2 FIX1: a usage read still opening closes its process before the exit
       server.closeAllConnections();
+      server.mcp.closeAllConnections();
       await gone;
       if (windows) await new Promise((resolve) => workspaceLock.close(resolve));
       else await workspaceLock?.close();
