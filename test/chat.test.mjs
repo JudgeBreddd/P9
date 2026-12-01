@@ -1735,7 +1735,7 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.ok(second);
   for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
-  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop and archive, removed on delete, archived and leftover folders removed at the next start');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across a stop, freed on archive and fresh after, removed on delete, archived and leftover folders removed at the next start');
 });
 
 test('#633 an archived chat\'s temp folder is removed once its agent stops (#646: at its turn\'s end), never while it works; a message after gets a fresh one', async (t) => {
