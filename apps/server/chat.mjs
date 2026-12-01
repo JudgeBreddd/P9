@@ -598,6 +598,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const turnEndedHooks = new Set();
   const turnFailedHooks = new Set(); // O224: a prompted turn that failed (its agent gone or an error), which ran no turnEnded
   const settledHooks = new Set(); // called at each prompted turn's end (delegate.mjs: the completion notice)
+  // #646: called when a chat is archived, and at each turn end of an archived chat, so the idle stop (idle-stop.mjs) frees
+  // an archived chat's agent as soon as it is idle, never mid-turn.
+  const archivedHooks = new Set();
+  settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -1884,7 +1888,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} for (const hook of archivedHooks) { try { hook(id); } catch {} } }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id);
@@ -2809,6 +2813,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       listeners.add(done);
     }),
     settled: (hook) => { settledHooks.add(hook); },
+    archived: (hook) => { archivedHooks.add(hook); },
     asked: (hook) => { askedHooks.add(hook); },
     compacting: (id) => Boolean(live.get(id)?.compacting),
     stopAll,
