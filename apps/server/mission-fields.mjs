@@ -107,6 +107,9 @@ export const FOLDER = {
   fix: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 2000,
     doc: 'What a Claude chat should do with an opened file, at most 2000 characters. With it, the file viewer has Fix with Claude: a new Claude chat gets this text, then the file.',
     example: 'This is a doctor incident. Find the cause and fix it, then run doctor.sh --fix to confirm it passes.' },
+  archive: { type: 'string', check: (value) => typeof value === 'string' && /^[^/\\\0.:*?"<>|][^/\\\0:*?"<>|]{0,63}$/.test(value),
+    doc: 'A subfolder name: with it, each file directly in the folder gets Archive, which moves it into this subfolder (made when missing), and Undo moves it back. '
+    + 'A name already there is never replaced.', example: '_archive' },
 };
 // A checklist (threat model row M4-a): rows like "- [x] text" and a "review: word" line in .md files, each changed one mark or
 // one line at a time through the guarded save. The audit's Approve, Park, Deny and Apply, the Wiki inbox's merge or reject.

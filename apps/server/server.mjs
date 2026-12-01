@@ -560,6 +560,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
   api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
   api.post('/mission/checklist', async (c) => reply(c, await mission.checklistSet(await json(c))));
+  api.post('/mission/folder/archive', async (c) => reply(c, await mission.folderArchive(await json(c))));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));

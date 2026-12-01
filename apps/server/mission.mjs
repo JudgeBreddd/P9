@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, renameFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, renameFile, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
 import { ID, web, problem, unknownFields, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf } from './mission-fields.mjs';
@@ -397,7 +397,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       // log's path, a folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
       space: reg.space.map(({ buttons, id, title, text, logs, notes, icon, picture, folders, refs, data, cards, links, checklists, widget, place, quick_note, order, widgets, ...rest }) => ({ ...rest, id, title, text,
         ...(widget ? { widget } : {}), ...(place ? { place } : {}), ...(quick_note ? { quick_note } : {}), ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), ...(order ? { order } : {}), ...(widgets ? { widgets } : {}),
-        logs: logs.map((item) => ({ ...extras(item, LOG), id: item.id, title: item.title })), folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
+        logs: logs.map((item) => ({ ...extras(item, LOG), id: item.id, title: item.title })), folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}), ...(item.archive ? { archive: item.archive } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
         ...(data ? { data: data.map((item) => ({ ...extras(item, DATA), id: item.id, title: item.title, ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),
@@ -470,10 +470,11 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // listDirectory's (no links, no locked names) with the notes limits; only names and times are read, plus, for match,
   // the newest FOLDER_MATCHED files through readFile. A file opens only when this walk lists it.
   const FOLDER_MATCHED = 200;
+  // Wall 15: a card's folder is listed under the card's ID, so the card can open its own files and no others.
+  const folderItem = async (id) => (await registry()).space.flatMap((section) => [...section.folders, ...(section.cards ?? []).filter((card) => card.folder).map((card) => ({ ...card.folder, id: card.id }))]).find((folder) => folder.id === id);
   async function folderFiles(id) {
     if (typeof id !== 'string' || !ID.test(id)) return refused;
-    // Wall 15: a card's folder is listed under the card's ID, so the card can open its own files and no others.
-    const item = (await registry()).space.flatMap((section) => [...section.folders, ...(section.cards ?? []).filter((card) => card.folder).map((card) => ({ ...card.folder, id: card.id }))]).find((folder) => folder.id === id);
+    const item = await folderItem(id);
     if (!item) return { status: 404, error: 'unknown-id' };
     const target = item.root ? await namedRoot(item.root) : { root: workspace };
     if (target.error) return target;
@@ -504,6 +505,36 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   async function folderList(id) {
     const { root, ...list } = await folderFiles(id);
     return list;
+  }
+  // Folder archive (K9 phase 8): a folder list with archive moves one file listed directly in its folder into that subfolder;
+  // back: true moves a file directly in the subfolder back. Either way a name already there is refused (409), never replaced.
+  async function folderArchive(body) {
+    if (!(fields(body, 'id,path') || (fields(body, 'back,id,path') && body.back === true)) || typeof body.path !== 'string' || body.path.length > 1024) return refused;
+    if (typeof body.id !== 'string' || !ID.test(body.id)) return refused;
+    const item = await folderItem(body.id);
+    if (!item) return { status: 404, error: 'unknown-id' };
+    if (!item.archive) return { status: 403, error: 'no-archive' };
+    const base = item.path ?? '', box = (base ? base + '/' : '') + item.archive, name = path.posix.basename(body.path);
+    const from = body.back ? box : base, to = body.back ? base : box;
+    if (path.posix.dirname(body.path) !== (from || '.') || name.startsWith('.') || !wildcard(item.pattern ?? '*', name)) return refused;
+    const target = item.root ? await namedRoot(item.root) : { root: workspace };
+    if (target.error) return target;
+    if (!body.back) {
+      const list = await folderFiles(body.id);
+      if (list.error) return list;
+      if (!list.files.some((file) => file.path === body.path)) return { status: 404, error: 'not-found' };
+    }
+    stillAuthorized();
+    const moved = (to ? to + '/' : '') + name;
+    try {
+      if (!body.back) await createDirectory(target.root, box).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+      await moveFile(target.root, body.path, moved);
+    } catch (error) {
+      if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code) || ['unsafe-file', 'path-changed'].includes(error.message)) return { status: 404, error: 'not-found' };
+      throw error;
+    }
+    return { status: 200, path: moved };
   }
   // Review 3 L1: toAgent (Fix with Claude) reads under File protection's own lock, not P11's: P11 lets the user see a
   // _private file, but sending it to an agent's provider waits until File protection is off. Off, nothing changes.
@@ -944,5 +975,5 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     } finally { release?.(); }
   }
 
-  return { overview, iconSources, run, output, launch, link, answer, stopAll, spaceLog, setSettings, named, notesList, notesRead, notesSave, notesCreate, notesRename, folderList, folderRead, checklist, checklistSet, data, allow, card };
+  return { overview, iconSources, run, output, launch, link, answer, stopAll, spaceLog, setSettings, named, notesList, notesRead, notesSave, notesCreate, notesRename, folderList, folderRead, folderArchive, checklist, checklistSet, data, allow, card };
 }

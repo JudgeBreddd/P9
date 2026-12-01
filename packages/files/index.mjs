@@ -315,6 +315,31 @@ export async function renameFile(root, relative, name) {
   } finally { await safe.close(); }
 }
 
+// A file moved into another folder of the same root (Mission folder archive), never over a name that exists: renameFile's
+// link then unlink, the new folder walked like createFile's (no links followed); Windows renames into that folder's handle.
+export async function moveFile(root, relative, to) {
+  const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
+  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
+  const safe = await resolveSafe(root, relative), handles = [];
+  try {
+    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    handles.push(parent);
+    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
+    for (const part of toParts.slice(0, -1)) {
+      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      handles.push(parent);
+    }
+    const target = `/proc/self/fd/${parent.fd}/${toParts.at(-1)}`;
+    // ponytail: the same same-user race as renameFile; each step checks the inode it opened.
+    if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
+    await link(safe.anchored, target);
+    if ((await lstat(target)).ino !== safe.stat.ino) throw new Error('path-changed');
+    await unlink(safe.anchored);
+    await parent.sync();
+    await safe.parent.sync();
+  } finally { await Promise.all(handles.map((handle) => handle.close())); await safe.close(); }
+}
+
 const pending = new Map();
 export async function drainSaves() {
   await Promise.all(pending.values());
