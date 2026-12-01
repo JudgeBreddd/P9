@@ -1725,11 +1725,12 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   // At the next start, archived chats' folders and folders of chats that are gone are removed; an open chat's stays.
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
   const stray = path.join(root, 'aaaaaaaaaaaa'); await mkdir(stray);
+  const half = path.join(root, '.gone-bbbbbbbbbbbb-12345678'); await mkdir(half); // a remove cut short by a crash
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
   const second = await restart(t, instance, 'state-2');
   assert.ok(second);
-  for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray)); i += 1) await new Promise((r) => setTimeout(r, 100));
-  assert.deepEqual([existsSync(otherDir), existsSync(stray), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, 'in progress'], 'archived and gone removed at start; open kept');
+  for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
   console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across stop and archive, removed on delete, archived and leftover folders removed at the next start');
 });
 
@@ -1738,7 +1739,7 @@ test('#633 the hourly sweep removes an archived chat\'s temp folder once its age
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
   const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
-  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id);
+  const first = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id);
   assert.ok(existsSync(dir));
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
   await new Promise((r) => setTimeout(r, 1500)); // five sweeps
@@ -1746,5 +1747,11 @@ test('#633 the hourly sweep removes an archived chat\'s temp folder once its age
   assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
   for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.equal(existsSync(dir), false, 'removed once archived with no agent');
-  console.log('PASS #633 hourly sweep: an archived chat keeps its folder while its agent runs and loses it once stopped');
+  // A message to the archived chat after the sweep gets a fresh folder, never one being removed under it.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
+  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, first.cursor);
+  assert.ok(existsSync(dir), 'a fresh folder for the resumed chat');
+  for (let i = 0; i < 50 && (await readdir(root)).some((n) => n.startsWith('.gone-')); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual((await readdir(root)).filter((n) => n.startsWith('.gone-')), [], 'the renamed folder is removed');
+  console.log('PASS #633 hourly sweep: an archived chat keeps its folder while its agent runs, loses it once stopped, and a message after gets a fresh one');
 });

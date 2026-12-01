@@ -3,7 +3,7 @@
 // agent-first-workspace (_engine/acp-connection.ts, os-process.ts, provider-service.ts); the adapter
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -431,16 +431,24 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (!lstatSync(dir).isDirectory()) throw new Error('tmp-not-a-folder');
     return dir;
   };
-  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) rm(path.join(tmpRoot, tmpName(id)), { recursive: true, force: true }).catch(() => {}); };
+  // Renamed aside at once, then removed in the background: a chat started right after gets a fresh folder, never one
+  // being removed under it.
+  const trash = (name) => {
+    const gone = path.join(tmpRoot, `.gone-${name}-${randomUUID().slice(0, 8)}`);
+    try { renameSync(path.join(tmpRoot, name), gone); } catch { return; }
+    rm(gone, { recursive: true, force: true }).catch(() => {});
+  };
+  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) trash(tmpName(id)); };
   // #633: at start and then hourly, the folders of chats that are gone or archived, so archived chats hold no disk. An
   // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
-  // ponytail: a prompt to an archived chat landing in the same instant as the sweep's rm could lose its fresh folder; the
-  // agent then falls back to the system's temp for that turn.
   const sweepTmp = () => {
     if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
     const keep = new Set(db.prepare("SELECT id FROM conversations WHERE archived = 0 OR state IN ('running', 'turn', 'stopping', 'moving')").all()
       .map((c) => c.id).concat([...live.keys()]).map(tmpName));
-    for (const name of readdirSync(tmpRoot)) if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {});
+    for (const name of readdirSync(tmpRoot)) {
+      if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) trash(name);
+      else if (/^\.gone-[0-9a-f]{12}-[0-9a-f]{8}$/.test(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {}); // left by a crash mid-remove
+    }
   };
   const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
