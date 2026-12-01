@@ -57,7 +57,7 @@ export function mountShell({ askAdmin } = {}) {
     get observe() { return observe; }, get openModal() { return openModal; }, get opt() { return opt; },
     get petLook() { return petLook; }, get petMode() { return petMode; }, set petMode(v) { petMode = v; }, get petSpots() { return petSpots; },
     get petTimer() { return petTimer; }, set petTimer(v) { petTimer = v; }, get pets() { return pets; }, set pets(v) { pets = v; setEdits++; },
-    get pickRemoteFolder() { return pickRemoteFolder; }, get popover() { return popover; }, get openPal() { return openPal; }, get placeDev() { return placeDev; }, get loadProjects() { return panel.loadProjects; },
+    get pickRemoteFolder() { return pickRemoteFolder; }, get popover() { return popover; }, get openPal() { return openPal; }, get placeDev() { return placeDev; }, get loadProjects() { return panel.loadProjects; }, get openMenu() { return panel.openMenu; }, get closeMenu() { return panel.closeMenu; }, get chatMenu() { return panel.chatMenu; },
     get queueSoon() { return queueSoon; }, get queueTimer() { return queueTimer; }, set queueTimer(v) { queueTimer = v; },
     get renderCards() { return renderCards; }, get renderChats() { return renderChats; }, get keepPlace() { return keepPlace; }, get renderMission() { return renderMission; },
     get renderModal() { return renderModal; }, get renderSideChat() { return renderSideChat; }, get renderTabs() { return renderTabs; },
@@ -441,9 +441,11 @@ function renderModal() {
     $('#mdlFoot [data-dismiss]').onclick = () => closeModal();
   } else if (m.kind === 'alert') {
     const a = m.a; $('#mdlT').textContent = a.kind;
-    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
+    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || a.chat || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
     body.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
-    $('#mdlFoot').innerHTML = `<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
+    // U11: a macro's toast opens its chat, where the card shows the run and its output.
+    $('#mdlFoot').innerHTML = `${a.chat && S.sessions.some(s => s.id === a.chat) ? '<button data-slot="button" data-variant="outline" data-open-chat>Open chat</button>' : ''}<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
+    $('#mdlFoot [data-open-chat]')?.addEventListener('click', () => { closeModal(); panel.openChat(a.chat); });
     $('#mdlFoot [data-dismiss]').onclick = () => { S.alerts = S.alerts.filter(x => x !== a); if (a.kind === 'remote setup') setupApply(a.host, { type: 'dismiss', setup: a.setup }); renderCards(); missionLive(); m.back ? openModal(m.back) : closeModal(); };
   } else missionModal(m, body, row);
   body.scrollTop = top;
@@ -702,21 +704,20 @@ addEventListener('click', e => { const b = e.target.closest?.('[data-tool]'); if
 // One shared shell; each focus remembers whether it shows it and how:
 // Dev opens it as a drawer, Chat and Mission as a pop-out. dFloat flips the mode for that focus.
 // Dev Focus docks it only: the editor is a separate view drawn above this page, so a floating terminal went behind it.
-function showTerm() {
+// target: the terminal to show (showTerminal); none shows what the dock has, or opens the newest shell.
+function showTerm(target) {
   const f = S.focus, open = S.termOpen[f], float = f !== 'dev' && S.termMode[f] === 'float';
   if (dock.classList.contains('float') && !float) dock.style.height = dock.style.width = dock.style.left = dock.style.top = dock.style.translate = '';
   dock.hidden = !open; dock.classList.toggle('float', float);
   $('#dFloat').hidden = f === 'dev';
   pressed('term', open);
-  if (open && !dockTerm) loadDock();
-  if (open && dockTerm && !dockTerm.open) openDock();
+  if (!open) return;
+  // The terminal chunk still loading: shown once it has loaded, with the same target (a failed load shows nothing).
+  if (!dockTerm) loadDock()?.then(() => dockTerm && showTerm(target));
+  else if (target || !dockTerm.open) openDock(target);
 }
-// A terminal the daemon just made (Hand off, the wizard's agent commands): the dock opens on it.
-function showTerminal(id) {
-  const shown = dockTerm?.open;
-  S.termOpen[S.focus] = true; showTerm();
-  if (shown) { dockTerm.attach(id); dockTerm.focus(); }
-}
+// A terminal the daemon just made (Hand off, Output, the wizard's agent commands): the dock opens on it.
+function showTerminal(id) { S.termOpen[S.focus] = true; showTerm(id); }
 function toggleTerm() { S.termOpen[S.focus] = !S.termOpen[S.focus]; showTerm(); }
 $('#dHide').onclick = toggleTerm;
 
@@ -842,10 +843,18 @@ const noTerminal = (reason) => {
   dockTerm.show(unavailableText()); $('#dBadge').textContent = 'unavailable';
   $('#termView').textContent = unavailableText(reason); noteShown = true;
 };
-// Opening the dock attaches the newest running shell, or starts one.
+// Opening the dock attaches the terminal asked for (target), else the newest running shell, or starts one.
+// #645 r6 1: the target goes with the call, so an open already on its way (its list read before that terminal was made) is
+// followed by the target once it settles; the newest shell of that older list never stays attached in its place.
 let docking = null;
-const openDock = () => docking ??= (async () => {
+const attachDock = id => { dockTerm.attach(id); dockTerm.focus(); };
+const openDock = target => {
+  if (docking) return target ? docking.then(() => attachDock(target), () => attachDock(target)) : docking;
+  return docking = openNow(target).finally(() => { docking = null; });
+};
+const openNow = async target => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
+  if (target) return attachDock(target);
   const list = await window.p9.terminal('list').catch(() => null);
   if (list?.body?.error === 'tmux-not-found') return noTmux();
   if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
@@ -857,26 +866,25 @@ const openDock = () => docking ??= (async () => {
     if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? noTmux() : dockTerm.show('Not started: ' + (made?.body?.error ?? 'daemon unavailable'));
     id = made.body.terminal;
   }
-  dockTerm.attach(id); dockTerm.focus();
-})().finally(() => { docking = null; });
+  attachDock(id);
+};
 // O118: the terminal chunk (xterm, about a third of the shell's JS) is not on the startup path: it loads once the window has
 // loaded and is idle, or at once when the terminal is opened before that (showTerm). At most once, unless it failed: then the
 // next open tries again.
 let dockLoad = null;
 function loadDock() {
-  if (!window.p9?.terminalOpen || dockLoad) return;
+  if (!window.p9?.terminalOpen || dockLoad) return dockLoad; // the load on its way, for showTerm to wait on
   $('#dState').textContent = ''; // a retry does not keep saying the last try failed
-  dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
+  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
   if (lifetime.signal.aborted) return;
   tmuxMissing = TMUX_MISSING_HERE; unavailableText = text;
   dockTerm = createTerminal({ screen: $('#termView'), connect: relaySocket, open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
     $('#dState').textContent = text; $('#dBadge').textContent = on ? 'running' : 'closed'; $('#dBadge').dataset.variant = on ? 'ok' : 'warn'; $('#dRefresh').hidden = on; } });
   $('#term').hidden = true; $('#termView').hidden = false;
   dockTerm.show('No terminal open');
-  $('#dRefresh').onclick = openDock;
+  $('#dRefresh').onclick = () => openDock();
   observe(() => dockTerm.fit()).observe($('#termView'));
   lifetime.signal.addEventListener('abort', () => dockTerm.close());
-  showTerm();
 }, () => { dockLoad = null; $('#dState').textContent = 'Terminal did not load. Open it again to retry'; }); }
 const dockIdle = () => requestIdleCallback(loadDock, { timeout: 2000 });
 if (document.readyState === 'complete') dockIdle(); else addEventListener('load', dockIdle, { once: true, signal: lifetime.signal });
@@ -1316,7 +1324,7 @@ liveChat.call = async (action, payload = {}, { quiet = false } = {}) => {
   } finally { clearTimeout(timer); }
   // The connecting screen already says why a remote does not answer, so a chat call failing under it raises no toast.
   // quiet: a background read the user did not start (loadSetup) says nothing; its caller shows what it needs.
-  if (r.status >= 400 && !quiet && !$('#connecting')?.open && !(action === 'cancel' && r.body?.error === 'no-turn')) toast({ kind: 'chat', txt: chatFailed(action, r.body, Date.now() - start) ?? 'Chat ' + action + ': ' + (r.body?.error || r.status), level: 'bad' }, true);
+  if (r.status >= 400 && !quiet && !$('#connecting')?.open && !(action === 'cancel' && r.body?.error === 'no-turn')) toast({ kind: 'chat', txt: chatFailed(action, r.body, Date.now() - start, typeof body?.macro === 'string') ?? 'Chat ' + action + ': ' + (r.body?.error || r.status), level: 'bad' }, true);
   return r;
 };
 // N1: project, a uuid, only for a chat in a project: the daemon refuses null, and a general chat leaves the key out.
@@ -1339,12 +1347,13 @@ const lines = {}, nowsOf = {};
 // nothing else). Cleared on any answer.
 // ponytail: attach.mjs is loaded here only when there are attachments, which came through addImages, so it is loaded already.
 // O267 review 7: every send is its own operation; one still unsure keeps asking (liveChat.call) rather than being sent again.
-liveChat.prompt = async (s, text, images = [], when, from) => { usedAgent(s.agent); const turns = turnsOf.get(s.id), was = s.working; s.working = true; s.done = false; s.sending = (s.sending || 0) + 1; renderTabs(); renderChats();
+// macro: a prompt macro's id (U11), carried to the user event.
+liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent(s.agent); const turns = turnsOf.get(s.id), was = s.working; s.working = true; s.done = false; s.sending = (s.sending || 0) + 1; renderTabs(); renderChats();
   // Its mode and picks as they were when it was sent, not when its place in the line comes (a pick changed meanwhile is the next message's).
   // A mode picked mid-turn goes as the next turn will set it (setMode: Codex's Plan is a pick, and any other mode turns it off), marked next:
   // a steer still goes into the running turn, which keeps its mode; what waits runs in this one.
   const n = { ...s, pick: { ...s.pick } }, keep = () => s.images = [...images, ...(s.images || [])]; s.modeNext && setMode(n, s.modeNext);
-  const stops = s.stops, body = { id: s.id, text, mode: sentMode(s.agent, n.mode), next: !!s.modeNext, ...(when && { when }), ...(s.modelPick && { model: s.modelPick }), ...(Object.keys(n.pick).length && { config: n.pick }) };
+  const stops = s.stops, body = { id: s.id, text, mode: sentMode(s.agent, n.mode), next: !!s.modeNext, ...(when && { when }), ...(s.modelPick && { model: s.modelPick }), ...(Object.keys(n.pick).length && { config: n.pick }), ...(macro && { macro: macro.id, rev: macro.rev }) }; // macro: { id, rev } (U11), sent only as that entry is now
   // Review 9: Interrupt and send ('now') goes at once, not behind a send still waiting for its answer (up to SEND_CAP): the
   // daemon holds it, stops the running turn and sends it at that end. A send made after it still waits for both.
   // ponytail: an earlier send that has not reached the daemon yet (dropped links only, no outcome-unknown) may land after it.
@@ -1365,7 +1374,7 @@ liveChat.prompt = async (s, text, images = [], when, from) => { usedAgent(s.agen
   // Each as it is now (quoteNow), in the order sent, before the chips added since: one edited meanwhile comes back once, as
   // edited; one removed meanwhile stays gone; one a later send took (quoteSent) is that send's to give back.
   if (from) { const now = s.quotes || [], back = from.quotes.map(quoteNow).filter((q) => q && (now.includes(q) || (quoteSent.get(q) ?? from) === from)); s.quotes = [...new Set([...back, ...now])]; }
-  const back = from ? from.draft : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); return r.body?.error; }; // #638: the refusal's reason. O267: a turn that ran, or started meanwhile, stays shown
+  const back = from ? from.draft : macro ? '' : text; s.draft = back + (s.draft && back ? '\n' : '') + (s.draft || ''); if (!was && turnsOf.get(s.id) === turns) s.working = false; renderTabs(); renderChats(); return r.body?.error; }; // #638: the refusal's reason. O267: a turn that ran, or started meanwhile, stays shown
 liveChat.approve = (s, optionId) => { const a = s.events.find(e => e.t === 'approval'); if (a) liveChat.call('answer', { id: s.id, request: a.request, answer: { optionId } }); };
 liveChat.answer = (s, vals) => {
   const q = s.events.find(e => e.t === 'question'); if (!q || q.unsupported) return;

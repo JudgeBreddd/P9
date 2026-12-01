@@ -84,19 +84,21 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // A chat call main could not get an answer to says so in words, not as daemon-unavailable: which P9, for how long when it
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
 const CHAT_VERB = { prompt: 'send', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
-export function chatFailed(action, body, ms) {
+// macro: a prompt macro's send (#645 r6 4), which never took the box: nothing goes back into it, so it is not said to.
+export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
   if (action === 'create' && body?.error === 'request-refused') return 'Could not start the chat in that folder. It must exist on the server; a full path works only in Unrestricted mode.';
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large): the daemon's message says which.
   if (action === 'prompt' && /too-large$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
-  if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + '. It is back in the box; check the chat before sending it again.';
-  if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return 'Not sent: the agent is busy; it is back in the box.';
+  if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? '. Check the chat before running the macro again.' : '. It is back in the box; check the chat before sending it again.');
+  if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
+  if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? 'Not sent: the agent is busy. Run the macro again when it is free.' : 'Not sent: the agent is busy; it is back in the box.';
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
   const who = body.host ? 'P9 on ' + body.host : 'P9 on this computer', minutes = Math.round(ms / 60000);
   const why = minutes >= 1 ? who + ' did not answer for ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.') : who + ' is not answering.';
-  return 'Could not ' + (CHAT_VERB[action] ?? 'reach the chat') + '. ' + why + (action === 'prompt' ? ' Your message is back in the box.' : ' Try again in a moment.');
+  return 'Could not ' + (CHAT_VERB[action] ?? 'reach the chat') + '. ' + why + (action === 'prompt' && !macro ? ' Your message is back in the box.' : ' Try again in a moment.');
 }
 // How long ago, as the queue strips and the sprint card show it (desktop and phone).
 export const ageOf = (at, now = Date.now()) => { const m = Math.max(0, Math.floor((now - at) / 60000)); return m < 1 ? '<1 min' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '') : Math.floor(m / 1440) + ' d'; };
@@ -312,3 +314,31 @@ export const setupHtml = a => `<p>P9 never runs an admin command by itself. To a
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);
+// U11 macro card (#645 rules 7 to 9; chat-view.mjs). A run row is replaced only by the same run at the same or a later
+// state, so a late snapshot never undoes a newer one. Kept: every live run and the newest run of each macro.
+const RUN_ORDER = { starting: 0, running: 1, ending: 2 }, runOrder = r => RUN_ORDER[r.state] ?? 3, runLive = r => runOrder(r) < 3;
+export function mergeRun(list, run) {
+  const old = list.find(r => r.id === run.id);
+  if (old && runOrder(run) < runOrder(old)) return list;
+  const seen = new Set();
+  return [...list.filter(r => r.id !== run.id), run].sort((a, b) => b.started - a.started).filter(r => runLive(r) || !seen.has(r.macro) && seen.add(r.macro));
+}
+// The card's rows: one per macro (its newest run), live ones first.
+export const cardRows = list => { const seen = new Set(), rows = list.filter(r => !seen.has(r.macro) && seen.add(r.macro)); return [...rows.filter(runLive), ...rows.filter(r => !runLive(r))]; };
+// The card's one loader: one read per key in flight or done; only a key's newest read lands (forget or reset drops the
+// older one). Any failed read (#645 R2-3: a 409 outcome-unknown too) is forgotten after a backoff, wait ms doubling per
+// failure in a row up to a minute, so the next draw reads again (later redraws).
+export function cardLoader(call, later, wait = 2000) {
+  const reads = new Map(), tries = new Map();
+  return {
+    load(key, action, payload, put, fail) {
+      if (reads.has(key)) return;
+      const me = {}; reads.set(key, me);
+      const failed = r => { if (reads.get(key) !== me) return; fail?.(r); const n = tries.get(key) ?? 0; tries.set(key, n + 1);
+        later(() => { if (reads.get(key) === me) reads.delete(key); }, Math.min(wait * 2 ** n, 60000)); };
+      call(action, payload).then(r => { if (reads.get(key) !== me) return; if (r.status === 200) { tries.delete(key); put(r.body); } else failed(r); }, () => failed(null));
+    },
+    forget: key => reads.delete(key),
+    reset: () => { reads.clear(); tries.clear(); },
+  };
+}

@@ -567,7 +567,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // once per chat (gauge, below), then kept current here.
   const gauges = new Map();
   const contextOf = (usage) => (Number.isFinite(usage?.used) && Number.isFinite(usage?.size) ? { used: usage.used, size: usage.size } : null);
-  const emit = (conversation, type, data = {}) => {
+  // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
+  // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
+  const emit = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
       if (data.model?.current) kept.model = data.model.current;
@@ -576,8 +578,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (Array.isArray(data.pickers)) kept.effort = data.pickers.find((o) => o.category === 'thought_level')?.current ?? null;
     } else if (kept && type === 'update' && data.sessionUpdate === 'usage_update') kept.context = contextOf(data) ?? kept.context;
     if (type === 'turn-end' || type === 'user') { const said = live.get(conversation)?.heard?.at(-1); if (said) said.over = true; } // repeated(), below
-    try { appendEvent(conversation, type, data); }
-    catch (error) { console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type, error: String(error.code ?? error.message).slice(0, 200) })); }
+    const failed = (error, what = type) => console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type: what, error: String(error.code ?? error.message).slice(0, 200) }));
+    let written = false;
+    if (also) try { // a savepoint, so it works inside a caller's transaction too
+      db.exec('SAVEPOINT emit_also');
+      try { also(); appendEvent(conversation, type, data); db.exec('RELEASE emit_also'); written = true; }
+      catch (error) { db.exec('ROLLBACK TO emit_also'); db.exec('RELEASE emit_also'); throw error; }
+    } catch (error) { failed(error, type + '+also'); }
+    if (!written) try { appendEvent(conversation, type, data); } catch (error) { failed(error); }
     // O109: a prompt's user event is written before the agent has it, so drain settles those once the prompt was taken.
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
@@ -1685,7 +1693,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } }]);
+          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
+            ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
@@ -1788,7 +1797,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         // O274: a joined prompt kept from before O246 (mixed) is a sender of its own, so it neither joins nor loses its record.
         || (send.length > 0 && who(item.body) !== who(send[0].body))
         // O310: a /goal line waits for a turn of its own, so it goes alone, as a command (prompt()).
-        || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)));
+        || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)))
+        // U11: so does a prompt macro, so its id (the user event's macro, below) marks its own text only.
+        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
@@ -2000,6 +2011,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (body.next !== undefined && typeof body.next !== 'boolean') { release(); return refused(400, 'request-refused'); }
       if (body.when !== undefined && body.when !== 'steer' && body.when !== 'queue' && body.when !== 'now' && body.when !== 'idle') { release(); return refused(400, 'request-refused'); }
       if (body.replaces !== undefined && (typeof body.replaces !== 'string' || body.replaces.length > 64)) { release(); return refused(400, 'request-refused'); }
+      if (body.macro !== undefined && (typeof body.macro !== 'string' || !ID.test(body.macro))) { release(); return refused(400, 'request-refused'); } // U11: a prompt macro's id (a string: test() would coerce, and a throw keeps the slot)
       if (body.placed !== undefined && body.placed !== true) { release(); return refused(400, 'request-refused'); }
       if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) { release(); return refused(400, 'request-refused'); }
       const picks = body.config === undefined ? [] : body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? Object.entries(body.config) : null;
@@ -2074,7 +2086,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           // mid-turn was steered in and the chat stayed on Sonnet, with no config event). A mode other than the session's too.
           // O133 mode half: a mode is set by the next prompt too (want below), so one other than the session's waits the same
           // way. Under the agent lock every prompt runs narrow whatever it picks, so there a mode pick changes nothing.
-          const repicks = session && (goalLine || (body.model !== undefined && body.model !== session.models?.current)
+          const repicks = session && (goalLine || body.macro !== undefined || (body.model !== undefined && body.model !== session.models?.current)
             || (Array.isArray(picks) && picks.some(([k, v]) => { const p = session.pickers?.find((x) => x.id === k); return p?.current !== v && !(body.next && p?.category === 'collaboration_mode'); }))
             || (!locked && !body.next && body.mode !== undefined && MODES[conversation.provider][body.mode] !== (session.back ?? session.mode)));
           // #540 review 10: also while the previous prompt is still starting (its mode or model being set: the chat reads as in a turn,
@@ -2131,7 +2143,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
-      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }) }); // hash and type only: events stay small
+      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
+        // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
+        typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
       let session;
       try { session = await connect(conversation); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
@@ -2395,9 +2409,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text } } : i))); ledger.append(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); ledger.append(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
-      item.body.text = body.text;
+      item.body.text = body.text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       wakeAll('held-text', id);
       return { status: 200, ok: true };
     },

@@ -161,13 +161,18 @@ export function installPanel(o, { focus, stopChat, busy }) {
     if (o.S.focus !== 'chat') o.setFocus('chat'); focus(id); };
 
   // ---- Row menu: Stop first on a live chat, then Move to project and Remove from project. ----
-  function closeMenu(back) { const a = menuFor && nav.querySelector(`[data-more="${CSS.escape(menuFor)}"]`); document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; }
+  // The opener wherever it is: a sidebar row's More, or a chat pane's (the macro card's, #645 N11), by its data-more.
+  // #645 R2-8: back to the opener itself (menuAt); a redraw replaced it, then its copy that shows (the main pane and the Dev
+  // side chat draw the same key), the sidebar's first.
+  let menuAt = null;
+  function closeMenu(back) { const sel = menuFor && `[data-more="${CSS.escape(menuFor)}"]`, a = menuAt?.isConnected ? menuAt : sel && [...nav.querySelectorAll(sel), ...document.querySelectorAll(sel)].find(x => x.checkVisibility());
+    document.querySelector('.lp-menu')?.remove(); a?.setAttribute('aria-expanded', 'false'); if (back) a?.focus(); menuFor = null; menuAt = null; }
   function openMenu(html, at, anchor) {
     closeMenu();
     const m = document.createElement('div'); m.className = 'lp-menu'; m.setAttribute('role', 'menu'); m.innerHTML = html; document.body.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(at.x, innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) + 'px';
-    menuFor = anchor?.dataset.more ?? null; anchor?.setAttribute('aria-expanded', 'true');
+    menuFor = anchor?.dataset.more ?? null; menuAt = anchor ?? null; anchor?.setAttribute('aria-expanded', 'true');
     m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
   }
   function chatMenu(id, at, anchor) {
@@ -334,7 +339,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // shown before this one (S.open keeps the last two, newest first). From the palette there is no key event (e undefined).
   const commands = [['Collapse the panel', toggle, { hint: 'Ctrl B', key: e => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === 'b', when: e => o.S.focus === 'chat' && !e?.target.closest?.('#dock, #devMain, .xterm, [contenteditable]') }],
     ['Previous chat', () => openChat(o.S.open[1]), { hint: 'Ctrl Tab', key: e => e.ctrlKey && e.key === 'Tab', when: e => o.S.focus === 'chat' && !!o.S.open[1] && !e?.target.closest?.('#dock') }]];
-  const api = { renderPanel, jumps, openChat, move, setOpen, loadProjects, closeMenu, openMenu, undoToast, commands, panel: P };
+  const api = { renderPanel, jumps, openChat, move, setOpen, loadProjects, closeMenu, openMenu, chatMenu, undoToast, commands, panel: P };
   // N1 points 9 and 10: the project page, New project, Archived, a chat's Rename, Archive and Delete (projects-view.mjs).
   // O261: not on the startup path. It loads once the window has loaded and is idle, as O118's terminal chunk, or at once
   // when one of these is used before that; a failed load is tried again on the next use.
@@ -343,7 +348,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // A click made while it loads runs once it arrives, unless a chat, a mode or another of these was opened after it
   // (S.nav, which show() and setFocus() advance too); a failed load says so.
   const failed = () => o.toast({ kind: 'project', txt: 'Projects did not load. Try again.', level: 'warn' }, true);
-  for (const k of ['openProject', 'newProject', 'openArchived']) o[k] = (...a) => { const n = ++o.S.nav; return pages().then(() => { if (o.S.nav === n) o[k](...a); }, failed); };
+  for (const k of ['openProject', 'newProject', 'openArchived', 'openSprintScripts']) o[k] = (...a) => { const n = ++o.S.nav; return pages().then(() => { if (o.S.nav === n) o[k](...a); }, failed); };
   o.renderPage = () => { if (o.S.view) pages().then(() => o.renderPage()); };
   const idle = () => requestIdleCallback(() => pages().catch(() => {}), { timeout: 2000 });
   if (document.readyState === 'complete') idle(); else addEventListener('load', idle, { once: true, signal: o.lifetime.signal });

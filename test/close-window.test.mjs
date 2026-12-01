@@ -76,7 +76,7 @@ test('close-window: a worker its lead closes leaves the card, the sidebar and th
 
   const { page, errors, watch } = await launch(t, instance);
   await page.locator(`#navList .row[data-chat="${parent}"]`).click();
-  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.sprint');
+  const pane = page.locator(`.pane[data-id="${parent}"]`), card = pane.locator('.pcard');
   const onCard = (id) => card.locator(`[data-sprint-open="${id}"]`).count();
   const inSidebar = (id) => page.locator(`#navList .row[data-chat="${id}"]`).count(); // attached: worker rows fold under their lead
   const pin = pane.locator(`.card-pin[data-card="ready-${kid}"]`);

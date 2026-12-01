@@ -43,6 +43,13 @@ export const projectRoutes = (uuid) => {
     removeProjectFile: ({ id, name, ...rest }) => uuid(id) && typeof name === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files/remove', { name }],
     startedIn: ({ folder, ...rest }) => typeof folder === 'string' && folder.length <= 4096 && !Object.keys(rest).length && ['GET', '/chat/started-in?' + new URLSearchParams({ folder })],
     search: ({ q, ...rest }) => typeof q === 'string' && q.length <= 200 && !Object.keys(rest).length && ['GET', '/chat/search?' + new URLSearchParams({ q })], // O200
+    // U11 Macros (SECURITY.md § Macros): a project's list, and a chat's runs, Run, Stop, Output and goal line (the card).
+    macros: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/projects/' + id + '/macros'],
+    macroRuns: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/macro-runs`],
+    runMacro: ({ id, macro, rev, trigger, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && ['click', 'key'].includes(trigger) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/run`, { rev, trigger }],
+    stopMacro: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/stop`, { run }],
+    macroOutput: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/output`, { run }],
+    goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     moveChat: ({ id, project, ...rest }) => uuid(id) && (project === null || uuid(project)) && !Object.keys(rest).length && ['POST', `/chat/${id}/project`, { project }],
     renameChat: ({ id, title, ...rest }) => uuid(id) && typeof title === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/rename`, { title }],
     archiveChat: ({ id, archived, ...rest }) => uuid(id) && typeof archived === 'boolean' && !Object.keys(rest).length && ['POST', `/chat/${id}/archive`, { archived }],

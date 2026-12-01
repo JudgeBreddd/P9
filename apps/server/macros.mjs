@@ -9,10 +9,13 @@ import { childEnv } from './child-env.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
+import { hasUserBus } from './process-tree.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 4000, live: 8, lines: 40, tail: 4000 };
 const refused = (status, error) => ({ status, error });
+// Output's line (server.mjs): a P9 terminal attached to one run's own session, by its exact name (=), never another's.
+export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
 
 const BOOLS = ['setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'];
 const FIELDS = ['name', 'icon', 'kind', 'command', 'text', 'key', 'url', ...BOOLS];
@@ -83,7 +86,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   const project = async (id) => (!home ? refused(503, 'projects-unavailable') : ID.test(id ?? '') && await record(id) ? null : refused(404, 'unknown-project'));
 
   const store = {
-    list: async (id) => (await project(id)) ?? (async ({ macros, whole }) => ({ status: 200, macros: listed(id, macros), ...(!whole && { damaged: true }) }))(await read(id)),
+    // last: the macro this project last ran or sent (the card's split button), kept in prefs.
+    list: async (id) => (await project(id)) ?? (async ({ macros, whole }) => ({ status: 200, macros: listed(id, macros), last: pref('macro-last:' + id), ...(!whole && { damaged: true }) }))(await read(id)),
     save: async (id, mid, body) => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error) return refused(400, error ?? 'request-refused');
@@ -321,6 +325,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       } catch { return refused(500, 'macro-start-failed'); } // a write failed: the row stays starting, the poll or Stop ends it
       finally { launching.delete(id); }
       const started = get(id);
+      try { put('macro-last:' + at.project, mid); } catch {} // the card's split button; a failed write only forgets it
       try { link.record(chat, 'macro', { run: view(started) }); link.publish(chat, 'macro'); } catch {} // the card's own; its end is the one kept
       return { status: 201, run: view(started) };
     } finally { unlock?.(); release(); }
@@ -328,9 +333,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
 
   // Stop asks: running -> ending (stop), then settle. A starting run is refused, as a second click is; a kill that fails
   // answers 500 and leaves the row ending for the next Stop or poll.
-  async function stop(chat, mid) {
+  // run: the run the card showed (#645 N10). One that has ended answers as it ended; a run started since is never touched.
+  async function stop(chat, mid, run) {
+    if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
     await ready().catch(() => {});
     const live = db.prepare("SELECT * FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
+    if (run !== undefined && live?.id !== run) { const was = get(run); return was?.chat === chat && was.macro === mid ? { status: 200, run: view(was) } : refused(404, 'unknown-run'); }
     if (!live) return { status: 200, run: null };
     stillAuthorized();
     if (live.state === 'starting' && launching.has(live.id)) return refused(409, 'starting');
@@ -344,8 +352,42 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     ...store,
     run,
     stop,
-    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC LIMIT 50').all(chat).map(view) }
+    // refused: why no command can run here, known without starting anything (no tmux, off Linux, or no user bus, so P9's
+    // tmux unit cannot be asked). A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
+    // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
+    // ponytail: at most 100 rows, live ones first (8 at most run at once); past 100 macros ever run here, the oldest ended drop.
+    runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (state IN ('starting', 'running', 'ending')
+      OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
+      ...((!tmux || !hasUserBus()) && { refused: 'macros-need-tmux' }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
+    // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
+    output: (chat, mid, run) => { if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
+      const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
+      return row ? { status: 200, session: row.session } : refused(409, 'not-running'); },
+    // A prompt macro's send (the prompt route, before chat.prompt) goes only as the entry the card showed (#645 B5): its rev
+    // and its text, else 409 macro-changed. null: send it. Checked once, here: from then on its text is fixed, and a queued or
+    // restarted one goes like any held message, even if its chat moved project meanwhile (#645 Redesign B). macroProject,
+    // stamped here, is the project whose last run it becomes (chat.mjs, with the user event).
+    async promptCheck(chat, body) {
+      if (!body || typeof body !== 'object' || body.macro === undefined) return null;
+      const { rev } = body;
+      if (typeof body.macro !== 'string' || !ID.test(body.macro) || typeof rev !== 'string') return refused(400, 'request-refused');
+      const at = link.row(chat);
+      if (!at) return refused(404, 'unknown-conversation');
+      if (!at.project || !home) return refused(409, 'no-project');
+      body.macroProject = at.project;
+      let macros; try { ({ macros } = await read(at.project)); } catch { return refused(500, 'macros-unreadable'); }
+      const same = macros.filter((m) => m.id === body.macro);
+      if (!same.length) return refused(404, 'unknown-macro');
+      return same.some((m) => revOf(m) === rev && m.kind === 'prompt' && m.text === body.text) ? null : refused(409, 'macro-changed');
+    },
+    // The card's goal line: the owner's note to themself, one line of at most 500 characters, never sent to the agent. Empty removes it.
+    goalLine(chat, text) {
+      if (!link.row(chat)) return refused(404, 'unknown-conversation');
+      if (typeof text !== 'string' || text.length > 500 || !text.isWellFormed() || !plain(text)) return refused(400, 'request-refused');
+      if (text.trim()) put('goal:' + chat, text.trim()); else db.prepare('DELETE FROM prefs WHERE key = ?').run('goal:' + chat);
+      return { status: 200, goal: text.trim() };
+    },
     // Server Stop All, before the terminals' (whose Stop All ends the tmux server itself): it answers only once every
     // stop has settled, so the terminals never start while one is still killing.
     async stopAll() {

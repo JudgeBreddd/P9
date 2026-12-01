@@ -1,10 +1,10 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes } from './helpers.mjs';
+import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, imgSrc, agentWarning, toolImages, ageOf, exitTag, upKept, folderTakes, mergeRun as mergeRuns } from './helpers.mjs';
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { LABEL, projectOf } from './panel.mjs'; import { fillAgents } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
+import { LABEL } from './panel.mjs'; import { fillAgents } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
@@ -315,86 +315,24 @@ function ask(s, own) {
     : f.kind === 'multi' ? `<div class="field">${head}${f.options.map(outer.opt).map(([v, l], j) => `<label><input type="checkbox" name="f${i}~${j}" value="${esc(v)}" ${q.vals?.[`f${i}~${j}`] !== undefined ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>` : `<div class="field">${head}<input data-slot="input" name="f${i}" value="${esc(q.vals?.['f' + i] || '')}"></div>`; }).join('')}<div class="acts">${q.unsupported ? '' : '<button data-slot="button" data-variant="default" data-size="sm" type="submit">Submit answer</button>'}<button ${OL} type="button" data-decline>Decline</button></div></form>`; }
   return '';
 }
-// E1/I2/F3 (P9-Sprint): the card at the top right of a chat that has workers, its sprint row only. It draws what the session list
-// reports (task, ready, verdict, idleSince, parent, state) and the workers' open requests (kin, above); it keeps no state of its own
-// but whether it is folded.
-// ponytail: folded per chat for this window only (a Set), and a chat opens folded where the card would cover the text (narrow window, Split).
-const SPRINT = { folded: new Map() };
+// E1/I2/F3 (P9-Sprint): the card's sprint section draws what the session list reports (task, ready, verdict, idleSince,
+// parent, state) and the workers' open requests (kin, above).
 const sprintFields = (s, c) => Object.assign(s, { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused, sprintClosed: !!c.sprintClosed }, c.named && { named: true, title: c.title }); // O172: a name that stays (the user's, or a sprint chat's role) also on a chat started while the window is open. The contract's optional fields: a chat without them looks as it does today. work: the daemon's work queue {done, total, items} (its queue; s.queue here is the composer's)
-// Row 722 (the work queue): a worker holding a role works its role's plan items in order, so its row says Work Queue and
-// names the first item not yet passed, even over an open_chat task (nightly 11: a start task hid the queue's item).
-// Its text is the plan line as planItems reads it, id included ("O7: do thing. Role w"), so the id is not added again.
-const itemLine = k => { const q = k.work?.items; if (!q?.length) return k.task?.item || 'No item set';
-  const next = q.find(i => i.state !== 'passed'); return 'Work Queue · ' + (next ? next.text || next.id || 'next item' : 'all ' + q.length + ' passed'); };
-const SP_LABEL = { paused: 'Paused', working: 'Working', idle: 'Idle', asked: 'Asked', ready: 'Ready', passed: 'Passed', fix: 'Fix', stopped: 'Stopped' };
-// A verdict belongs to one exact commit (spec C): one for an older commit than the one reported ready is not a pass of this version.
-const verdictOf = k => k.verdict?.commit && k.ready?.commit && k.verdict.commit === k.ready.commit ? k.verdict : null; // no ready commit, or no commit on the verdict: nothing is verified
-function workerStatus(k) {
-  const v = verdictOf(k);
-  if (k.pending && k.state === 'running') return ['asked', null];
-  if (k.paused && k.state !== 'stopped') return ['paused', null]; // S13: a paused sprint's worker; a running turn still finishes
-  if (v) return [v.result === 'pass' ? 'passed' : 'fix', v.at ?? null];
-  if (k.ready) return ['ready', k.ready.at ?? null];
-  if (k.state === 'stopped' || k.state === 'stopping') return ['stopped', null];
-  if (k.idleSince) return ['idle', k.idleSince];
-  return [k.state === 'running' ? 'working' : 'idle', null];
-}
-// 712: what the card can clear, one rule for the row x, the count and Clear all: a stopped chat, whatever its report or verdict says (a stopping one is still in flight).
-const clearable = k => k.state === 'stopped';
 // window-3: a worker report ('ready-' + worker id) whose worker is archived is not pinned, wherever it was archived.
 const shelved = id => outer.S.sessions.some(k => k.archived && 'ready-' + k.id === id);
 const since = at => at ? `<time data-since="${at}">${ageOf(at)}</time>` : '';
-const ring = (status, done, total) => { const R = 10, C = +(2 * Math.PI * R).toFixed(2), f = total ? done / total : 0;
-  return `<span class="sp-ring" data-status="${status}" role="img" aria-label="${done} of ${total} items merged"><svg viewBox="0 0 28 28" aria-hidden="true"><circle class="t" cx="14" cy="14" r="${R}"/><circle class="a" cx="14" cy="14" r="${R}" stroke-dasharray="${+(C * f).toFixed(2)} ${C}"/></svg><b>${done}/${total}</b></span>`; };
-// A worker's own open request, with when it came (the event's time; F3: how long it has waited).
-const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e && { k, e, kind: k.pending, at: e.at ?? null }; };
-function sprintCard(s) {
-  if (s.stub) return '';
-  // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats). kin() kept it, so archive_chat changed nothing here.
-  const workers = kin(s.id).filter(k => !k.archived);
-  // O235 (Reviewer fix 1): a closed sprint's lead still listed with no worker left (its own archive failed, or the workers went
-  // another way) keeps a card with Clear, so the lead can still be cleared from here; any other chat without workers has none.
-  if (!workers.length) return s.sprintClosed && !s.archived ? `<aside class="sprint" data-sprint data-folded="false" data-auto="false" data-open-asks="0" aria-label="Sprint">
-    <div class="sp-headbar"><span class="sp-head"><span class="eyebrow">Sprint</span><span class="sp-sum">Closed · no workers left</span></span></div>
-    <div class="sp-body"><button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive this lead chat: the sprint is closed">Clear this chat</button></div></aside>` : '';
-  const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived));
-  const choice = SPRINT.folded.get(s.id), folded = choice ?? false, now = Date.now(); // unchosen: placeSprints opens or folds it by the room this pane has
-  const rows = workers.map(k => { const [st, at] = workerStatus(k), items = k.work?.total ?? (k.task?.item ? 1 : 0), passed = k.work ? k.work.done : st === 'passed' ? 1 : 0; // 709: a queue worker's ring is its plan items, done as P9's review record counts them
-    return { k, st, at, html: `<li><button type="button" class="sp-row" data-status="${st}" data-sprint-open="${esc(k.id)}" title="Open ${esc(k.title)}">${ring(st, passed, items || 1)}<span class="sp-main"><span class="sp-name">${agentDot(k.agent)}<b class="truncate">${esc(k.title)}</b></span><span class="sp-item truncate"${k.work?.items?.length ? ' data-work-queue' : ''}>${esc(itemLine(k))}</span></span><span class="sp-st"><span class="sp-label">${SP_LABEL[st]}</span>${since(at)}</span></button>${clearable(k) ? `<button type="button" class="sp-clear" data-sprint-clear="${esc(k.id)}" title="Clear from the card (archives the chat)" aria-label="Clear ${esc(k.title)}">×</button>` : ''}</li>` }; });
-  const asks = workers.filter(k => k.pending && k.state === 'running').map(askOf).filter(Boolean).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
-  const count = st => rows.filter(r => r.st === st).length, bits = [workers.length + (workers.length === 1 ? ' worker' : ' workers'), asks.length && asks.length + ' need you', count('ready') && count('ready') + ' ready'].filter(Boolean);
-  return `<aside class="sprint" data-sprint data-folded="${folded}" data-auto="${choice === undefined}" data-open-asks="${asks.length}" aria-label="Sprint">
-    <div class="sp-headbar"><button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="eyebrow">Sprint</span><span class="sp-sum">${bits.join(' · ')}</span>${svg.chev}</button><button type="button" class="sp-files" data-sprint-files ${project ? 'title="Open sprint files"' : 'disabled title="This chat has no project"'}>Files</button></div>
-    <div class="sp-body"><ul class="sp-rows">${rows.map(r => r.html).join('')}</ul>${workers.filter(clearable).length > (s.sprintClosed ? 0 : 1) ? `<button type="button" class="sp-files sp-clearall" data-sprint-clear="*" title="Archive every stopped worker${s.sprintClosed ? ', then this lead chat: the sprint is closed' : ''}">Clear ${workers.filter(clearable).length} stopped${s.sprintClosed ? ' and this chat' : ''}</button>` : ''}
-    ${asks.length ? `<div class="sp-asks"><h5 class="eyebrow">Waiting on you</h5><ul>${asks.map(a => `<li><button type="button" data-sprint-ask="${esc(a.k.id)}"><span class="sp-akind" data-blocking="${a.kind === 'approval'}">${a.kind === 'approval' ? 'Approval' : 'Question'}</span><span class="sp-atxt truncate">${esc(a.k.title)}: ${esc(a.e.title)}</span>${a.at ? `<span class="sp-wait">waited ${since(a.at)}</span>` : ''}</button></li>`).join('')}</ul></div>` : ''}</div>
-  </aside>`;
-}
-const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats() }; }; // ponytail: the UI test's door (sample data is handed in only by tests)
-// Per pane: the card moves left of the cards stack only where they overlap this pane, takes the width the pane has, and (unless
-// the person chose) opens only when it does not cover the centered text column.
-let spObs; // made on first use: the controller's observe() is not there yet when this module loads
-function placeSprints() {
-  spObs ||= outer.observe(() => placeSprints());
-  const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
-  if (cards) spObs.observe(cards);
-  for (const p of document.querySelectorAll('.pane')) {
-    const sp = p.querySelector(':scope > .sprint'); if (!sp) continue;
-    spObs.observe(p);
-    const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
-    let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
-    // Where the cards leave this pane under 220 px beside them (a 720 px Split, an uneven one), the card goes below the stack instead.
-    if (over && pr.width - right - 10 < 220) { right = 18; top = Math.max(46, Math.round(cr.bottom - pr.top + 10)); }
-    const w = Math.max(120, Math.min(296, Math.floor(pr.width - right - 10)));
-    sp.style.setProperty('--sp-top', top + 'px'); sp.style.setProperty('--sp-room', Math.max(120, Math.floor(pr.height - top - 10)) + 'px');
-    sp.style.setProperty('--sp-right', right + 'px'); sp.style.setProperty('--sp-w', w + 'px');
-    if (sp.dataset.auto === 'true') {
-      const colWidth = Math.min(760, pr.width - 40), colLeft = (pr.width - colWidth) / 2, colRight = (pr.width + colWidth) / 2;
-      sp.dataset.folded = String(pr.width - right - w < colRight && pr.width - right > colLeft);
-    }
-    const open = sp.dataset.folded === 'false';
-    sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
-  }
-}
+// U11 (#645): the macro card loads with the first chat pane drawn (macro-card.mjs), so the shell's startup JS carries none of
+// it; that pane draws without the card and again once it has loaded. A failed load says so once in a toast, never in a chat's
+// history (an empty chat would lose its welcome and folder picker), and is not tried again: CARD stays the settled promise,
+// so later draws neither import nor toast. Until it loads no card is drawn, so nothing waits on it; a macro event still lands (mergeRun).
+let CARD; // the loading import, then macro-card.mjs's card
+const loadCard = () => CARD ??= import('./macro-card.mjs').then(m => { CARD = m.installCard(outer, { renderChats, sess, kin, show, agentDot, since, mergeRun }); renderChats(); return CARD; }, () => outer.toast({ kind: 'load', txt: NO_LOAD, level: 'bad' }));
+const macroCard = (s, bare) => CARD?.draw ? CARD.draw(s, bare) : (s.stub || loadCard(), '');
+const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
+const sprintDoor = () => { if (!window.__sprint && outer.sampleView) window.__sprint = { add: (...x) => { outer.S.sessions.push(...x); renderChats(); }, set: (id, patch) => { Object.assign(sess(id), patch); renderChats(); }, render: () => renderChats(),
+  projects: ps => { outer.S.projects = ps; renderChats(); }, macros: (project, list) => Promise.resolve(loadCard()).then(c => c?.setMacros(project, list)),
+  call: fn => { sampleCall ??= outer.liveChat.call; outer.liveChat.call = fn ?? sampleCall; } }; }; // ponytail: the UI test's door (sample data is handed in only by tests); call: a stand-in daemon, null puts it back
+let sampleCall = null;
 // The live fields (task, ready, verdict, idleSince, work) come from the daemon's list; c2's sprint-state event will carry them too (follows #92).
 // Until then a batch of events marks the list stale and it is read again, a field the list no longer has cleared.
 const sprintSync = conversations => { const was = JSON.stringify(outer.S.sessions.map(s => [s.id, s.title, s.task, s.ready, s.verdict, s.idleSince, s.work, s.parent, s.sprintClosed]));
@@ -639,7 +577,7 @@ function pane(s, i, bare) {
   const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
     : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
   return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">
-    ${(sprintDoor(), sprintCard(s))}
+    ${(sprintDoor(), macroCard(s, bare))}
     <div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
       <button ${GH} data-steps aria-pressed="${outer.hideSteps}" title="Shows or hides the agent's tool calls and thinking in this chat">${outer.hideSteps ? 'Show steps' : 'Hide steps'}</button>
       ${s.live ? `<button ${GH} data-phone title="Open this chat on your phone">Phone</button>` : ''}
@@ -679,7 +617,7 @@ function renderChats(only) {
   if (outer.side.current()?.slot === 'artifact' && ART.mode === 'panel' && outer.S.focus === 'chat' && !chatsInView().includes(ART.state?.sid)) outer.side.close('artifact', 'hidden'); // item 19
   outer.side.refresh(); // a pinned artifact shows only while its chat is in view (O28)
   chatFilesFollow(ids);
-  placeSprints();
+  CARD?.place?.();
   outer.tickPets(); // paint rebuilt the panes: put their pets back now, not on the next frame
 }
 // The same pane renders in Chat Focus and inside a chat modal; root says which.
@@ -733,7 +671,7 @@ function paint(root, ss, only) {
   save(root, panes);
   panes.forEach(p => keepIn(sess(p.dataset.id), outer.view[root.id + ':' + p.dataset.id]));
   panes.forEach(p => p.querySelectorAll('details[data-ev]').forEach(d => { const w = DRAWN.get(d); if (w?.[0] && d.open !== w[1]) w[0].open = d.open; }));
-  const a = document.activeElement, caret = a?.matches('textarea, [data-question] input[data-slot]') && root.contains(a) ? { id: a.closest('.pane').dataset.id, n: a.name, s: a.selectionStart, e: a.selectionEnd } : null;
+  const a = document.activeElement, caret = a?.matches('textarea, [data-question] input[data-slot], [name=pcGoal]') && root.contains(a) ? { id: a.closest('.pane').dataset.id, n: a.name, s: a.selectionStart, e: a.selectionEnd } : null;
   if (part) panes.forEach(p => { const i = old.indexOf(p), t = document.createElement('template'); t.innerHTML = pane(ss[i], i, bare); outer.addHalos(t.content); outer.attrs(p, t.content.firstElementChild); outer.sync(p, t.content.firstElementChild); });
   else outer.morph(root, ss.map((s, i) => pane(s, i, bare)).join('<div class="handle-v" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the two chats (arrow keys)"></div>'));
   const split = root.id === 'chats' && root.querySelector(':scope > .handle-v'); // morph keeps the bar by position; wire it once
@@ -763,7 +701,7 @@ function paint(root, ss, only) {
     };
     showSlash();
     ta.oninput = () => { s.draft = ta.value; s.recall = null; showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
-    if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' ? p.querySelector('[name=heldEdit]') : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
+    if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' || caret.n === 'pcGoal' ? p.querySelector(`[name=${caret.n}]`) : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
     // note 8: while a turn runs, Enter queues the message; Ctrl Enter (or Ctrl click) interrupts and sends it now.
     // 2026-10-24: a live chat sends at once, and the daemon puts it into the running turn; it queues only behind messages
     // already queued, or when the daemon refuses it mid-turn (liveChat.prompt).
@@ -798,22 +736,7 @@ function paint(root, ss, only) {
     p.querySelector('[data-send]').onclick = e => go(e.ctrlKey || e.metaKey);
     p.querySelectorAll('[data-when]').forEach(b => b.onclick = () => go(b.dataset.when === 'now', b.dataset.when));
     p.querySelectorAll('[data-cancel]').forEach(b => b.onclick = stopTurn);
-    p.querySelectorAll('[data-sprint-fold]').forEach(b => b.onclick = () => { SPRINT.folded.set(s.id, b.getAttribute('aria-expanded') === 'true'); renderChats(); });
-    p.querySelectorAll('[data-sprint-files]').forEach(b => b.onclick = () => outer.openProject?.(s.project, s.id));
-    // 712: clearing a worker archives its chat (the daemon's archive, so every window and the sidebar agree; Archived view undoes it).
-    p.querySelectorAll('[data-sprint-clear]').forEach(b => b.onclick = async () => {
-      const ws = b.dataset.sprintClear === '*' ? kin(s.id).filter(k => !k.archived && clearable(k)) : outer.S.sessions.filter(k => k.id === b.dataset.sprintClear);
-      // 712: a cleared worker's report closes with it (SHUT, as its own x does); another worker's report stays.
-      // O235 (Reviewer fix 1): a refused archive already says why (liveChat.call's toast); a rejected call says so here, and the
-      // ones that did go stay cleared, so the redraw below shows where it stopped and Clear can be pressed again.
-      const archive = id => outer.liveChat.call('archiveChat', { id, archived: true }).then(r => r.status === 200,
-        () => (outer.toast({ kind: 'chat', txt: 'A chat could not be archived. Press Clear again.', level: 'bad' }, true), false));
-      for (const k of ws) { if (!(await archive(k.id))) continue; k.archived = true; const c = s.cards?.get('ready-' + k.id); if (c) SHUT.add(reportKey(s, c)); }
-      // O235: Close stopped every chat of the sprint, so once no worker is left on the card its lead clears too.
-      if (b.dataset.sprintClear === '*' && s.sprintClosed && !kin(s.id).some(k => !k.archived) && await archive(s.id)) s.archived = true;
-      outer.renderTabs(); renderChats(); });
-    p.querySelectorAll('[data-sprint-open]').forEach(b => b.onclick = () => { show(b.dataset.sprintOpen); outer.renderTabs(); renderChats(); });
-    p.querySelectorAll('[data-sprint-ask]').forEach(b => b.onclick = () => p.querySelector(`[data-ask="${CSS.escape(b.dataset.sprintAsk)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    CARD?.wire?.(p, s, bare); // U11: the card's buttons, menu, goal line and sprint rows (macro-card.mjs)
     p.querySelectorAll('[data-restart-p9]').forEach(b => b.onclick = () => outer.restartP9(b));
     // PH5: the daemon stops the chat and opens a terminal with the command typed in; the dock shows that terminal.
     p.querySelectorAll('[data-handoff]').forEach(b => b.onclick = async () => {
@@ -1314,10 +1237,11 @@ function applyChat(ev, into) {
   const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, when: new Date(ev.at).toTimeString().slice(0, 5), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) turnsOf.set(s.id, (turnsOf.get(s.id) || 0) + 1);
-      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); break;
+      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') CARD?.reloadList?.(s, d.macroProject); break; // U11: a macro's message recorded marks the last run
     // CP1: a message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;
+    case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') CARD?.reloadList?.(s); } break; // U11: a run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
@@ -1473,10 +1397,11 @@ async function loadChat() {
     // Gone from the list (deleted in the gap): dropped, as a launch would. The others go back to stubs with the list's state.
     outer.S.sessions = outer.S.sessions.filter(s => by.has(s.id));
     for (const s of outer.S.sessions) {
-      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
+      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
       for (const k of Object.keys(s)) delete s[k];
       Object.assign(s, stubOf(c), keep);
     }
+    CARD?.reset?.(); // #645 B6: the card's runs and lists went with the chats' state, so every card reads them again
     outer.liveChat.cursor = head.body.cursor; outer.keepUnseen();
     // New chats, fields, closed tabs (a stopped chat is hidden) and kept messages for a chat whose turn ended in the gap.
     caughtUp(listed);
@@ -1514,6 +1439,9 @@ async function loadChat() {
   const carry = (ev) => {
     const s = sess(ev.conversation); if (!s) return;
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { s.failed = true; outer.keepUnseen(); }
+    // U11: a macro's end, once, as it happens: finished is a quiet toast, failed a red one; both stay in the bell. A Stop the user pressed says nothing.
+    const run = ev.type === 'macro' && ev.data?.run, end = run && { exited: ['ok', ' finished'], failed: ['bad', run.why === 'launch' ? ' could not start' : ' failed with exit code ' + run.code], lost: ['warn', ': P9 lost track of it'] }[run.state];
+    if (end) outer.toast({ kind: 'macro', txt: run.name + end[1], level: end[0], chat: s.id }, false);
     // A2 step 3: an edit open when its message leaves is kept (editSeen): taken back, the box gets the unsaved words.
     const putBack = ev.type === 'unheld' && toBox(ev.data), edited = editSeen(s, ev);
     if (putBack) { s.draft = [edited ?? ev.data.text, s.draft].filter(Boolean).join('\n'); s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1); s.images = [...sentImgs.get(ev.data.id) || [], ...s.images || []]; }

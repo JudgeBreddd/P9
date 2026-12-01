@@ -594,6 +594,12 @@ export function installProjects(o, api) {
     dlg.showModal(); F.name.focus();
   }
 
+  // The macro card's Sprint Setup (U11 S12, #645 B8): the Sprint scripts window, which holds the sprint-script library, of
+  // the chat's sprint (it leads it or works in it), else of the project's newest open one; with none, the library alone
+  // over the project page, where a sprint starts (#645 R2-5: the library is for any sprint in any project).
+  o.openSprintScripts = async (id, chats) => { await openProject(id); const all = cur?.id === id ? cur.sprints ?? [] : [], sp = all.find(x => chats.includes(x.lead)) ?? all.filter(x => !x.closed).at(-1);
+    if (sp) page.querySelector(`[data-sprint="${CSS.escape(sp.lead)}"]`)?.scrollIntoView({ block: 'start' });
+    return openScripts(sp?.lead ?? null); };
   o.openProject = openProject; o.newProject = newProject; o.renderPage = renderPage; o.openArchived = () => { o.S.view = { kind: 'archived' }; if (o.S.focus !== 'chat') o.setFocus('chat'); o.renderTabs(); page.focus(); };
   o.chatMenuItems = s => `<div class="sep"></div><button role="menuitem" data-pjchat="rename" data-id="${esc(s.id)}">${svg.edit}Rename…</button><button role="menuitem" data-pjchat="pin" data-id="${esc(s.id)}">${svg.pin}${s.pinned ? 'Unpin' : 'Pin'}</button><button role="menuitem" data-pjchat="archive" data-id="${esc(s.id)}">${svg.history}Archive</button><button role="menuitem" data-pjchat="askable" data-id="${esc(s.id)}">${svg.chat ?? svg.edit}${s.askable ? 'Close to questions' : 'Open to questions'}</button><button role="menuitem" class="danger" data-pjchat="delete" data-id="${esc(s.id)}">${svg.x}Delete…</button>`;
 }

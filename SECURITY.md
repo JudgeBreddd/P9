@@ -1706,6 +1706,12 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   longer than any inside, with `[P9:` inside quoted so it cannot pass as P9's own line. The run's end, its chat event
   and the note are one database transaction; the note joins the chat and its listeners wake only after it commits, so
   a rolled-back end leaves no half of it and the retry parks it once. A chat deleted meanwhile gets no event or note.
+- **The card (PR2).** Output on a running run opens a P9 terminal that attaches to that run's own session, as the
+  Sprint tracker's Open tmux does: the same trust as typing in any P9 terminal, the command is fixed in server.mjs and
+  names only the run's recorded session, and `exec` ends the terminal with the session or a detach. A finished run shows
+  its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
+  user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
+  line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
 
 ## Repository checks
 

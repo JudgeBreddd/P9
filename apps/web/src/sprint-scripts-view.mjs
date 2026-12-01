@@ -14,8 +14,21 @@ export function installScripts(d) {
   const ssList = (rows, where, acts, none) => rows.length ? `<ul class="ss-list">${rows.map(s => `<li data-ss-row="${where}" data-name="${esc(s.name)}"><span class="mono">${esc(scriptLine(s))}</span><span class="acts">${acts.map(([k, t]) =>
     `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-ss="${k}" data-name="${esc(s.name)}"${ss.busy ? ' disabled' : ''}>${t}</button>`).join('')}</span></li>`).join('')}</ul>` : `<p class="quiet">${none}</p>`;
   function drawScripts() {
-    const sp = d.cur()?.sprints?.find(x => x.lead === ss?.lead); if (!sp) { if (sdlg.open) sdlg.close(); ss = null; return; }
-    const file = scriptsOf(sp), ok = sp.started?.scripts ?? [], f = ss.form, off = ss.busy ? ' disabled' : '';
+    // lead null (#645 R2-5): the project has no sprint, so the window is the library alone (it is for any sprint in any project).
+    const lib = ss?.lead === null, sp = d.cur()?.sprints?.find(x => x.lead === ss?.lead); if (!sp && !lib) { if (sdlg.open) sdlg.close(); ss = null; return; }
+    const f = ss.form, off = ss.busy ? ' disabled' : '';
+    const library = `<section data-ss-sec="library"><h3>Your library, for any sprint in any project</h3>${ssList(ss.library, 'library', [['libedit', 'Edit'], ...(lib ? [] : [['add', 'Add to sprint']]), ['librm', 'Remove']], 'Nothing saved yet.')}</section>`;
+    const form = `<section class="ss-form" aria-label="A script"><label>Name<input data-slot="input" name="name" value="${esc(f.name)}" maxlength="60" autocomplete="off" spellcheck="false"></label>
+        <label>When<select data-slot="select" name="point">${ss.points.map(p => `<option${p === f.point ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
+        <label>Every (minutes)<input data-slot="input" type="number" name="every" min="10" max="120" step="1" value="${esc(f.every)}"${f.point === 'every' ? '' : ' disabled'}></label>
+        <label class="wide">Command<input data-slot="input" class="mono" name="command" value="${esc(f.command)}" maxlength="200" autocomplete="off" spellcheck="false" placeholder="/path/to/program argument"></label>
+        <label class="chk wide"><input type="checkbox" name="blocking"${f.blocking && ss.blocking.includes(f.point) ? ' checked' : ''}${ss.blocking.includes(f.point) ? '' : ' disabled'}>Blocking: a failure refuses the step (only before a step)</label></section>
+      <p class="said${ss.bad ? ' err' : ''}" data-ss-said role="status">${esc(ss.said)}</p>`;
+    if (lib) { sbox.innerHTML = `<h2 id="pjScriptsT">Your script library</h2>
+      <p class="quiet">A script is a command P9 runs as you at a point in a sprint. This project has no sprint yet: what you save here is ready to add to any sprint you start, in any project.</p>
+      ${library}${form}
+      <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-ss="close">Close</button><button type="button" data-slot="button" data-variant="default" data-ss="savelib"${off}>Save to library</button></div>`; return; }
+    const file = scriptsOf(sp), ok = sp.started?.scripts ?? [];
     sbox.innerHTML = `<h2 id="pjScriptsT">Sprint scripts: ${esc(sp.title)}</h2>
       <p class="quiet">A script is a command P9 runs as you at a point in the sprint, outside every agent's mode. P9 runs the copies you approved by pressing Start sprint; what is added later is under Added after Start. You and the sprint's agents can both write these rows.</p>
       <section data-ss-sec="approved"><h3>Approved at Start</h3>${ssList(ok, 'approved', [['run', 'Run now']], sp.started ? 'None: the Start you pressed had no scripts.' : 'None yet: nothing is approved before Start sprint.')}</section>
@@ -29,20 +42,14 @@ export function installScripts(d) {
         ${!ss.additional.length && !ss.waiting.length ? '<p class="quiet">Nothing added since Start.</p>' : ''}</section>` : ''}
       <section data-ss-sec="sprint"><h3>In this sprint (hooks.json)</h3>${file === null ? '<p class="quiet" role="alert">hooks.json is not a scripts list. Fix or empty the file first.</p>'
         : ssList(file, 'sprint', [['edit', 'Edit'], ['tolib', 'Save to library'], ['rm', 'Remove']], 'No scripts in this sprint.')}</section>
-      <section data-ss-sec="library"><h3>Your library, for any sprint in any project</h3>${ssList(ss.library, 'library', [['libedit', 'Edit'], ['add', 'Add to sprint'], ['librm', 'Remove']], 'Nothing saved yet.')}</section>
-      <section class="ss-form" aria-label="A script"><label>Name<input data-slot="input" name="name" value="${esc(f.name)}" maxlength="60" autocomplete="off" spellcheck="false"></label>
-        <label>When<select data-slot="select" name="point">${ss.points.map(p => `<option${p === f.point ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
-        <label>Every (minutes)<input data-slot="input" type="number" name="every" min="10" max="120" step="1" value="${esc(f.every)}"${f.point === 'every' ? '' : ' disabled'}></label>
-        <label class="wide">Command<input data-slot="input" class="mono" name="command" value="${esc(f.command)}" maxlength="200" autocomplete="off" spellcheck="false" placeholder="/path/to/program argument"></label>
-        <label class="chk wide"><input type="checkbox" name="blocking"${f.blocking && ss.blocking.includes(f.point) ? ' checked' : ''}${ss.blocking.includes(f.point) ? '' : ' disabled'}>Blocking: a failure refuses the step (only before a step)</label></section>
-      <p class="said${ss.bad ? ' err' : ''}" data-ss-said role="status">${esc(ss.said)}</p>
+      ${library}${form}
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-ss="close">Close</button><button type="button" data-slot="button" data-variant="outline" data-ss="savelib"${off}>Save to library</button><button type="button" data-slot="button" data-variant="default" data-ss="save"${off}>Save to sprint</button></div>`;
   }
   // What stands in a started sprint (S20, SECURITY.md "Scripts added after Start"): the switch, the rows running since
   // Start, the rows waiting, and the hash of the hooks.json they were read from (Approve sends it back).
   const stands = b => ({ allowed: b.allowed === true, additional: b.additional ?? [], waiting: b.waiting ?? [], hash: b.hash ?? '' });
   async function show(lead) {
-    const r = await call('scriptLibrary', { sprint: lead }, { quiet: true }); if (r.status !== 200) return failed(r);
+    const r = await call('scriptLibrary', { sprint: lead ?? undefined }, { quiet: true }); if (r.status !== 200) return failed(r);
     ss = { lead, library: r.body.library, points: r.body.points, blocking: r.body.blocking, ...stands(r.body), warn: false, form: { name: '', command: '', point: r.body.points[0], blocking: false, every: '' }, said: '', bad: false, busy: false };
     drawScripts(); if (ss && !sdlg.open) sdlg.showModal();
   }
@@ -55,8 +62,8 @@ export function installScripts(d) {
     const b = e.target.closest('[data-ss]'); if (!b || !ss) return;
     const k = b.dataset.ss, name = b.dataset.name, mine = ss, lead = ss.lead, id = d.cur()?.id, sp = d.cur()?.sprints?.find(x => x.lead === lead);
     if (k === 'close') return sdlg.close();
-    if (ss.busy || !sp) return;
-    const row = (k === 'libedit' ? ss.library : scriptsOf(sp) ?? []).find(s => s.name === name);
+    if (ss.busy || (!sp && !(lead === null && ['libedit', 'savelib', 'librm'].includes(k)))) return; // library-only: its own rows
+    const row = (k === 'libedit' ? ss.library : (sp && scriptsOf(sp)) ?? []).find(s => s.name === name); // no sprint (#645 fresh 4): library rows only
     if (k === 'edit' || k === 'libedit') { if (row) ss.form = { name: row.name, command: row.command, point: row.point, blocking: row.blocking === true, every: String(row.every ?? '') }; ss.said = ''; ss.bad = false; drawScripts(); return sdlg.querySelector('[name=command]').focus(); }
     const f = ss.form, typed = { name: f.name.trim(), command: f.command.trim(), point: f.point, ...(f.blocking && ss.blocking.includes(f.point) && { blocking: true }), ...(f.point === 'every' && { every: Number(f.every) }) };
     if (k === 'allow' && !ss.allowed) { ss.warn = true; ss.said = ''; ss.bad = false; return drawScripts(); } // on is asked first; off is not
@@ -80,7 +87,7 @@ export function installScripts(d) {
     if (good && r.body.library) mine.library = r.body.library;
     // The sprint's files changed (hooks.json, or hooks.log after a run): the page reads them again, in place.
     if (good && !r.body.library) { const again = d.cur()?.id === id && await call('project', { id }, { quiet: true }); if (again?.status === 200 && d.cur()?.id === id) { adopt(again.body.project, lead); renderPage(); fillBox(false); } }
-    const st = await call('scriptLibrary', { sprint: lead }, { quiet: true }).catch(() => null); if (st?.status === 200) Object.assign(mine, stands(st.body)); // also after a refusal: the hash may be old
+    const st = await call('scriptLibrary', { sprint: lead ?? undefined }, { quiet: true }).catch(() => null); if (st?.status === 200) Object.assign(mine, stands(st.body)); // also after a refusal: the hash may be old
     const said = good ? done(r) : 'Not done: ' + (r.body?.detail || ERR[r.body?.error] || r.body?.error || 'P9 did not answer') + (r.body?.detail ? '' : '.');
     mine.busy = false; mine.said = said; mine.bad = !good;
     if (ss === mine) drawScripts(); else if (k === 'run') say(said, good ? 'ok' : 'warn'); // closed while it ran: the answer still shows

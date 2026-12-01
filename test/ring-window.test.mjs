@@ -77,10 +77,10 @@ test('ring-window: a queue worker\'s ring shows its plan items and fills from a 
 
   const { page, errors } = await launch(t, instance);
   await page.locator(`#navList .row[data-chat="${lead}"]`).click();
-  const pane = page.locator(`.pane[data-id="${lead}"]`), card = pane.locator('.sprint');
+  const pane = page.locator(`.pane[data-id="${lead}"]`), card = pane.locator('.pcard');
   const ringOf = card.locator(`[data-sprint-open="${w.chat}"] .sp-ring`);
   await ringOf.waitFor({ state: 'attached', timeout: 20000 });
-  if (await pane.locator('.sprint[data-folded="true"]').count()) await pane.locator('[data-sprint-fold]').click(); // open, so the shots show the ring
+  if (await pane.locator('.pcard[data-folded="true"]').count()) await pane.locator('[data-sprint-fold]').click(); // open, so the shots show the ring
   const ringIs = async (want, why) => { let got;
     await until(async () => { got = await ringOf.getAttribute('aria-label'); return got === want; }, why).catch(() => { throw new Error(why + ': wanted "' + want + '", the ring says "' + got + '"'); }); };
   await ringIs('0 of 2 items merged', 'a queue worker with two plan items and nothing merged');
