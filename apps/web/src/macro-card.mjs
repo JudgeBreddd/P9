@@ -4,7 +4,8 @@
 import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
-import { macroForm, comboOf, canon, keyHint } from './macro-form.mjs';
+import { macroForm, keyHint } from './macro-form.mjs';
+import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
 // chat, an agent's dot, a time as its age, and the one run merge applyChat uses too.
@@ -128,14 +129,14 @@ function openForm(s, project, m) {
 let lastFocus = null;
 addEventListener('focusin', e => { if (!e.target.closest?.('#palette')) lastFocus = e.target; });
 addEventListener('focusout', e => { if (!e.relatedTarget && !e.target.closest?.('#palette')) lastFocus = null; });
-const chatAt = e => { const id = (e ? e.target : lastFocus)?.closest?.('.pane[data-id]')?.dataset.id, s = id && sess(id); return s?.live ? s : null; };
+const chatAt = e => { const p = (e ? e.target : lastFocus)?.closest?.('.pane[data-id]'), s = p && sess(p.dataset.id); return s?.live && !s.stub && !macroBare(s, !!p.closest('#mdlBody')) ? s : null; };
 function macroKeys() {
   outer.cmds?.set('macros', [...PCARD.macros].flatMap(([pid, l]) => (l.macros ?? []).map(m => [m.name, e => {
     const s = chatAt(e), now = PCARD.macros.get(pid)?.macros?.find(x => x.id === m.id); if (!s || !now) return;
     if (now.trusted !== false) return runMacro(s, now, e ? 'key' : 'click');
     const b = document.querySelector(`.pane[data-id="${CSS.escape(s.id)}"] [data-pc-menu]`);
     b ? macroMenu(s, b) : outer.toast({ kind: 'macro', txt: now.name + ' was changed outside P9. Check what it runs in the macros menu first.', level: 'warn' }, true);
-  }, { hint: m.key ? keyHint(m.key) + ' · Macro' : 'Macro', ...(m.key && { key: e => comboOf(e) === canon(m.key) }), when: e => { const s = chatAt(e); return !!s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid; } }])));
+  }, { hint: m.key ? keyHint(m.key) + ' · Macro' : 'Macro', ...(m.key && { key: e => canonKey(e) === canonKey(m.key) }), when: e => { const s = chatAt(e); return !!s && projectOf(s, (outer.S.projects || []).filter(p => !p.archived))?.id === pid; } }])));
 }
 // The card's menu button carries data-more="pcard-<chat>": the panel's window click leaves open a menu a [data-more] opened,
 // and closeMenu finds its opener by it wherever it is (panel.mjs, #645 N11).
@@ -147,7 +148,7 @@ function fillMenu(menu, s) {
   menu.innerHTML = `<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
     + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button><button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
-    + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${addOff(project, list) ? `<div class="note">${project ? DAMAGED : 'Macros belong to a project. Move this chat to one first.'}</div>` : ''}`
+    + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
     + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
     + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
@@ -191,6 +192,8 @@ function sprintSection(s, workers, project) {
 }
 // bare: the chat dialog (#mdlBody). #645 r6 3: it keeps the sprint section, as the sprint card had there; the macro head,
 // its menu, the goal and the runs are the panes' only.
+// No macro actions (card, keys, Ctrl K) in the chat dialog or an archived chat: an archived chat runs nothing.
+const macroBare = (s, bare) => !!bare || !!s.archived;
 function macroCard(s, bare) {
   if (s.stub) return '';
   // 712: an archived worker leaves the card, as it leaves the sidebar (listedChats).
@@ -198,7 +201,7 @@ function macroCard(s, bare) {
   // #645 r7, main's rule: an archived lead (its pane stays open) keeps the sprint section while a worker is left, and only
   // that: an archived chat runs nothing, so it gets the dialog's sprint-only card.
   if (s.archived && !workers.length) return '';
-  bare ||= s.archived;
+  bare = macroBare(s, bare);
   if (bare ? !workers.length && !s.sprintClosed : !s.live && !outer.sampleView && !workers.length) return ''; // a history P9 only reads has nothing to run
   const project = projectOf(s, (outer.S.projects || []).filter(p => !p.archived)); if (!bare) loadCard(s, project);
   const list = !bare && project && PCARD.macros.get(project.id), macros = list?.macros ?? [];

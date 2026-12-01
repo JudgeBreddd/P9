@@ -1,14 +1,9 @@
 // U11 PR3: the add/edit macro form, opened from the macro card's menu (macro-card.mjs imports it, so it loads with the card,
 // never at startup). The daemon checks every field again on save (apps/server/macros.mjs save); this form says why first.
 import { esc, svg } from './helpers.mjs';
+import { canonKey } from '../../../packages/protocol/index.mjs';
 
-const MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
-// A key as the macros file writes it (Ctrl+Shift+B), from a key press; null for a modifier alone or a key a macro cannot use.
-export const comboOf = e => { const k = /^Key([A-Z])$/.exec(e.code)?.[1] ?? /^Digit(\d)$/.exec(e.code)?.[1] ?? (/^F([1-9]|1[0-2])$/.test(e.code) ? e.code : null);
-  return k && [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta', k].filter(Boolean).join('+'); };
-// The same key with its modifiers in that order, whatever order a hand edit wrote them in.
-export const canon = k => { const p = k.split('+'); return [...MODS.filter(m => p.includes(m)), p.at(-1)].join('+'); };
-export const keyHint = k => canon(k).replaceAll('+', ' ');
+export const keyHint = k => canonKey(k).replaceAll('+', ' ');
 // A key press for the clash check: handed to each registry key(e) only, so nothing runs.
 const fakeKey = combo => { const p = combo.split('+'), k = p.at(-1);
   return new KeyboardEvent('keydown', { ctrlKey: p.includes('Ctrl'), altKey: p.includes('Alt'), shiftKey: p.includes('Shift'), metaKey: p.includes('Meta'),
@@ -35,7 +30,10 @@ const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prom
 // project: {id, name}; macros: its list as the card has it; macro: the one to edit (none: a new one).
 // saved(m): after a save (m) or a delete (null); run(m): the play button's run, after its save.
 export function macroForm(outer, { project, macros, macro, saved, run }) {
-  const dlg = document.getElementById('mfDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'mfDlg', className: 'pj-dlg mf-dlg' }));
+  // A new dialog per open, gone on close: an answer to an earlier one acts only while its own form is open (live()).
+  document.getElementById('mfDlg')?.remove();
+  const dlg = document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'mfDlg', className: 'pj-dlg mf-dlg' })), live = () => dlg.open;
+  dlg.onclose = () => dlg.remove();
   const m = macro ?? { kind: 'command' }, id = macro?.id ?? crypto.randomUUID(), icon = m.icon ?? '';
   const ico = k => svg[k] ?? (m.kind === 'prompt' ? svg.send : svg.play);
   dlg.setAttribute('aria-labelledby', 'mfT');
@@ -46,7 +44,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
       <button type="button" data-slot="button" data-variant="outline" data-size="sm" data-mf-play title="Save and run it in this chat">${svg.play}<span>Save and run</span></button></div>
     <div class="mf-icons" role="radiogroup" aria-label="Icon" hidden>${['', ...ICONS].map(k => `<label title="${k || 'Default'}"><input type="radio" name="icon" value="${k}"${k === icon ? ' checked' : ''}>${ico(k)}</label>`).join('')}</div>
     <fieldset class="mf-kind"><legend>Kind</legend><div class="mf-seg">${['command', 'prompt'].map(k => `<label><input type="radio" name="kind" value="${k}"${m.kind === k ? ' checked' : ''}>${k === 'command' ? 'Command' : 'Prompt'}</label>`).join('')}</div></fieldset>
-    <label>Key<input data-slot="input" name="key" readonly value="${esc(m.key ? canon(m.key) : '')}" placeholder="Press a shortcut"><span class="quiet">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span></label>
+    <label>Key<input data-slot="input" name="key" readonly value="${esc(m.key ? canonKey(m.key) : '')}" placeholder="Press a shortcut"><span class="quiet">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span></label>
     <label><span data-mf-body-label>${m.kind === 'prompt' ? 'Prompt' : 'Command'}</span><textarea data-slot="textarea" name="body" maxlength="4000" rows="3" spellcheck="false">${esc((m.kind === 'prompt' ? m.text : m.command) ?? '')}</textarea></label>
     <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page on this computer that the command serves.</span></label>
     <fieldset class="mf-sws"><legend>When it runs</legend>${SWITCHES.map(([k, b, s]) => `<label class="mf-sw"><span><b>${b}</b><small>${s}</small></span><input type="checkbox" role="switch" name="${k}"${m[k] ? ' checked' : ''}></label>`).join('')}
@@ -72,7 +70,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     if (e.key === 'Tab' || e.key === 'Escape') return;
     e.preventDefault(); e.stopPropagation(); err.textContent = '';
     if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.metaKey) { el('key').value = ''; return; }
-    const c = comboOf(e); if (c && (/(Ctrl|Alt|Meta)\+/.test(c) || /^(Shift\+)?F\d+$/.test(c))) el('key').value = c;
+    const c = canonKey(e); if (c && (/(Ctrl|Alt|Meta)\+/.test(c) || /^(Shift\+)?F\d+$/.test(c))) el('key').value = c;
   };
   const fields = () => { const k = kind(), out = { name: el('name').value.trim(), kind: k, [k === 'prompt' ? 'text' : 'command']: el('body').value.trim() };
     const ic = f.querySelector('[name=icon]:checked')?.value; if (ic) out.icon = ic;
@@ -83,29 +81,36 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     if (!(x.command ?? x.text)) return x.kind === 'prompt' ? 'Write the prompt it sends.' : 'Write the command it runs.';
     if (x.kind === 'prompt' && (x.url || ['wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'].some(s => x[s]))) return PROMPT_NO;
     if (!x.key) return null;
-    const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canon(o.key) === x.key);
+    const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canonKey(o.key) === x.key);
     return own ? `${keyHint(x.key)} is P9's key for “${own}”. Pick another key.` : dup ? `“${dup.name}” already uses ${x.key}. Pick another key.` : null; };
+  // One change at a time: Save, Save and run and Delete share the lock and their buttons wait while one is out.
   let busy = false;
+  const lock = on => { busy = on; f.querySelectorAll('[type=submit],[data-mf-play],[data-mf-delete],[data-mf-confirm]').forEach(b => b.disabled = on); };
+  const send = async (action, body, fail) => {
+    lock(true);
+    try {
+      const r = await outer.liveChat.call(action, { id: project.id, macro: id, ...body }, { quiet: true });
+      if (r.status === 200) return live() ? (dlg.close(), r.body) : { ...r.body, gone: true }; // gone: cancelled meanwhile
+      if (live()) err.textContent = WHY[r.body?.error] ?? `${fail} (${r.body?.error || r.status}).`;
+    } finally { lock(false); }
+  };
   const save = async () => {
     const x = fields(), no = why(x); if (no || busy) { err.textContent = no ?? ''; return null; }
-    busy = true;
-    try {
-      const r = await outer.liveChat.call('saveMacro', { id: project.id, macro: id, ...(macro && { rev: macro.rev }), fields: x }, { quiet: true });
-      if (r.status !== 200) { err.textContent = WHY[r.body?.error] ?? `Not saved (${r.body?.error || r.status}).`; return null; }
-      dlg.close(); saved(r.body.macro); return r.body.macro;
-    } finally { busy = false; }
+    const ok = await send('saveMacro', { ...(macro && { rev: macro.rev }), fields: x }, 'Not saved'); if (!ok) return null;
+    const SAYS = { setup: 'stops running on chat start', settle: 'stops running when the chat settles' };
+    for (const g of ok.released ?? []) outer.toast({ kind: 'macro', txt: `“${g.name}” ${g.roles.map(k => SAYS[k]).join(' and ')}.` }, true);
+    saved(ok.macro); return ok.gone ? null : ok.macro;
   };
   f.onsubmit = e => { e.preventDefault(); save(); };
-  f.querySelector('[data-mf-play]').onclick = async () => { const s = await save(); if (s) run(s); };
+  f.querySelector('[data-mf-play]').onclick = async () => { const s = await save(); if (s) run(s); }; // the rev the save answered
   f.querySelector('[data-mf-cancel]').onclick = () => dlg.close();
   const ask = on => { f.querySelector('[data-mf-ask]').hidden = !on; f.querySelector('.btns:not(.mf-ask)').hidden = on; };
   if (macro) {
     f.querySelector('[data-mf-delete]').onclick = () => { ask(true); f.querySelector('[data-mf-keep]').focus(); };
     f.querySelector('[data-mf-keep]').onclick = () => ask(false);
-    f.querySelector('[data-mf-confirm]').onclick = async () => {
-      const r = await outer.liveChat.call('deleteMacro', { id: project.id, macro: id }, { quiet: true });
-      if (r.status !== 200) { ask(false); err.textContent = WHY[r.body?.error] ?? `Not deleted (${r.body?.error || r.status}).`; return; }
-      dlg.close(); saved(null);
+    f.querySelector('[data-mf-confirm]').onclick = async () => { // the rev the form opened with: one changed since is refused
+      if (busy) return;
+      if (await send('deleteMacro', { rev: macro.rev }, 'Not deleted')) saved(null); else ask(false);
     };
   }
   dlg.showModal(); el('name').focus();

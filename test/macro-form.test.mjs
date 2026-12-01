@@ -9,10 +9,11 @@ import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { shellReady, root } from './helpers.mjs';
 
-const BUILD = '00000000-0000-4000-8000-00000000000b', ASK = '00000000-0000-4000-8000-00000000000a', SERVE = '00000000-0000-4000-8000-00000000000c';
+const BUILD = '00000000-0000-4000-8000-00000000000b', ASK = '00000000-0000-4000-8000-00000000000a', SERVE = '00000000-0000-4000-8000-00000000000c', LINT = '00000000-0000-4000-8000-00000000000d';
 const MACROS = [{ id: BUILD, name: 'Build', kind: 'command', command: 'pnpm build', key: 'Ctrl+Shift+B', rev: 'r1', trusted: true },
   { id: ASK, name: 'Review diff', kind: 'prompt', text: 'Review the open diff', rev: 'r2', trusted: true },
-  { id: SERVE, name: 'Serve', kind: 'command', command: 'pnpm dev', icon: 'play', setup: true, rev: 'r3', trusted: true }];
+  { id: SERVE, name: 'Serve', kind: 'command', command: 'pnpm dev', icon: 'play', setup: true, rev: 'r3', trusted: true },
+  { id: LINT, name: 'Lint', kind: 'command', command: 'pnpm lint', settle: true, rev: 'r4', trusted: true }];
 const shotAt = async (page, app, name) => { await page.waitForTimeout(400); const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png); };
 const sizeTo = async (app, w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [w, h]);
 
@@ -35,9 +36,12 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     window.__sprint.call(async (action, body) => { c.calls.push([action, body]);
       if (action === 'chatFolder') return { status: 200, body: { folder: cwd } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'macros' && c.failRead) return { status: 500, body: {} };
       if (action === 'macros') return { status: 200, body: { macros: c.lists[body.id] ?? [], last: null } };
       if (action === 'saveMacro' && c.stale) return { status: 409, body: { error: 'macro-changed' } };
-      if (action === 'saveMacro') return { status: 200, body: { macro: { ...body.fields, id: body.macro, rev: 'r9', trusted: true } } };
+      const ok = { status: 200, body: { macro: { ...body.fields, id: body.macro, rev: 'r9', trusted: true }, released: body.fields?.setup ? [{ name: 'Serve', roles: ['setup'] }] : [] } };
+      if (action === 'saveMacro' && c.hold) return new Promise(res => { c.release = () => res(ok); });
+      if (action === 'saveMacro') return ok;
       if (action === 'deleteMacro') return { status: 200, body: { removed: body.macro } };
       if (action === 'runMacro') return { status: 409, body: { error: 'running' } };
       return { status: 200, body: {} }; }); }, [MACROS]);
@@ -49,6 +53,8 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
   const openMenu = async () => { if (await menu.count()) return; await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 }); };
   const addForm = async () => { await openMenu(); await menu.locator('[data-pc-key="add"]').click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const capture = async combo => { await dlg.locator('[name=key]').focus(); await page.keyboard.press('Backspace'); await page.keyboard.press(combo); };
+  const reset = () => page.evaluate(m => { window.__mf.release?.(); Object.assign(window.__mf, { hold: false, stale: false, failRead: false, release: null }); document.getElementById('mfDlg')?.close(); window.__sprint.macros('p-shop', { macros: m, last: null }); }, MACROS);
+  const editBuild = async () => { await openMenu(); await menu.locator(`[data-pc-edit="${BUILD}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const fill = async (name, body) => { await dlg.locator('[name=name]').fill(name); await dlg.locator('[name=body]').fill(body); };
 
   await t.test('Add macro opens the form: fields in order, Wait off until Run on chat start, Open preview off until a URL, a click outside keeps it open', async () => {
@@ -113,6 +119,15 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     const [sent] = await calls('saveMacro');
     assert.deepEqual([sent.id, sent.rev, sent.fields], ['p-shop', undefined, { name: 'Install', kind: 'command', command: 'pnpm install', setup: true }]);
     await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'macros'), null, { timeout: 5000 });
+    await page.waitForFunction(() => /“Serve” stops running on chat start/.test(document.getElementById('toasts')?.textContent), null, { timeout: 5000 }).catch(() => {});
+    assert.match(await page.locator('#toasts').textContent(), /“Serve” stops running on chat start/, 'note 7: no notice from the save\'s answer');
+  });
+
+  await t.test('note 9: the settle role note names the macro that has it', async () => {
+    await reset(); await addForm(); await fill('Check', 'pnpm check');
+    await dlg.locator('[name=settle]').check();
+    assert.match(await dlg.locator('[data-mf-roles]').innerText(), /“Lint” stops running when the chat settles/);
+    await dlg.locator('[data-mf-cancel]').click();
   });
 
   await t.test('a prompt macro with a hook or a preview URL is refused inline and sends nothing', async () => {
@@ -147,7 +162,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     assert.equal(await dlg.locator('[data-mf-ask]').isVisible(), false);
     await dlg.locator('[data-mf-delete]').click(); await dlg.locator('[data-mf-confirm]').click();
     await dlg.waitFor({ state: 'hidden', timeout: 5000 });
-    assert.deepEqual((await calls('deleteMacro')).map(b => [b.id, b.macro]), [['p-shop', BUILD]]);
+    assert.deepEqual((await calls('deleteMacro')).map(b => [b.id, b.macro, b.rev]), [['p-shop', BUILD, 'r1']], 'blocker 5: Delete did not send the rev it opened with');
   });
 
   await t.test('a stale rev: the save refused as changed says so inline and keeps the form open; opening the menu read the list again', async () => {
@@ -185,6 +200,77 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     assert.ok(!(await page.locator('#palList li').allInnerTexts()).some(r => /^Build/.test(r)), 'Ctrl K lists another project\'s macros');
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.__sprint.set('s-claude-1', { project: 'p-shop' }));
+  });
+
+  await t.test('note 9: Save and run sends one run with the rev the save answered; a refused save runs nothing', async () => {
+    await reset(); await clear(); await editBuild();
+    await dlg.locator('[data-mf-play]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'runMacro'), null, { timeout: 5000 }); await page.waitForTimeout(200);
+    assert.deepEqual((await calls('runMacro')).map(b => [b.id, b.macro, b.rev, b.trigger]), [['s-claude-1', BUILD, 'r9', 'click']]);
+    await reset(); await clear(); await page.evaluate(() => { window.__mf.stale = true; }); await editBuild();
+    await dlg.locator('[data-mf-play]').click();
+    await page.waitForFunction(() => /changed since/.test(document.querySelector('#mfDlg .err')?.textContent), null, { timeout: 5000 });
+    await page.waitForTimeout(200);
+    assert.deepEqual(await calls('runMacro'), [], 'a refused save ran the macro');
+  });
+
+  await t.test('blocker 1: holding a macro key runs it once; the key\'s repeats run nothing', async () => {
+    await reset(); await clear();
+    await pane.locator('textarea').first().focus();
+    await page.keyboard.down('Control'); await page.keyboard.down('Shift');
+    for (let i = 0; i < 4; i++) await page.keyboard.down('KeyB'); // after the first, Playwright sends each with repeat: true
+    await page.keyboard.up('KeyB'); await page.keyboard.up('Shift'); await page.keyboard.up('Control');
+    await page.waitForTimeout(400);
+    assert.equal((await calls('runMacro')).length, 1, 'a held key ran the macro once per repeat');
+  });
+
+  await t.test('blocker 2: AltGr in the chat box types its character: the Ctrl+Alt it reports runs no macro', async () => {
+    await page.evaluate(m => window.__sprint.macros('p-shop', { macros: [...m, { id: '00000000-0000-4000-8000-00000000000e', name: 'Quote', kind: 'command', command: 'pnpm quote', key: 'Ctrl+Alt+Q', rev: 'r5', trusted: true }], last: null }), MACROS);
+    await clear();
+    const r = await pane.locator('textarea').first().evaluate(ta => { ta.focus(); const e = new KeyboardEvent('keydown', { code: 'KeyQ', key: '@', ctrlKey: true, altKey: true, modifierAltGraph: true, bubbles: true, cancelable: true }); ta.dispatchEvent(e); return [e.getModifierState('AltGraph'), e.defaultPrevented]; });
+    assert.equal(r[0], true, 'the test event is not an AltGr press');
+    await page.waitForTimeout(300);
+    assert.deepEqual([r[1], await calls('runMacro')], [false, []], 'AltGr ran the macro or kept its character');
+  });
+
+  await t.test('blocker 3: an archived lead with a live worker: its macro key asks for no run and Ctrl K lists no macros', async () => {
+    await reset(); await clear();
+    await page.evaluate(() => { window.__sprint.add({ id: 'w-1', agent: 'claude', title: 'Worker one', parent: 's-claude-1', project: 'p-shop', state: 'running', pending: null, live: true, model: 'Default', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', events: [{ t: 'agent', text: 'On it.' }] }); window.__sprint.set('s-claude-1', { archived: true }); });
+    try {
+      await pane.locator('[data-steps]').focus(); await page.keyboard.press('Control+Shift+B'); await page.waitForTimeout(300);
+      assert.deepEqual(await calls('runMacro'), [], 'the key ran a macro in an archived chat');
+      await pane.locator('[data-steps]').focus(); await page.keyboard.press('Control+k'); await page.locator('#palette[open]').waitFor({ timeout: 5000 });
+      const rows = await page.locator('#palList li').allInnerTexts(); await page.keyboard.press('Escape');
+      assert.ok(!rows.some(x => /Macro/.test(x)), 'Ctrl K lists macros for an archived chat: ' + JSON.stringify(rows));
+    } finally { await page.evaluate(() => { window.__sprint.set('w-1', { archived: true, live: false }); window.__sprint.set('s-claude-1', { archived: false }); }); }
+  });
+
+  await t.test('blocker 4: a held save\'s answer cannot close or change the form opened after it', async () => {
+    await reset(); await clear(); await page.evaluate(() => { window.__mf.hold = true; }); await editBuild();
+    await dlg.locator('[type=submit]').click(); await page.waitForFunction(() => window.__mf.release, null, { timeout: 5000 });
+    await dlg.locator('[data-mf-cancel]').click();
+    await addForm(); await dlg.locator('[name=name]').fill('Newer');
+    await page.evaluate(() => window.__mf.release()); await page.waitForTimeout(400);
+    assert.deepEqual([await dlg.isVisible(), await dlg.locator('[name=name]').inputValue(), await err.innerText()], [true, 'Newer', ''], 'the old answer changed the newer form');
+    await dlg.locator('[data-mf-cancel]').click();
+  });
+
+  await t.test('blocker 4: Delete waits for a held save: one change goes, not two', async () => {
+    await reset(); await clear(); await page.evaluate(() => { window.__mf.hold = true; }); await editBuild();
+    await dlg.locator('[type=submit]').click(); await page.waitForFunction(() => window.__mf.release, null, { timeout: 5000 });
+    await dlg.evaluate(d => { d.querySelector('[data-mf-delete]').click(); d.querySelector('[data-mf-confirm]').click(); });
+    await page.waitForTimeout(300);
+    assert.deepEqual([(await calls('saveMacro')).length, (await calls('deleteMacro')).length], [1, 0], 'Delete went while the save was in flight');
+    await reset();
+  });
+
+  await t.test('note 8: a read that failed says so, not that the file is damaged', async () => {
+    await reset(); await page.evaluate(() => { window.__mf.failRead = true; window.__sprint.macros('p-shop', { macros: [], last: null, failed: true }); });
+    await openMenu();
+    const notes = await menu.locator('.note').allInnerTexts();
+    await page.keyboard.press('Escape');
+    assert.ok(notes.some(n => /did not load/.test(n)) && !notes.some(n => /could not be read/.test(n)), JSON.stringify(notes));
+    await reset();
   });
 
   await t.test('phone width: the form fits the window', async () => {
