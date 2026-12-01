@@ -68,6 +68,12 @@ if [ -z "$background" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     exit 1
   fi
 fi
+# #653: each chat gets a memory-capped systemd scope only when the user session bus exists; without it a chat runs in
+# P9's own cgroup, where one runaway tool can freeze the daemon. A warning, not a stop: P9 still works.
+if [ -z "$background" ] && [ "$(uname -s)" = Linux ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ]; then
+  echo "P9_INSTALL no-user-bus"
+  echo "Warning: this user has no session bus ($XDG_RUNTIME_DIR/bus), so P9 cannot cap each chat's memory at 4 GB, and a tool that grows very large can make P9 stop answering. Install the dbus-user-session package (its name on Debian, Ubuntu and Proxmox containers), log out and back in or reboot, then Install again."
+fi
 # Linux keeps a Unix socket's path in 107 bytes (the daemon refuses a longer one too); a long home folder path leaves none.
 socket_length=$(printf %s "$run_dir/p9-foundation/daemon.sock" | wc -c)
 if [ -n "$background" ] && [ "$socket_length" -gt 107 ]; then

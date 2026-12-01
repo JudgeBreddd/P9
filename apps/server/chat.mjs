@@ -17,6 +17,9 @@ import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserBus } from './process-tree.mjs';
+export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this machine has no user session bus '
+  + '($XDG_RUNTIME_DIR/bus). A tool that grows very large can make P9 stop answering. Fix: install the dbus-user-session '
+  + 'package (the name on Debian, Ubuntu and Proxmox containers), then restart P9.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
@@ -609,6 +612,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const contextOf = (usage) => (Number.isFinite(usage?.used) && Number.isFinite(usage?.size) ? { used: usage.used, size: usage.size } : null);
   // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
   // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
+  const uncapped = new Set(); // #653: chats already told they run without a memory cap
   const emit = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
@@ -1406,6 +1410,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    // #653: on Linux a chat without its scope runs in the daemon's own cgroup, with no 4 GB cap, so a runaway tool can freeze
+    // P9. Said once per chat per daemon run, to the user only (not parked for the agent).
+    if (process.platform === 'linux' && !proc.unit && !uncapped.has(conversation.id)) {
+      uncapped.add(conversation.id);
+      emit(conversation.id, 'uncapped', { from: 'p9', text: UNCAPPED }); // its own type: not a note the agent reads or a test counts
+    }
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
     // mcpToken: what this chat's MCP relay sends (mcp.mjs); it lives only in the relay's environment and this map.
