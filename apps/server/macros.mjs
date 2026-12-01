@@ -149,9 +149,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       pane TEXT, code INTEGER, tail TEXT, started INTEGER NOT NULL, ended INTEGER);
     CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_live ON macro_runs (chat, macro) WHERE state IN ('starting', 'running', 'ending');`);
   // U11 hooks: a hook run's epoch (the chat's newest user cursor at its event; NULL for a click, key, agent or phone run).
-  // One claim per (chat, macro, trigger, epoch): the tx1 INSERT is the claim (design note O282 hooks, rule 1).
+  // One settle claim per (chat, epoch), whichever macro has the role (#648 r1c 1): the tx1 INSERT is the claim (design
+  // note O282 hooks, rule 1).
   if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === 'epoch')) db.exec('ALTER TABLE macro_runs ADD COLUMN epoch INTEGER');
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_hook ON macro_runs (chat, macro, trigger, epoch) WHERE epoch IS NOT NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_settle ON macro_runs (chat, epoch) WHERE epoch IS NOT NULL');
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
   const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
   const view = ({ session: _, pane: __, ...run }) => run;
@@ -298,12 +299,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // order is the design note's: begin, tmux ready, the chat read and the project's lock, the folders, the chat read
   // again, tx1 (the lock is let go), tmux, tx2. A Locate or Settings save holding the lock refuses the run; one that
   // comes after tx1 leaves the run the folders it read.
-  // hook (hooks, below): { epoch } claims (chat, macro, trigger, epoch) at tx1; gen is the chat's lifecycle generation at
+  // hook (hooks, below): { epoch } claims (chat, epoch) at tx1; gen is the chat's lifecycle generation at
   // the hook's event ({ stop, turn }); at, a settle's snapshot of the chat row, stands in for the row once the chat is
   // deleted, and lets the run fall back to the project folder.
   // The claim is the one checkpoint (#648 r2): just before tx1, with nothing awaited between, it reads the approval again
   // (a hook needs it; a click or key the user saw untrusted does not, but loses one P9 changed since the file was read)
-  // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it.
+  // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it, as does
+  // the daemon's shutdown (#648 r1c 2).
   async function run(chat, mid, trigger, rev, hook) {
     const release = lifecycle.begin();
     if (!release) return refused(503, lifecycle.refusal());
@@ -336,6 +338,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       stillAuthorized();
       const kept = hashes(at.project)[mid];
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
+      if (hook && link.closing()) return refused(503, 'shutting-down');
       if (hook && Object.entries(hook.gen).some(([k, v]) => link.gen(chat)[k] !== v)) return refused(409, 'lifecycle-changed');
       const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
@@ -396,33 +399,25 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // ---- Hooks (design note O282 hooks). chat.mjs calls them at the event, with nothing awaited: each reads the chat row
   // and epoch then and takes a lifecycle slot (none during Stop All or an update, so nothing starts after the terminals'
   // Stop All ends the tmux server). Only trusted entries run (S3); every skip or refusal is logged once, never retried.
-  const hookLog = (chat, macro, trigger, epoch, why) => console.error(JSON.stringify({ event: 'P9_MACRO_HOOK_REFUSED', chat, macro, trigger, epoch, why }));
-  // job(at, trusted): what the hook does with the project's entries. Hooks are P9's, not a phone request's (rule 4).
-  function hook(chat, trigger, epoch, job) {
-    const at = link.row(chat);
-    if (!at?.project || !home) return null;
-    const release = lifecycle.begin();
-    if (!release) return void hookLog(chat, null, trigger, epoch, lifecycle.refusal());
-    return authority.exit(async () => {
-      try {
-        const { macros } = await read(at.project), kept = hashes(at.project);
-        const trusted = (role) => macros.filter((m) => m[role] && (kept[m.id] === revOf(m) || void hookLog(chat, m.id, trigger, epoch, 'untrusted')));
-        return await job(at, trusted);
-      } catch (error) { hookLog(chat, null, trigger, epoch, String(error.message).slice(0, 200)); } finally { release(); }
-    });
-  }
-  const fire = async (chat, m, trigger, epoch, gen, at) => {
-    const r = await run(chat, m.id, trigger, revOf(m), { epoch, gen, at }).catch((error) => refused(500, String(error.message).slice(0, 200)));
-    if (r.status !== 201) hookLog(chat, m.id, trigger, epoch, r.error);
-    return r;
-  };
   const hooks = {
-    // A real Stop, an archive or a delete's stop: the settle macro runs with the chat as it was now. A chat stopped before
-    // its first message does not settle.
+    // A real Stop, an archive or a delete's stop: the settle macro runs with the chat as it was now (at). A chat stopped
+    // before its first message does not settle. Hooks are P9's, not a phone request's (rule 4).
     settle(chat) {
-      const epoch = link.epoch(chat), gen = link.gen(chat);
-      if (!epoch) return null;
-      return hook(chat, 'settle', epoch, async (at, trusted) => { for (const m of trusted('settle')) await fire(chat, m, 'settle', epoch, gen, at); });
+      const at = link.row(chat), epoch = link.epoch(chat), gen = link.gen(chat);
+      const log = (macro, why) => console.error(JSON.stringify({ event: 'P9_MACRO_HOOK_REFUSED', chat, macro, trigger: 'settle', epoch, why }));
+      if (!epoch || !at?.project || !home) return null;
+      const release = lifecycle.begin();
+      if (!release) return void log(null, lifecycle.refusal());
+      return authority.exit(async () => {
+        try {
+          const { macros } = await read(at.project), kept = hashes(at.project);
+          for (const m of macros.filter((m) => m.settle)) {
+            if (kept[m.id] !== revOf(m)) { log(m.id, 'untrusted'); continue; }
+            const r = await run(chat, m.id, 'settle', revOf(m), { epoch, gen, at }).catch((error) => refused(500, String(error.message).slice(0, 200)));
+            if (r.status !== 201) log(m.id, r.error);
+          }
+        } catch (error) { log(null, String(error.message).slice(0, 200)); } finally { release(); }
+      });
     },
   };
 

@@ -84,24 +84,25 @@ function refusals(t) {
   return seen;
 }
 
-test('test 1: settle fires once per epoch: Stop, Stop again and archive run it once; a new message and Stop run it again', async (t) => {
+test('test 1: settle fires once per epoch: Stop, Stop again and archive run it once, with the settle macro changed between (#648 r1c 1); a new message and Stop run it again', async (t) => {
   const s = await daemon(t), log = refusals(t), id = await s.open();
-  await s.save({ command: `echo settle >> ${s.dir}/hook.log`, settle: true });
+  await s.save({ name: 'A', command: `echo A >> ${s.dir}/hook.log`, settle: true });
   await turn(s, id, 'one');
   await s.chat.stop(id);
   await ended(s, 'settle', 1);
+  await s.save({ name: 'B', command: `echo B >> ${s.dir}/hook.log`, settle: true }); // takes the settle role from A
   await s.chat.stop(id);
   assert.equal(s.chat.projects.chats.archive(id, { archived: true }).status, 200);
   // The second Stop's settle meets the archive's newer generation or the first one's claim; the archive's, the claim.
-  await until('two refusals', () => log.filter((l) => ['hook-fired', 'lifecycle-changed'].includes(l.why)).length === 2);
-  assert.equal(s.rows('settle').length, 1, 'one claim per (chat, macro, trigger, epoch)');
+  await until('the second Stop and the archive settled', () => log.filter((l) => ['hook-fired', 'lifecycle-changed'].includes(l.why)).length + s.rows('settle').length === 3, 10000, s);
+  assert.deepEqual(s.rows('settle').map((r) => r.name), ['A'], 'one claim per (chat, epoch), whichever macro has the role');
   s.chat.projects.chats.archive(id, { archived: false });
   await turn(s, id, 'two');
   await s.chat.stop(id);
   const rows = await ended(s, 'settle', 2);
   assert.equal(rows.length, 2);
   assert.notEqual(rows[0].epoch, rows[1].epoch);
-  assert.deepEqual(await s.lines(), ['settle', 'settle']);
+  assert.deepEqual(await s.lines(), ['A', 'B']);
 });
 
 test('test 2: stop then delete settles once; a delete of a chat never stopped settles in its folder, with no event or note', async (t) => {
@@ -131,6 +132,23 @@ test('test 3: shutdown fires nothing: no settle, and a running macro lives on', 
   await s.macros.tick();
   assert.deepEqual(s.rows('settle'), []);
   assert.equal(s.rows('click')[0].state, 'running');
+});
+
+test('test 3b: a settle still in preflight when shutdown begins is refused at its claim and starts no command (#648 r1c 2)', async (t) => {
+  const s = await daemon(t), log = refusals(t), a = await s.open();
+  await s.save({ command: `echo settle >> ${s.dir}/hook.log`, settle: true });
+  await turn(s, a, 'a');
+  const held = s.holdCwd();
+  await s.chat.stop(a);
+  await held.at;
+  const down = s.shutdown(); // already stopped, the chat is not on shutdown's stop list
+  held.open();
+  await down;
+  await until('settle refused or run', () => log.some((l) => l.trigger === 'settle') || s.rows('settle').length);
+  await wait(500);
+  assert.deepEqual(s.rows('settle'), [], 'no claim');
+  assert.deepEqual(log.map((l) => l.why), ['shutting-down']);
+  assert.deepEqual(await s.lines(), [], 'no command started');
 });
 
 test('test 4: untrusted entries run no hook and are logged once each; a click still runs', async (t) => {

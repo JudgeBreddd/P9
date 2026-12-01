@@ -2510,6 +2510,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       record: appendEvent, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
+      closing: () => closing, // shutdown has begun: a hook run still in preflight is refused at its claim
     },
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     lastMode,
