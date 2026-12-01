@@ -903,6 +903,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // quiet time; Codex and older adapters send no marks and keep it. Other tasks (a background command) are not the run.
   // ponytail: async_task_* updates are read for this only, not stored or shown.
   const marked = (session, id, update) => {
+    // #646: any other task (a background command) is held in session.tasks until its final state, so the idle stop
+    // (idle-stop.mjs) leaves its chat running. ponytail: an agent that sends no task marks (Codex) has none held.
+    if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
+    else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
       session.marked = update.asyncTaskId;
@@ -1561,6 +1565,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // until it ends. The row then holds the real outcome; cleanup-failed keeps refusing prompts until a later Stop
   // confirms the scope is empty.
   // quiet: a handoff or a Send to remote, whose work goes on there: no settle hook.
+  const idling = new Set(); // #646: chats the idle stop is stopping (idle-stop.mjs)
   function stopConversation(id, { quiet = false } = {}) {
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
@@ -2008,6 +2013,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (from && body && typeof body === 'object') { senders.set(body, from); if (!titles.has(body)) titles.set(body, titleOf(from)); }
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
+      // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
+      if (idling.has(id)) await stops.get(id)?.catch(() => {});
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
@@ -2701,6 +2708,16 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         .map(({ hours, at, ids, count }) => ({ hours, at, ids, ...(count !== undefined && { count }) }));
     } catch { return []; } },
     setArchiveAfter(hours) { db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(hours)); return this.archiveAfter(); },
+    // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
+    // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
+    // prefs under 'stop-after'.
+    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
+    // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
+    // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
+    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
+    // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
+    stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); return stopConversation(id, { quiet: true }).finally(() => idling.delete(id)); },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
     setSlot: (id, n) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('slot:' + id, String(n)); },

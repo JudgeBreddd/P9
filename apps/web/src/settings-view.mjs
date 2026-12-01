@@ -273,13 +273,18 @@ function noticesGroup() {
 // O302: Settings > Chats, "Archive unused chats after". The daemon keeps the hours and names the choices (GET and POST
 // /auto-archive, desktop only); read once, as Delegation is. A save runs the check at once: the note says how many went.
 let archive = null, archiveNote = '', archiveNone = '', archiveAsking = false;
+// #646: "Stop idle chats after", in the same group: GET and POST /idle-stop (desktop only), read with the hours.
+let idle = null, idleNote = '';
+const minutesText = m => !m ? 'Never' : m < 120 ? m + ' minutes' : m < 1440 ? m / 60 + ' hours' : m / 1440 + ' day' + (m === 1440 ? '' : 's');
 const hoursText = h => !h ? 'Never' : h < 168 ? h + ' hours' : h / 24 + ' days';
 function archiveGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
   return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info('Archive unused chats after: a chat nobody has used for that long moves to Archived. Nothing is deleted; the Archived page in the sidebar brings it back.', 'settings')}</legend>`
     + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent's work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
-    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.' : archiveNone ? 'P9 did not answer. Open Settings again to retry.' : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + '</fieldset>';
+    + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">Frees the memory a running chat's agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Never stopped: a chat that is working or waiting on you, one with a background task or a worker running, or one with a scheduled prompt.</span></span><span class="spacer"></span>`
+    + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
+    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.' : archiveNone ? 'P9 did not answer. Open Settings again to retry.' : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + '</fieldset>';
 }
 // ask: only Settings' own draw reads the hours; the row's redraw after an answer never does (a P9 without the route, or
 // one that failed, is asked once per opening of Settings, not in a loop).
@@ -287,11 +292,18 @@ function drawArchive() { const el = outer.$('#setArchive'); if (el) { el.outerHT
 function bindArchive(ask = true) {
   const el = outer.$('#setArchive'); if (!el) return;
   if (ask && !archive && !archiveAsking) { archiveAsking = true; archiveNone = '';
-    window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }).then(() => { archiveAsking = false; drawArchive(); }); }
+    Promise.all([window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
+      window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) idle = r.body; }, () => {})]).then(() => { archiveAsking = false; drawArchive(); }); }
   el.querySelector('[data-archive-after]').onchange = async e => {
     const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(() => null);
     if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? `Archived ${r.body.archived} chat${r.body.archived === 1 ? '' : 's'} unused for ${hoursText(r.body.hours)}. They are on the Archived page.` : ''; }
     else archiveNote = 'Not saved: P9 did not take it. Try again in a moment.';
+    drawArchive();
+  };
+  el.querySelector('[data-stop-after]').onchange = async e => {
+    const r = await window.p9.chat('idleStop', { minutes: +e.target.value }).catch(() => null);
+    if (r?.status === 200) { idle = r.body; idleNote = r.body.stopped ? `Stopped ${r.body.stopped} idle chat${r.body.stopped === 1 ? '' : 's'}. A message starts one again.` : ''; }
+    else idleNote = 'Not saved: P9 did not take it. Try again in a moment.';
     drawArchive();
   };
 }
