@@ -1681,7 +1681,7 @@ test('resume: a chat last in Full access comes back in it for a message with no 
 
 // #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
 // (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
-test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop and an archive, removed on delete or at the next start once archived', async (t) => {
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop, removed on archive (its agent stopped), on delete, or at the next start once archived', async (t) => {
   const instance = await start(t);
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
   const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
@@ -1699,10 +1699,14 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   assert.ok(again.seen.some((event) => event.type === 'resumed'));
   assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
   assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
-  // Archived: no stop or archive takes the folder (an archived chat can be brought back or messaged).
+  // Archived (#646): its idle agent stops and the folder goes with it. Brought back, a message gets a fresh one.
   assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
-  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
-  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress', 'a stop never takes the folder');
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(dir), false, 'archiving an idle chat frees its folder');
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  const back = await probe(id, again.cursor);
+  assert.equal(back.tmpdir, dir); assert.ok(existsSync(dir), 'a fresh folder after unarchive');
+  await writeFile(path.join(dir, 'work.txt'), 'in progress');
   // An agent that takes no systemPrompt is told once, in its first prompt after each start.
   await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
   const other = await create(instance, 'claude');
