@@ -157,11 +157,17 @@ two writes below.
 A section's Quick note folder can also take one file of any type (`POST /mission/notes/attach`): a photo, a PDF, a
 document, an archive, a script or a page, kept as its bytes, at most 8 MiB. P9 checks the name, not the content: one
 name directly in that folder, not hidden, no control or reserved characters, not a name Windows keeps for a device
-(CON, NUL, COM1, ...) and not ending in a dot or space, and not a name File protection keeps. An existing name is
+(CON, NUL, COM1, CONIN$, ...) and not ending in a dot or space, and not a name File protection keeps. An existing name is
 refused, never replaced, and the file is never made executable on Linux or macOS. P9 never runs a kept file or shows it
 as a page: the file view reads it as text, and only image bytes are drawn as an image. On Windows a kept `.exe` is still
 an `.exe` to Explorer, as a downloaded one is. A folder list with `archive` can move one file it lists into that
-subfolder and back (`POST /mission/folder/archive`), never over a name. Both are desktop only: a paired phone gets 403.
+subfolder and back (`POST /mission/folder/archive`), never over a name: on Linux one `renameat2` with
+`RENAME_NOREPLACE` between the two opened folders, each first checked to still be its path in the root, so the move is
+atomic and a file swapped in meanwhile goes back where it was. Only a file directly in the list's folder archives (the
+list marks those `archive: true`), and a file comes back only if it passes the same pattern and `match` line. A Quick
+note file or an archive move into a named root needs the root as `allow_folder` saved it, still its own real path, with
+no part of it a name File protection keeps; and neither touches the space or registry while File protection is on. The
+attach route has its own body limit, the 8 MiB file as base64 plus 4 KiB. Both are desktop only: a paired phone gets 403.
 Chat Focus has a separate read-only exception for a validated In P9 project's files (threat model row MC-18).
 
 ## Mission pages with other schemes

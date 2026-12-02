@@ -440,7 +440,7 @@ export async function renameAt(parent, from, to, replace = true) {
   } finally { if (!(ok && parent.keep && source.release)) await done(parent, from, source, ok); }
 }
 
-// Linux: renameFile's link then unlink. Without REPLACE_IF_EXISTS a name already there fails with
+// Linux: renameFile's link then unlink, moveFile's renameat2. Without REPLACE_IF_EXISTS a name already there fails with
 // STATUS_OBJECT_NAME_COLLISION (EEXIST), so a rename never replaces a file; RootDirectory keeps it in the same folder.
 // folder (Mission folder archive): the parts of another folder in the same root to rename into; its handle is RootDirectory.
 export async function renameNamed(root, parts, to, folder) {
@@ -456,6 +456,9 @@ export async function renameNamed(root, parts, to, folder) {
     const stat = information(source.handle);
     if (!stat.isFile() || stat.nlink !== 1) throw new Error('unsafe-file');
     if (finalPath(source.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
+    // Review #659 3: the folder renamed into is checked as createNamed checks its own, so a short (8.3) alias of it or a
+    // folder swapped since cannot send the file somewhere File protection never checked.
+    if (into !== parent && finalPath(into.handle) !== path.join(root, ...folder)) throw new Error('path-changed');
     const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
     info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
     info.writeBigUInt64LE(BigInt(into.handle), 8);

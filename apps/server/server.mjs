@@ -15,7 +15,7 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, TEMPLATES } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
@@ -146,7 +146,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const lastRuns = settingsFile ? path.join(path.dirname(settingsFile), 'mission-runs.json') : undefined;
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
-  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose });
+  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
   const chat = createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
@@ -568,7 +568,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
   // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
-  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
+  // Review #659 5: the 8 MiB file as base64 plus its JSON, not the 12 MiB message limit every other route has.
+  const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  api.post('/mission/notes/attach', attachLimit, async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
   api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));

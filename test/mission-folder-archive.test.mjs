@@ -10,7 +10,11 @@ const SPACE = { sections: [{ title: 'Ideas', folders: [
   { id: 'ideas', title: 'Ideas', path: 'ideas', pattern: '*.md', archive: '_archive' },
   { id: 'deep', title: 'Deep', path: 'ideas', pattern: '*.md', recursive: true, archive: '_archive' },
   { id: 'plain', title: 'Plain', path: 'ideas', pattern: '*.md' },
-  { id: 'vault-ideas', title: 'Vault ideas', root: 'vault', pattern: '*.md', archive: 'old' }] }] };
+  { id: 'vault-ideas', title: 'Vault ideas', root: 'vault', pattern: '*.md', archive: 'old' },
+  { id: 'matched', title: 'Matched', path: 'ideas', pattern: '*.md', match: 'status: idea', archive: '_archive' },
+  { id: 'hub', title: 'Hub', path: 'hub', pattern: '*.json', archive: '_archive' },
+  { id: 'linked', title: 'Linked', root: 'linked', pattern: '*.md', archive: 'old' },
+  { id: 'kept', title: 'Kept', root: 'kept', pattern: '*.md', archive: 'old' }] }] };
 
 async function seed({ directory, workspace }) {
   for (const folder of ['projects', 'hub', '_waiting', 'ideas/sub', 'outside']) await mkdir(path.join(workspace, folder), { recursive: true });
@@ -24,7 +28,12 @@ async function seed({ directory, workspace }) {
   const vault = path.join(directory, 'vault');
   await mkdir(vault);
   await writeFile(path.join(vault, 'v.md'), '# V\n');
-  await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ ...SETTINGS, notes_roots: { vault } }));
+  await symlink(vault, path.join(directory, 'linked'));
+  const kept = path.join(directory, '_private');
+  await mkdir(kept);
+  await writeFile(path.join(kept, 'k.md'), '# K\n');
+  await writeFile(path.join(workspace, 'ideas/m.md'), '# M\nstatus: idea\n');
+  await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ ...SETTINGS, notes_roots: { vault, linked: path.join(directory, 'linked'), kept } }));
   return { args: ['--settings', path.join(directory, 'settings.json')] };
 }
 const call = async (instance, route, method = 'GET', body) => {
@@ -80,7 +89,7 @@ test('folder archive: moves one listed file into the archive folder and back, ne
   assert.deepEqual([(await archive(instance, { id: 'plain', path: 'ideas/b.md' })).status, (await archive(instance, { id: 'gone', path: 'ideas/b.md' })).status], [403, 404]);
   assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/missing.md' })).status, 404);
   assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/missing.md', back: true })).status, 404);
-  assert.deepEqual(await names(ideas), ['_archive', 'a.md', 'b.md', 'link.md', 'note.txt', 'sub', 'twin.md']);
+  assert.deepEqual(await names(ideas), ['_archive', 'a.md', 'b.md', 'link.md', 'm.md', 'note.txt', 'sub', 'twin.md']);
   assert.deepEqual(await names(box), ['twin.md']);
 
   // A notes root works the same: the archive folder is inside the root.
@@ -99,6 +108,32 @@ test('folder archive: moves one listed file into the archive folder and back, ne
   assert.ok(!after.files.some((f) => f.path.includes('_archive')), JSON.stringify(after.files.map((f) => f.path)));
   assert.equal(after.total, before.total - 1);
   assert.equal((await archive(instance, { id: 'deep', path: 'ideas/_archive/b.md', back: true })).status, 200);
+
+  // Review #659 7: only files directly in the folder carry archive: true, and only those archive.
+  assert.ok(after.files.filter((f) => f.path.startsWith('ideas/sub/')).every((f) => !f.archive), 'a nested file shows no Archive');
+  assert.ok(after.files.filter((f) => !f.path.slice(6).includes('/')).every((f) => f.archive === true));
+  assert.equal((await archive(instance, { id: 'deep', path: 'ideas/sub/deep.md' })).status, 400);
+
+  // Undo passes the list's own filter: a file in the archive without the match line does not come back through it.
+  r = await archive(instance, { id: 'matched', path: 'ideas/m.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_archive/m.md']);
+  await writeFile(path.join(box, 'stray.md'), '# no match line\n');
+  assert.equal((await archive(instance, { id: 'matched', path: 'ideas/_archive/stray.md', back: true })).status, 404);
+  assert.ok((await names(box)).includes('stray.md'));
+  assert.equal((await archive(instance, { id: 'matched', path: 'ideas/_archive/m.md', back: true })).status, 200);
+  assert.equal((await archive(instance, { id: 'matched', path: 'ideas/b.md' })).status, 404, 'b.md is not in the matched list');
+
+  // Review #659 4: with File protection on, the space and registry never move, even when a list shows them.
+  r = await archive(instance, { id: 'hub', path: 'hub/space.json' });
+  assert.deepEqual([r.status, r.body.error], [403, 'registry-read-only']);
+  assert.ok((await names(path.join(instance.workspace, 'hub'))).includes('space.json'));
+
+  // Review #659 2: a root saved as a link, or one named like a folder File protection keeps, lists but takes no write.
+  assert.equal((await call(instance, '/mission/folder?id=linked')).status, 200);
+  assert.deepEqual((await archive(instance, { id: 'linked', path: 'v.md' })).status, 403);
+  assert.deepEqual((await archive(instance, { id: 'kept', path: 'k.md' })).status, 403);
+  assert.deepEqual(await names(path.join(instance.directory, 'vault')), ['old', 'v.md']);
+  assert.deepEqual(await names(path.join(instance.directory, '_private')), ['k.md']);
 
   // Any size moves: a 3 MiB file is over the 2 MiB read limit, and a move reads no bytes.
   const big = Buffer.alloc(3 * 1024 * 1024, 120);
