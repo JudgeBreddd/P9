@@ -553,8 +553,10 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     // ponytail: Windows Archive lists the base folder here and again in folderFiles; one more directory read per click.
     let entries = [];
     if (windows) try { entries = await listDirectory(target.root, base, SPACE); } catch {}
+    // Round 6: on Windows, Undo needs that exact folder; gone (renamed away) is 404, never another folder's file of that name.
     const named = path.posix.basename(path.posix.dirname(body.path));
-    const box = inBase(body.back && entries.some((entry) => entry.dir && entry.name === named) ? named : archiveFolder(entries, item.archive));
+    if (windows && body.back && !entries.some((entry) => entry.dir && entry.name === named)) return { status: 404, error: 'not-found' };
+    const box = inBase(body.back ? (windows ? named : item.archive) : archiveFolder(entries, item.archive));
     const from = body.back ? box : base, to = body.back ? base : box;
     const source = (from ? from + '/' : '') + name, moved = (to ? to + '/' : '') + name;
     // Review #659 4: with File protection on, the space and script registry are read-only to P9, and a move is a write.

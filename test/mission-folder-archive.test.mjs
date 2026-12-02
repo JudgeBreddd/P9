@@ -167,9 +167,10 @@ test('folder archive: a mixed-case archive folder archives, undoes and stays out
   r = await archive(instance, { id: 'matched', path: 'ideas/m.md' });
   assert.deepEqual([r.status, r.body.path], [200, 'ideas/_Archive/m.md']);
   assert.deepEqual((await archive(instance, { id: 'matched', path: r.body.path, back: true })).status, 200);
-  // A client holding the configured spelling is still understood.
+  // Undo names the folder exactly: another spelling of it is 404, and the file stays archived.
   assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/b.md' })).status, 200);
-  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/b.md', back: true })).status, 200);
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/b.md', back: true })).status, 404);
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_Archive/b.md', back: true })).status, 200);
   assert.deepEqual(await names(path.join(ideas, '_Archive')), []);
 });
 
