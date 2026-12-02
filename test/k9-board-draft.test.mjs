@@ -1,5 +1,5 @@
-// #667 round 1, on the page: Bento's layout is a browser draft until the space file takes it, said on screen with the way to
-// save it. A fake P9 bridge answers; the board's own module runs in Chromium as P9 loads it (GridStack handed in).
+// #667, on the page: a change goes to the space file a second after it; one the file refused is said on screen with the way to
+// save it, and no draft is kept between loads (the owner's split, 2026-12-02). A fake P9 bridge answers; the board's own module runs in Chromium as P9 loads it (GridStack handed in).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -23,8 +23,6 @@ async function serve(t) {
 }
 const section = { id: 'ops', title: 'Ops', text: 'A note.', logs: [], folders: [], refs: [] };
 const overview = (board, spaceName = null, more = {}) => ({ ...more, space: [section], scripts: [], apps: [], pages: [], queue: [], invalid: [], spaces: [], spaceName, board, waiting: '', icmFiles: false, primary: null, mainFile: true, empty: false });
-// The page keeps a draft's base as sorted JSON (layout.mjs boardText).
-const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w, h: 6 } }, hidden: [], sections: [] }] });
 
 // Mounts the board with a fake bridge: overviews in turn, board saves answered by answer(body) (a promise holds one open).
@@ -53,132 +51,103 @@ const resize = (page, w) => page.evaluate((w) => { const el = [...document.query
 const until = async (page, fn, arg) => { for (let n = 0; n < 60 && !(await page.evaluate(fn, arg)); n++) await page.waitForTimeout(100); return page.evaluate(fn, arg); };
 const ops = (b) => b.layouts[0].items['section:ops'].w;
 
-test('#667 Bento draft: an old browser layout is saved once File protection is confirmed; a file changed meanwhile asks which one stays; another space keeps its own board', { timeout: 60000 }, async (t) => {
+const width = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w ?? null);
+const boardKeys = (page) => page.evaluate(() => Object.keys(window.mem).filter((k) => k.startsWith('k9.board.')));
+
+test('#667 Bento save: File protection and a changed file are said with their button; nothing kept between loads; another space keeps its own board', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
 
-  // Finding 4 then 3: a layout kept in the browser before boards lived in the file is sent (base: no board); File protection
-  // refuses it, so the page says so on screen and the button sends the user's confirm.
+  // A file with no board draws the browser's layout; a change is sent from no board. File protection refuses it, so the page
+  // says so and the button sends the user's confirm.
   let page = await browser.newPage();
   await mount(page, url, { overviews: [overview(null)], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) },
     answers: [{ status: 403, body: { error: 'registry-read-only' } }, { status: 200, body: { action: 'board' } }] });
-  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor();
-  assert.match(await note(page).innerText(), /Browser draft\.\s+File protection is on/);
+  assert.equal(await width(page), 18, 'the browser layout, the file having none');
+  await page.waitForTimeout(1500);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'a load sends nothing');
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  assert.match(await note(page).innerText(), /Not saved\.\s+File protection is on/);
   let sent = await page.evaluate(() => window.sent);
-  assert.deepEqual([sent.length, sent[0].base, sent[0].board.layouts[0].items['section:ops'].w, sent[0].confirm], [1, null, 18, undefined]);
+  assert.deepEqual([sent.length, sent[0].base, ops(sent[0].board), sent[0].confirm], [1, null, 20, undefined]);
   await note(page).getByRole('button', { name: 'Save to space file' }).click();
   await page.waitForFunction(() => document.querySelector('.k9-board-note').hidden);
   sent = await page.evaluate(() => window.sent);
   assert.deepEqual([sent.length, sent[1].confirm, sent[1].base], [2, true, null]);
-  assert.equal(await page.evaluate(() => window.mem['k9.board.base.v1.main'] ?? null), null, 'saved: no draft left');
+  assert.deepEqual(await boardKeys(page), [], 'no draft is kept in the browser');
   await page.close();
 
-  // Finding 1 and 4: a draft the file moved past (an agent placed a tile first) is drawn and named, never dropped or sent over it.
+  // The file changed under the change (an agent placed a tile): said, and Save over it sends over the board the file now holds.
   page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': 'null' },
-    answers: [{ status: 200, body: { action: 'board' } }] });
-  await note(page).getByRole('button', { name: 'Keep this layout' }).waitFor();
+  await mount(page, url, { overviews: [overview(layout(12))],
+    answers: [{ status: 409, body: { error: 'board-changed', board: layout(24) } }, { status: 200, body: { action: 'board' } }] });
+  await resize(page, 18);
+  await note(page).getByRole('button', { name: 'Save over it' }).waitFor({ timeout: 5000 });
   assert.match(await note(page).innerText(), /changed since this one was drawn/);
-  await page.waitForTimeout(1500);
-  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'nothing is sent over the file until the user picks');
-  await note(page).getByRole('button', { name: 'Keep this layout' }).click();
+  await note(page).getByRole('button', { name: 'Save over it' }).click();
   await page.waitForFunction(() => document.querySelector('.k9-board-note').hidden);
   sent = await page.evaluate(() => window.sent);
-  assert.deepEqual([sent.length, sent[0].base.layouts[0].items['section:ops'].w, sent[0].board.layouts[0].items['section:ops'].w], [1, 24, 18], 'sent over the board it saw');
+  assert.deepEqual([sent.length, ops(sent[1].base), ops(sent[1].board)], [2, 24, 18], 'sent over the board it was told of');
   await page.close();
 
-  // Finding 2: a read while this page's save is open, answered for another space, draws that space's own board.
+  // A read while this page's save is open, answered for another space, draws that space's own board.
   page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(12)), overview(layout(24), 'other')], store: { 'k9.layouts.v3.main': JSON.stringify(layout(6)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))) },
-    answers: ['hold'] });
-  await page.waitForFunction(() => window.release); // the draft's save is on its way
+  await mount(page, url, { overviews: [overview(layout(12)), overview(layout(24), 'other')], answers: ['hold'] });
+  await resize(page, 6);
+  await page.waitForFunction(() => window.release, null, { timeout: 5000 });
   await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
-  const width = () => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w ?? null);
-  for (let n = 0; n < 50 && await width() !== 24; n++) await page.waitForTimeout(100);
-  assert.deepEqual([await width(), await page.evaluate(() => window.mem['k9.board.base.v1.other'] ?? null)], [24, null], 'the other space\'s own board, no draft for it');
+  assert.equal(await until(page, () => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w === 24), true, 'the other space\'s own board');
   await page.evaluate(() => window.release());
   await page.close();
 });
 
-test('#667 round 2: one save at a time, Use the file\'s layout sends nothing, the import asks when the file has a board, a draft stays with its file', { timeout: 60000 }, async (t) => {
+test('#667 Bento save: one save at a time, one choice per save, a read during a save never redraws the board from before it', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const done = { 'k9.board.imported.v1.main': '1' };
 
-  // Finding 4: an agent wrote a board before the first Bento open after the upgrade: the browser's layout is offered, not hidden.
+  // A change made while the last save is on its way goes after it, from the board that save left.
   let page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
-  await note(page).getByRole('button', { name: 'Keep this layout' }).waitFor({ timeout: 5000 });
-  assert.equal((await page.evaluate(() => window.sent)).length, 0);
-  await page.close();
-
-  // Finding 11: a change made while the choice is up, then Use the file's layout before the change's save: nothing is sent.
-  page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(24))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': 'null' },
-    answers: [{ status: 200, body: {} }] });
-  await note(page).getByRole('button', { name: 'Use the file’s layout' }).waitFor({ timeout: 5000 });
-  await resize(page, 20);
-  await note(page).getByRole('button', { name: 'Use the file’s layout' }).click();
-  await page.waitForTimeout(1600);
-  assert.deepEqual([(await page.evaluate(() => window.sent)).length, await page.evaluate(() => window.mem['k9.board.base.v1.main'] ?? null)], [0, null], 'the discarded draft never reaches the file');
-  await page.close();
-
-  // Finding 13: a change made while the last save is on its way goes after it, from the board that save left.
-  page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(12))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))) },
-    answers: ['hold', { status: 200, body: {} }] });
+  await mount(page, url, { overviews: [overview(layout(12))], answers: ['hold', { status: 200, body: {} }] });
+  await resize(page, 18);
   await page.waitForFunction(() => window.release, null, { timeout: 5000 });
   await resize(page, 20);
   await page.waitForTimeout(1600);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'no second save while the first is open');
   await page.evaluate(() => window.release());
   assert.equal(await until(page, () => window.sent.length), 2);
-  const sent = await page.evaluate(() => window.sent);
+  let sent = await page.evaluate(() => window.sent);
   assert.deepEqual([ops(sent[0].base), ops(sent[0].board), ops(sent[1].base), ops(sent[1].board)], [12, 18, 18, 20]);
   await page.close();
 
-  // Finding 12: a draft made for one Main file, with Main now another file holding the same board: asked, never sent there.
+  // Try again sent; a second click before its answer sends nothing more.
   page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(12), null, { spaceId: 'file-b' })],
-    store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))), 'k9.board.file.v1.main': 'file-a' },
-    answers: [{ status: 200, body: {} }] });
-  await note(page).getByRole('button', { name: 'Keep this layout' }).waitFor({ timeout: 5000 });
-  await page.waitForTimeout(1500);
-  assert.equal((await page.evaluate(() => window.sent)).length, 0);
-  await note(page).getByRole('button', { name: 'Keep this layout' }).click();
-  assert.equal(await until(page, () => window.sent.length), 1);
-  assert.equal((await page.evaluate(() => window.sent))[0].file, 'file-b', 'kept on purpose: saved to the file shown now');
-  await page.close();
-});
-
-test('#667 round 1 again: Use the file\'s layout on a file with no board draws defaults; no second choice while a save is on its way', { timeout: 60000 }, async (t) => {
-  const url = await serve(t);
-  const browser = await chromium.launch(); t.after(() => browser.close());
-  const done = { 'k9.board.imported.v1.main': '1' };
-  const width = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w ?? null);
-
-  // Finding 2: a draft from Main file A, Main now file B with no board: Use the file's layout leaves the old layout behind.
-  let page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(null, null, { spaceId: 'file-b' })],
-    store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))), 'k9.board.file.v1.main': 'file-a' },
-    answers: [{ status: 200, body: {} }] });
-  await note(page).getByRole('button', { name: 'Use the file’s layout' }).click({ timeout: 5000 });
-  await page.waitForFunction(() => document.querySelector('.k9-board-note')?.hidden, null, { timeout: 5000 });
-  await page.waitForTimeout(1500);
-  assert.notEqual(await width(page), 18, 'the discarded layout is not drawn');
-  assert.equal((await page.evaluate(() => window.sent)).length, 0);
-  await page.close();
-
-  // Finding 3: Keep this layout sent; Use the file's layout clicked before the answer does nothing, and the answer is shown.
-  page = await browser.newPage();
-  await mount(page, url, { overviews: [overview(layout(24))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': 'null' },
-    answers: ['hold'] });
-  await note(page).getByRole('button', { name: 'Keep this layout' }).click({ timeout: 5000 });
+  await mount(page, url, { overviews: [overview(layout(12))], answers: [{ status: 500, body: { error: 'save-failed' } }, 'hold'] });
+  await resize(page, 18);
+  await note(page).getByRole('button', { name: 'Try again' }).click({ timeout: 5000 });
   await page.waitForFunction(() => window.release, null, { timeout: 5000 });
-  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-k9-draft]')].find((e) => e.dataset.k9Draft === 'file'); b.disabled = false; b.click(); });
-  assert.notEqual(await page.evaluate(() => window.mem['k9.board.base.v1.main'] ?? null), null, 'the choice waits for the save');
+  await page.evaluate(() => { const b = document.querySelector('[data-k9-draft]'); b.disabled = false; b.click(); });
+  await page.waitForTimeout(300);
+  assert.equal((await page.evaluate(() => window.sent)).length, 2, 'one save per click, never two at once');
   await page.evaluate(() => window.release());
-  await page.waitForFunction(() => document.querySelector('.k9-board-note')?.hidden, null, { timeout: 5000 });
-  assert.equal(await width(page), 18, 'the kept layout stays');
+  await page.waitForFunction(() => document.querySelector('.k9-board-note').hidden, null, { timeout: 5000 });
+  await page.close();
+
+  // Round 4 finding 5: a read that began while a save was open (an agent renamed a section meanwhile) holds the board from
+  // before the save; once the save lands, the board it left is drawn, not the old one.
+  page = await browser.newPage();
+  const renamed = overview(layout(12)); renamed.space = [{ ...section, title: 'Ops 2' }];
+  await mount(page, url, { overviews: [overview(layout(12)), renamed], answers: ['hold'] });
+  await resize(page, 18);
+  await page.waitForFunction(() => window.release, null, { timeout: 5000 });
+  // The page is busy (as with Edit layout open), so the read waits to be drawn until after the save landed.
+  await page.evaluate(() => { const b = document.createElement('i'); b.dataset.k9Busy = '1'; b.id = 'busy'; document.getElementById('o').append(b); });
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.release());
+  await page.waitForTimeout(500);
+  await page.evaluate(() => document.getElementById('busy').remove());
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the rename is drawn');
+  assert.equal(await width(page), 18, 'with the saved layout');
   await page.close();
 });

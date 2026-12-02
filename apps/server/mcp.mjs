@@ -339,7 +339,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (board === null) delete data.board; else data.board = board;
       return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
     }, { user: true, confirm: confirm === true }));
-    return done.error ? done : { ...done, spaceId: fileId(current() ? spaceFile(current(), drafts) : null) }; // a first Main save made the file
+    return done.error ? done : { ...done, spaceId: fileId(done.file) }; // the file written (a first Main save made it)
   }
   // The new space file: owner-only, never through a link or over another file; a plain file already there is used as is.
   async function makeSpace(file) {

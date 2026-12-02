@@ -412,7 +412,6 @@ function spaceDelete() {
     if (r.status === 403 && !go.dataset.armed) { go.dataset.armed = '1'; pop.querySelector('[data-space-note]').textContent = 'File protection is on. Click Delete again to delete it.'; return; }
     if (r.status !== 200) { pop.querySelector('[data-space-note]').textContent = 'Not deleted: ' + (r.body?.detail || r.body?.error || r.status); return; }
     outer.spaceForm = null; outer.spacePop.close();
-    try { for (const k of ['base', 'file']) localStorage.removeItem(`k9.board.${k}.v1.${name}`); } catch { /* storage blocked */ } // #667: a new space of that name starts clean
     outer.toast({ kind: 'saved', txt: 'Space ' + name + ' deleted.', level: 'ok' }, true);
     refreshMission();
   };
