@@ -320,7 +320,7 @@ export function boardProblem(board) {
       if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
       const ids = new Set();
       for (const s of l.sections) {
-        if (!s || typeof s !== 'object' || !BOARD_SECTION.test(s.id ?? '') || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
+        if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !BOARD_SECTION.test(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
         ids.add(s.id);
         if (s.name !== undefined && !boardName(s.name)) return at + 'a section name is 1 to ' + BOARD.name + ' characters';
         if (s.folded !== undefined && typeof s.folded !== 'boolean') return at + 'folded is true or false';

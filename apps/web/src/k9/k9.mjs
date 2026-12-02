@@ -112,7 +112,7 @@ export async function mountK9(outer, opts = {}) {
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
   let boardSeen = boardText(data.board), boardT = null, draft = null, sending = 0, saves = 0, again = null, dropped = false;
   // again: a save asked for while one is on its way (sent after it, from the board that one left); dropped: the user chose the file's.
-  const fileNow = data.spaceId ?? null, setBase = (text) => setBoardBase(storage, space, text, fileNow);
+  let fileNow = data.spaceId ?? null; const setBase = (text) => setBoardBase(storage, space, text, fileNow);
   let base = fileBoard ? boardBase(storage, space) : null;
   const fromFile = fileBoard && boardOf(data.board, sq());
   // #667: browser layouts from before the file kept boards are offered to the file once (the upgrade's import), never dropped for
@@ -123,7 +123,7 @@ export async function mountK9(outer, opts = {}) {
     setBoardImported(storage, space);
   }
   // A draft (base set) is drawn from the browser even when the file changed since: the user picks which one stays (drawDraft).
-  let st = (fromFile && base === null ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  let st = (fileBoard && base === null ? fromFile || loadLayouts(noStore, space, sq()) : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
@@ -204,6 +204,7 @@ export async function mountK9(outer, opts = {}) {
   };
   draftEl.addEventListener('click', (e) => {
     const act = e.target.closest?.('[data-k9-draft]')?.dataset.k9Draft;
+    if (sending) return; // a save is on its way: its answer comes first (#667 r3)
     if (act === 'confirm' || act === 'retry') void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
     else if (act === 'mine') { boardSeen = boardText(draft.file); setBase(boardSeen); void sendBoard(); } // over the file's, now seen
     else if (act === 'file') { // nothing waiting or queued may still send the draft the user just let go
@@ -222,12 +223,14 @@ export async function mountK9(outer, opts = {}) {
     if (text === boardSeen) { setBoardBase(storage, space, null); drawDraft(null); return; }
     const from = boardBase(storage, space) ?? boardSeen, file = boardBase(storage, space) !== null ? boardFile(storage, space) : fileNow;
     sending += 1; saves += 1;
+    for (const b of draftEl.querySelectorAll('button')) b.disabled = true;
     const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(from), ...(Object.hasOwn(data, 'spaceId') ? { file } : {}),
       ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
     const error = r?.body?.error;
     if (r?.status === 200) {
       boardSeen = text;
+      if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       // A change made while this one was on its way: it now starts from the board the file holds.
       if (!dropped) setBase(boardText(st) === text ? null : text);
     }
@@ -1311,12 +1314,13 @@ export async function mountK9(outer, opts = {}) {
   // as leaving the board to pick a space is what ended it. Quick-note drafts and Waiting answers live outside the board.
   const shown = typeof opts.shown === 'function' ? opts.shown
     : () => !document.hidden && outer.isConnected && getComputedStyle(outer).visibility !== 'hidden'; // P9 hides a back pane with visibility
-  let next = null, lastRead = Date.now(), wasShown = true, reading = false;
+  let next = null, nextGen = 0, lastRead = Date.now(), wasShown = true, reading = false;
   const busy = () => !!(editing || mode || omk || adding || menu || peek)
     || !!outer.querySelector('.k9-side:not([hidden]), [data-running], [data-armed], [data-k9-busy], [aria-busy="true"]')
     || (outer.contains(document.activeElement) && !!document.activeElement.matches?.('input, textarea, select'));
   const apply = () => {
     const body = next; next = null;
+    if (fileBoard && nextGen !== saves && body.spaceName === space) body.board = JSON.parse(boardSeen); // a save landed since this read (#667 r3)
     const moved = body.spaceName !== space;
     const at = moved ? null : document.activeElement?.closest?.('.grid-stack-item')?.gridstackNode?.id ?? null;
     return remount(moved ? `Mission Control now shows ${body.spaceName ?? 'another space'}.` : null, body, at);
@@ -1335,7 +1339,7 @@ export async function mountK9(outer, opts = {}) {
     // The board changed outside this page (an agent's place_tile, another machine): redraw as for any other change.
     const boardMoved = fileBoard && fresh && boardText(a.body.board) !== boardSeen;
     if (keyOf(a.body) === seen && !boardMoved) { data.scripts = a.body.scripts; next = null; return; }
-    next = a.body;
+    next = a.body; nextGen = gen;
     if (next.spaceName !== space || !busy()) apply();
   }
   const tick = () => {

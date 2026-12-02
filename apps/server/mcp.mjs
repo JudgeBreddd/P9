@@ -332,13 +332,14 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if ((current()?.space_name ?? null) !== space || (file !== undefined && file !== fileId(current() ? spaceFile(current(), drafts) : null))) return { error: 'space-changed', detail: 'Mission shows another space now.' };
     // A scratch space deleted while Mission still names it is not made again just for a board; Main is made by edit() as any first write makes it.
     if (space !== null && !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
-    return drafting.run(space ?? '', () => edit('space', undefined, (data) => {
+    const done = await drafting.run(space ?? '', () => edit('space', undefined, (data) => {
       // Compared with the board as the overview shows it: a malformed one is shown as none, so a save from none replaces it.
       const shown = data.board === undefined || data.board === null || boardProblem(data.board) !== undefined ? null : data.board;
       if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: data.board ?? null, detail: 'The board in the space file changed since this one was drawn.' };
       if (board === null) delete data.board; else data.board = board;
       return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
     }, { user: true, confirm: confirm === true }));
+    return done.error ? done : { ...done, spaceId: fileId(current() ? spaceFile(current(), drafts) : null) }; // a first Main save made the file
   }
   // The new space file: owner-only, never through a link or over another file; a plain file already there is used as is.
   async function makeSpace(file) {

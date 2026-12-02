@@ -150,3 +150,35 @@ test('#667 round 2: one save at a time, Use the file\'s layout sends nothing, th
   assert.equal((await page.evaluate(() => window.sent))[0].file, 'file-b', 'kept on purpose: saved to the file shown now');
   await page.close();
 });
+
+test('#667 round 1 again: Use the file\'s layout on a file with no board draws defaults; no second choice while a save is on its way', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const done = { 'k9.board.imported.v1.main': '1' };
+  const width = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w ?? null);
+
+  // Finding 2: a draft from Main file A, Main now file B with no board: Use the file's layout leaves the old layout behind.
+  let page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(null, null, { spaceId: 'file-b' })],
+    store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))), 'k9.board.file.v1.main': 'file-a' },
+    answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Use the file’s layout' }).click({ timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('.k9-board-note')?.hidden, null, { timeout: 5000 });
+  await page.waitForTimeout(1500);
+  assert.notEqual(await width(page), 18, 'the discarded layout is not drawn');
+  assert.equal((await page.evaluate(() => window.sent)).length, 0);
+  await page.close();
+
+  // Finding 3: Keep this layout sent; Use the file's layout clicked before the answer does nothing, and the answer is shown.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(24))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': 'null' },
+    answers: ['hold'] });
+  await note(page).getByRole('button', { name: 'Keep this layout' }).click({ timeout: 5000 });
+  await page.waitForFunction(() => window.release, null, { timeout: 5000 });
+  await page.evaluate(() => { const b = [...document.querySelectorAll('[data-k9-draft]')].find((e) => e.dataset.k9Draft === 'file'); b.disabled = false; b.click(); });
+  assert.notEqual(await page.evaluate(() => window.mem['k9.board.base.v1.main'] ?? null), null, 'the choice waits for the save');
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => document.querySelector('.k9-board-note')?.hidden, null, { timeout: 5000 });
+  assert.equal(await width(page), 18, 'the kept layout stays');
+  await page.close();
+});

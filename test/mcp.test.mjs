@@ -782,8 +782,8 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   const { space: ignored, ...bare } = SETTINGS;
   const fresh = await start(t, '', bare, '.config/p9');
   assert.equal((await save({ space: null, board, base: null }, fresh)).status, 403);
-  assert.equal((await save({ space: null, board, base: null, confirm: true }, fresh)).status, 200);
-  assert.deepEqual((await call(fresh, '/mission')).body.board, board);
+  const first = await save({ space: null, board, base: null, confirm: true }, fresh), after = (await call(fresh, '/mission')).body;
+  assert.deepEqual([first.status, typeof first.body.spaceId, first.body.spaceId === after.spaceId, after.board], [200, 'string', true, board], 'the reply names the file it made, so the next save can');
   assert.deepEqual(JSON.parse(await readFile(path.join(fresh.directory, '.config/p9/mission-space.json'), 'utf8')).board, board);
 });
 
