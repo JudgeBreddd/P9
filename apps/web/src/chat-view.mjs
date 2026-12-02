@@ -4,7 +4,7 @@ import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent,
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { LABEL } from './panel.mjs'; import { fillAgents } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
+import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
@@ -586,7 +586,7 @@ function pane(s, i, bare) {
       ${s.state === 'running' ? `<button ${GH} data-stop>Stop</button>` : s.state === 'stopped' && !s.profile?.gone ? `<button ${OL} data-resume>Resume</button>` : ''}
       ${s.live && s.parent ? `<button ${GH} data-notes aria-pressed="${outer.side.current()?.slot === 'worker-notes' && notesSid === s.id}" title="This worker's notes file, read-only">Notes</button>` : ''}
       ${s.live && s.agent === 'claude' && s.session && !away ? `<button ${GH} data-handoff title="Continue this session in Claude Code Remote Control (claude.ai or the Claude app): stops it here and types the command into a terminal">Hand off</button>` : ''}
-      ${s.live && s.session && s.state !== 'moved' && window.p9?.sendToServer && !outer.serverInfo?.host
+      ${s.live && s.session && s.state !== 'moved' && !NO_MOVE.has(s.agent) && window.p9?.sendToServer && !outer.serverInfo?.host
         ? `<button ${GH} data-send-away ${s.profile ? 'disabled ' : s.leaving ? 'disabled ' : s.state === 'moving' ? '' : busy(s) ? 'disabled ' : ''}title="${s.profile ? 'A chat on a provider profile stays on this computer: its key is not sent to a remote' : s.leaving ? 'Moving this chat to the remote' : s.state === 'moving' ? 'The move did not finish: press to finish it' : busy(s) ? 'Finish or stop the turn first' : 'Move this chat to ' + esc(outer.serverInfo?.last || 'your remote (Settings > Remote Connect)') + ' and carry on there: it stops here, and the remote picks it up where it left off'}">Send to remote</button>` : ''}
       ${bare ? '' : tools()}</div>
     <div class="hist">${body}</div>

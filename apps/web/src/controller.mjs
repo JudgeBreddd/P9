@@ -1100,6 +1100,8 @@ function wizRender() {
     body = '<p data-why>P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>'
       + all.map(({ id: a, short: name, pick: sub }) => row(name, sub, on.includes(a) ? yes(true, 'Picked') : '', btn('choose:' + a, on.includes(a) ? 'Remove' : 'Pick', on.includes(a) ? 'outline' : 'default'))).join('')
       + `<p class="muted sm">Continue sets up ${on.length > 1 ? (on.length > 2 ? 'all ' + on.length : 'both') : on.length ? short(on[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add the other one later in Settings → Setup.</p>`
+      // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; say so while it is missing.
+      + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => `<p class="warn sm" data-external-missing>${esc(name)} does not come with P9 and is not installed on this computer: install it, then sign in to it once in a terminal. P9 finds it on the next refresh.</p>`).join('')
       + (note?.error ? fail(note.error, note.detail) : '');
     next = on.length ? btn('install', note?.error ? 'Continue without it' : 'Continue', 'default') : '<span class="muted sm">Pick one to go on, or Skip.</span>' + btn('install', 'Continue', 'default').replace('<button', '<button disabled');
   } else if (key === 'agents') {
@@ -1122,6 +1124,7 @@ function wizRender() {
             : ended ? `<p class="warn sm">${name} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>` : '')
           // D8: its own sign-in command in a P9 terminal, run by the CLI P9 ships (item 15). Nothing runs before Enter.
           + (s[a + 'Cli'] && !on && !l.running && !external ? `<div class="set-row"><span class="muted sm">Or sign in with ${name}'s own command in a P9 terminal.</span><span class="spacer"></span>${btn('term:' + a + ':login', 'Sign in in a terminal')}</div>` : '')
+          + (external && !s[a + 'Cli'] ? `<p class="warn sm" data-external-missing>${esc(name)} is not installed on this computer: it does not come with P9. Install it, then sign in to it once in a terminal.</p>` : '')
           + (W.note[a]?.error ? fail(W.note[a].error, W.note[a].detail) : '');
       }).join('');
     if (!d.agents) next = '<span class="muted sm">Sign in to one to go on, or Skip.</span>' + btn('next', 'Next', 'default').replace('<button', '<button disabled');

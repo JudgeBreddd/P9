@@ -159,7 +159,7 @@ test('D7/D8: Chat Focus "Sign in" opens the agents step with the chat\'s agent; 
 test('Item 15: /setup/agents writes a launcher for each agent picked, pointing at the CLI P9 ships; no other body is accepted', { skip: !linux, timeout: 60000 }, async (t) => {
   const { instance } = await start(t, []);
   const bin = path.join(instance.directory, '.local', 'share', 'p9', 'bin');
-  for (const body of [{}, { claude: true }, { claude: true, codex: false, x: 1 }, { claude: 'yes', codex: false }, { claude: false, codex: false }, [], ['claude'],
+  for (const body of [{}, { claude: true, codex: false, x: 1 }, { claude: true, agy: 'no' }, { claude: 'yes', codex: false }, { claude: false, codex: false }, [], ['claude'],
     { claude: true, codex: false, path: '/tmp/x' }, { claude: 1, codex: 0 }]) {
     const r = await call(instance, '/setup/agents', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
@@ -169,7 +169,8 @@ test('Item 15: /setup/agents writes a launcher for each agent picked, pointing a
   assert.deepEqual([s.claudeCli, s.codexCli, s.dependencies.filter((x) => x.id === 'claude' || x.id === 'codex').map((x) => [x.id, x.ok, x.admin])],
     [false, false, [['claude', false, false], ['codex', false, false]]]);
 
-  const r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true, agy: false });
+  // Review 670 #3: an older desktop's wizard names only claude and codex; an agent left out is false.
+  const r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
   assert.deepEqual(await readdir(bin), ['codex']);
   assert.equal((await stat(bin)).mode & 0o077, 0, 'the bin folder is the owner\'s only');

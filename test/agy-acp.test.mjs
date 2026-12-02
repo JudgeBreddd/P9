@@ -43,7 +43,7 @@ test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, 
 
   const agyDir = path.join(instance.directory, '.gemini', 'antigravity-cli');
   await mkdir(agyDir, { recursive: true });
-  await writeFile(path.join(agyDir, 'installation_id'), 'test-install-id\n');
+  await writeFile(path.join(agyDir, 'antigravity-oauth-token'), '{}\n');
   const after = await call(instance, '/setup');
   assert.equal(after.status, 200);
   assert.equal(after.body.agy, true);
@@ -81,10 +81,10 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.deepEqual({ used: ctx?.used, size: ctx?.size }, { used: 18667, size: 1048576 });
 
   // Change effort (thought_level) and mode via P9's prompt body, then verify both took effect on the second turn.
-  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Auto', config: { thought_level: 'high' } })).status, 202);
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Plan', config: { thought_level: 'high' } })).status, 202);
   await until(instance, (e) => e.conversation === id && e.type === 'turn-end', done.cursor);
   const all2 = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
-  assert.ok(says(all2).some((s) => s.includes('v2:mode=auto:model=gemini-4-carbon:effort=high:second-v2')), JSON.stringify(says(all2)));
+  assert.ok(says(all2).some((s) => s.includes('v2:mode=plan:model=gemini-4-carbon:effort=high:second-v2')), JSON.stringify(says(all2)));
 
   // Verify usage endpoint reports the agy context window and accumulated tokens + cache.
   const usage = await call(instance, '/usage');
@@ -146,6 +146,8 @@ test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures 
       { id: 'gemini-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-12-02T17:46:41Z' }] },
     { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }] }] } } };
   assert.deepEqual(limitsOf(real), { five_hour: { used_percentage: 0, resets_at: '2026-12-02T17:46:41Z' }, seven_day: { used_percentage: 22.7, resets_at: '2026-12-09T01:58:31Z' } });
+  const swapped = { ...real, command: { ...real.command, data: { groups: [...real.command.data.groups].reverse() } } };
+  assert.deepEqual(limitsOf(swapped), limitsOf(real), 'the Gemini group is found by its buckets, not by place');
   assert.throws(() => limitsOf({ response: 'Unknown command' }), /no plan limits/);
   const shown = await READERS['agy-live']({ polled: { windows: limitsOf(real), at: 2000 }, live: { windows: { five_hour: { used_percentage: 50 } }, at: 1000 } });
   assert.deepEqual([shown.fiveHour.usedPercent, shown.sevenDay.usedPercent, shown.sevenDay.windowMins, shown.sevenDay.resetsAt, shown.asOf], [0, 22.7, 10080, Date.parse('2026-12-09T01:58:31Z'), 2000], 'the newer poll wins');

@@ -1193,7 +1193,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.header('cache-control', 'no-store');
       return c.json(Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map((agent) => { const l = state[agent]; return [agent, { signedIn: on[agent],
         running: l.running, url: typeof l.url === 'string' ? signInUrl(agent, l.url) : null, code: SIGN_IN_KIND[agent] === 'device-code' && DEVICE_CODE.test(l.code ?? '') ? l.code : null,
-        unsupported: l.unsupported, exit: l.exit }]; })));
+        unsupported: l.unsupported, exit: l.exit }]; }).concat(
+        // Review 670 #10: an agent that signs in only in its own program (AGY) is a line that says how, with no sign-in to start.
+        CATALOG.filter((a) => SIGN_IN_KIND[a.id] === 'external').map((a) => [a.id, { signedIn: on[a.id] === true, external: true, name: a.short, how: a.account }]))));
     });
     remoteApp.post('/phone/sign-in', async (c) => reply(c, await chat.login.start(await json(c))));
     remoteApp.post('/phone/sign-in/code', async (c) => reply(c, chat.login.code(await json(c))));

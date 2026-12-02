@@ -10,10 +10,12 @@ import { createPoll } from './claude-usage.mjs';
 export const READ_ARGS = ['-p', '/usage', '--output-format', 'json'];
 const TIMEOUT_MS = 15000; // agy takes about 2 s to start
 
-// agy's groups of models share a 5 h and a weekly limit; the first group is its own models (Gemini).
+// agy's groups of models share a 5 h and a weekly limit; the meter reads the Gemini group (its buckets' ids start gemini-),
+// found by id, not by place.
 // ponytail: the other group (Claude and GPT models on AGY's plan) is not shown; add it as a models entry if asked.
 export function limitsOf(answer) {
-  const buckets = answer?.command?.data?.groups?.[0]?.buckets;
+  const groups = answer?.command?.data?.groups;
+  const buckets = Array.isArray(groups) ? groups.find((g) => Array.isArray(g?.buckets) && g.buckets.some((b) => String(b?.id).startsWith('gemini-')))?.buckets : undefined;
   const one = (window) => {
     const b = Array.isArray(buckets) && buckets.find((x) => x?.window === window);
     return b && Number.isFinite(b.remaining_fraction) ? { used_percentage: Math.round((1 - b.remaining_fraction) * 1000) / 10, resets_at: b.reset_time } : null;

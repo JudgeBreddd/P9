@@ -27,6 +27,14 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected open_chat made no chat');
+  // Review 670 #1: the approval names the agent the worker runs on, AGY too (it said Codex for every agent but Claude).
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five({ agent: 'agy', model: '', effort: '' }) })).status, 200);
+  pending = a.tool('open_chat', { text: 'mode', title: 'Kid', provider: 'agy', mode: 'Plan' });
+  asked = await approval(asked.cursor);
+  assert.match(asked.hit.data.toolCall.title, /P9 Delegate: start a AGY worker "Kid" in mode Plan\./);
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
 
   // Allow: one chat, started by this one, working in Plan (narrower than the parent's Manual).
   pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });

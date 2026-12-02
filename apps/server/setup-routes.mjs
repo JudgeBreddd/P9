@@ -161,9 +161,10 @@ export function setupRoutes(outer) {
     const made = await outer.terminals.create({}, { cwd: outer.workspace, typed: command });
     return outer.reply(c, made.terminal ? { status: 201, terminal: made.terminal, command } : { ...made, command });
   });
-  // CAT-1d: the body names every catalog agent, each true or false, at least one true; no other key.
-  const picked = (body) => !!body && typeof body === 'object' && Object.keys(body).sort().join() === [...AGENTS].sort().join()
-    && AGENTS.every((agent) => typeof body[agent] === 'boolean') && AGENTS.some((agent) => body[agent]);
+  // CAT-1d: the body names catalog agents only, each true or false, at least one true. Review 670 #3: an agent left out is
+  // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
+  const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
+    && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
   // Item 15: the wizard's Install for the agents the owner picked, one boolean per catalog agent: a launcher in P9's bin folder
   // for each true one, pointing at the CLI P9 ships. Nothing is downloaded and nothing needs the admin password.
   outer.app.post('/setup/agents', async (c) => {

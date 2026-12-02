@@ -82,6 +82,11 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   await at(...first);
   if (first[0] === 4) { assert.ok(await page.locator('#welFoot [data-act="next"]').isDisabled(), 'no agent signed in: Next waits'); await page.click('[data-act="back"]'); }
   await at(3, 'Claude, Codex, AGY or several?');
+  // Review 670 #2: AGY does not come with P9; picked while agy is missing, the step says to install it first.
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction((want) => !!document.querySelector('#welBody [data-external-missing]') === want, !s.agyCli);
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction(() => !document.querySelector('#welBody [data-external-missing]'));
   await page.click('[data-act="back"]'); await at(2, 'Your workspace');
   assert.equal(await page.locator('#welWs').textContent(), s.workspace);
   assert.match(await body(), /P9 can write here/);

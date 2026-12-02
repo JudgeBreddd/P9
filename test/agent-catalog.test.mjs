@@ -21,7 +21,7 @@ const BEFORE = {
     agy: { Plan: 0, Default: 1, 'Accept edits': 2, Auto: 3 } },
   NARROW: { claude: 'plan', codex: 'read-only', agy: 'plan' },
   START: { claude: 'default', codex: 'agent', agy: 'default' },
-  AUTO: { claude: 'Auto', codex: 'Auto review', agy: 'Auto' },
+  AUTO: { claude: 'Auto', codex: 'Auto review', agy: 'Accept edits' },
   LOGIN: { claude: ['--cli', 'auth', 'login', '--claudeai'], codex: ['cli', 'login', '--device-auth'], agy: [] },
   COMMANDS: { claude: { login: 'claude auth login' }, codex: { login: 'codex login' }, agy: { login: 'agy' } },
   SIGNED_OUT: { claude: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
@@ -30,7 +30,7 @@ const BEFORE = {
   WHY: { claude: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
     codex: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     agy: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start." },
-  SIGN_IN: { claude: ['claudeDir', '.credentials.json'], codex: ['codexHome', 'auth.json'], agy: ['agyDir', 'installation_id'] },
+  SIGN_IN: { claude: ['claudeDir', '.credentials.json'], codex: ['codexHome', 'auth.json'], agy: ['agyDir', 'antigravity-oauth-token'] },
   ADAPTER: { claude: 'claude-agent-acp', codex: 'codex-acp', agy: null },
 };
 
@@ -67,9 +67,10 @@ test('CAT-1: GET /agents through a real daemon serves each agent, its modes and 
   assert.deepEqual(agents.map((a) => [a.id, a.name]), [['claude', 'Claude Code'], ['codex', 'Codex'], ['agy', 'Antigravity']]);
   for (const a of agents) {
     assert.deepEqual(a.modes.map((m) => [m.name, m.tier]), Object.keys(BEFORE.MODES[a.id]).map((name) => [name, BEFORE.TIER[a.id][name]]));
-    assert.deepEqual([a.start, a.auto, a.narrow], { claude: ['Manual', 'Auto', 'Plan'], codex: ['Auto review', 'Auto review', 'Read-only'], agy: ['Default', 'Auto', 'Plan'] }[a.id]);
+    assert.deepEqual([a.start, a.auto, a.narrow], { claude: ['Manual', 'Auto', 'Plan'], codex: ['Auto review', 'Auto review', 'Read-only'], agy: ['Default', 'Accept edits', 'Plan'] }[a.id]);
     // CAT-1e: the setup wizard's name, pick line, sign-in line and sign-in kind, read from here (no list of its own).
     assert.deepEqual([a.short, a.pick, a.account, a.signIn], WIZARD[a.id], 'wizard ' + a.id);
+    assert.equal(a.moves, a.id !== 'agy', 'review 670 #7: only a Claude or Codex chat offers Move to a server ' + a.id);
   }
-  for (const secret of ['.credentials.json', 'auth.json', 'installation_id', 'login', '--cli', 'claude-agent-acp', 'codex-acp', 'claudeDir', 'codexHome', 'agyDir']) assert.equal(answer.text.includes(secret), false, secret);
+  for (const secret of ['.credentials.json', 'auth.json', 'antigravity-oauth-token', 'login', '--cli', 'claude-agent-acp', 'codex-acp', 'claudeDir', 'codexHome', 'agyDir']) assert.equal(answer.text.includes(secret), false, secret);
 });

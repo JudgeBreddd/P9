@@ -42,11 +42,12 @@ export const CATALOG = Object.freeze([
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
   entry({ id: 'agy', name: 'Antigravity', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null, cliPass: '',
     login: { args: [], command: 'agy' },
-    signIn: { kind: 'external', dir: 'agyDir', file: 'installation_id' },
+    signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
+    // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
-    start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
+    start: 'default', auto: 'Accept edits', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
     signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
     why: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start.",
     short: 'AGY', pick: 'Antigravity (AGY), by Google. Uses your installed agy CLI and Google account.', account: 'Sign in once in a terminal by running agy with your Google account.' }),
@@ -67,6 +68,7 @@ export const COMMANDS = each((a) => Object.freeze({ login: a.login.command }));
 export const PASS = each((a) => a.cliPass);
 export const SIGNED_OUT = each((a) => a.signedOut);
 export const WHY = each((a) => a.why);
+export const SHORT = each((a) => a.short); // the name a title or an approval uses (Claude, Codex, AGY)
 export const ADAPTER = each((a) => a.adapter);
 export const BINARY = each((a) => a.binary ?? null);
 export const ACP_ARGS = each((a) => Object.freeze([...(a.acpArgs ?? [])]));
@@ -88,4 +90,5 @@ export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
 export const publicAgents = () => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
   modes: Object.entries(a.modes).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
-  auto: a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind })) });
+  auto: a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
+  moves: a.adapter !== null })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

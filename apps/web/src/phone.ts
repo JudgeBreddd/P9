@@ -2605,7 +2605,8 @@ async function refreshing(button: HTMLButtonElement, load: () => Promise<unknown
 }
 // P9 (threat model row 31): sign in to Claude or Codex from the phone, the wizard's own login on the daemon's machine. The
 // daemon hands over only a vendor's sign-in URL and Codex's code; the link is set as a property and opens only on a tap.
-type SignIn = { signedIn: boolean; running: boolean; url: string | null; code: string | null; unsupported: boolean; exit: number | null };
+type SignIn = { signedIn: boolean; running: boolean; url: string | null; code: string | null; unsupported: boolean; exit: number | null;
+  external?: true; name?: string; how?: string }; // review 670 #10: external, an agent signed in to in its own program (no start here)
 const SIGN_IN: [agent: 'claude' | 'codex', name: string, page: string][] = [['claude', 'Claude', 'Claude'], ['codex', 'Codex', 'OpenAI']];
 let signInShown = '', signInTimer = 0, signInAsked = 0, signInData: Record<string, SignIn> | null = null;
 const signInNote: Record<string, string> = {};
@@ -2641,7 +2642,9 @@ async function loadSignIn() {
       if (s.signedIn && !s.running && !said && !note) return `<p class="sign-line" data-agent="${agent}"><span>${name} · Signed in</span>${act}</p>`;
       return `<article class="card sign-in${said || note ? ' warn' : ''}" data-agent="${agent}"><h2>${name} <small>${s.signedIn ? 'Signed in' : 'Not signed in'}</small></h2>${running}`
         + (said ? `<p>${escape(said)}</p>` : '') + (note ? `<p>${escape(note)}</p>` : '') + `<div class="sign-acts">${act}</div></article>`;
-    }).join('');
+    }).join('') + Object.entries(data).filter(([, s]) => s.external).map(([agent, s]) => s.signedIn
+      ? `<p class="sign-line" data-agent="${escape(agent)}"><span>${escape(s.name ?? agent)} · Signed in</span></p>`
+      : `<article class="card sign-in" data-agent="${escape(agent)}"><h2>${escape(s.name ?? agent)} <small>Not signed in</small></h2><p>${escape(s.how ?? '')} Do it on the computer P9 runs on.</p></article>`).join('');
     for (const link of box.querySelectorAll<HTMLAnchorElement>('[data-sign-link]')) {
       const agent = link.dataset.signLink as 'claude' | 'codex';
       link.href = data[agent].url!;
