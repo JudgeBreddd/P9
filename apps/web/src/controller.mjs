@@ -196,7 +196,7 @@ function startDefaults(s, model) {
   const e = defaultEffort(s.agent), p = lastPickers[s.agent]?.find(x => pickerKind(x) === 'effort'); if (e && p?.options.some(o => o.value === e)) (s.pick ||= {})[p.id] = e;
 }
 // Each agent's own mode names (the daemon's allowlist, chat.mjs MODES). Threat model row 25: a new chat starts in the last mode
-// picked for its agent on this computer (at first the catalog's auto, helpers AUTO); the loosened modes ask first, in red.
+// picked for its agent on this computer (at first the catalog's first, else its auto: helpers AUTO); the loosened modes ask first, in red.
 // With no catalog at all (none over the preload, GET /agents not read) no mode is known: '' (the send names none, and the
 // daemon keeps the chat's own).
 // D2 (row 25a): Settings > New chats start in, once set, wins over the last pick; a chat's own pick does not change it.
@@ -1060,6 +1060,8 @@ function firstStart() {
 $('#brandBtn').onclick = () => setFocus('chat');
 
 /* ---------- first-run setup wizard (v0.1.3 C1; threat model rows 17, 31, 32) ---------- */
+// Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; one line while it is missing.
+const notInstalled = (name) => `<p class="warn sm" data-external-missing>${esc(name)} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>`;
 // Seven screens (approved before they shipped). It opens itself once, on the first start, before the walkthrough.
 // Skip, or the Set up card's x, moves the card into the Notification Center until all four checks pass ("4 auto and if its
 // skipped, add it to notifications that goes away when its completed"). Nothing is stored but the skip: an open re-reads
@@ -1095,11 +1097,14 @@ function wizRender() {
     // admin password; a no-op when it is there) and goes on to sign in to the ones picked. D16: always Continue, since a CLI the
     // owner installed may be outside the background service's PATH; when setting up fails, the reason shows and the button
     // goes on without it (chats run on the CLI the adapter ships; only P9 terminals need the launcher).
-    const on = wizPicked(), all = AGENTS_PICK(), short = a => all.find(x => x.id === a)?.short;
+    const on = wizPicked(), all = AGENTS_PICK(), short = a => all.find(x => x.id === a)?.short, shipped = on.filter(a => all.find(x => x.id === a)?.signIn !== 'external');
     title = all.map(x => x.short).join(', ') + (all.length > 2 ? ' or several?' : ' or both?');
     body = '<p data-why>P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>'
       + all.map(({ id: a, short: name, pick: sub }) => row(name, sub, on.includes(a) ? yes(true, 'Picked') : '', btn('choose:' + a, on.includes(a) ? 'Remove' : 'Pick', on.includes(a) ? 'outline' : 'default'))).join('')
-      + `<p class="muted sm">Continue sets up ${on.length > 1 ? (on.length > 2 ? 'all ' + on.length : 'both') : on.length ? short(on[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add the other one later in Settings → Setup.</p>`
+      // Review 670 #2: only the agents P9 ships are set up from its own copy; an external one (AGY) is the owner's install.
+      + (shipped.length || !on.length ? `<p class="muted sm">Continue sets up ${shipped.length > 1 ? (shipped.length > 2 ? 'all ' + shipped.length : 'both') : shipped.length ? short(shipped[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>` : '')
+      // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; say so while it is missing.
+      + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => notInstalled(name)).join('')
       + (note?.error ? fail(note.error, note.detail) : '');
     next = on.length ? btn('install', note?.error ? 'Continue without it' : 'Continue', 'default') : '<span class="muted sm">Pick one to go on, or Skip.</span>' + btn('install', 'Continue', 'default').replace('<button', '<button disabled');
   } else if (key === 'agents') {
@@ -1110,9 +1115,9 @@ function wizRender() {
         const l = W.login[a] || {}, on = s[a] && W.stale !== a, ended = !on && !l.running && l.exit !== null && l.exit !== undefined;
         // D17: a login that expired still reads as signed in here, so Sign in again is always offered.
         // D8: Codex signs in with a one-time code on OpenAI's page, which P9 opens when asked (nothing opens by itself).
-        const device = signIn === 'device-code';
+        const device = signIn === 'device-code', external = signIn === 'external';
         return row(name, sub, l.running ? `<span class="muted sm">${device ? (l.code ? '' : 'Getting a code…') : 'Waiting for the browser…'}</span>` : on ? yes(true, 'Signed in') : yes(false, '', s[a] ? 'Sign-in expired' : 'Not signed in'),
-          l.running ? (l.url ? btn('open:' + a, device ? 'Open the sign-in page' : "Browser didn't open?", device ? 'default' : undefined) : '') + btn('stop:' + a, 'Cancel') : btn('start:' + a, ended ? 'Retry' : on ? 'Sign in again' : 'Sign in', on ? undefined : 'default'))
+          external ? '' : l.running ? (l.url ? btn('open:' + a, device ? 'Open the sign-in page' : "Browser didn't open?", device ? 'default' : undefined) : '') + btn('stop:' + a, 'Cancel') : btn('start:' + a, ended ? 'Retry' : on ? 'Sign in again' : 'Sign in', on ? undefined : 'default'))
           + (l.running && device && l.code ? `<div class="set-row" data-device-code><span class="muted sm">Your one-time code, for 15 minutes</span><span class="spacer"></span><code style="font:600 18px ui-monospace,monospace;letter-spacing:.08em;user-select:all">${esc(l.code)}</code></div>` : '')
           + (l.running && !device ? `<div class="set-row"><input data-slot="input" id="welCode" value="${esc(W.code)}" placeholder="Paste the code from the browser" maxlength="512" autocomplete="off" spellcheck="false" aria-label="Sign-in code">${btn('code:' + a, 'Send')}</div>` : '')
           // O71: the note goes below the code box: the redraw matches nodes by position, so a note above it replaced the box
@@ -1121,7 +1126,8 @@ function wizRender() {
           + (l.unsupported && !l.running ? '<p class="warn sm">This Codex has no sign-in with a code (P9 was built with Codex 0.171.0, which has one). Use Sign in in a terminal below and follow what Codex prints there.</p>'
             : ended ? `<p class="warn sm">${name} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>` : '')
           // D8: its own sign-in command in a P9 terminal, run by the CLI P9 ships (item 15). Nothing runs before Enter.
-          + (s[a + 'Cli'] && !on && !l.running ? `<div class="set-row"><span class="muted sm">Or sign in with ${name}'s own command in a P9 terminal.</span><span class="spacer"></span>${btn('term:' + a + ':login', 'Sign in in a terminal')}</div>` : '')
+          + (s[a + 'Cli'] && !on && !l.running && !external ? `<div class="set-row"><span class="muted sm">Or sign in with ${name}'s own command in a P9 terminal.</span><span class="spacer"></span>${btn('term:' + a + ':login', 'Sign in in a terminal')}</div>` : '')
+          + (external && !s[a + 'Cli'] ? notInstalled(name) : '')
           + (W.note[a]?.error ? fail(W.note[a].error, W.note[a].detail) : '');
       }).join('');
     if (!d.agents) next = '<span class="muted sm">Sign in to one to go on, or Skip.</span>' + btn('next', 'Next', 'default').replace('<button', '<button disabled');
@@ -1239,7 +1245,7 @@ $('#welDlg').addEventListener('click', async e => {
   if (act === 'install') {
     if (W.note.pick?.error || wizReady()) { W.note.pick = null; W.i += 1; return wizRender(); }
     const on = wizPicked();
-    const r = await run(() => liveChat.call('installAgents', { claude: on.includes('claude'), codex: on.includes('codex') }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
+    const r = await run(() => liveChat.call('installAgents', Object.fromEntries(AGENTS_PICK().map(({ id }) => [id, on.includes(id)]))).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
     W.picked = on;
     W.note.pick = r.status === 200 ? null : { error: r.body?.error || String(r.status), detail: r.body?.detail };
     if (r.status === 200) W.i += 1;

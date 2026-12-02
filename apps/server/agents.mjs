@@ -2,6 +2,7 @@
 // No imports: scripts/deps.mjs (install.sh's check) loads deps.mjs, which reads this, before the daemon's modules are built.
 // modes: name -> { value: what the agent is sent, tier: 0 reads only, 1 asks before each action, 2 edits files, 3 acts with
 // a reviewer, 4 acts unasked }. start: the mode value a chat starts in; auto: the mode name a sprint worker starts in;
+// first (optional, else auto): the mode name a new chat in the window starts in until the user picks one;
 // narrow: the no-write mode value (the agent lock's, and a turn answering another chat's question).
 // usage: reader, the limits.mjs reader of its plan limits; poll, the daemon's live poll of them (main.mjs POLLS), if any; staleMs, how old a reading may be before it is marked stale (the
 // ledger's own 15 min line); pool, the plan the reading counts against; hideSignedOut, the limits are shown as signed out
@@ -40,6 +41,19 @@ export const CATALOG = Object.freeze([
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
+  entry({ id: 'agy', name: 'Antigravity', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null, cliPass: '',
+    login: { args: [], command: 'agy' },
+    signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
+    modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
+      'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
+    // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
+    // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
+    modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
+    // first (r4 1): a new chat in the window starts in Default, not the sprint worker's Accept edits; the user picks any other.
+    start: 'default', auto: 'Accept edits', first: 'Default', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
+    signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
+    why: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start.",
+    short: 'AGY', pick: 'Antigravity (AGY), by Google. Uses your installed agy CLI and Google account.', account: 'Sign in once in a terminal by running agy with your Google account.' }),
 ]);
 
 const each = (pick) => Object.freeze(Object.fromEntries(CATALOG.map((a) => [a.id, pick(a)])));
@@ -57,7 +71,10 @@ export const COMMANDS = each((a) => Object.freeze({ login: a.login.command }));
 export const PASS = each((a) => a.cliPass);
 export const SIGNED_OUT = each((a) => a.signedOut);
 export const WHY = each((a) => a.why);
+export const SHORT = each((a) => a.short); // the name a title or an approval uses (Claude, Codex, AGY)
 export const ADAPTER = each((a) => a.adapter);
+export const BINARY = each((a) => a.binary ?? null);
+export const ACP_ARGS = each((a) => Object.freeze([...(a.acpArgs ?? [])]));
 export const SIGN_IN = each((a) => a.signIn);
 // CAT-1b: 'browser', the CLI opens a page and the paste box takes a code; 'device-code', it prints a page and a one-time
 // code, listens on no port, and so works when the daemon runs on another computer.
@@ -71,9 +88,11 @@ export const RESULT_COPY = each((a) => a.resultCopy === true);
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 export const ENV = each((a) => a.env);
 // CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
-export const agentOfPackage = (folder) => CATALOG.find((a) => folder.startsWith(a.native))?.id ?? null;
+export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder.startsWith(a.native))?.id ?? null;
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
-export const publicAgents = () => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
-  modes: Object.entries(a.modes).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
-  auto: a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind })) });
+// offered: { agent: [mode value] } from the agent's last session (chat.mjs offeredModes). r3 3: unknown offers only its start mode.
+export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
+  modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
+  auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
+  moves: a.adapter !== null })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

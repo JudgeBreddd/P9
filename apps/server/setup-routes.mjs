@@ -31,8 +31,10 @@ export function setupRoutes(outer) {
     const own = await outer.existing();
     return Object.fromEntries(Object.entries(own).filter(([key, value]) => loaded[key] !== value));
   };
-  // Whether each agent is signed in: its credentials file exists (never read).
-  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn }) => [id, await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file))])));
+  // Whether each agent is signed in: its credentials file exists (never read). Review 670 #5: an agent P9 does not ship
+  // (sign-in kind external: AGY) also needs its binary found, or setup, the chat picker and the usage meter call it ready while no chat can start.
+  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn, binary }) => [id,
+    await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file)) && (signIn.kind !== 'external' || await onPath(binary))])));
   outer.app.get('/setup', async (c) => {
     const disk = await outer.settingsOnDisk(), empty = !(await readdir(outer.workspace)).length;
     // A settings file (loaded or on disk) decides the paths. Without one: an empty folder gets the starter paths, any other
@@ -54,7 +56,7 @@ export function setupRoutes(outer) {
       tmux: outer.terminals.socket ? await outer.terminals.list().then(() => true, (error) => error.message !== 'tmux-not-found') : null,
       ...await signedIn(),
       // D8: each agent's own CLI, for a terminal and Hand off (chats use the CLI the adapter ships, so they work without it).
-      claudeCli: await onPath('claude'), codexCli: await onPath('codex'),
+      claudeCli: await onPath('claude'), codexCli: await onPath('codex'), agyCli: await onPath('agy'),
       // Item 15: every dependency, its reason and, for a system package, the admin command (deps.mjs).
       dependencies: await wizardDependencies() });
   });
@@ -161,9 +163,10 @@ export function setupRoutes(outer) {
     const made = await outer.terminals.create({}, { cwd: outer.workspace, typed: command });
     return outer.reply(c, made.terminal ? { status: 201, terminal: made.terminal, command } : { ...made, command });
   });
-  // CAT-1d: the body names every catalog agent, each true or false, at least one true; no other key.
-  const picked = (body) => !!body && typeof body === 'object' && Object.keys(body).sort().join() === [...AGENTS].sort().join()
-    && AGENTS.every((agent) => typeof body[agent] === 'boolean') && AGENTS.some((agent) => body[agent]);
+  // CAT-1d: the body names catalog agents only, each true or false, at least one true. Review 670 #3: an agent left out is
+  // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
+  const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
+    && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
   // Item 15: the wizard's Install for the agents the owner picked, one boolean per catalog agent: a launcher in P9's bin folder
   // for each true one, pointing at the CLI P9 ships. Nothing is downloaded and nothing needs the admin password.
   outer.app.post('/setup/agents', async (c) => {

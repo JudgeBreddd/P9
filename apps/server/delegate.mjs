@@ -11,7 +11,7 @@ const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
-import { TIER, AUTO, CATALOG, AGENT_IDS } from './agents.mjs';
+import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -386,7 +386,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : provider === 'claude' ? 'Claude' : 'Codex') : profile ? (rowProfile && mine ? rowProfile.name : me.profile.name) : provider === 'claude' ? 'Claude' : 'Codex') + ' worker "' + title + '" in mode ' + picked.mode
+    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? (rowProfile && mine ? rowProfile.name : me.profile.name) : SHORT[provider]) + ' worker "' + title + '" in mode ' + picked.mode
       + (args.folder ? ', folder ' + args.folder : '') + '. Its task: ' + args.text.slice(0, 600) + (args.text.length > 600 ? '…' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.

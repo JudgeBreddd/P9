@@ -579,7 +579,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
   api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
   api.get('/agent-lock', (c) => reply(c, chat.lock()));
-  api.get('/agents', (c) => c.json(publicAgents())); // CAT-1: the agent catalog, no paths or commands
+  api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands
   // Settings > Security (c18, threat model rows 15, 4, 49 and 66): the phone changes the agent lock, File protection and
   // Mission Control files too, through the desktop's own handlers, behind its session, CSRF and the op ledger.
   api.post('/agent-lock', async (c) => reply(c, await chat.setLock(await json(c))));
@@ -599,9 +599,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const usageNow = async (look = true) => {
     const { claudeLive, ...usage } = ledger.usage(), window = await claudeWindow(agentDirs(os.homedir()).claudeDir);
     const contexts = usage.contexts?.map((item) => (window && item.provider === 'claude' && item.size > window ? { ...item, size: window } : item));
-    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
-    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id]).map((a) => a.id);
-    const all = { ...limits, ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
+    // r3 4: an agent P9 does not ship (AGY) and that is not installed is not polled and has no usage row (not "not logged in").
+    const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
+    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
+    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
+    const all = { ...Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id))), ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).
@@ -1193,7 +1195,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.header('cache-control', 'no-store');
       return c.json(Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map((agent) => { const l = state[agent]; return [agent, { signedIn: on[agent],
         running: l.running, url: typeof l.url === 'string' ? signInUrl(agent, l.url) : null, code: SIGN_IN_KIND[agent] === 'device-code' && DEVICE_CODE.test(l.code ?? '') ? l.code : null,
-        unsupported: l.unsupported, exit: l.exit }]; })));
+        unsupported: l.unsupported, exit: l.exit }]; }).concat(
+        // Review 670 #10: an agent that signs in only in its own program (AGY) is a line that says how, with no sign-in to start.
+        CATALOG.filter((a) => SIGN_IN_KIND[a.id] === 'external').map((a) => [a.id, { signedIn: on[a.id] === true, external: true, name: a.short, how: a.account }]))));
     });
     remoteApp.post('/phone/sign-in', async (c) => reply(c, await chat.login.start(await json(c))));
     remoteApp.post('/phone/sign-in/code', async (c) => reply(c, chat.login.code(await json(c))));

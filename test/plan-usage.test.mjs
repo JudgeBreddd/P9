@@ -73,7 +73,8 @@ test('plan_usage: through the daemon, an agent and GET /usage/plan read the numb
   assert.equal((await http({ socketPath: instance.credentials.socketPath, route: '/usage/plan' })).status, 401);
   const route = await call('/usage/plan'), ageless = (r) => JSON.stringify(r, (k, v) => (k === 'ageMs' || k === 'asOf' ? undefined : v));
   assert.equal(ageless(route), ageless(got));
-  assert.deepEqual(Object.keys(got.providers), AGENT_IDS);
+  // r3 4: an agent P9 does not ship (agy) that is not installed on the test machine has no key.
+  assert.deepEqual(Object.keys(got.providers), AGENT_IDS.filter((id) => id !== 'agy'));
   const codex = got.providers.codex;
   assert.deepEqual([codex.fiveHour.usedPercent, codex.sevenDay.usedPercent, codex.pool, codex.stale], [page.codex.fiveHour.usedPercent, page.codex.sevenDay.usedPercent, 'codex', false]);
   assert.ok(['ahead', 'on', 'headroom', null].includes(codex.fiveHour.pace) && 'pace' in codex.sevenDay);

@@ -32,7 +32,7 @@ const setModels = (instance, list) => fs.writeFileSync(path.join(instance.worksp
 
 test('lists: read fresh once per daemon run with no chat and no prompt; kept over a restart; an added model appears and a dropped one goes', { timeout: 120000 }, async (t) => {
   const instance = await start(t, { 'calls.log': '' });
-  assert.deepEqual(await lists(instance, false), { claude: null, codex: null }, 'nothing kept, and a plain list starts no read');
+  assert.deepEqual(await lists(instance, false), { claude: null, codex: null, agy: null }, 'nothing kept, and a plain list starts no read');
   await new Promise((resolve) => setTimeout(resolve, 1500));
   assert.deepEqual(calls(instance), [], 'no agent started');
   const first = await lists(instance);
@@ -45,7 +45,7 @@ test('lists: read fresh once per daemon run with no chat and no prompt; kept ove
   assert.equal(got.claude.def.pickers.effort, 'medium');
   assert.ok(got.codex.pickers.some((p) => p.id === 'collaboration_mode'), 'each agent has its own lists');
   await lists(instance); await new Promise((resolve) => setTimeout(resolve, 1000));
-  assert.deepEqual(calls(instance), ['claude new', 'codex new'], 'one session per agent, never a prompt, never a second read');
+  assert.deepEqual(calls(instance), ['agy new', 'claude new', 'codex new'], 'one session per agent, never a prompt, never a second read');
   assert.deepEqual((await call(instance, '/chat')).conversations, [], 'no chat was made');
   // The agent adds a model and drops one: the next daemon run has the kept list at once, then the new one.
   setModels(instance, [...MODELS.filter((m) => m.value !== 'haiku'), { value: 'nova', name: 'Nova' }]);
@@ -72,7 +72,7 @@ test('lists: a chat\'s own report updates them; a pick in the chat does not move
 test('lists: no read while the agent lock is on; a signed-out agent fails quietly and keeps the last list', { timeout: 120000 }, async (t) => {
   const instance = await start(t, { 'calls.log': '' });
   await call(instance, '/agent-lock', 'POST', { on: true });
-  assert.deepEqual(await lists(instance), { claude: null, codex: null });
+  assert.deepEqual(await lists(instance), { claude: null, codex: null, agy: null });
   await new Promise((resolve) => setTimeout(resolve, 1500));
   assert.deepEqual(calls(instance), [], 'locked: no agent started');
   await call(instance, '/agent-lock', 'POST', { on: false });

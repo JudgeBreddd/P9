@@ -94,7 +94,7 @@ test('isolated dormant remote transport rejects cookie and forged proxy identity
 
 test('plan limits: missing sources give null, the newer Claude source wins, nothing is estimated', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-limits-'));
-  assert.deepEqual(await planLimits({ home }), { claude: null, codex: null });
+  assert.deepEqual(await planLimits({ home }), { claude: null, codex: null, agy: null });
   assert.deepEqual(limitLine('Codex', null), { name: 'Codex', text: 'no plan limits recorded yet', stale: true });
   const statusLine = path.join(home, 'status.json');
   // Reset times ahead of now: a reading whose window has already reset is not shown (the fixed times here expired 2026-10-18).
@@ -163,13 +163,14 @@ test('plan limits and the welcome check read CODEX_HOME and CLAUDE_CONFIG_DIR wh
   const out = (await get('/usage')).limits;
   assert.deepEqual([out.codex, out.signedOut, out.claude.fiveHour.usedPercent], [null, ['codex'], 55]);
   assert.deepEqual(limitLine('Codex', out.codex, undefined, out.signedOut.includes('codex')), { name: 'Codex', text: 'Codex not logged in', stale: true });
-  assert.deepEqual(limits.signedOut, [], 'signed in, nothing is named signed out');
-  // CAT-1a: Claude's sign-in file missing proves nothing (the keychain), so only Codex is ever named signed out.
+  // r3 4: agy is not installed on the test machine, so it has no usage row and is not named signed out.
+  assert.deepEqual([limits.signedOut, 'agy' in limits], [[], false], 'an absent agy is left out, not named signed out');
+  // CAT-1a: Claude's sign-in file missing proves nothing (the keychain), so Claude is never named signed out.
   await rm(path.join(dirs.claude, '.credentials.json'));
   const both = (await get('/usage')).limits;
   assert.deepEqual([both.codex, both.signedOut, both.claude.fiveHour.usedPercent], [null, ['codex'], 55]);
   // Unset (or empty), the defaults under home.
-  assert.deepEqual(agentDirs('/h', {}), { claudeDir: '/h/.claude', claudeJson: '/h/.claude.json', codexHome: '/h/.codex' });
+  assert.deepEqual(agentDirs('/h', {}), { claudeDir: '/h/.claude', claudeJson: '/h/.claude.json', codexHome: '/h/.codex', agyDir: '/h/.gemini/antigravity-cli' });
   assert.deepEqual(agentDirs('/h', { CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' }), agentDirs('/h', {}));
 });
 

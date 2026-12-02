@@ -394,7 +394,7 @@ test('CAT-1f: an agent name, mode or id with markup in it shows as text in the c
   assert.equal(await row.locator('strong').innerText(), bad);
   assert.ok((await row.locator('[data-default-mode] option').allInnerTexts()).includes('<i data-x>Go</i>'));
   assert.equal(await page.locator('[data-x]').count(), 0, 'no element or attribute from the name, mode or id in Settings');
-  assert.deepEqual(await page.locator('.set-defaults [data-default-mode]').evaluateAll((l) => l.map((e) => e.dataset.defaultMode)), ['claude', 'codex'], 'an id outside a-z 0-9 - is not taken');
+  assert.deepEqual(await page.locator('.set-defaults [data-default-mode]').evaluateAll((l) => l.map((e) => e.dataset.defaultMode)), ['claude', 'codex', 'agy'], 'an id outside a-z 0-9 - is not taken');
   console.log('PASS CAT-1f: a catalog name, mode or id with markup shows as text in the chat pane and Settings');
 });
 
@@ -744,7 +744,7 @@ test('Agent pill: an empty chat switches agent and takes that agent\'s defaults;
   await page.evaluate(() => { localStorage.setItem('p9-mode:claude', 'Plan'); });
   assert.deepEqual(await pane.locator('.bar [data-pill]').evaluateAll((l) => l.map((b) => b.dataset.pill)), ['Agent', 'Mode', 'Model', 'Effort']);
   // A chat with messages: Codex is shown but disabled, with the reason; picking it changes nothing.
-  assert.deepEqual(await pillItems(page, pane, 'Agent'), ['Claude ✓', 'Codex']);
+  assert.deepEqual(await pillItems(page, pane, 'Agent'), ['Claude ✓', 'Codex', 'AGY']);
   await pillOf(pane, 'Agent').click(); await page.locator('#pillMenu:not([hidden])').waitFor();
   assert.equal(await menuItem(page, 'Codex').getAttribute('aria-disabled'), 'true');
   assert.match(await page.locator('#pillMenu .pm-note').innerText(), /stays on its agent/);

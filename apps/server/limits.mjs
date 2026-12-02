@@ -22,8 +22,9 @@ function claudeWindows(limits) {
   const fiveHour = one(limits?.five_hour, 300), sevenDay = one(limits?.seven_day, 10080);
   if (!fiveHour && !sevenDay) return null;
   // The week windows some plans count per model family (only the daemon's own poll carries them): shown when present.
-  const models = Object.entries(limits).flatMap(([key, w]) => { const name = /^seven_day_([a-z0-9]{1,20})$/.exec(key)?.[1], found = name && one(w, 10080); return found ? [{ name, ...found }] : []; });
-  return { fiveHour, sevenDay, ...(models.length ? { models } : {}) };
+  // A window may carry its own name (AGY's groups, agy-usage.mjs); group names the main 5 h and weekly reading.
+  const models = Object.entries(limits).flatMap(([key, w]) => { const m = /^(seven_day|five_hour)_([a-z0-9]{1,20})$/.exec(key), name = m?.[2], found = name && one(w, m[1] === 'five_hour' ? 300 : 10080); return found ? [{ name: typeof w.name === 'string' ? w.name.slice(0, 60) : name, ...found }] : []; });
+  return { fiveHour, sevenDay, ...(models.length ? { models } : {}), ...(typeof limits.group === 'string' ? { group: limits.group.slice(0, 60) } : {}) };
 }
 
 async function claude(claudeJson, statusLine, live, polled) {
@@ -106,7 +107,8 @@ async function codexFiles(codexHome) {
 // Code keeps .claude.json inside CLAUDE_CONFIG_DIR when that is set, and beside the folder (in home) when it is not.
 export const agentDirs = (home, env = process.env) => ({
   claudeDir: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), claudeJson: path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
-  codexHome: env.CODEX_HOME || path.join(home, '.codex') });
+  codexHome: env.CODEX_HOME || path.join(home, '.codex'),
+  agyDir: env.AGY_CONFIG_DIR || path.join(home, '.gemini', 'antigravity-cli') });
 
 // P5: Claude Code compacts a chat once it holds CLAUDE_CODE_AUTO_COMPACT_WINDOW tokens when that is set (in its own
 // environment or its settings.json "env"), so that is the chat's real window; the agent reports the model's full one.
@@ -125,6 +127,12 @@ export const READERS = Object.freeze({
   'codex-files': async ({ home, polled, codexHome = agentDirs(home).codexHome }) => {
     const files = await codexFiles(codexHome), asked = codexPolledLimits(polled);
     return asked && (!files || asked.asOf >= files.asOf) ? asked : files;
+  },
+  // Antigravity (AGY): no local rate-limit file; the newest of the daemon's /usage poll (agy-usage.mjs) and a chat's own reading.
+  'agy-live': ({ live, polled }) => {
+    const read = (r) => r && Number.isFinite(r.at) && claudeWindows(r.windows) ? { ...claudeWindows(r.windows), asOf: r.at } : null;
+    const a = read(polled), b = read(live);
+    return a && (!b || a.asOf >= b.asOf) ? a : b;
   },
 });
 

@@ -4,7 +4,7 @@ import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent,
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { LABEL } from './panel.mjs'; import { fillAgents } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
+import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
@@ -586,7 +586,7 @@ function pane(s, i, bare) {
       ${s.state === 'running' ? `<button ${GH} data-stop>Stop</button>` : s.state === 'stopped' && !s.profile?.gone ? `<button ${OL} data-resume>Resume</button>` : ''}
       ${s.live && s.parent ? `<button ${GH} data-notes aria-pressed="${outer.side.current()?.slot === 'worker-notes' && notesSid === s.id}" title="This worker's notes file, read-only">Notes</button>` : ''}
       ${s.live && s.agent === 'claude' && s.session && !away ? `<button ${GH} data-handoff title="Continue this session in Claude Code Remote Control (claude.ai or the Claude app): stops it here and types the command into a terminal">Hand off</button>` : ''}
-      ${s.live && s.session && s.state !== 'moved' && window.p9?.sendToServer && !outer.serverInfo?.host
+      ${s.live && s.session && s.state !== 'moved' && !NO_MOVE.has(s.agent) && window.p9?.sendToServer && !outer.serverInfo?.host
         ? `<button ${GH} data-send-away ${s.profile ? 'disabled ' : s.leaving ? 'disabled ' : s.state === 'moving' ? '' : busy(s) ? 'disabled ' : ''}title="${s.profile ? 'A chat on a provider profile stays on this computer: its key is not sent to a remote' : s.leaving ? 'Moving this chat to the remote' : s.state === 'moving' ? 'The move did not finish: press to finish it' : busy(s) ? 'Finish or stop the turn first' : 'Move this chat to ' + esc(outer.serverInfo?.last || 'your remote (Settings > Remote Connect)') + ' and carry on there: it stops here, and the remote picks it up where it left off'}">Send to remote</button>` : ''}
       ${bare ? '' : tools()}</div>
     <div class="hist">${body}</div>
@@ -1063,6 +1063,7 @@ const chatModel = { claude: 'Claude Code · ACP', codex: 'Codex · ACP' };
 // over the preload) and names and chatModel hold the two built in. Called once, from list(); a failed read (the daemon still starting) asks again every 10 s and redraws.
 // The window and its daemon ship together, so the catalog only adds agents and the two built-in names are never taken out.
 // An id goes into HTML attributes, so only a-z 0-9 - is taken (agents.mjs keeps its ids to that).
+const seenModes = {};
 const loadAgents = async () => { const r = await window.p9.chat('agents', {}).catch(() => 0);
   if (r?.status !== 200) return outer.setTimeout(() => loadAgents().then(() => (refreshPill(), renderChats(), outer.$('#setDlg')?.open && outer.refreshDefaults())), 1e4);
   const agents = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
@@ -1260,7 +1261,9 @@ function applyChat(ev, into) {
     case 'moved-in': notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? '') }); break; // AR2: pin_card and unpin_card, pinned above the composer
-    case 'config': s.modelsAt = ev.at; if (!into && !s.profile) outer.newLists(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
+    // r3 3: the agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
+    case 'config': if (Array.isArray(d.modes) && seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(d.modes))) loadAgents().then(() => (refreshPill(), renderChats()));
+      s.modelsAt = ev.at; if (!into && !s.profile) outer.newLists(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
       if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current) s.modelPick = null; }
       if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const p of d.pickers) if (s.pick?.[p.id] === p.current) delete s.pick[p.id]; }
       break;
@@ -1345,7 +1348,7 @@ async function loadChat() {
   let asking = false;
   const lists = async body => { if (!outer.takeLists(body?.lists) || asking) return; asking = true;
     for (let i = 0; i < 60 && !outer.lifetime.signal.aborted; i++) { await new Promise(res => outer.setTimeout(res, 1500)); const l = await window.p9.chat('list', {}); if (l.status === 200 && !outer.takeLists(l.body.lists)) break; }
-    asking = false; refreshPill(); renderChats();
+    asking = false; await loadAgents(); refreshPill(); renderChats(); // r4 2: the lists' read also listed the agents' modes
     // Settings or the New menu open while the lists were read: the Default model and effort rows, and the menu's rows, fill in.
     if (outer.$('#setDlg')?.open) outer.refreshDefaults();
   };

@@ -53,12 +53,12 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const credentials = path.join(instance.directory, '.claude', '.credentials.json'), marker = 'P9-CREDENTIAL-MARKER-' + Date.now();
   const setup = () => call(instance, '/setup');
   let s = await setup();
-  assert.deepEqual(Object.keys(s).sort(), ['agentsFile', 'claude', 'claudeCli', 'codex', 'codexCli', 'conflict', 'creates', 'dependencies', 'found', 'proposed', 'registryFile', 'settings', 'settingsError', 'settingsFile',
+  assert.deepEqual(Object.keys(s).sort(), ['agentsFile', 'agy', 'agyCli', 'claude', 'claudeCli', 'codex', 'codexCli', 'conflict', 'creates', 'dependencies', 'found', 'proposed', 'registryFile', 'settings', 'settingsError', 'settingsFile',
     'settingsInvalid', 'settingsPresent', 'tmux', 'workspace', 'workspaceEmpty', 'writable']);
   assert.deepEqual([s.settings, s.settingsPresent, s.claude, s.codex, s.writable], [false, false, false, false, true]);
   // Off Linux there is no Terminal screen and tmux counts as done; tmux missing here leaves that one check open.
   // Item 15: step 3 asks Claude, Codex or both; the card opens there unless a CLI is on PATH already.
-  const total = s.tmux === null ? 7 : 8, first = s.claudeCli || s.codexCli ? [4, 'Sign in to an agent'] : [3, 'Claude, Codex or both?'], rows = s.tmux === null ? 2 : 3, settingsFile = s.settingsFile;
+  const total = s.tmux === null ? 7 : 8, first = s.claudeCli || s.codexCli || s.agyCli ? [4, 'Sign in to an agent'] : [3, 'Claude, Codex, AGY or several?'], rows = s.tmux === null ? 2 : 3, settingsFile = s.settingsFile;
 
   let { app, page } = await launch();
   const card = () => page.locator('#cards [data-key="welcome"]'), body = () => page.locator('#welBody').innerText();
@@ -67,7 +67,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const next = () => page.click('#welFoot [data-act="next"]');
   // The pick step: Claude unless something is picked already, Install, then the same button is Next.
   const pickThrough = async () => {
-    await at(3, 'Claude, Codex or both?');
+    await at(3, 'Claude, Codex, AGY or several?');
     if (await page.locator('#welFoot [data-act="install"]').isDisabled()) await page.click('#welBody [data-act="choose:claude"]');
     if (await page.locator('#welFoot [data-act="install"]').innerText() === 'Install') {
       await page.click('#welFoot [data-act="install"]'); await page.locator('#welBody [data-installed]').waitFor({ timeout: 10000 });
@@ -81,7 +81,12 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   await card().locator('.open').click();
   await at(...first);
   if (first[0] === 4) { assert.ok(await page.locator('#welFoot [data-act="next"]').isDisabled(), 'no agent signed in: Next waits'); await page.click('[data-act="back"]'); }
-  await at(3, 'Claude, Codex or both?');
+  await at(3, 'Claude, Codex, AGY or several?');
+  // Review 670 #2: AGY does not come with P9; picked while agy is missing, the step says to install it first.
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction((want) => !!document.querySelector('#welBody [data-external-missing]') === want, !s.agyCli);
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction(() => !document.querySelector('#welBody [data-external-missing]'));
   await page.click('[data-act="back"]'); await at(2, 'Your workspace');
   assert.equal(await page.locator('#welWs').textContent(), s.workspace);
   assert.match(await body(), /P9 can write here/);
@@ -414,8 +419,8 @@ test('Setup wizard: a done setup keeps reading the agents until one answers (CAT
   await page.waitForTimeout(1000); // the opening read and refresh have failed
   await app.evaluate(() => { globalThis.agentsUp = true; });
   await page.waitForTimeout(12000); // one 10 s refresh
-  for (let i = 0; i < 4 && await page.locator('#welT').innerText() !== 'Claude, Codex or both?'; i++) await page.locator('#welFoot [data-act="next"]').click();
-  assert.equal(await page.locator('#welT').innerText(), 'Claude, Codex or both?');
+  for (let i = 0; i < 4 && await page.locator('#welT').innerText() !== 'Claude, Codex, AGY or several?'; i++) await page.locator('#welFoot [data-act="next"]').click();
+  assert.equal(await page.locator('#welT').innerText(), 'Claude, Codex, AGY or several?');
   await page.locator('#welBody').getByText('Claude Code, by Anthropic.').waitFor({ timeout: 2000 });
   console.log('PASS wizard agents: a done setup read them again after the first reads failed');
 });
