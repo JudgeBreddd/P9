@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
+import { found } from './deps.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1201,6 +1202,16 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     lists[session.provider] = { ...configOf(session), def, at: Date.now() };
     db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lists:' + session.provider, JSON.stringify(lists[session.provider]));
   };
+  // Review 670 #6: the mode values the agent's own session lists, kept like lists; GET /agents offers only these (agents.mjs modesFrom).
+  const offered = Object.fromEntries(Object.keys(MODES).map((agent) => {
+    try { return [agent, JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('modes:' + agent)?.value ?? 'null')]; } catch { return [agent, null]; }
+  }).filter(([, v]) => Array.isArray(v)));
+  const keepModes = (session, o) => {
+    const values = o ? select(o).options.map((x) => x.value) : null;
+    if (!session.provider || !values?.length || JSON.stringify(values) === JSON.stringify(offered[session.provider])) return;
+    offered[session.provider] = values;
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('modes:' + session.provider, JSON.stringify(values));
+  };
   const listed = (options) => { const o = Array.isArray(options) && options.find((x) => x?.type === 'select' && x.id === 'model' && Array.isArray(x.options)); return o ? select(o).options.length : Infinity; };
   const models = (session, id, options, tell = true) => {
     const all = (Array.isArray(options) ? options : []).filter((x) => x?.type === 'select' && typeof x.id === 'string' && x.id.length <= 60 && Array.isArray(x.options));
@@ -1212,6 +1223,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     session.models = { current, options: session.profile ? [{ value: session.profile.model, name: session.profile.model }].filter((x) => list.some((m) => m.value === x.value)) : list };
     session.pickers = all.filter((x) => x.id !== 'model' && PICKERS.includes(x.category)).map(select).filter((x) => x.options.length > 1).slice(0, 6);
     if (session.provider && !session.profile) keepList(session);
+    keepModes(session, all.find((x) => x.id === 'mode'));
     if (tell) emit(id, 'config', configOf(session));
     return true;
   };
@@ -1400,6 +1412,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
+    // Review 670 #2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary; a missing one is said plainly, not as a spawn error.
+    // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only); one only there still fails to spawn.
+    if (!adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]))) {
+      emit(conversation.id, 'error', { message: SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.' });
+      emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('agent-not-installed'), { status: 409, reason: 'agent-not-installed' });
+    }
     if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
     // O48: the adapter reads the model name from its own environment only (one outside model per agent process). Not a secret.
     // O39: on a resume the Claude adapter sets the session to the computer's default model (the user's own Claude settings)
@@ -2008,6 +2026,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
+    offeredModes: () => offered, // review 670 #6
     search, // O200
     // How many chats have a turn running: the idle watch and the update's turn wait ask only this (finding 12).
     turning: () => db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE state = 'turn'").get().n,

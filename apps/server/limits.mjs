@@ -22,8 +22,9 @@ function claudeWindows(limits) {
   const fiveHour = one(limits?.five_hour, 300), sevenDay = one(limits?.seven_day, 10080);
   if (!fiveHour && !sevenDay) return null;
   // The week windows some plans count per model family (only the daemon's own poll carries them): shown when present.
-  const models = Object.entries(limits).flatMap(([key, w]) => { const name = /^seven_day_([a-z0-9]{1,20})$/.exec(key)?.[1], found = name && one(w, 10080); return found ? [{ name, ...found }] : []; });
-  return { fiveHour, sevenDay, ...(models.length ? { models } : {}) };
+  // A window may carry its own name (AGY's groups, agy-usage.mjs); group names the main 5 h and weekly reading.
+  const models = Object.entries(limits).flatMap(([key, w]) => { const name = /^seven_day_([a-z0-9]{1,20})$/.exec(key)?.[1], found = name && one(w, 10080); return found ? [{ name: typeof w.name === 'string' ? w.name.slice(0, 60) : name, ...found }] : []; });
+  return { fiveHour, sevenDay, ...(models.length ? { models } : {}), ...(typeof limits.group === 'string' ? { group: limits.group.slice(0, 60) } : {}) };
 }
 
 async function claude(claudeJson, statusLine, live, polled) {

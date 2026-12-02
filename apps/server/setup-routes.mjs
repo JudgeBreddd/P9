@@ -31,8 +31,10 @@ export function setupRoutes(outer) {
     const own = await outer.existing();
     return Object.fromEntries(Object.entries(own).filter(([key, value]) => loaded[key] !== value));
   };
-  // Whether each agent is signed in: its credentials file exists (never read).
-  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn }) => [id, await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file))])));
+  // Whether each agent is signed in: its credentials file exists (never read). Review 670 #5: an agent P9 does not ship
+  // (sign-in kind external: AGY) also needs its binary found, or setup, the chat picker and the usage meter call it ready while no chat can start.
+  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn, binary }) => [id,
+    await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file)) && (signIn.kind !== 'external' || await onPath(binary))])));
   outer.app.get('/setup', async (c) => {
     const disk = await outer.settingsOnDisk(), empty = !(await readdir(outer.workspace)).length;
     // A settings file (loaded or on disk) decides the paths. Without one: an empty folder gets the starter paths, any other

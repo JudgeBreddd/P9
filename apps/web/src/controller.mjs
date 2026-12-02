@@ -1095,11 +1095,12 @@ function wizRender() {
     // admin password; a no-op when it is there) and goes on to sign in to the ones picked. D16: always Continue, since a CLI the
     // owner installed may be outside the background service's PATH; when setting up fails, the reason shows and the button
     // goes on without it (chats run on the CLI the adapter ships; only P9 terminals need the launcher).
-    const on = wizPicked(), all = AGENTS_PICK(), short = a => all.find(x => x.id === a)?.short;
+    const on = wizPicked(), all = AGENTS_PICK(), short = a => all.find(x => x.id === a)?.short, shipped = on.filter(a => all.find(x => x.id === a)?.signIn !== 'external');
     title = all.map(x => x.short).join(', ') + (all.length > 2 ? ' or several?' : ' or both?');
     body = '<p data-why>P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>'
       + all.map(({ id: a, short: name, pick: sub }) => row(name, sub, on.includes(a) ? yes(true, 'Picked') : '', btn('choose:' + a, on.includes(a) ? 'Remove' : 'Pick', on.includes(a) ? 'outline' : 'default'))).join('')
-      + `<p class="muted sm">Continue sets up ${on.length > 1 ? (on.length > 2 ? 'all ' + on.length : 'both') : on.length ? short(on[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add the other one later in Settings → Setup.</p>`
+      // Review 670 #2: only the agents P9 ships are set up from its own copy; an external one (AGY) is the owner's install.
+      + (shipped.length || !on.length ? `<p class="muted sm">Continue sets up ${shipped.length > 1 ? (shipped.length > 2 ? 'all ' + shipped.length : 'both') : shipped.length ? short(shipped[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>` : '')
       // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; say so while it is missing.
       + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => `<p class="warn sm" data-external-missing>${esc(name)} does not come with P9 and is not installed on this computer: install it, then sign in to it once in a terminal. P9 finds it on the next refresh.</p>`).join('')
       + (note?.error ? fail(note.error, note.detail) : '');

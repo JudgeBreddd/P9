@@ -46,12 +46,29 @@ test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, 
   await writeFile(path.join(agyDir, 'antigravity-oauth-token'), '{}\n');
   const after = await call(instance, '/setup');
   assert.equal(after.status, 200);
-  assert.equal(after.body.agy, true);
+  // Review 670 #5: the sign-in file alone is not ready; agy must be installed too.
+  assert.equal(after.body.agy, after.body.agyCli);
+  await mkdir(path.join(instance.directory, '.local', 'bin'), { recursive: true });
+  await writeFile(path.join(instance.directory, '.local', 'bin', 'agy'), '#!/bin/sh\n', { mode: 0o755 });
+  const installed = await call(instance, '/setup');
+  assert.deepEqual([installed.body.agy, installed.body.agyCli], [true, true]);
 
   // placeAgents must skip external-binary agents without throwing or writing a launcher.
   const bin = path.join(instance.directory, 'bin');
   const placed = await placeAgents(['agy'], { bin, daemon: root });
   assert.deepEqual(placed, []);
+});
+
+test('agy: a chat with no agy installed says so plainly and starts nothing (review 670 #2)', async (t) => {
+  const empty = await mkdtemp(path.join(os.tmpdir(), 'p9-no-agy-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: [], path: empty }));
+  const created = await call(instance, '/chat', 'POST', { provider: 'agy' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi' });
+  const { hit } = await until(instance, (e) => e.conversation === id && e.type === 'error');
+  assert.match(hit.data.message, /^AGY is not installed on this computer, and it does not come with P9\./);
 });
 
 test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and cache tokens end-to-end', async (t) => {
@@ -79,6 +96,9 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.ok(cfg?.pickers?.some((p) => p.id === 'thought_level' && p.options?.some((o) => o.value === 'xhigh')), JSON.stringify(cfg));
   const ctx = all.find((e) => e.type === 'update' && e.data.sessionUpdate === 'usage_update')?.data;
   assert.deepEqual({ used: ctx?.used, size: ctx?.size }, { used: 18667, size: 1048576 });
+
+  // Review 670 #6: the window is offered only the modes agy's session listed (this fake, like agy 1.5.22 here, lists no auto).
+  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits']);
 
   // Change effort (thought_level) and mode via P9's prompt body, then verify both took effect on the second turn.
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Plan', config: { thought_level: 'high' } })).status, 202);
@@ -136,8 +156,8 @@ test('agy: telemetry schema accepts agy turns with cache and reasoning tokens', 
   assert.deepEqual({ ...rows[0] }, { provider: 'agy', model: 'gemini-4-neon', input_tokens: 1200, output_tokens: 85, cached_read_tokens: 900, cached_write_tokens: 150, thought_tokens: 40 });
 });
 
-// #670 usage: agy answers /usage itself in print mode (no turn). The poll's read turns its first group (its own models)
-// into the 5 h and 7 d windows the meters read, from agy 1.5.13's real answer; a missing agy or no limits throws, never agy's text.
+// #670 usage: agy answers /usage itself in print mode (no turn). The poll's read turns its Gemini group into the 5 h and
+// 7 d windows and each other group into a named weekly row the meters read, from agy 1.5.13's real answer; a missing agy or no limits throws, never agy's text.
 test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures name no account', async (t) => {
   const { limitsOf, readOnce, READ_ARGS } = await import('../apps/server/agy-usage.mjs');
   const { READERS } = await import('../apps/server/limits.mjs');
@@ -145,12 +165,17 @@ test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures 
     { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7729105353355408, reset_time: '2026-12-09T01:58:31Z' },
       { id: 'gemini-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-12-02T17:46:41Z' }] },
     { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }] }] } } };
-  assert.deepEqual(limitsOf(real), { five_hour: { used_percentage: 0, resets_at: '2026-12-02T17:46:41Z' }, seven_day: { used_percentage: 22.7, resets_at: '2026-12-09T01:58:31Z' } });
+  // Review 670 #8: every group shows, under agy's own name; the unused group's 1970 reset is no reset time.
+  assert.deepEqual(limitsOf(real), { five_hour: { used_percentage: 0, resets_at: '2026-12-02T17:46:41Z' }, seven_day: { used_percentage: 22.7, resets_at: '2026-12-09T01:58:31Z' },
+    group: 'Gemini Models', seven_day_g1: { used_percentage: 0, resets_at: null, name: 'Claude and GPT models' } });
   const swapped = { ...real, command: { ...real.command, data: { groups: [...real.command.data.groups].reverse() } } };
   assert.deepEqual(limitsOf(swapped), limitsOf(real), 'the Gemini group is found by its buckets, not by place');
   assert.throws(() => limitsOf({ response: 'Unknown command' }), /no plan limits/);
   const shown = await READERS['agy-live']({ polled: { windows: limitsOf(real), at: 2000 }, live: { windows: { five_hour: { used_percentage: 50 } }, at: 1000 } });
   assert.deepEqual([shown.fiveHour.usedPercent, shown.sevenDay.usedPercent, shown.sevenDay.windowMins, shown.sevenDay.resetsAt, shown.asOf], [0, 22.7, 10080, Date.parse('2026-12-09T01:58:31Z'), 2000], 'the newer poll wins');
+  assert.deepEqual([shown.group, shown.models], ['Gemini Models', [{ name: 'Claude and GPT models', usedPercent: 0, resetsAt: null, windowMins: 10080 }]]);
+  const { planWindows } = await import('../apps/web/src/helpers.mjs');
+  assert.deepEqual(planWindows(shown).map(([label]) => label), ['Session · Gemini Models', 'Weekly · Gemini Models', 'Weekly · Claude and GPT models']);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-agy-usage-'));
   t.after(() => rm(dir, { recursive: true }));
   const bin = path.join(dir, 'agy');

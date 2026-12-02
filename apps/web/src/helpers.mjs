@@ -118,7 +118,8 @@ export const PACE = { ahead: ['Over pace', 'Using it faster than the window pass
 // "1h 42m", "3d 4h", "12m": the time left to a reset.
 export const countdown = (ms) => { const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m % 60 + 'm' : m + 'm'; };
 // One agent's windows as [label, window, minutes]: Session, Weekly, then a week window per model family when the plan has them.
-export const planWindows = (limits) => [...WINDOWS.map(([key, label, mins]) => [label, limits?.[key] ?? null, mins]),
+// group: the name the agent gives the main reading's models (AGY: Gemini Models), added to its labels.
+export const planWindows = (limits) => [...WINDOWS.map(([key, label, mins]) => [label + (typeof limits?.group === 'string' ? ' · ' + limits.group : ''), limits?.[key] ?? null, mins]),
   ...(limits?.models || []).map((w) => ['Weekly · ' + String(w.name).replace(/^./, (c) => c.toUpperCase()), w, 10080])];
 // One window as a row, the same on the desktop and the phone: label, "NN% left", the pace word, the bar (the fill is what is
 // used, the tick is where even use would be now) and the time to the reset. Every value is a number or one of P9's own words.

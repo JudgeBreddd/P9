@@ -17,7 +17,7 @@ const configOptions = () => [
   { [key()]: 'thought_level', name: 'Thought Level', category: 'thought_level', type: 'select', currentValue: effort,
     options: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, name: value })) },
   { [key()]: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode,
-    options: ['default', 'accept-edits', 'auto', 'plan'].map((value) => ({ value, name: value })) },
+    options: ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value })) },
 ];
 
 createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {

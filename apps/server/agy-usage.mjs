@@ -10,19 +10,24 @@ import { createPoll } from './claude-usage.mjs';
 export const READ_ARGS = ['-p', '/usage', '--output-format', 'json'];
 const TIMEOUT_MS = 15000; // agy takes about 2 s to start
 
-// agy's groups of models share a 5 h and a weekly limit; the meter reads the Gemini group (its buckets' ids start gemini-),
-// found by id, not by place.
-// ponytail: the other group (Claude and GPT models on AGY's plan) is not shown; add it as a models entry if asked.
+// agy's groups of models each have a 5 h and a weekly limit (review 670 #8: shown as agy reports them, under agy's own names).
+// The Gemini group (its buckets' ids start gemini-, found by id, not by place) is the meter's main 5 h and weekly reading,
+// labelled with its name (group); each other group (Claude and GPT models) is a weekly row of its own (seven_day_g<n>).
+// ponytail: another group's 5 h limit is not shown; the meter has one 5 h row per agent.
 export function limitsOf(answer) {
-  const groups = answer?.command?.data?.groups;
-  const buckets = Array.isArray(groups) ? groups.find((g) => Array.isArray(g?.buckets) && g.buckets.some((b) => String(b?.id).startsWith('gemini-')))?.buckets : undefined;
-  const one = (window) => {
-    const b = Array.isArray(buckets) && buckets.find((x) => x?.window === window);
-    return b && Number.isFinite(b.remaining_fraction) ? { used_percentage: Math.round((1 - b.remaining_fraction) * 1000) / 10, resets_at: b.reset_time } : null;
+  const groups = (Array.isArray(answer?.command?.data?.groups) ? answer.command.data.groups : []).filter((g) => Array.isArray(g?.buckets));
+  const main = groups.find((g) => g.buckets.some((b) => String(b?.id).startsWith('gemini-')));
+  const one = (group, window) => {
+    const b = group?.buckets.find((x) => x?.window === window);
+    // An unused group's buckets reset at 1970-01-01: no reset time rather than one in the past.
+    return b && Number.isFinite(b.remaining_fraction) ? { used_percentage: Math.round((1 - b.remaining_fraction) * 1000) / 10, resets_at: Date.parse(b.reset_time) > 0 ? b.reset_time : null } : null;
   };
-  const five_hour = one('5h'), seven_day = one('weekly');
+  const name = (group) => typeof group?.name === 'string' && group.name.trim() ? group.name.trim().slice(0, 60) : null;
+  const five_hour = one(main, '5h'), seven_day = one(main, 'weekly');
   if (!five_hour && !seven_day) throw new Error('no plan limits (signed out, or agy has no /usage)');
-  return { ...(five_hour ? { five_hour } : {}), ...(seven_day ? { seven_day } : {}) };
+  const others = groups.filter((g) => g !== main).map((g) => one(g, 'weekly') && name(g) ? { ...one(g, 'weekly'), name: name(g) } : null).filter(Boolean).slice(0, 4);
+  return { ...(five_hour ? { five_hour } : {}), ...(seven_day ? { seven_day } : {}), ...(name(main) ? { group: name(main) } : {}),
+    ...Object.fromEntries(others.map((w, i) => ['seven_day_g' + (i + 1), w])) };
 }
 
 export function readOnce(bin = BINARY.agy, timeout = TIMEOUT_MS, started = () => {}) {
