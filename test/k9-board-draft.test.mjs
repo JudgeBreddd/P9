@@ -184,7 +184,7 @@ test('#667 split round 1: no browser write once the file keeps boards; a held la
   page = await browser.newPage();
   await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
   assert.equal(await width(page), 24, 'the file\'s board is drawn');
-  await note(page).getByRole('button', { name: 'Use them' }).click({ timeout: 5000 });
+  await note(page).getByRole('button', { name: 'Replace the file’s layouts' }).click({ timeout: 5000 });
   assert.equal(await until(page, () => window.sent.length), 1);
   const sent = await page.evaluate(() => window.sent);
   assert.deepEqual([ops(sent[0].base), ops(sent[0].board), await width(page)], [24, 18, 18]);
@@ -196,5 +196,27 @@ test('#667 split round 1: no browser write once the file keeps boards; a held la
   await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
   await note(page).getByRole('button', { name: 'Keep the file’s' }).click({ timeout: 5000 });
   assert.deepEqual([await page.evaluate(() => window.mem['k9.board.legacy.v1.main']), (await page.evaluate(() => window.sent)).length, await width(page)], ['1', 0, 24]);
+  await page.close();
+});
+
+test('#667 split round 2: a redraw with no edit sends nothing; the import names the file-only layouts it removes', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  // Finding 5: a file with no board, no edit, a redraw: nothing is sent.
+  let page = await browser.newPage();
+  const renamed = overview(null); renamed.space = [{ ...section, title: 'Ops 2' }];
+  await mount(page, url, { overviews: [overview(null), renamed], answers: [{ status: 403, body: { error: 'registry-read-only' } }] });
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'redrawn');
+  await page.waitForTimeout(1500);
+  assert.deepEqual([(await page.evaluate(() => window.sent)).length, await note(page).isHidden()], [0, true], 'no save, no note');
+  await page.close();
+  // Finding 6: a layout only the file has is named before it is replaced.
+  page = await browser.newPage();
+  const file = layout(24); file.layouts.push({ ...file.layouts[0], name: 'Night shift' });
+  await mount(page, url, { overviews: [overview(file)], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Replace the file’s layouts' }).waitFor({ timeout: 5000 });
+  assert.match(await note(page).innerText(), /removes Night shift, which only the file has/);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'nothing sent before the click');
   await page.close();
 });

@@ -130,6 +130,7 @@ export async function mountK9(outer, opts = {}) {
   const legacyDone = () => { try { return Boolean(storage.getItem(legacyKey)); } catch { return true; } };
   const setLegacyDone = () => { try { storage.setItem(legacyKey, '1'); } catch { /* storage blocked */ } };
   const hasLegacy = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
+  let edited = Boolean(kept); // a layout the user changed (or chose to import): only that is held across a redraw
   let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy(); // a save of it brings the browser's layouts into the file
   let st = kept?.st ?? fromFile ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
@@ -200,8 +201,12 @@ export async function mountK9(outer, opts = {}) {
   const drawNote = (why, error, quiet = false) => {
     if (!why) { const was = !noteEl.hidden; noteEl.hidden = true; noteEl.textContent = ''; delete noteEl.dataset.why; delete noteEl.dataset.error; if (was && !quiet) toast('Layout saved to the space file.'); return; }
     if (why === 'legacy') {
-      noteEl.innerHTML = 'This browser has Bento layouts from before they were kept in the space file. '
-        + '<button type="button" class="k9-action is-primary" data-k9-draft="legacy">Use them</button> <button type="button" class="k9-action" data-k9-draft="skip">Keep the file’s</button>';
+      // Using them replaces the file's whole board: say which of the file's layouts that removes (#667 r6).
+      const names = (b) => new Set((b?.layouts ?? []).map((l) => l.name));
+      const theirs = names(loadLayouts(storage, space, sq())), gone = [...names(fromFile)].filter((n) => !theirs.has(n));
+      noteEl.innerHTML = 'This browser has Bento layouts from before they were kept in the space file. Using them replaces the file’s layouts'
+        + (gone.length ? ` and removes ${gone.map((n) => `<b>${esc(n)}</b>`).join(', ')}, which only the file has. ` : '. ')
+        + '<button type="button" class="k9-action" data-k9-draft="legacy">Replace the file’s layouts</button> <button type="button" class="k9-action is-primary" data-k9-draft="skip">Keep the file’s</button>';
       noteEl.dataset.why = why; noteEl.hidden = false; return;
     }
     const words = { protected: 'File protection is on, so P9 has not written it to the space file.',
@@ -219,7 +224,7 @@ export async function mountK9(outer, opts = {}) {
     if (!act || sending) return; // a save is on its way: its answer comes first
     if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
     if (act === 'legacy') { // drawn, then saved over the file's board like any change
-      drawNote(null, null, true); fromLegacy = true; st = loadLayouts(storage, space, sq());
+      drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq());
       remount('Bento now shows this browser’s earlier layouts.'); return;
     }
     if (act === 'over') boardSeen = boardText(theirs); // the user's own yes over the file's board, now seen
@@ -262,6 +267,7 @@ export async function mountK9(outer, opts = {}) {
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
+    edited = true;
     if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
@@ -698,7 +704,7 @@ export async function mountK9(outer, opts = {}) {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
     if (boardT && !redrawing) { clearTimeout(boardT); void sendBoard(); } // Bento switched off: a change waiting for its write goes now
     clearTimeout(boardT); boardT = null;
-    if (fileBoard && (sending || boardText(st) !== boardSeen)) held.set(heldKey(space, fileNow), { st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
+    if (fileBoard && (sending || (edited && boardText(st) !== boardSeen))) held.set(heldKey(space, fileNow), { st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);
