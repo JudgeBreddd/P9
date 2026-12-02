@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, readdir, symlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, symlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
@@ -25,11 +25,14 @@ async function seed({ directory, workspace }) {
   await writeFile(path.join(workspace, 'ideas/sub/deep.md'), '# Deep\n');
   await writeFile(path.join(workspace, 'outside/x.md'), '# Outside\n');
   await symlink(path.join(workspace, 'outside/x.md'), path.join(workspace, 'ideas/link.md'));
-  const vault = path.join(directory, 'vault');
+  // The roots as allow_folder saves them: real paths (the Windows runner's temp folder is a short 8.3 path, and a write
+  // root must be its own real path).
+  const real = await realpath(directory);
+  const vault = path.join(real, 'vault');
   await mkdir(vault);
   await writeFile(path.join(vault, 'v.md'), '# V\n');
   await symlink(vault, path.join(directory, 'linked'));
-  const kept = path.join(directory, '_private');
+  const kept = path.join(real, '_private');
   await mkdir(kept);
   await writeFile(path.join(kept, 'k.md'), '# K\n');
   await writeFile(path.join(workspace, 'ideas/m.md'), '# M\nstatus: idea\n');
