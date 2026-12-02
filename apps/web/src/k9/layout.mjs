@@ -35,4 +35,20 @@ export function loadLayouts(storage, space, sq = ROW_PX) {
   return doubled(load(storage, space, sq * 2, NS, UNIT_COLUMNS));
 }
 export const saveLayouts = (storage, space, st) => storage.setItem(layoutsKey(space), JSON.stringify(st));
+
+// #661: P9 keeps the board in the space file (the overview's board), so it follows the space to another machine. It is read
+// as a stored board is, so a hand-edited one never breaks the page: null when it holds no usable layout.
+export const boardOf = (board, sq = ROW_PX) => (board && typeof board === 'object'
+  ? read({ getItem: (k) => (k === lk('', NS) ? JSON.stringify(board) : null) }, '', sq, NS, COLUMNS) : null);
+// Two boards are the same when their JSON is, keys in any order.
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+export const boardText = (board) => JSON.stringify(sorted(board ?? null));
+// A change the file has not taken yet (a save in flight, refused, or File protection on): the file's board it started from.
+// While the file still holds that board, the browser's copy is newer; once the file changed (an agent, another machine), the file wins.
+export const boardBaseKey = (space) => 'k9.board.base.v1.' + (space || 'main');
+export const boardBase = (storage, space) => { try { return storage.getItem(boardBaseKey(space)) || null; } catch { return null; } };
+export const setBoardBase = (storage, space, text) => { // '' when the host's storage has no removeItem
+  try { if (text !== null) storage.setItem(boardBaseKey(space), text); else if (storage.removeItem) storage.removeItem(boardBaseKey(space)); else storage.setItem(boardBaseKey(space), ''); }
+  catch { /* storage blocked */ }
+};
 export const defaultLayout = (insts, rank, sq = ROW_PX) => packed(insts, rank, sq, COLUMNS);

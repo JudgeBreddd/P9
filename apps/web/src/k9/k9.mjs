@@ -12,6 +12,7 @@
 import { register, instancesOf, renderInstance, mountInstance } from './registry.mjs';
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
+  boardOf, boardText, boardBase, setBoardBase,
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
@@ -57,9 +58,10 @@ const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDo
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const xywh = ({ x, y, w, h }) => ({ x, y, w, h });
 
-// What makes two overviews the same board: everything but a script's last run (P9 updates it on its own; K9 shows none).
-const REFRESH_MS = 20000;
-const keyOf = (b) => JSON.stringify({ ...b, scripts: (Array.isArray(b?.scripts) ? b.scripts : []).map((s) => {
+// What makes two overviews the same board: everything but a script's last run (P9 updates it on its own; K9 shows none)
+// and the board, which refresh compares itself (K9's own saves come back in it).
+const REFRESH_MS = 20000, BOARD_SAVE_MS = 1000;
+const keyOf = (b) => JSON.stringify({ ...b, board: undefined, scripts: (Array.isArray(b?.scripts) ? b.scripts : []).map((s) => {
   if (!s || typeof s !== 'object') return s;
   const { last, ...rest } = s; return rest;
 }) });
@@ -105,7 +107,13 @@ export async function mountK9(outer, opts = {}) {
   // A square's size in px: the column width of the full 24-column grid (half sizes) (at least 40, so a narrow load stays sane).
   const sq = () => Math.max(40, Math.round((outer.clientWidth || 1200) / COLUMNS));
   const PHONE_FIT_MAX = 12; // rows: a phone tile grows to its content up to this, then scrolls inside
-  let st = loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's. A change the file has
+  // not taken yet keeps the browser's copy while the file still holds the board that change started from.
+  const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
+  let boardSeen = boardText(data.board), boardT = null, boardNoted = false, sending = 0;
+  const base = fileBoard ? boardBase(storage, space) : null, fromFile = fileBoard && boardOf(data.board, sq());
+  if (base !== null && base !== boardSeen) setBoardBase(storage, space, null); // the file changed since: it wins
+  let st = (fromFile && base !== boardSeen ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
@@ -169,7 +177,28 @@ export async function mountK9(outer, opts = {}) {
     }
   };
 
-  const persist = () => { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } };
+  // The browser keeps every change; the space file gets it a second later (one write for a run of drags).
+  const sendBoard = async () => {
+    boardT = null;
+    const board = structuredClone(st), text = boardText(board);
+    if (text === boardSeen) { setBoardBase(storage, space, null); return; }
+    sending += 1;
+    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board })).catch(() => null);
+    sending -= 1;
+    if (r?.status === 200) {
+      boardSeen = text;
+      if (boardText(st) === text) setBoardBase(storage, space, null);
+    } else if (r?.status === 403 && !stopped && !boardNoted) {
+      boardNoted = true;
+      say('Layout kept in this browser only: File protection is on, so P9 does not write the space file.');
+    }
+  };
+  const persist = () => {
+    try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ }
+    if (!fileBoard) return;
+    if (boardBase(storage, space) === null) setBoardBase(storage, space, boardSeen);
+    clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
+  };
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.
   // Not while build() draws a layout: that would store every default position, and Reset would stop meaning
@@ -593,6 +622,7 @@ export async function mountK9(outer, opts = {}) {
   // (P9's Bento switched off in Settings), so nothing of it keeps running or reading.
   const teardown = () => {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
+    if (boardT) { clearTimeout(boardT); void sendBoard(); } // a change waiting for its write goes now (the next board reads the browser's copy)
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);
@@ -1246,7 +1276,9 @@ export async function mountK9(outer, opts = {}) {
     const a = await Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
     reading = false;
     if (stopped || a?.status !== 200 || !a.body || typeof a.body !== 'object') return; // a failed read keeps what is shown
-    if (keyOf(a.body) === seen) { data.scripts = a.body.scripts; next = null; return; }
+    // The board changed outside this page (an agent's place_tile, another machine): redraw as for any other change.
+    const boardMoved = fileBoard && !boardT && !sending && boardText(a.body.board) !== boardSeen;
+    if (keyOf(a.body) === seen && !boardMoved) { data.scripts = a.body.scripts; next = null; return; }
     next = a.body;
     if (next.spaceName !== space || !busy()) apply();
   }
