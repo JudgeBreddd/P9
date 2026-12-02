@@ -644,8 +644,8 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   assert.deepEqual([moved.error, moved.field], ['request-refused', 'model'], JSON.stringify(moved));
   // list_providers: what an agent may name as provider. Of a profile its id, name and models, never its address or key.
   const listed = await a.tool('list_providers');
-  assert.deepEqual(listed.providers.map((p) => p.provider), ['claude', 'codex', 'profile:' + profile.id], JSON.stringify(listed));
-  assert.deepEqual(listed.providers[2], { provider: 'profile:' + profile.id, name: 'Far Cloud', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
+  assert.deepEqual(listed.providers.map((p) => p.provider), ['claude', 'codex', 'agy', 'profile:' + profile.id], JSON.stringify(listed));
+  assert.deepEqual(listed.providers[3], { provider: 'profile:' + profile.id, name: 'Far Cloud', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
   assert.doesNotMatch(JSON.stringify(listed), /example\.test|sk-profile|baseUrl|secret/, 'list_providers told an agent a profile\'s address or key');
   // O141 review 9: a profile chat spends its service, not the Claude plan, so list_chats gives its workers no plan.
   const plans = (await a.tool('list_chats')).chats.map((c) => c.plan);

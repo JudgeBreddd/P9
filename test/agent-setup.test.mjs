@@ -169,7 +169,7 @@ test('Item 15: /setup/agents writes a launcher for each agent picked, pointing a
   assert.deepEqual([s.claudeCli, s.codexCli, s.dependencies.filter((x) => x.id === 'claude' || x.id === 'codex').map((x) => [x.id, x.ok, x.admin])],
     [false, false, [['claude', false, false], ['codex', false, false]]]);
 
-  const r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
+  const r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true, agy: false });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
   assert.deepEqual(await readdir(bin), ['codex']);
   assert.equal((await stat(bin)).mode & 0o077, 0, 'the bin folder is the owner\'s only');
@@ -184,7 +184,7 @@ test('Item 15: /setup/agents writes a launcher for each agent picked, pointing a
   const version = execFileSync(path.join(bin, 'codex'), ['--version'], { timeout: 20000, env: { ...process.env, PATH: '/usr/bin:/bin' } }).toString();
   assert.match(version, /^codex-cli \d+\.\d+\.\d+/);
 
-  const both = await call(instance, '/setup/agents', 'POST', { claude: true, codex: true });
+  const both = await call(instance, '/setup/agents', 'POST', { claude: true, codex: true, agy: false });
   assert.deepEqual([both.status, both.installed, await readdir(bin)], [200, ['claude', 'codex'], ['claude', 'codex']]);
   assert.equal((await call(instance, '/setup')).claudeCli, true);
   console.log('PASS item 15 agents: 9 bad bodies refused; Install writes owner-only launchers in an owner-only folder for the agents picked; the Codex one runs P9\'s copy: ' + version.trim());
@@ -253,8 +253,8 @@ test('Item 15: wizard asks Claude, Codex or both with its why line, installs the
   // Nothing installed or signed in: the setup card opens the wizard at the first step not done, the pick.
   await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex or both?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Claude, Codex or both?');
+  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
+  assert.equal(await title(), 'Claude, Codex, AGY or several?');
   // The why line comes first, then the two agents, each with what it needs; Install waits for a pick.
   const why = 'P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.';
   assert.equal(await body.locator('[data-why]').innerText(), why);
@@ -486,8 +486,8 @@ test('D16: the pick step says Continue; a failed setup names why and still goes 
   const body = page.locator('#welBody'), foot = page.locator('#welFoot');
   await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex or both?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Claude, Codex or both?');
+  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
+  assert.equal(await title(), 'Claude, Codex, AGY or several?');
   await body.locator('[data-act="choose:claude"]').click();
   await body.locator('[data-act="choose:codex"]').click();
   assert.equal(await foot.locator('[data-act="install"]').innerText(), 'Continue');
@@ -497,7 +497,7 @@ test('D16: the pick step says Continue; a failed setup names why and still goes 
   await foot.locator('[data-act="install"]').click();
   await foot.locator('[data-act="install"]', { hasText: 'Continue without it' }).waitFor({ timeout: left() });
   assert.match(await body.innerText(), /P9 could not put the agent where its terminals find it\.[\s\S]*Continue without it goes on/);
-  assert.equal(await title(), 'Claude, Codex or both?', 'a failure stays on the step to be read');
+  assert.equal(await title(), 'Claude, Codex, AGY or several?', 'a failure stays on the step to be read');
   await shot('d16-setup-failed', page.locator('#welDlg'));
   await foot.locator('[data-act="install"]').click();
   await page.waitForFunction(() => document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
@@ -529,7 +529,7 @@ test('D8: Codex sign-in shows its one-time code, opens the page on request only,
   const body = page.locator('#welBody'), foot = page.locator('#welFoot');
   await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex or both?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
+  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
   await body.locator('[data-act="choose:codex"]').click();
   await foot.locator('[data-act="install"]').click();
   await page.waitForFunction(() => document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });

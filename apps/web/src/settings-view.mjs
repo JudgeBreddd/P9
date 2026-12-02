@@ -639,7 +639,6 @@ const WIZ_ERR = {
   'password-empty': ['Type your admin password first.', 'It is the one you use to sign in to this computer.'],
   'login-running': ['A sign-in is already running.', 'Finish it in your browser, or Cancel it and sign in again.'],
   'login-not-running': ['That sign-in has ended.', 'Sign in again.'],
-  'external-sign-in': ['This agent signs in outside P9.', 'Sign in with its own CLI in a terminal, then Retry.'],
   'no-sign-in-page': ['The sign-in has not shown its page yet.', 'Wait a few seconds, then try again.'],
   'request-refused': ['That code has characters a sign-in code never has.', 'Copy the code again from the browser and paste only the code.'],
   'shutting-down': ["P9's background service is restarting.", 'Retry in a few seconds.'],

@@ -24,15 +24,15 @@ test('CAT-1j: a catalog-only third agent is in every server table, the usage lim
       openMode: tools.open_chat.input.properties.mode.description }));`;
   const got = JSON.parse(execFileSync(process.execPath, ['--import', hook, '--input-type=module', '-e', script], { cwd: root, encoding: 'utf8',
     env: { ...process.env, P9_EMPTY_HOME: path.join(root, 'test', 'no-such-home') } }));
-  assert.deepEqual(got.ids, ['claude', 'codex', 'kestrel']);
+  assert.deepEqual(got.ids, ['claude', 'codex', 'agy', 'kestrel']);
   assert.deepEqual(got.public.modes, [{ name: 'Look only', tier: 0 }, { name: 'Ask first', tier: 1 }, { name: 'Free run', tier: 4 }]);
   assert.deepEqual([got.public.start, got.public.auto, got.public.narrow, got.public.usage, got.public.signIn], ['Ask first', 'Ask first', 'Look only', 'kestrel-plan', 'device-code']);
   assert.deepEqual([got.tier, got.narrow], [{ 'Look only': 0, 'Ask first': 1, 'Free run': 4 }, 'look']);
-  assert.deepEqual([got.limits, got.report], [['claude', 'codex', 'kestrel'], ['claude', 'codex', 'kestrel']], 'the usage page and plan_usage hold a key for it');
-  assert.match(got.openChat, /^claude, codex, kestrel, or profile:<id>/);
+  assert.deepEqual([got.limits, got.report], [['claude', 'codex', 'agy', 'kestrel'], ['claude', 'codex', 'agy', 'kestrel']], 'the usage page and plan_usage hold a key for it');
+  assert.match(got.openChat, /^claude, codex, agy, kestrel, or profile:<id>/);
   assert.match(got.openMode, /Kestrel Agent: Look only, Ask first, Free run\./);
-  assert.match(got.listProviders, /roles\.json: claude, codex, kestrel with the models/, 'list_providers says it can be named');
-  assert.match(got.newSprint, /\(provider claude, codex, kestrel or profile:<id>;/, 'new_sprint says a role may name it');
+  assert.match(got.listProviders, /roles\.json: claude, codex, agy, kestrel with the models/, 'list_providers says it can be named');
+  assert.match(got.newSprint, /\(provider claude, codex, agy, kestrel or profile:<id>;/, 'new_sprint says a role may name it');
   console.log('PASS CAT-1j tables: Kestrel in the catalog tables, GET /agents body, the usage limits, plan_usage, open_chat, list_providers and new_sprint');
 });
 
@@ -42,8 +42,8 @@ test('CAT-1j: through a real daemon, GET /agents, /usage and list_providers have
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) }).then((r) => JSON.parse(r.text));
   const { agents } = await call('/agents');
-  assert.deepEqual(agents.map((a) => a.id), ['claude', 'codex', 'kestrel'], 'the pickers and sprint pickers read this list');
-  assert.equal(agents[2].short, 'Kestrel');
+  assert.deepEqual(agents.map((a) => a.id), ['claude', 'codex', 'agy', 'kestrel'], 'the pickers and sprint pickers read this list');
+  assert.equal(agents[3].short, 'Kestrel');
   const usage = await call('/usage');
   assert.ok(Object.hasOwn(usage.limits, 'kestrel'), 'the usage page gets a line for it');
   // An agent chat's own MCP server (the fake agent prints it): list_providers offers Kestrel for open_chat and roles.json.
@@ -60,8 +60,8 @@ test('CAT-1j: through a real daemon, GET /agents, /usage and list_providers have
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   const listed = await client.listTools();
-  assert.match(listed.tools.find((x) => x.name === 'list_providers').description, /claude, codex, kestrel with/);
+  assert.match(listed.tools.find((x) => x.name === 'list_providers').description, /claude, codex, agy, kestrel with/);
   const providers = JSON.parse((await client.callTool({ name: 'list_providers', arguments: {} })).content[0].text).providers.map((p) => p.provider);
-  assert.deepEqual(providers.slice(0, 3), ['claude', 'codex', 'kestrel']);
+  assert.deepEqual(providers.slice(0, 4), ['claude', 'codex', 'agy', 'kestrel']);
   console.log('PASS CAT-1j daemon: GET /agents, /usage limits and list_providers (text and answer) have Kestrel');
 });

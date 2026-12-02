@@ -1349,7 +1349,7 @@ test('CAT-1f on the phone: New chat lists every agent from GET /agents, a new on
   await page.reload(); await page.locator('#newChat').waitFor();
   await page.click('#newChat'); await page.locator('#sheet[open]').waitFor();
   assert.deepEqual(await page.locator('#sheet[open] [data-new]').evaluateAll((all) => all.map((b) => b.dataset.new + ':' + b.textContent)),
-    ['claude:New Claude chat', 'codex:New Codex chat', 'tester:New Tester chat']);
+    ['claude:New Claude chat', 'codex:New Codex chat', 'agy:New AGY chat', 'tester:New Tester chat']);
 });
 // USE-1 web on the phone: one plan card per agent in /usage limits, named from GET /agents (as text), each with its own
 // signed-out mark and the daemon's stale mark, and two agents on one plan say so.
@@ -1417,7 +1417,7 @@ test('O48 on the phone: New chat lists each provider profile\'s models; the chat
   if (await page.isVisible('[data-bar="chat"] [data-back]')) await page.click('[data-bar="chat"] [data-back]');
   await page.click('#newChat');
   await page.waitForSelector('#sheet[open] [data-profile]');
-  assert.deepEqual(await page.$$eval('#sheet .opt', (rows) => rows.map((row) => row.textContent)), ['New Claude chat', 'New Codex chat', 'New Far <b>Cloud chat · glm-5.3', 'New Far <b>Cloud chat · kimi-k3:cloud']);
+  assert.deepEqual(await page.$$eval('#sheet .opt', (rows) => rows.map((row) => row.textContent)), ['New Claude chat', 'New Codex chat', 'New AGY chat', 'New Far <b>Cloud chat · glm-5.3', 'New Far <b>Cloud chat · kimi-k3:cloud']);
   assert.equal(await page.locator('#sheet b').count(), 0, 'a profile name was drawn as markup');
   assert.ok(!(await page.content()).includes('models.example.test'), 'the phone page holds the base URL');
   await shot(page, 'o48p-new-chat');
