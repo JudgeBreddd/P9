@@ -6,7 +6,7 @@
 // moves or changes size; the old key is left in place.
 import {
   layoutsKey as lk, rowLayoutsKey as rk, oldLayoutKey as ok, loadLayouts as load, defaultLayout as packed,
-  COLUMNS as UNIT_COLUMNS, ROW_PX,
+  readLayouts as read, COLUMNS as UNIT_COLUMNS, ROW_PX,
 } from './bento/layout.mjs';
 
 export * from './bento/layout.mjs';
@@ -27,11 +27,10 @@ const doubled = (st) => ({
 export function loadLayouts(storage, space, sq = ROW_PX) {
   let raw = null;
   try { raw = storage.getItem(layoutsKey(space)); } catch { /* storage blocked */ }
-  if (Array.isArray(parse(raw)?.layouts)) {
-    // bento's loader reads its v2 key; hand it this board's v3 text under that name, with nothing older behind it.
-    const v3 = { getItem: (k) => (k === lk(space, NS) ? raw : null) };
-    return load(v3, space, sq, NS, COLUMNS);
-  }
+  // bento's reader reads its v2 key; hand it this board's v3 text under that name, with nothing older behind it.
+  // A v3 with no usable layout (junk, or every layout dropped) does not hide an older board: that is read instead.
+  const v3 = raw && read({ getItem: (k) => (k === lk(space, NS) ? raw : null) }, space, sq, NS, COLUMNS);
+  if (v3) return v3;
   // Older boards are in 12-column units: read them at the whole square size (2 x sq), then double every position.
   return doubled(load(storage, space, sq * 2, NS, UNIT_COLUMNS));
 }

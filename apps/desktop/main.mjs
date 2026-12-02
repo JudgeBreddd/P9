@@ -1184,12 +1184,14 @@ export async function createDesktop({ state, open } = {}) {
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
-    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell.
+    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell. A focus that is off (Bento is
+    // off unless its setting says true) leaves the key to the editor.
     devView.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && (input.control || input.alt) && !input.shift && ['1', '2', '3', '4'].includes(input.key)) {
+      const focus = input.type === 'keyDown' && (input.control || input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
+      if (focus && settings.focus[focus] === true) {
         event.preventDefault();
         window.webContents.focus();
-        window.webContents.send('p9:focus', { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key]);
+        window.webContents.send('p9:focus', focus);
       }
     });
     window.contentView.addChildView(devView);

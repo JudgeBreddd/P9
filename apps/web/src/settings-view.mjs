@@ -3,6 +3,7 @@ import { esc, info, modes, LOOSE, runnerPicks, profileModel } from './helpers.mj
 import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-files.mjs';
 import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
+import { bentoOff } from './k9-mount.mjs';
 
 export function installSettings(outer) {
 async function saveSettings(next) {
@@ -20,6 +21,7 @@ const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
 function applySettings() {
   document.querySelectorAll('[data-focus-btn]').forEach(b => { b.hidden = !outer.focusOn(b.dataset.focusBtn); });
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
+  if (!outer.focusOn('bento')) bentoOff(); // Bento turned off: K9's board stops (k9-mount.mjs)
   if (outer.$('#setDlg').open) renderSettings();
   outer.loadPetLook();
 }

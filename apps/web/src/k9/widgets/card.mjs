@@ -24,8 +24,11 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
   const hear = (e) => {
     if (!frame.isConnected) return removeEventListener('message', hear);
     const m = e.data;
-    if (left || e.source !== frame.contentWindow || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
-    if (m.kind === 'ready') sent = true, post({ p9: 'render', html: withView(html, view) + `<style>:where(:root){color-scheme:${dark() ? 'dark' : 'light'}}</style>`, scripts: [] });
+    // Only this frame's window, at the opaque origin its sandbox gives it (no allow-same-origin: 'null'), is heard.
+    if (left || e.source !== frame.contentWindow || e.origin !== 'null' || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
+    if (m.kind === 'ready') { // once per frame: a second ready is not drawn again
+      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + `<style>:where(:root){color-scheme:${dark() ? 'dark' : 'light'}}</style>`, scripts: [] });
+    }
     else if (m.kind === 'rendered') { ready = true; onState?.('rendered'); if (pending !== undefined) post({ p9: 'data', json: pending }); }
     else if (m.kind === 'error') onState?.('error', String(m.text ?? '').slice(0, 500));
     else if (m.kind === 'open') onState?.('open', typeof m.path === 'string' ? m.path.slice(0, 1024) : '');

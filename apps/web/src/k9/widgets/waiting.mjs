@@ -135,7 +135,7 @@ function mountWaiting(box, inst, ctx) {
       + `<div class="k9-side-save"><button type="button" class="k9-action is-primary" data-k9w="save"${busy ? ' disabled' : ''}>${busy ? 'Saving…' : 'Save'}</button><span class="k9-side-left" role="status" aria-live="polite"></span></div>`
       + '<p class="k9-err k9-side-err" role="alert"></p>';
     left();
-    // A phone opens the keyboard (and Safari zooms) when a box gets focus: there the panel itself takes it, the boxes wait for a tap.
+    // A phone opens the keyboard (and may zoom in on a box with small text) when a box gets focus: there the panel itself takes it, the boxes wait for a tap.
     const touch = globalThis.matchMedia?.('(pointer: coarse)').matches;
     if (focus) ((typeof focus === 'string' && side.querySelector(focus)) || (touch ? side : side.querySelector('textarea:not(:disabled), [data-k9w="save"]')))?.focus({ preventScroll: touch });
   };

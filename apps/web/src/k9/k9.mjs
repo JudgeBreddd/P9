@@ -70,8 +70,10 @@ export async function mountK9(outer, opts = {}) {
   // openFile(id, path): the host's way to show one of a card's folder files (a card's p9open(path), only right after a click
   // in that card); without one, the card says to open it in P9.
   // openChat(id): the host's way to show a P9 chat (P9's controller openChat); without one, Omakase names the chat instead.
+  // startChat({ agent, title, text }): the host's way to start a chat and send it a prompt (P9's New chat path, k9-board.mjs);
+  // without one, Omakase uses P9's chat calls (omakase.mjs askAgent).
   // saveDraft(draft) -> { where }: the host keeps a Share to Ekiben draft (files + PR text); without one, K9 shows it to copy.
-  const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
+  const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
@@ -587,9 +589,10 @@ export async function mountK9(outer, opts = {}) {
   let watch = null; // the ResizeObserver below, let go on a remount
   let stopped = false, pollT = 0; // the refresh below; a remount ends it (the new board starts its own)
   const onAsk = () => void refresh(); // k9:refresh on outer: the host says P9 changed (a space switch)
-  // overview: an answer already read; focusKey: the tile that had focus, given it back on the new board.
-  const remount = (note, overview = null, focusKey = null) => {
-    stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk);
+  // Ends this board: its read timer, cards, previews, grids and watchers. k9:stop on outer: the host turned the board off
+  // (P9's Bento switched off in Settings), so nothing of it keeps running or reading.
+  const teardown = () => {
+    stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);
@@ -597,6 +600,10 @@ export async function mountK9(outer, opts = {}) {
     menu?.close('outside'); closePeek(false, false);
     clearTimeout(relayout);
     watch?.disconnect();
+  };
+  // overview: an answer already read; focusKey: the tile that had focus, given it back on the new board.
+  const remount = (note, overview = null, focusKey = null) => {
+    teardown();
     return mountK9(outer, { ...opts, note, editing, overview, focusKey });
   };
 
@@ -1094,7 +1101,7 @@ export async function mountK9(outer, opts = {}) {
       if (problem) { omf.querySelector('.k9-err').textContent = problem; ta.setAttribute('aria-invalid', 'true'); return ta.focus(); }
       const ask = ta.value, prompt = omakasePrompt(ask, { spaceName: space }), title = chatTitle(ask), who = agent;
       omakase({ step: 'wait', ask });
-      return askAgent(bridge, prompt, { provider: who, title }).then(({ how, chat }) => {
+      return askAgent(bridge, prompt, { provider: who, title, start: startChat }).then(({ how, chat }) => {
         // Closed meanwhile: the chat may still have started, so say so.
         if (omk?.step !== 'wait') return void (how === 'sent' && say(`Sent to ${agentName(who)} in a new P9 chat.`));
         omakase({ step: how, prompt, ask, chat, title, agent: who });
@@ -1216,7 +1223,7 @@ export async function mountK9(outer, opts = {}) {
     watch.observe(bandsEl); // kept, so a remount disconnects it (observe returns nothing)
   }
 
-  // Keeps the board in step with P9 (pre-Tyler audit A01/F03): while the board can be seen it reads the overview again
+  // Keeps the board in step with P9 (audit A01/F03): while the board can be seen it reads the overview again
   // every 20 s, and at once when it comes back into view or the host sends k9:refresh. Only a change redraws it (a
   // script's last run is not a change). A redraw waits while you are in the middle of something (Edit layout, a menu, a
   // pop-up, the Waiting panel, a script running or armed, a save in flight, a box with focus); a new space never waits,
@@ -1252,6 +1259,7 @@ export async function mountK9(outer, opts = {}) {
     pollT = setTimeout(tick, 2000);
   };
   outer.addEventListener('k9:refresh', onAsk);
+  outer.addEventListener('k9:stop', teardown);
   pollT = setTimeout(tick, 2000);
 
   build();

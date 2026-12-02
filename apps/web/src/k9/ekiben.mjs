@@ -1,10 +1,10 @@
 // Ekiben (the station bentos, one from every place) = community widgets (phase 6). They live in P9's repo, in
 // community/widgets/<slug>/ (widget.json + card.html, the same folder format as folder.mjs), bundled with P9 and reviewed
-// in Tyler's PR flow. The host reads that folder and hands the widgets to mountK9 with group 'ekiben'. Unlike your own
+// in P9's pull request flow. The host reads that folder and hands the widgets to mountK9 with group 'ekiben'. Unlike your own
 // widgets they are not on the board until you add one from "+ Add" (a layout holds a community widget once it has a spot
 // for it, so Reset sends them back to the panel). "Share to Ekiben" turns one of your widgets into the files and PR text
 // for that folder; K9 never pushes anything: the host keeps the draft (K9's dev page keeps it in a git-ignored folder), and
-// the builder posts it.
+// the user posts it.
 import { slug } from './folder.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.

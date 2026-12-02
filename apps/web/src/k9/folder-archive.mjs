@@ -3,9 +3,10 @@
 // The press sends p9.mission('folderArchive', { id, path }); P9 moves the file into the subfolder and never replaces a
 // name already there. Undo sends { id, path: <the moved path>, back: true }. Pure: no DOM, no bridge.
 
-// A file row can be archived: the list has an archive, and the file sits directly in the folder (its name, relative to
-// the folder, has no '/'), so a file already in the archive or in another subfolder gets no button.
-export const archivable = (f, file) => typeof f?.archive === 'string' && Boolean(f.archive)
+// A file row can be archived: the list has an archive, P9 marked the file archive: true (folderFiles does so only for a
+// file directly in the folder, and folderArchive moves only those), and its name, relative to the folder, has no '/', so
+// a file already in the archive or in another subfolder gets no button.
+export const archivable = (f, file) => typeof f?.archive === 'string' && Boolean(f.archive) && file?.archive === true
   && typeof file?.name === 'string' && Boolean(file.name) && !file.name.includes('/') && !file.name.startsWith('.');
 
 const why = (r) => r?.body?.error || r?.status || 'no answer';

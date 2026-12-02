@@ -8,21 +8,28 @@ export const ASK_MAX = 500;
 
 // The agents P9 can start, in P9's order: its own list (apps/server/agents.mjs CATALOG), read through p9.chat('agents')
 // (P9's GET /agents) by loadAgents when the board mounts, so no agent id is written here (P9's agent-literals check).
-// Until P9 answers the list is empty and Omakase offers the prompt to copy. Which one Omakase uses is picked in Edit
-// layout and kept in this browser; the first is the default.
+// Only the ones installed or signed in on this computer are offered (P9's setup read: <id>Cli and <id>, as its setup
+// wizard reads them); when that read fails, or shows none, every agent is. Until P9 answers the list is empty and
+// Omakase offers the prompt to copy. Which one Omakase uses is picked in Edit layout and kept in this browser.
 export const AGENTS = [];
 export async function loadAgents(bridge) {
-  const r = await Promise.resolve().then(() => bridge.chat('agents', {})).catch(() => null);
+  const read = (action) => Promise.resolve().then(() => bridge.chat(action, {})).catch(() => null);
+  const [r, setup] = await Promise.all([read('agents'), read('setup')]);
   const list = r?.status === 200 && Array.isArray(r.body?.agents) ? r.body.agents.filter((a) => /^[a-z0-9-]+$/.test(a?.id ?? '')) : [];
-  if (list.length) AGENTS.splice(0, AGENTS.length, ...list.map((a) => ({ id: a.id, name: String(a.name || a.id).slice(0, 60) })));
+  const has = setup?.status === 200 && setup.body && typeof setup.body === 'object' ? setup.body : null;
+  const installed = has ? list.filter((a) => has[a.id + 'Cli'] === true || has[a.id] === true) : [];
+  const use = installed.length ? installed : list;
+  if (use.length) AGENTS.splice(0, AGENTS.length, ...use.map((a) => ({ id: a.id, name: String(a.name || a.id).slice(0, 60) })));
   return AGENTS;
 }
 export const AGENT_KEY = 'k9.omakase.agent.v1';
+// P9's own key for the agent last used for a new chat on this computer (controller.mjs lastAgent).
+const P9_LAST = 'p9-agent-last';
 export const agentName = (id) => (AGENTS.find((a) => a.id === id) ?? AGENTS[0])?.name ?? 'an agent';
+// The agent picked for Omakase, else the one last used for a new chat in P9, else the first one offered.
 export function loadAgent(storage) {
-  let v = null;
-  try { v = storage.getItem(AGENT_KEY); } catch { /* storage blocked */ }
-  return AGENTS.some((a) => a.id === v) ? v : AGENTS[0]?.id ?? '';
+  const get = (k) => { try { return storage.getItem(k); } catch { return null; } }; // storage blocked
+  return [get(AGENT_KEY), get(P9_LAST)].find((v) => AGENTS.some((a) => a.id === v)) ?? AGENTS[0]?.id ?? '';
 }
 export function saveAgent(storage, id) {
   if (!AGENTS.some((a) => a.id === id)) return false;
@@ -67,8 +74,16 @@ const ok = (r) => Number(r?.status) >= 200 && Number(r?.status) < 300;
 
 // -> { how: 'sent', chat } when P9 made the chat and sent the prompt; else { how: 'copy', chat? } (no p9.chat, or P9
 // refused; chat is set when the chat was made but the prompt was refused, so the user can paste it there).
-export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase' } = {}) {
-  if (typeof bridge?.chat !== 'function' || !provider) return { how: 'copy' };
+// start: the host's own new-chat path (P9's shell: k9-board.mjs startChat), which starts the chat the way New chat does
+// and sends the prompt the way the chat box does, in the mode the user set for that agent. Without one (K9 on its own),
+// the chat is made and the prompt sent with P9's chat calls directly.
+export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase', start = null } = {}) {
+  if (!provider) return { how: 'copy' };
+  if (typeof start === 'function') {
+    const r = await Promise.resolve().then(() => start({ agent: provider, title, text })).catch(() => null);
+    return r?.how === 'sent' && ID.test(r.chat ?? '') ? r : { how: 'copy', ...(ID.test(r?.chat ?? '') && { chat: r.chat }) };
+  }
+  if (typeof bridge?.chat !== 'function') return { how: 'copy' };
   const call = (action, payload) => Promise.resolve().then(() => bridge.chat(action, payload)).catch(() => null);
   const made = await call('create', { provider, title });
   const chat = made?.body?.conversation;

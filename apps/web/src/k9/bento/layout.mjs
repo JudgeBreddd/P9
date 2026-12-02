@@ -157,30 +157,39 @@ const isPos = (p, cols = COLUMNS) => p && ['x', 'y', 'w', 'h'].every((k) => Numb
 export function cleanItems(v, cols = COLUMNS) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   return Object.fromEntries(Object.entries(v).filter(([, p]) => isPos(p, cols))
-    .map(([k, { x, y, w, h, s }]) => [k, SEC_ID.test(s) && s !== MAIN ? { x, y, w, h, s } : { x, y, w, h }]));
+    .map(([k, { x, y, w, h, s }]) => [k, typeof s === 'string' && SEC_ID.test(s) && s !== MAIN ? { x, y, w, h, s } : { x, y, w, h }]));
 }
 const cleanHidden = (v) => [...new Set((Array.isArray(v) ? v : []).filter((k) => typeof k === 'string' && k.length <= 200))].slice(0, 500);
 export const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 
 const parse = (s) => { try { return JSON.parse(s ?? 'null'); } catch { return null; } };
 
-// sq: the board's square size, to turn an older layout's 64px rows into squares (read only; v1 stays untouched).
-// cols: the board's column count (see COLUMNS); positions that don't fit it are dropped.
-export function loadLayouts(storage, space, sq = ROW_PX, ns = 'bento', cols = COLUMNS) {
-  let v = null, rows = false;
-  try { v = parse(storage.getItem(layoutsKey(space, ns))); } catch { /* storage blocked */ }
-  if (!Array.isArray(v?.layouts)) { try { v = parse(storage.getItem(rowLayoutsKey(space, ns))); rows = true; } catch { /* storage blocked */ } }
+// The saved layouts in one store, or null when it holds none that can be used (missing, junk, or every layout dropped).
+// rows: the store is the older 64px-row one, turned into squares of sq px. cols: as loadLayouts.
+const readStore = (storage, key, rows, sq, cols) => {
+  let v = null;
+  try { v = parse(storage.getItem(key)); } catch { /* storage blocked */ }
   const squares = (items) => (rows ? Object.fromEntries(Object.entries(items).map(([k, p]) => [k, { ...p, h: toSquares(p.h, sq) }])) : items);
   const seen = new Set();
   const layouts = (Array.isArray(v?.layouts) ? v.layouts : [])
     .map((l) => ({ name: cleanName(l?.name), items: squares(cleanItems(l?.items, cols)), hidden: cleanHidden(l?.hidden), sections: cleanSections(l?.sections) }))
     .filter((l) => l.name && l.name.length <= NAME_MAX && !seen.has(l.name) && seen.add(l.name))
     .slice(0, MAX_LAYOUTS);
-  if (layouts.length) return { active: layouts.some((l) => l.name === v.active) ? v.active : layouts[0].name, layouts };
+  return layouts.length ? { active: layouts.some((l) => l.name === v.active) ? v.active : layouts[0].name, layouts } : null;
+};
+// The newest store with a usable layout, or null. A newer store that is unusable never hides a good older one.
+export const readLayouts = (storage, space, sq = ROW_PX, ns = 'bento', cols = COLUMNS) =>
+  readStore(storage, layoutsKey(space, ns), false, sq, cols) ?? readStore(storage, rowLayoutsKey(space, ns), true, sq, cols);
+
+// sq: the board's square size, to turn an older layout's 64px rows into squares (read only; v1 stays untouched).
+// cols: the board's column count (see COLUMNS); positions that don't fit it are dropped.
+export function loadLayouts(storage, space, sq = ROW_PX, ns = 'bento', cols = COLUMNS) {
+  const st = readLayouts(storage, space, sq, ns, cols);
+  if (st) return st;
   let old = null;
   try { old = parse(storage.getItem(oldLayoutKey(space, ns))); } catch { /* storage blocked */ }
-  rows = true;
-  return { active: 'Main', layouts: [{ name: 'Main', items: squares(cleanItems(old, cols)), hidden: [], sections: [] }] };
+  const items = Object.fromEntries(Object.entries(cleanItems(old, cols)).map(([k, p]) => [k, { ...p, h: toSquares(p.h, sq) }]));
+  return { active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }] };
 }
 
 export const saveLayouts = (storage, space, st, ns = 'bento') => storage.setItem(layoutsKey(space, ns), JSON.stringify(st));

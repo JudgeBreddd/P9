@@ -16,7 +16,7 @@ import { pinned, applyCard } from './pinned.mjs';
 import { createSide, SIDE_GAP, SIDE_MIN } from './side.mjs';
 import { PARTS, partOrder, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { artifactView, artifactsIn, chipArtifact, mountCard, KIND_NAMES } from './artifact.mjs';
-import { installMission } from './k9-mount.mjs';
+import { installMission, bentoShown } from './k9-mount.mjs';
 import { installChat, askKey } from './chat-view.mjs';
 import { installPanel } from './panel.mjs';
 import { commands } from './commands.mjs';
@@ -735,6 +735,7 @@ function setFocus(f) {
   S.focus = f; S.nav++; // O261: a project click still waiting for its code is dropped
   if (f === 'mission') { refreshMission(); missionLive(); } // F2: renderCards skips it while Mission is out of sight
   document.querySelectorAll('.fpane').forEach(p => { const on = p.dataset.focus === f; p.classList.toggle('on', on); p.inert = !on; });
+  if (f === 'bento') bentoShown(); // K9's board loads and starts the first time Bento is shown (k9-mount.mjs)
   document.querySelector('.shell').dataset.focus = f;
   document.querySelectorAll('[data-focus-btn]').forEach(b => b.setAttribute('aria-pressed', b.dataset.focusBtn === f));
   panel.renderPanel(); // full in Chat Focus, the strip elsewhere
@@ -1330,10 +1331,11 @@ liveChat.call = async (action, payload = {}, { quiet = false } = {}) => {
   return r;
 };
 // N1: project, a uuid, only for a chat in a project: the daemon refuses null, and a general chat leaves the key out.
-liveChat.create = async (agent, folder = '', project = null, model = '', profile = '') => {
+// title: the chat's name in the list (Bento's Omakase names its chat); none leaves the daemon's.
+liveChat.create = async (agent, folder = '', project = null, model = '', profile = '', title = '') => {
   if (!starts) await loadStarts(); // O131: the read with the chat list failed (a daemon still starting): read them now, or the chat starts on the agent's own
   const op = crypto.randomUUID(), f = { agent, model, op }; fresh.push(f);
-  const r = await liveChat.call('create', { op, provider: agent, ...(folder && { folder }), ...(project && { project }), ...(profile && { profile, model }) });
+  const r = await liveChat.call('create', { op, provider: agent, ...(folder && { folder }), ...(project && { project }), ...(profile && { profile, model }), ...(title && { title }) });
   if (r.status !== 201) { if (fresh.includes(f)) fresh.splice(fresh.indexOf(f), 1); }
   else if (!f.id) { // not claimed by its 'created' yet: that is still to come (claimFresh finds it by id), or came without op
     f.id = r.body.conversation; const s = S.sessions.find(x => x.id === f.id);

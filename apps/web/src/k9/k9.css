@@ -654,7 +654,7 @@ textarea.k9-qn-in { min-height: 84px; resize: vertical; }
 .k9-fold-read .k9-action { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
 .k9-fold-name { margin: 0; font-size: 13px; font-weight: 600; }
 .k9-fold-text { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--background); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Phone: the panel is the whole screen, the page behind it stays put, and boxes are 16px so Safari never zooms on a tap. */
+/* Phone: the panel is the whole screen, the page behind it stays put, and boxes are 16px, the smallest text a phone browser does not zoom in on when a box gets focus. */
 .k9-side { overscroll-behavior: contain; }
 @media (max-width: 700px), (pointer: coarse) {
   html.k9-side-open, html.k9-side-open body { overflow: hidden; }
@@ -701,7 +701,7 @@ textarea.k9-qn-in { min-height: 84px; resize: vertical; }
 .k9-todo-say:empty { display: none; }
 .k9-todo-say .k9-todo-act { display: inline-grid; margin-left: 6px; vertical-align: middle; }
 
-/* Waiting: the question itself above its answer box (pre-Tyler audit A07) */
+/* Waiting: the question itself above its answer box (audit A07) */
 .k9-q-ask { margin: .25rem 0; font-weight: 600; }
 .k9-q-body { margin: .25rem 0 .5rem; font-size: .85em; }
 .k9-q-body summary { cursor: pointer; color: var(--muted-foreground); min-height: 24px; }
