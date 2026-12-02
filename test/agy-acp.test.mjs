@@ -59,20 +59,21 @@ test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, 
   assert.deepEqual(placed, []);
 });
 
-test('agy: a chat with no agy installed says so plainly and starts nothing (review 670 #2)', async (t) => {
+test('agy: a chat with no agy installed says so plainly, on the failed start\'s own path (review 670 #2, r3 2)', async (t) => {
   const empty = await mkdtemp(path.join(os.tmpdir(), 'p9-no-agy-'));
   t.after(() => rm(empty, { recursive: true, force: true }));
   const instance = await daemon(t, undefined, false, async () => ({ args: [], path: empty }));
   const created = await call(instance, '/chat', 'POST', { provider: 'agy' });
   assert.equal(created.status, 201, created.text);
   const id = created.body.conversation;
-  const first = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi' });
-  assert.deepEqual([first.status, first.body.error], [409, 'agent-not-installed']);
-  const { hit } = await until(instance, (e) => e.conversation === id && e.type === 'error');
-  assert.match(hit.data.message, /^AGY is not installed on this computer, and it does not come with P9\./);
-  // r3 1: the chat was never claimed, so sending again gets the same answer, not turn-running.
-  const again = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi again' });
-  assert.deepEqual([again.status, again.body.error], [409, 'agent-not-installed']);
+  for (const [n, text] of [[1, 'hi'], [2, 'hi again']]) {
+    // r3 1: a failed start leaves the chat stopped, so the second send fails the same way, not turn-running.
+    const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text });
+    assert.deepEqual([sent.status, sent.body.error], [502, 'adapter-start-failed'], 'send ' + n);
+    const { hit } = await until(instance, (e) => e.conversation === id && e.type === 'error' && e.cursor > (instance.seen ?? 0));
+    instance.seen = hit.cursor;
+    assert.match(hit.data.message, /^AGY is not installed on this computer, and it does not come with P9\./);
+  }
 });
 
 test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and cache tokens end-to-end', async (t) => {
@@ -102,7 +103,7 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.deepEqual({ used: ctx?.used, size: ctx?.size }, { used: 18667, size: 1048576 });
 
   // Review 670 #6: the window is offered only the modes agy's session listed (this fake, like agy 1.5.22 here, lists no auto).
-  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits', 'Bypass permissions']);
+  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits']);
 
   // Change effort (thought_level) and mode via P9's prompt body, then verify both took effect on the second turn.
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Plan', config: { thought_level: 'high' } })).status, 202);
@@ -115,37 +116,6 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.equal(usage.status, 200);
   assert.ok(usage.body.contexts.some((c) => c.conversation === id && c.provider === 'agy' && c.used === 18667 && c.size === 1048576), JSON.stringify(usage.body.contexts));
   assert.ok(usage.body.totals.cachedTokens >= 900, JSON.stringify(usage.body.totals));
-});
-
-test('agy: Bypass permissions starts agy with its flag, only in Unrestricted mode and only at a first message', async (t) => {
-  const instance = await start(t);
-  const chat = async () => (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
-  const errorOf = async (id) => (await until(instance, (e) => e.conversation === id && e.type === 'error')).hit.data.message;
-  // File protection is on (not Unrestricted): refused before anything starts.
-  const guarded = await chat();
-  const no = await call(instance, `/chat/${guarded}/prompt`, 'POST', { text: 'x', mode: 'Bypass permissions' });
-  assert.deepEqual([no.status, no.body.error], [409, 'bypass-refused']);
-  assert.match(await errorOf(guarded), /needs Unrestricted mode/);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  // First message: agy gets --dangerously-skip-permissions, and the chat keeps it.
-  const id = await chat();
-  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'go', mode: 'Bypass permissions' })).status, 202);
-  const first = await until(instance, (e) => e.conversation === id && e.type === 'turn-end');
-  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'again', mode: 'Bypass permissions' })).status, 202);
-  await until(instance, (e) => e.conversation === id && e.type === 'turn-end', first.cursor);
-  const left = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'leave', mode: 'Default' });
-  assert.deepEqual([left.status, left.body.error], [409, 'bypass-refused']);
-  const all = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
-  assert.ok(says(all).some((s) => s.includes('mode=skip:default:') && s.endsWith(':go')), JSON.stringify(says(all)));
-  assert.ok(says(all).some((s) => s.includes('mode=skip:') && s.endsWith(':again')), JSON.stringify(says(all)));
-  assert.equal(all.findLast((e) => e.type === 'mode')?.data.mode, 'bypass');
-  // A chat that already has a message cannot switch to it.
-  const later = await chat();
-  assert.equal((await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'plain', mode: 'Default' })).status, 202);
-  await until(instance, (e) => e.conversation === later && e.type === 'turn-end');
-  const late = await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'now bypass', mode: 'Bypass permissions' });
-  assert.deepEqual([late.status, late.body.error], [409, 'bypass-refused']);
-  assert.match(await errorOf(later), /only before a chat's first message/);
 });
 
 test('agy: automatic fallback to ACP v1 when server answers protocolVersion 1 or refuses v2', async (t) => {

@@ -17,7 +17,9 @@ const mapWindows = (limits, fn) => (limits && typeof limits === 'object' ? Objec
   if (!r || typeof r !== 'object' || Array.isArray(r)) return [provider, r];
   const asOf = Number.isFinite(r.asOf) ? r.asOf : null;
   return [provider, Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Array.isArray(v)
-    ? v.map((w) => (isWindow(w) && typeof w.name === 'string' ? fn(provider, k + '.' + w.name, w, asOf) : w))
+    // r3 13: one name can hold a 5 h and a weekly window (an AGY group), so a window not a week long keeps its length in the
+    // key; weekly ones keep the key they always had.
+    ? v.map((w) => (isWindow(w) && typeof w.name === 'string' ? fn(provider, k + '.' + w.name + (w.windowMins === 10080 ? '' : '.' + w.windowMins + 'm'), w, asOf) : w))
     : isWindow(v) ? fn(provider, k, v, asOf) : v]))];
 })) : limits);
 

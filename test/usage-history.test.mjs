@@ -95,14 +95,14 @@ test('O244: the base is the same window and was fresh; a reading is written once
   fail = false;
   at.now = T0;
   reading = { third: { fiveHour: { usedPercent: 40, resetsAt: T0 + 3 * HOUR, windowMins: 300 }, sevenDay: { usedPercent: 7, resetsAt: null, windowMins: 10080 },
-    models: [{ name: 'big', usedPercent: 5, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }], asOf: T0 },
+    models: [{ name: 'big', usedPercent: 5, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }, { name: 'big', usedPercent: 20, resetsAt: T0 + 3 * HOUR, windowMins: 300 }], asOf: T0 },
     late: { sevenDay: { usedPercent: 10, resetsAt: T0 + 100 * HOUR, windowMins: 10080 }, asOf: T0 } };
   const shown = history.annotate(reading), atT0 = reading;
   assert.equal(shown.third.fiveHour.projected, 100, 'the last window\'s 90% is not this window\'s base: the window average');
   assert.equal(shown.late.sevenDay.projected, 24.7, 'a base that was 15 min old when written is not used: the window average');
   assert.equal(shown.third.sevenDay.projected, null, 'no reset, no projection');
   assert.equal(shown.third.models[0].projected, 12.4, 'a per-model window is projected too');
-  assert.equal(await history.tick(), 4, 'after the failure the next tick writes again: the null-reset and per-model windows too');
+  assert.equal(await history.tick(), 5, 'after the failure the next tick writes again: the null-reset and per-model windows too (big has a 5 h and a weekly one)');
   // The same window by its exact reset: a reading of a window resetting 5 min later is not its base.
   at.now = T0 + 40 * MIN;
   const near = { third: { fiveHour: { usedPercent: 41, resetsAt: T0 + 3 * HOUR + 5 * MIN, windowMins: 300 }, asOf: at.now } };
@@ -132,7 +132,9 @@ test('O244: the base is the same window and was fresh; a reading is written once
   const db = new DatabaseSync(f, { readOnly: true });
   const rows = db.prepare('SELECT provider, win, resets_at, projected_pct, pace FROM limits WHERE as_of = ? ORDER BY provider, win').all(T0).map((r) => ({ ...r }));
   db.close();
-  assert.deepEqual(rows.map((r) => [r.provider, r.win, r.resets_at === null, r.projected_pct, r.pace]), [
+  // r3 13: one name with a 5 h and a weekly window (an AGY group) is two rows, the weekly one under its old key.
+  assert.deepEqual(rows.filter((r) => r.win.startsWith('models.')).map((r) => r.win), ['models.big', 'models.big.300m']);
+  assert.deepEqual(rows.filter((r) => r.win !== 'models.big.300m').map((r) => [r.provider, r.win, r.resets_at === null, r.projected_pct, r.pace]), [
     ['late', 'sevenDay', false, 24.7, 'headroom'], ['third', 'fiveHour', false, 100, 'on'], ['third', 'models.big', false, 12.4, 'headroom'], ['third', 'sevenDay', true, null, null]]);
   // The tick reads polls with peek(): the last answer, and no read started.
   const { createPoll } = await import('../apps/server/claude-usage.mjs');

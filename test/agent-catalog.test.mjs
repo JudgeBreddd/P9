@@ -15,10 +15,10 @@ const BEFORE = {
   PASS: { claude: ' --cli', codex: '', agy: '' },
   MODES: { claude: { Auto: 'auto', Manual: 'default', Plan: 'plan', 'Accept edits': 'acceptEdits', 'Bypass permissions': 'bypassPermissions' },
     codex: { 'Read-only': 'read-only', 'Workspace access': 'workspace-write', 'Auto review': 'agent', 'Full access': 'agent-full-access' },
-    agy: { Plan: 'plan', Default: 'default', 'Accept edits': 'accept-edits', Auto: 'auto', 'Bypass permissions': 'bypass' } },
+    agy: { Plan: 'plan', Default: 'default', 'Accept edits': 'accept-edits', Auto: 'auto' } },
   TIER: { claude: { Plan: 0, Manual: 1, 'Accept edits': 2, Auto: 3, 'Bypass permissions': 4 },
     codex: { 'Read-only': 0, 'Workspace access': 2, 'Auto review': 3, 'Full access': 4 },
-    agy: { Plan: 0, Default: 1, 'Accept edits': 2, Auto: 3, 'Bypass permissions': 4 } },
+    agy: { Plan: 0, Default: 1, 'Accept edits': 2, Auto: 3 } },
   NARROW: { claude: 'plan', codex: 'read-only', agy: 'plan' },
   START: { claude: 'default', codex: 'agent', agy: 'default' },
   AUTO: { claude: 'Auto', codex: 'Auto review', agy: 'Accept edits' },
@@ -66,8 +66,8 @@ test('CAT-1: GET /agents through a real daemon serves each agent, its modes and 
   const { agents } = JSON.parse(answer.text);
   assert.deepEqual(agents.map((a) => [a.id, a.name]), [['claude', 'Claude Code'], ['codex', 'Codex'], ['agy', 'Antigravity']]);
   for (const a of agents) {
-    // r3 3: AGY offers only its start mode (and the start-only Bypass) until its own session has listed what this computer allows.
-    const names = a.id === 'agy' ? ['Default', 'Bypass permissions'] : Object.keys(BEFORE.MODES[a.id]);
+    // r3 3: AGY offers only its start mode until its own session has listed what this computer allows.
+    const names = a.id === 'agy' ? ['Default'] : Object.keys(BEFORE.MODES[a.id]);
     assert.deepEqual(a.modes.map((m) => [m.name, m.tier]), names.map((name) => [name, BEFORE.TIER[a.id][name]]));
     assert.deepEqual([a.start, a.auto, a.narrow], { claude: ['Manual', 'Auto', 'Plan'], codex: ['Auto review', 'Auto review', 'Read-only'], agy: ['Default', 'Accept edits', 'Plan'] }[a.id]);
     // CAT-1e: the setup wizard's name, pick line, sign-in line and sign-in kind, read from here (no list of its own).
