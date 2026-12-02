@@ -960,6 +960,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // MCP tools' own update() with its guards. File protection asks first: the form sends confirm once the user agreed.
   const editing = async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); };
   app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));
+  // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) and Bento
+  // keeps it in the browser; the agent lock does not, since the drag is the user's own.
+  const boardLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  app.post('/mission/board', boardLimit, editing, async (c) => {
+    const body = (await json(c)) ?? {};
+    if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'board,space') return c.json({ error: 'request-refused' }, 400);
+    const { error, ...result } = await mcp.saveBoard(body.space, body.board);
+    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict'].includes(error) ? 409 : 400);
+  });
   // Tile art (apps/server/icons.mjs): site icons fetched from the sites themselves, program icons, and the user's pictures,
   // all as data: URIs for <img>. Desktop only; the phone lists links and shows no tiles.
   const icons = createIcons({ dir: ownership ?? state, workspace, registry: () => settings.registry });

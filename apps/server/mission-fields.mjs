@@ -272,6 +272,64 @@ export const SECTION = {
     doc: 'How wide the section\'s column is, 1 to 6, against the other columns (2 is twice as wide as 1). A column takes the largest span of the sections placed in it, 1 when none has one. '
       + 'Only for a placed section (col1 to col6). While no section has span and only col1 to col3 are used, the columns keep P9\'s own widths. The phone ignores it.', example: 2 },
 };
+
+// The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
+// board is 24 columns wide; a tile is named by its key (BOARD_KEYS). Bento, place_tile and the file all use this shape.
+export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
+export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, notifications, waiting, apps or primary>, '
+  + 'folder:<group>:<widget folder> (folder:ekiben:<slug> a community widget, folder:tezukuri:<slug> one made here)';
+export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
+export const BOARD_EXAMPLE = { active: 'Main', layouts: [
+  { name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 8, h: 6 }, 'section:ops': { x: 8, y: 0, w: 16, h: 6, s: 's1' } }, hidden: ['p9:usage'],
+    sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }] },
+  { name: 'School', items: {}, hidden: [], sections: [] }] };
+const boardName = (value) => typeof value === 'string' && value.trim().length >= 1 && value.length <= BOARD.name;
+const boardKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
+const nat = (value) => Number.isSafeInteger(value) && value >= 0;
+// What is wrong with a tile's place, in words, or undefined.
+export function placeProblem(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return 'a place is an object { x, y, w, h, s? }';
+  if (!['x', 'y', 'w', 'h'].every((k) => nat(p[k]))) return 'x, y, w and h are whole numbers from 0';
+  if (p.w < 1 || p.x + p.w > BOARD.columns) return 'w is at least 1 and x + w at most ' + BOARD.columns + ' (the board is ' + BOARD.columns + ' columns)';
+  if (p.h < 1 || p.h > BOARD.maxH) return 'h is 1 to ' + BOARD.maxH;
+  if (p.y > BOARD.maxY) return 'y is at most ' + BOARD.maxY;
+  if (p.s !== undefined && !(typeof p.s === 'string' && BOARD_SECTION.test(p.s))) return 's is a section id of this layout (main or s1, s2, ...)';
+  return undefined;
+}
+// The first thing wrong with a board, in words, or undefined when Bento can draw it.
+export function boardProblem(board) {
+  if (!board || typeof board !== 'object' || Array.isArray(board)) return 'board is an object { active, layouts }';
+  if (!Array.isArray(board.layouts) || !board.layouts.length || board.layouts.length > BOARD.layouts) return 'layouts is a list of 1 to ' + BOARD.layouts + ' layouts';
+  const names = new Set();
+  for (const [n, l] of board.layouts.entries()) {
+    const at = 'layout ' + (n + 1) + ': ';
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return at + 'a layout is an object { name, items, hidden, sections }';
+    if (!boardName(l.name)) return at + 'name is 1 to ' + BOARD.name + ' characters';
+    if (names.has(l.name.trim())) return at + 'another layout is already named ' + l.name.trim();
+    names.add(l.name.trim());
+    if (!l.items || typeof l.items !== 'object' || Array.isArray(l.items)) return at + 'items is an object of tile key to place';
+    const keys = Object.keys(l.items);
+    if (keys.length > BOARD.tiles) return at + 'at most ' + BOARD.tiles + ' tiles';
+    for (const key of keys) {
+      if (!boardKey(key)) return at + 'a tile key is 1 to 200 characters';
+      const wrong = placeProblem(l.items[key]);
+      if (wrong) return at + key + ': ' + wrong;
+    }
+    if (l.hidden !== undefined && !(Array.isArray(l.hidden) && l.hidden.length <= BOARD.tiles && l.hidden.every(boardKey))) return at + 'hidden is a list of tile keys';
+    if (l.sections !== undefined) {
+      if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
+      const ids = new Set();
+      for (const s of l.sections) {
+        if (!s || typeof s !== 'object' || !BOARD_SECTION.test(s.id ?? '') || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
+        ids.add(s.id);
+        if (s.name !== undefined && !boardName(s.name)) return at + 'a section name is 1 to ' + BOARD.name + ' characters';
+        if (s.folded !== undefined && typeof s.folded !== 'boolean') return at + 'folded is true or false';
+      }
+    }
+  }
+  if (board.active !== undefined && !(typeof board.active === 'string' && names.has(board.active.trim()))) return 'active names one of the layouts';
+  return undefined;
+}
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).
 export const SPACE_FILE = 'mission-space.json';
 // A scratch space's name (threat model row 71) becomes <settings folder>/spaces/<name>.json, so it is checked before any
@@ -348,6 +406,19 @@ export function jsonSchema(fields, extra = {}, closed = false) {
 }
 
 const list = (items, description) => ({ type: 'array', items, description });
+const PLACE_SCHEMA = { type: 'object', required: ['x', 'y', 'w', 'h'], properties: { x: { type: 'integer', minimum: 0, maximum: BOARD.columns - 1 }, y: { type: 'integer', minimum: 0, maximum: BOARD.maxY },
+  w: { type: 'integer', minimum: 1, maximum: BOARD.columns }, h: { type: 'integer', minimum: 1, maximum: BOARD.maxH }, s: { type: 'string', pattern: BOARD_SECTION.source, description: 'The board section it sits in.' } } };
+const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Optional. The Bento board\'s layouts, so the board follows the space to another machine (#661). '
+  + 'The board is ' + BOARD.columns + ' columns wide (x + w at most ' + BOARD.columns + '). A tile is named by its key: ' + BOARD_KEYS + '. A tile with no place takes a free one. '
+  + 'A bad board is named by validate_space and left out; Bento then keeps the layout it has. place_tile moves one tile.',
+  properties: { active: { type: 'string', description: 'The name of the layout shown.' },
+    layouts: { type: 'array', minItems: 1, maxItems: BOARD.layouts, items: { type: 'object', required: ['name', 'items'], properties: {
+      name: { type: 'string', minLength: 1, maxLength: BOARD.name },
+      items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
+      hidden: { type: 'array', maxItems: BOARD.tiles, items: { type: 'string' }, description: 'Tile keys taken off this layout.' },
+      sections: { type: 'array', maxItems: BOARD.sections, description: 'Named bands of the board; a tile joins one with s.',
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } } } } } },
+  example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));
 export const SCHEMAS = {
@@ -359,7 +430,7 @@ export const SCHEMAS = {
     + 'and a section repeating an earlier one\'s id, is dropped (titles may repeat) and listed as invalid. An unknown field of a section or an item is listed by name and kept as it is.',
     properties: { sections: list(jsonSchema(SECTION, { buttons: { items: jsonSchema(RECORD) }, logs: { items: jsonSchema(LOG) }, folders: { items: jsonSchema(FOLDER) },
       data: { items: jsonSchema(DATA) }, cards: { items: jsonSchema(CARD) }, links: { items: jsonSchema(WEBLINK) }, checklists: { items: jsonSchema(CHECKLIST) },
-      widgets: { items: { type: 'string', enum: WIDGETS } } }), 'Sections in order.') } },
+      widgets: { items: { type: 'string', enum: WIDGETS } } }), 'Sections in order.'), board: BOARD_SCHEMA } },
 };
 
 // describe_mission's answer (threat model row 68): constants only, never the user's files, so it is safe for any chat.
@@ -379,7 +450,8 @@ export function describeMission() {
       + 'A data tile\'s or card\'s script is stopped at 10 s; refresh (seconds) on its section runs it less often. For a slower check, have a timer or cron job write its result to a file, '
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
-      + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one.',
+      + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.space.properties.board): move, size or hide one tile with place_tile; the user\'s own drags save there too.',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };
