@@ -266,8 +266,12 @@ export function argRefusal(item, arg, index) {
 const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 // Review #659 round 4: a list's archive folder as it is spelled on disk. The exact name wins; else (Windows) the one folder
 // matching without case, so _archive in the space finds an existing _Archive. A folder that is case-sensitive (NTFS allows
-// it per folder) holding both keeps the other one a normal subfolder. None there: the configured name.
-const archiveFolder = (entries, archive) => (entries.find((entry) => entry.dir && entry.name === archive) ?? entries.find((entry) => entry.dir && samePath(entry.name, archive)))?.name ?? archive;
+// it per folder) holding both keeps the other one a normal subfolder. Round 5: two folders matching without case and neither
+// exact is ambiguous, and the configured name is used (no wrong folder is picked). None there: the configured name.
+const archiveFolder = (entries, archive) => {
+  const dirs = entries.filter((entry) => entry.dir), loose = dirs.filter((entry) => samePath(entry.name, archive));
+  return dirs.find((entry) => entry.name === archive)?.name ?? (loose.length === 1 ? loose[0].name : archive);
+};
 export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // A folder P9 reaches outside the workspace (notes, threat model row 34; the Dev Focus root, row 41). One that holds the
 // workspace, the recovery folder, the home folder or one of `also` (a drive root holds them all), or sits inside recovery or
@@ -544,9 +548,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (target.error) return target;
     // Round 4: the archive folder by its name on disk, so the match read, the move and the path returned (which Undo sends
     // back) all agree with the folder itself.
+    // Linux spells a folder one way, so only Windows looks. Undo takes the folder the path names when it is there with that
+    // exact spelling (round 5: a new _archive beside _Archive cannot turn Undo of _Archive/a.md onto another a.md).
+    // ponytail: Windows Archive lists the base folder here and again in folderFiles; one more directory read per click.
     let entries = [];
-    try { entries = await listDirectory(target.root, base, SPACE); } catch {}
-    const box = inBase(archiveFolder(entries, item.archive));
+    if (windows) try { entries = await listDirectory(target.root, base, SPACE); } catch {}
+    const named = path.posix.basename(path.posix.dirname(body.path));
+    const box = inBase(body.back && entries.some((entry) => entry.dir && entry.name === named) ? named : archiveFolder(entries, item.archive));
     const from = body.back ? box : base, to = body.back ? base : box;
     const source = (from ? from + '/' : '') + name, moved = (to ? to + '/' : '') + name;
     // Review #659 4: with File protection on, the space and script registry are read-only to P9, and a move is a write.
