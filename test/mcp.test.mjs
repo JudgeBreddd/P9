@@ -717,6 +717,7 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.match((await tool('place_tile', { tile: 'p9:usage', x: 20 })).detail, /x \+ w at most 24/);
   assert.match((await tool('place_tile', { tile: 'p9:usage', section: 's9' })).detail, /no board section s9/);
   assert.equal((await tool('place_tile', { tile: 'p9:usage', h: 1.5 })).error, 'request-refused');
+  for (const tile of ['__proto__', 'constructor']) assert.equal((await tool('place_tile', { tile, x: 0, y: 0, w: 2, h: 2 })).error, 'request-refused', tile + ' is no tile key');
   assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', hidden: true })).hidden, true);
   assert.deepEqual((await space()).board.layouts[0].hidden, ['p9:usage']);
   assert.equal((await tool('place_tile', { tile: 'p9:usage', hidden: false })).hidden, false);

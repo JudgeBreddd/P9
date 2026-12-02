@@ -293,7 +293,7 @@ export function placeProblem(p) {
   if (p.w < 1 || p.x + p.w > BOARD.columns) return 'w is at least 1 and x + w at most ' + BOARD.columns + ' (the board is ' + BOARD.columns + ' columns)';
   if (p.h < 1 || p.h > BOARD.maxH) return 'h is 1 to ' + BOARD.maxH;
   if (p.y > BOARD.maxY) return 'y is at most ' + BOARD.maxY;
-  if (p.s !== undefined && !(typeof p.s === 'string' && BOARD_SECTION.test(p.s))) return 's is a section id of this layout (main or s1, s2, ...)';
+  if (p.s !== undefined && !(typeof p.s === 'string' && BOARD_SECTION.test(p.s))) return 's is a section id (main or s1, s2, ...)';
   return undefined;
 }
 // The first thing wrong with a board, in words, or undefined when Bento can draw it.

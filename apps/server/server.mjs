@@ -967,7 +967,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const body = (await json(c)) ?? {};
     if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'board,space') return c.json({ error: 'request-refused' }, 400);
     const { error, ...result } = await mcp.saveBoard(body.space, body.board);
-    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict'].includes(error) ? 409 : 400);
+    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
   // Tile art (apps/server/icons.mjs): site icons fetched from the sites themselves, program icons, and the user's pictures,
   // all as data: URIs for <img>. Desktop only; the phone lists links and shows no tiles.

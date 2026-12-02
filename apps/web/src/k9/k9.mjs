@@ -110,7 +110,7 @@ export async function mountK9(outer, opts = {}) {
   // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's. A change the file has
   // not taken yet keeps the browser's copy while the file still holds the board that change started from.
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  let boardSeen = boardText(data.board), boardT = null, boardNoted = false, sending = 0;
+  let boardSeen = boardText(data.board), boardT = null, boardNoted = null, sending = 0, saves = 0;
   const base = fileBoard ? boardBase(storage, space) : null, fromFile = fileBoard && boardOf(data.board, sq());
   if (base !== null && base !== boardSeen) setBoardBase(storage, space, null); // the file changed since: it wins
   let st = (fromFile && base !== boardSeen ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
@@ -182,15 +182,17 @@ export async function mountK9(outer, opts = {}) {
     boardT = null;
     const board = structuredClone(st), text = boardText(board);
     if (text === boardSeen) { setBoardBase(storage, space, null); return; }
-    sending += 1;
+    sending += 1; saves += 1;
     const r = await Promise.resolve().then(() => bridge.mission('board', { space, board })).catch(() => null);
     sending -= 1;
     if (r?.status === 200) {
-      boardSeen = text;
-      if (boardText(st) === text) setBoardBase(storage, space, null);
-    } else if (r?.status === 403 && !stopped && !boardNoted) {
-      boardNoted = true;
-      say('Layout kept in this browser only: File protection is on, so P9 does not write the space file.');
+      boardSeen = text; boardNoted = null;
+      // A change made while this one was on its way: it now starts from the board the file holds.
+      setBoardBase(storage, space, boardText(st) === text ? null : text);
+    } else if (!stopped && r?.body?.error !== 'no-space') { // no space file: the board just lives in the browser
+      const why = r?.status === 403 ? 'File protection is on, so P9 does not write the space file.'
+        : 'P9 did not save it to the space file (' + (r?.body?.error ?? 'no answer') + ').';
+      if (boardNoted !== why) { boardNoted = why; say('Layout kept in this browser only: ' + why); } // once a reason, until a save works
     }
   };
   const persist = () => {
@@ -1273,11 +1275,15 @@ export async function mountK9(outer, opts = {}) {
   async function refresh() {
     if (stopped || reading) return;
     reading = true; lastRead = Date.now();
+    const calm = !boardT && !sending, gen = saves;
     const a = await Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
     reading = false;
     if (stopped || a?.status !== 200 || !a.body || typeof a.body !== 'object') return; // a failed read keeps what is shown
+    // A read that began before this page's last save holds the board from before it: keep the board the save left.
+    const fresh = calm && gen === saves && !boardT && !sending;
+    if (fileBoard && !fresh) a.body.board = JSON.parse(boardSeen);
     // The board changed outside this page (an agent's place_tile, another machine): redraw as for any other change.
-    const boardMoved = fileBoard && !boardT && !sending && boardText(a.body.board) !== boardSeen;
+    const boardMoved = fileBoard && fresh && boardText(a.body.board) !== boardSeen;
     if (keyOf(a.body) === seen && !boardMoved) { data.scripts = a.body.scripts; next = null; return; }
     next = a.body;
     if (next.spaceName !== space || !busy()) apply();

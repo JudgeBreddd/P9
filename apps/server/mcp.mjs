@@ -283,7 +283,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   // The Bento board (#661). place_tile changes one tile's place; a board that is there but bad is named, never replaced.
   function placeTile({ tile, layout, x, y, w, h, hidden, section, hash }) {
     const box = { x, y, w, h };
-    if (typeof tile !== 'string' || !tile || tile.length > 200 || /[\x00-\x1f\x7f]/.test(tile) || (layout !== undefined && !words(layout))
+    if (typeof tile !== 'string' || !tile || tile.length > 200 || tile in Object.prototype || /[\x00-\x1f\x7f]/.test(tile) || (layout !== undefined && !words(layout))
       || Object.values(box).some((n) => n !== undefined && !(Number.isSafeInteger(n) && n >= 0)) || (hidden !== undefined && typeof hidden !== 'boolean')
       || (section !== undefined && section !== null && !(typeof section === 'string' && BOARD_SECTION.test(section)))) {
       return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null' };
@@ -301,7 +301,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         at = { name, items: {}, hidden: [], sections: [] };
         board.layouts.push(at);
       }
-      const old = at.items[tile];
+      const old = Object.hasOwn(at.items, tile) ? at.items[tile] : undefined;
       if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
         if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
         const place = { ...old, ...Object.fromEntries(Object.entries(box).filter(([, n]) => n !== undefined)) };
@@ -324,7 +324,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   async function saveBoard(space, board) {
     if (!(space === null || spaceName(space)) || (board !== null && boardProblem(board) !== undefined)) return { error: 'request-refused', ...(board !== null ? { detail: boardProblem(board) } : {}) };
     if ((current()?.space_name ?? null) !== space) return { error: 'space-changed', detail: 'Mission shows another space now.' };
-    if (space === null && !current()?.space) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
+    // A scratch space deleted while Mission still names it is not made again just for a board.
+    if (space === null ? !current()?.space : !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
     return drafting.run(space ?? '', () => edit('space', undefined, (data) => {
       if (board === null) delete data.board; else data.board = board;
       return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
