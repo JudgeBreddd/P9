@@ -1060,6 +1060,8 @@ function firstStart() {
 $('#brandBtn').onclick = () => setFocus('chat');
 
 /* ---------- first-run setup wizard (v0.1.3 C1; threat model rows 17, 31, 32) ---------- */
+// Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; one line while it is missing.
+const notInstalled = (name) => `<p class="warn sm" data-external-missing>${esc(name)} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>`;
 // Seven screens (approved before they shipped). It opens itself once, on the first start, before the walkthrough.
 // Skip, or the Set up card's x, moves the card into the Notification Center until all four checks pass ("4 auto and if its
 // skipped, add it to notifications that goes away when its completed"). Nothing is stored but the skip: an open re-reads
@@ -1102,7 +1104,7 @@ function wizRender() {
       // Review 670 #2: only the agents P9 ships are set up from its own copy; an external one (AGY) is the owner's install.
       + (shipped.length || !on.length ? `<p class="muted sm">Continue sets up ${shipped.length > 1 ? (shipped.length > 2 ? 'all ' + shipped.length : 'both') : shipped.length ? short(shipped[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>` : '')
       // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; say so while it is missing.
-      + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => `<p class="warn sm" data-external-missing>${esc(name)} does not come with P9 and is not installed on this computer: install it, then sign in to it once in a terminal. P9 finds it on the next refresh.</p>`).join('')
+      + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => notInstalled(name)).join('')
       + (note?.error ? fail(note.error, note.detail) : '');
     next = on.length ? btn('install', note?.error ? 'Continue without it' : 'Continue', 'default') : '<span class="muted sm">Pick one to go on, or Skip.</span>' + btn('install', 'Continue', 'default').replace('<button', '<button disabled');
   } else if (key === 'agents') {
@@ -1125,7 +1127,7 @@ function wizRender() {
             : ended ? `<p class="warn sm">${name} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>` : '')
           // D8: its own sign-in command in a P9 terminal, run by the CLI P9 ships (item 15). Nothing runs before Enter.
           + (s[a + 'Cli'] && !on && !l.running && !external ? `<div class="set-row"><span class="muted sm">Or sign in with ${name}'s own command in a P9 terminal.</span><span class="spacer"></span>${btn('term:' + a + ':login', 'Sign in in a terminal')}</div>` : '')
-          + (external && !s[a + 'Cli'] ? `<p class="warn sm" data-external-missing>${esc(name)} is not installed on this computer: it does not come with P9. Install it, then sign in to it once in a terminal.</p>` : '')
+          + (external && !s[a + 'Cli'] ? notInstalled(name) : '')
           + (W.note[a]?.error ? fail(W.note[a].error, W.note[a].detail) : '');
       }).join('');
     if (!d.agents) next = '<span class="muted sm">Sign in to one to go on, or Skip.</span>' + btn('next', 'Next', 'default').replace('<button', '<button disabled');

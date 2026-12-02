@@ -161,13 +161,14 @@ test('plan limits and the welcome check read CODEX_HOME and CLAUDE_CONFIG_DIR wh
   // P8: Codex signed out (no auth.json): its old sessions give no figure, and Usage says not logged in.
   await rm(path.join(dirs.codex, 'auth.json'));
   const out = (await get('/usage')).limits;
-  assert.deepEqual([out.codex, out.signedOut, out.claude.fiveHour.usedPercent], [null, ['codex', 'agy'], 55]);
+  assert.deepEqual([out.codex, out.signedOut, out.claude.fiveHour.usedPercent], [null, ['codex'], 55]);
   assert.deepEqual(limitLine('Codex', out.codex, undefined, out.signedOut.includes('codex')), { name: 'Codex', text: 'Codex not logged in', stale: true });
-  assert.deepEqual(limits.signedOut, ['agy'], 'signed in claude/codex, only agy is named signed out');
+  // r3 4: agy is not installed on the test machine, so it has no usage row and is not named signed out.
+  assert.deepEqual([limits.signedOut, 'agy' in limits], [[], false], 'an absent agy is left out, not named signed out');
   // CAT-1a: Claude's sign-in file missing proves nothing (the keychain), so Claude is never named signed out.
   await rm(path.join(dirs.claude, '.credentials.json'));
   const both = (await get('/usage')).limits;
-  assert.deepEqual([both.codex, both.signedOut, both.claude.fiveHour.usedPercent], [null, ['codex', 'agy'], 55]);
+  assert.deepEqual([both.codex, both.signedOut, both.claude.fiveHour.usedPercent], [null, ['codex'], 55]);
   // Unset (or empty), the defaults under home.
   assert.deepEqual(agentDirs('/h', {}), { claudeDir: '/h/.claude', claudeJson: '/h/.claude.json', codexHome: '/h/.codex', agyDir: '/h/.gemini/antigravity-cli' });
   assert.deepEqual(agentDirs('/h', { CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' }), agentDirs('/h', {}));
