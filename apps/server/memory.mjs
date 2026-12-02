@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import SECRETS from './secret-rules.mjs';
+import { AGENT_IDS } from './agents.mjs';
 
 export const SCHEMA = 2; // PRAGMA user_version of memory.db; another value is set aside and rebuilt
 export const CAPTURE = 3; // bump when capture() changes what it writes: the next start rebuilds from the ledger
@@ -156,7 +157,7 @@ export function capture(state, row, ctx) {
   if (turn && !ENDS.has(row.type) && !(row.type === 'user' && !data.steered)) turn.last = at;
   switch (row.type) {
     case 'created':
-      chat.provider = ['claude', 'codex'].includes(data.provider) ? data.provider : null;
+      chat.provider = AGENT_IDS.includes(data.provider) ? data.provider : null;
       chat.cwd = typeof data.folder === 'string' ? path.resolve(ctx.workspace, data.folder) : ctx.workspace;
       chat.explicit = projectId(data.project);
       break;

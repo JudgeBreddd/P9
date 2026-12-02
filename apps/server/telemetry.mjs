@@ -16,8 +16,9 @@ import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { open as openFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { AGENT_IDS } from './agents.mjs';
 
-export const SCHEMA = 2; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt (2: profile, side_calls, A3)
+export const SCHEMA = 3; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt (3: agy provider in CHECK)
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
 // the whole history (usage-turns.mjs says 'rebuilding'); a start that finds 0 replays into it and then sets SCHEMA.
 export const DERIVER = 2; // bump when derive() changes what it writes, so rows say which rules made them (2: counted, profile, side_calls)
@@ -29,7 +30,7 @@ const STOPS = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancel
 // chat.mjs's own error messages, by their fixed start; anything else from the agent is 'agent-error' (its text is not kept).
 const ERRORS = [['Mode ', 'mode-failed'], ['This agent does not offer that model', 'model-unknown'], ['The model could not be set', 'model-failed'],
   ['This agent does not offer that setting', 'config-unknown'], ['This agent does not take images', 'images-unsupported'],
-  ['Claude Code is not signed in', 'sign-in'], ['Codex is not signed in', 'sign-in']];
+  ['Claude Code is not signed in', 'sign-in'], ['Codex is not signed in', 'sign-in'], ['Antigravity (AGY) is not signed in', 'sign-in']];
 const CODES = ['agent-error', 'exited', 'config-failed', ...new Set(ERRORS.map(([, code]) => code))];
 const USAGE = [['inputTokens', 'input_tokens'], ['outputTokens', 'output_tokens'], ['cachedReadTokens', 'cached_read_tokens'],
   ['cachedWriteTokens', 'cached_write_tokens'], ['thoughtTokens', 'thought_tokens'], ['totalTokens', 'total_tokens']];
@@ -57,7 +58,7 @@ CREATE TABLE IF NOT EXISTS turns (
   steers INTEGER NOT NULL,
   stop_reason TEXT CHECK (stop_reason IN (${list(STOPS)})),
   error_code TEXT CHECK (error_code IN (${list(CODES)})),
-  provider TEXT CHECK (provider IN ('claude', 'codex')),
+  provider TEXT CHECK (provider IN (${list(AGENT_IDS)})),
   model TEXT CHECK (length(model) <= 64 AND model NOT GLOB '*[^][A-Za-z0-9._:-]*'),
   model_source TEXT NOT NULL CHECK (model_source IN ('set', 'carried', 'missing')),
   profile INTEGER NOT NULL CHECK (profile IN (0, 1)),
@@ -92,7 +93,7 @@ export function project(event) {
   const base = { cursor: Number(event.cursor), conversation: String(event.conversation), type, at: Number(event.at) };
   switch (type) {
     case 'user': return { ...base, steered: Boolean(data.steered) };
-    case 'created': return { ...base, provider: ['claude', 'codex'].includes(data.provider) ? data.provider : null,
+    case 'created': return { ...base, provider: AGENT_IDS.includes(data.provider) ? data.provider : null,
       // '' is the chat's default workspace: it gets an id of its own, so NULL means only "unknown".
       folder: typeof data.folder === 'string' ? createHash('sha256').update(data.folder).digest('hex').slice(0, 16) : null,
       profile: Boolean(data.profile) }; // a provider profile's chat: another service, so its tokens get no Claude price (A3)

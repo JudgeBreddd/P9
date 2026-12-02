@@ -54,7 +54,7 @@ export function setupRoutes(outer) {
       tmux: outer.terminals.socket ? await outer.terminals.list().then(() => true, (error) => error.message !== 'tmux-not-found') : null,
       ...await signedIn(),
       // D8: each agent's own CLI, for a terminal and Hand off (chats use the CLI the adapter ships, so they work without it).
-      claudeCli: await onPath('claude'), codexCli: await onPath('codex'),
+      claudeCli: await onPath('claude'), codexCli: await onPath('codex'), agyCli: await onPath('agy'),
       // Item 15: every dependency, its reason and, for a system package, the admin command (deps.mjs).
       dependencies: await wizardDependencies() });
   });

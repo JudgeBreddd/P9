@@ -382,7 +382,7 @@ const planOn = s => { const p = pickerOf(s, 'collab'); return !!p && pickVal(s, 
 // (s.mode stays that mode; choosing any other mode turns plan off); Claude's is its own plan mode.
 // The modes are the catalog's (helpers modes, CAT-2); MENU_FIRST only puts the ones it names first, so a mode it does not
 // know is still offered, after them. Codex's Plan is not a catalog mode (MENU_LAST), so it is added last.
-const MENU_FIRST = { claude: ['Manual', 'Auto', 'Accept edits', 'Plan'] }, MENU_LAST = { codex: ['Plan'] };
+const MENU_FIRST = { claude: ['Manual', 'Auto', 'Accept edits', 'Plan'], agy: ['Default', 'Auto', 'Accept edits', 'Plan'] }, MENU_LAST = { codex: ['Plan'] };
 const modeMenu = a => [...partOrder(MENU_FIRST[a], modes[a] ?? []), ...(MENU_LAST[a] ?? [])];
 const modeNow = s => planOn(s) ? 'Plan' : s.mode;
 const modeShown = s => s.modeNext || modeNow(s);

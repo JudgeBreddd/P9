@@ -106,7 +106,8 @@ async function codexFiles(codexHome) {
 // Code keeps .claude.json inside CLAUDE_CONFIG_DIR when that is set, and beside the folder (in home) when it is not.
 export const agentDirs = (home, env = process.env) => ({
   claudeDir: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), claudeJson: path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
-  codexHome: env.CODEX_HOME || path.join(home, '.codex') });
+  codexHome: env.CODEX_HOME || path.join(home, '.codex'),
+  agyDir: env.AGY_CONFIG_DIR || path.join(home, '.gemini', 'antigravity-cli') });
 
 // P5: Claude Code compacts a chat once it holds CLAUDE_CODE_AUTO_COMPACT_WINDOW tokens when that is set (in its own
 // environment or its settings.json "env"), so that is the chat's real window; the agent reports the model's full one.
@@ -125,6 +126,12 @@ export const READERS = Object.freeze({
   'codex-files': async ({ home, polled, codexHome = agentDirs(home).codexHome }) => {
     const files = await codexFiles(codexHome), asked = codexPolledLimits(polled);
     return asked && (!files || asked.asOf >= files.asOf) ? asked : files;
+  },
+  // Antigravity (AGY): no local rate-limit file; uses any live reading emitted during a session.
+  'agy-live': ({ live }) => {
+    if (!live || !Number.isFinite(live.at)) return null;
+    const windows = claudeWindows(live.windows);
+    return windows ? { ...windows, asOf: live.at } : null;
   },
 });
 

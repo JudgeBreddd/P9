@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { windowsStateRoot } from './windows.mjs';
-import { AGENT_IDS, PASS, WHY } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, PASS, WHY } from './agents.mjs';
 
 export const AGENTS = AGENT_IDS; // CAT-1: the catalog's agents
 // What each launcher runs with node. Claude: the adapter, whose --cli hands everything else to the CLI it ships. Codex:
@@ -50,6 +50,7 @@ export async function placeAgents(agents, { platform = process.platform, bin = b
   await mkdir(bin, { recursive: true, mode: 0o700 });
   const written = [];
   for (const agent of agents) {
+    if (!ADAPTER[agent]) continue;
     const file = path.join(bin, launcherName(agent, platform));
     const text = launcher(agent, node, cliEntry(agent, entry(agent)), platform);
     if (refresh && !await executable(file)) continue;

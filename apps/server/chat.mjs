@@ -30,7 +30,7 @@ import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
-import { AGENT_IDS, ADAPTER, SIGNED_OUT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -124,7 +124,7 @@ export const rawResults = OWN_RUNS.map((origin) => ({ type: 'result', origin }))
 const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 // The approval a P9 MCP tool asks for (run_script, answer_needs_you): the chat's own prompt, two buttons.
 const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
-export const adapterEntry = (provider) => fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url));
+export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
 // ACP's authRequired (code -32000) means the agent's own CLI on this computer is not signed in (GitHub issue #4: the
 // window showed only "Authentication required"). Say how to sign in; any other error passes through, cut to 500 chars.
@@ -1245,7 +1245,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
-  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider] : [process.execPath, adapterEntry(provider)];
+  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]
+    : ADAPTER[provider] ? [process.execPath, adapterEntry(provider)]
+    : [BINARY[provider], ...ACP_ARGS[provider]];
   // O47 (option B): the lists are read fresh once per daemon run, the first time a window or phone
   // asks for them, with no chat: start the agent, open a session, read its lists, end it. No prompt is ever sent, so no
   // model is called. Not while the agent lock is on. A failure (signed out, offline, slow) is quiet: the kept list stays
@@ -1307,6 +1309,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     async start(body) {
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !agentName(body.agent)) return refused(400, 'request-refused');
       const { agent } = body;
+      if (SIGN_IN_KIND[agent] === 'external') return refused(400, 'external-sign-in');
       if (closing) return refused(503, 'shutting-down');
       if (logins.has(agent) && logins.get(agent).exit === undefined) return refused(409, 'login-running');
       const [program, ...entry] = adapterOverride ? [process.execPath, adapterOverride, agent] : [process.execPath, adapterEntry(agent)];

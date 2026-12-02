@@ -10,8 +10,8 @@ import { daemon, http, authenticated, root } from './helpers.mjs';
 // Namespace import, so the asserts (not a missing export) are what fail on code without these.
 const ACP = agents.ACP ?? {}, TELL_START = agents.TELL_START ?? {};
 
-test('acp catalog: claude asks ACP 1 and starts quietly, codex asks ACP 2 and shows its start mode; acpAsk reads the catalog', () => {
-  assert.deepEqual(agents.CATALOG.map((a) => [a.id, ACP[a.id], TELL_START[a.id]]), [['claude', 1, false], ['codex', 2, true]]);
+test('acp catalog: claude asks ACP 1 and starts quietly, codex and agy ask ACP 2 and show their start mode; acpAsk reads the catalog', () => {
+  assert.deepEqual(agents.CATALOG.map((a) => [a.id, ACP[a.id], TELL_START[a.id]]), [['claude', 1, false], ['codex', 2, true], ['agy', 2, true]]);
   assert.ok(Object.isFrozen(ACP) && Object.isFrozen(TELL_START));
   for (const a of agents.CATALOG) {
     assert.equal(acpAsk(a.id, {}), ACP[a.id], a.id);
@@ -22,7 +22,7 @@ test('acp catalog: claude asks ACP 1 and starts quietly, codex asks ACP 2 and sh
 });
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
-const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ ...r, body: JSON.parse(r.text) }));
 
 test('acp catalog: a codex chat shows its start mode before it connects; a claude chat says its mode with the first prompt', { timeout: 60000 }, async (t) => {

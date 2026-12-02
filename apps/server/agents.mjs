@@ -40,6 +40,16 @@ export const CATALOG = Object.freeze([
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
+  entry({ id: 'agy', name: 'Antigravity', adapter: null, binary: 'agy', acpArgs: ['acp'], native: null, cliPass: '',
+    login: { args: [], command: 'agy' },
+    signIn: { kind: 'external', dir: 'agyDir', file: 'installation_id' },
+    modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
+      'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
+    acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
+    start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: null, staleMs: STALE, pool: 'agy', hideSignedOut: true },
+    signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
+    why: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start.",
+    short: 'AGY', pick: 'Antigravity (AGY), by Google. Uses your installed agy CLI and Google account.', account: 'Sign in once in a terminal by running agy with your Google account.' }),
 ]);
 
 const each = (pick) => Object.freeze(Object.fromEntries(CATALOG.map((a) => [a.id, pick(a)])));
@@ -58,6 +68,8 @@ export const PASS = each((a) => a.cliPass);
 export const SIGNED_OUT = each((a) => a.signedOut);
 export const WHY = each((a) => a.why);
 export const ADAPTER = each((a) => a.adapter);
+export const BINARY = each((a) => a.binary ?? null);
+export const ACP_ARGS = each((a) => Object.freeze([...(a.acpArgs ?? [])]));
 export const SIGN_IN = each((a) => a.signIn);
 // CAT-1b: 'browser', the CLI opens a page and the paste box takes a code; 'device-code', it prints a page and a one-time
 // code, listens on no port, and so works when the daemon runs on another computer.
@@ -71,7 +83,7 @@ export const RESULT_COPY = each((a) => a.resultCopy === true);
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 export const ENV = each((a) => a.env);
 // CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
-export const agentOfPackage = (folder) => CATALOG.find((a) => folder.startsWith(a.native))?.id ?? null;
+export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder.startsWith(a.native))?.id ?? null;
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
 export const publicAgents = () => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,

@@ -554,7 +554,7 @@ async function loadSetup(paths) {
 // The four checks the card counts. Off Linux tmux is null and counts as done: the dock's terminals are tmux there only.
 // pick (item 15): an agent installed or signed in; while it is false the wizard asks Claude, Codex or both first. The
 // card leaves it out: a missing pick is a missing sign-in too.
-function setupDone(s) { return { workspace: s.writable, pick: s.claudeCli || s.codexCli || s.claude || s.codex, agents: s.claude || s.codex, mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
+function setupDone(s) { return { workspace: s.writable, pick: s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy, agents: s.claude || s.codex || s.agy, mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
 function welSkipped() { try { return localStorage.getItem('p9-welcome-skipped') === '1'; } catch { return false; } }
 // Item 15: the agents the wizard offers, each with the one line that says what it needs. CAT-1e: GET /agents, read when
 // the wizard opens (W.agents; read again on each refresh until one answers). An older remote's has no short: its name then.
@@ -639,6 +639,7 @@ const WIZ_ERR = {
   'password-empty': ['Type your admin password first.', 'It is the one you use to sign in to this computer.'],
   'login-running': ['A sign-in is already running.', 'Finish it in your browser, or Cancel it and sign in again.'],
   'login-not-running': ['That sign-in has ended.', 'Sign in again.'],
+  'external-sign-in': ['This agent signs in outside P9.', 'Sign in with its own CLI in a terminal, then Retry.'],
   'no-sign-in-page': ['The sign-in has not shown its page yet.', 'Wait a few seconds, then try again.'],
   'request-refused': ['That code has characters a sign-in code never has.', 'Copy the code again from the browser and paste only the code.'],
   'shutting-down': ["P9's background service is restarting.", 'Retry in a few seconds.'],
