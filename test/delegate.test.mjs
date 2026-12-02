@@ -1272,7 +1272,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // While it answers: its own P9 tools only read (so no second question), and a message sent to it waits and does not
   // pin it in Plan.
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  pending = a.tool('ask_chat', { chat: B, text: 'late long' });
+  pending = a.tool('ask_chat', { chat: B, text: 'late gate' });
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.ask, at);
   assert.equal((await b.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('set_rules', { rules: 'x' })).error, 'answer-only');
@@ -1280,6 +1280,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // A narrower chat still sees the helper's own (wide) mode, not the answering turn's Plan, so its message is refused.
   assert.equal((await kid.tool('send_chat', { chat: B, text: 'mode' })).error, 'mode-escalation');
   assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'mode', mode: 'Accept edits' })).body.when, 'queue', 'the user\'s message waits for the answer to end');
+  fs.writeFileSync(path.join(path.resolve(instance.workspace, made.folder), 'late-go'), ''); // B's answer ends only now
   assert.equal((await pending).reply, 'late reply');
   await said(B, 'mode:acceptEdits', at);
 
