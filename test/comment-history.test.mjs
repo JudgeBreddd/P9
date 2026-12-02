@@ -130,7 +130,8 @@ const SKIP = ['node_modules', 'dist', 'out', 'build'];
 // The history-bearing source lines of a code file, as the parser attaches its comments: the leading and trailing
 // ranges of every node, so a // inside a string, a template, a regex or JSX text is never a comment. A range counts
 // each source line it spans whose slice of the comment matches; the Set holds a line to one count however many
-// ranges sit on it.
+// ranges sit on it. JSX text runs collect no ranges: the raw-text comment scan at a text boundary would read the
+// JSX text itself as a comment, and a real comment can never sit there.
 function commentLines(file, text) {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, /\.(?:jsx|tsx)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const starts = sf.getLineStarts(), ranges = new Map();
@@ -138,8 +139,8 @@ function commentLines(file, text) {
     for (const range of found ?? []) if (range.kind === ts.SyntaxKind.SingleLineCommentTrivia || range.kind === ts.SyntaxKind.MultiLineCommentTrivia) ranges.set(range.pos, range);
   };
   const visit = (node) => {
-    add(ts.getLeadingCommentRanges(text, node.pos));
-    add(ts.getTrailingCommentRanges(text, node.end));
+    if (node.kind !== ts.SyntaxKind.JsxText) add(ts.getLeadingCommentRanges(text, node.pos));
+    if (node.kind !== ts.SyntaxKind.JsxOpeningElement && node.kind !== ts.SyntaxKind.JsxOpeningFragment) add(ts.getTrailingCommentRanges(text, node.end));
     ts.forEachChild(node, visit);
   };
   visit(sf);
