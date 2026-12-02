@@ -227,6 +227,12 @@ if [ -d node_modules ] && { [ -e "$HOME/.config/systemd/user/p9-foundation.servi
   if [ -n "$background" ]; then write_start; echo "P9 is already installed here; a desktop's connect starts it."; exit 0; fi
   if [ -n "$headless" ]; then write_start; fi
   write_menu
+  for f in AGENTS.md CLAUDE.md; do
+    # The repository tracks both at its root since 0.1.9; a pull replaces an ignored local copy without asking.
+    if [ -e "$f" ] && ! git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+      echo "Before you update, move your own $f out of this folder: the update replaces it (see UPGRADE.md)."
+    fi
+  done
   echo "P9 is already installed. To update: git pull && pnpm install --frozen-lockfile && pnpm build && systemctl --user restart p9-foundation"
   exit 0
 fi
