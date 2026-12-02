@@ -2917,6 +2917,13 @@
     }
   },
   {
+    "name": "gridstack@14.1.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "699f41ea8adc362300e41bf712a6f10455dab5d0ed365af8f9fa57a3a1a151f6"
+    }
+  },
+  {
     "name": "h3@1.15.11",
     "license": "MIT",
     "files": {
