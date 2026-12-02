@@ -148,6 +148,32 @@ test('folder archive: moves one listed file into the archive folder and back, ne
   assert.ok((await readFile(path.join(ideas, 'big.md'))).equals(big));
 });
 
+// Review #659 round 3: Windows names are case-insensitive. With _archive configured and _Archive already on disk, the file
+// moves into _Archive, Undo with the path the archive returned brings it back, and a recursive list does not show it.
+test('folder archive: a mixed-case archive folder archives, undoes and stays out of the list on Windows', { skip: process.platform !== 'win32' && 'NTFS case rules' }, async (t) => {
+  const instance = await daemon(t, undefined, false, seed);
+  const ideas = path.join(instance.workspace, 'ideas');
+  await mkdir(path.join(ideas, '_Archive'));
+  let r = await archive(instance, { id: 'deep', path: 'ideas/a.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_Archive/a.md'], 'the path returned is the folder as it is spelled on disk');
+  assert.deepEqual(await names(path.join(ideas, '_Archive')), ['a.md']);
+  const listed = (await call(instance, '/mission/folder?id=deep')).body.files.map((f) => f.path);
+  assert.ok(!listed.some((p) => p.toLowerCase().includes('_archive')), JSON.stringify(listed));
+  r = await archive(instance, { id: 'deep', path: r.body.path, back: true });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/a.md']);
+  assert.deepEqual(await names(path.join(ideas, '_Archive')), []);
+  assert.equal(await readFile(path.join(ideas, 'a.md'), 'utf8'), '# a.md\n');
+  // A list with a match line reads the archived file before Undo: it reads it where it is.
+  r = await archive(instance, { id: 'matched', path: 'ideas/m.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_Archive/m.md']);
+  assert.deepEqual((await archive(instance, { id: 'matched', path: r.body.path, back: true })).status, 200);
+  // Undo names the folder exactly: another spelling of it is 404, and the file stays archived.
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/b.md' })).status, 200);
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/b.md', back: true })).status, 404);
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_Archive/b.md', back: true })).status, 200);
+  assert.deepEqual(await names(path.join(ideas, '_Archive')), []);
+});
+
 // A source folder that cannot lose a name (read-only) while the archive folder can gain one: the move is undone, so the file
 // is not left with two links. POSIX modes only, and root ignores them.
 test('folder archive: a failed move leaves one file, in its old place', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'POSIX modes, not root' }, async (t) => {

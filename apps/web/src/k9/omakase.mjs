@@ -18,7 +18,9 @@ export async function loadAgents(bridge) {
   const list = r?.status === 200 && Array.isArray(r.body?.agents) ? r.body.agents.filter((a) => /^[a-z0-9-]+$/.test(a?.id ?? '')) : [];
   const has = setup?.status === 200 && setup.body && typeof setup.body === 'object' ? setup.body : null;
   const installed = has ? list.filter((a) => has[a.id + 'Cli'] === true || has[a.id] === true) : [];
-  const use = installed.length ? installed : list;
+  // Review #660 round 2: signed-in agents first (setup's <id>), so the automatic pick never puts an agent that is only
+  // installed ahead of one that is signed in; every installed one stays in the list to pick.
+  const use = (installed.length ? installed : list).sort((a, b) => (has?.[b.id] === true) - (has?.[a.id] === true));
   if (use.length) AGENTS.splice(0, AGENTS.length, ...use.map((a) => ({ id: a.id, name: String(a.name || a.id).slice(0, 60) })));
   return AGENTS;
 }

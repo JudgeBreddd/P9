@@ -269,6 +269,14 @@ export function argRefusal(item, arg, index) {
 
 // One folder, as two absolute paths: Windows paths are compared without case (C:\Users and c:\users are one folder).
 const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+// Review #659 round 4: a list's archive folder as it is spelled on disk. The exact name wins; else (Windows) the one folder
+// matching without case, so _archive in the space finds an existing _Archive. A folder that is case-sensitive (NTFS allows
+// it per folder) holding both keeps the other one a normal subfolder. Round 5: two folders matching without case and neither
+// exact is ambiguous, and the configured name is used (no wrong folder is picked). None there: the configured name.
+const archiveFolder = (entries, archive) => {
+  const dirs = entries.filter((entry) => entry.dir), loose = dirs.filter((entry) => samePath(entry.name, archive));
+  return dirs.find((entry) => entry.name === archive)?.name ?? (loose.length === 1 ? loose[0].name : archive);
+};
 export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // A folder P9 reaches outside the workspace (notes, threat model row 34; the Dev Focus root, row 41). One that holds the
 // workspace, the recovery folder, the home folder or one of `also` (a drive root holds them all), or sits inside recovery or
@@ -505,11 +513,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       const folder = folders.shift();
       let entries;
       try { entries = await listDirectory(target.root, folder, SPACE); } catch { if (folder === base) return { status: 404, error: 'not-found' }; continue; }
+      const skip = folder === base && item.archive ? archiveFolder(entries, item.archive) : null;
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
         // A list's own archive folder is not walked: an archived file leaves the list.
-        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && !(folder === base && entry.name === item.archive)) folders.push(relative); }
+        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && entry.name !== skip) folders.push(relative); }
         else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs, ...(item.archive && folder === base ? { archive: true } : {}) });
       }
     }
@@ -539,28 +548,39 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const item = await folderItem(body.id);
     if (!item) return { status: 404, error: 'unknown-id' };
     if (!item.archive) return { status: 403, error: 'no-archive' };
-    const base = item.path ?? '', box = (base ? base + '/' : '') + item.archive, name = path.posix.basename(body.path);
-    const from = body.back ? box : base, to = body.back ? base : box;
-    if (path.posix.dirname(body.path) !== (from || '.') || name.startsWith('.') || !wildcard(item.pattern ?? '*', name)) return refused;
+    const base = item.path ?? '', name = path.posix.basename(body.path), inBase = (folder) => (base ? base + '/' : '') + folder;
+    if (!samePath(path.posix.dirname(body.path), (body.back ? inBase(item.archive) : base) || '.') || name.startsWith('.') || !wildcard(item.pattern ?? '*', name)) return refused;
     const target = item.root ? await namedRoot(item.root, { write: true }) : { root: workspace };
     if (target.error) return target;
-    const moved = (to ? to + '/' : '') + name;
+    // Round 4: the archive folder by its name on disk, so the match read, the move and the path returned (which Undo sends
+    // back) all agree with the folder itself.
+    // Linux spells a folder one way, so only Windows looks. Undo takes the folder the path names when it is there with that
+    // exact spelling (round 5: a new _archive beside _Archive cannot turn Undo of _Archive/a.md onto another a.md).
+    // ponytail: Windows Archive lists the base folder here and again in folderFiles; one more directory read per click.
+    let entries = [];
+    if (windows) try { entries = await listDirectory(target.root, base, SPACE); } catch {}
+    // Round 6: on Windows, Undo needs that exact folder; gone (renamed away) is 404, never another folder's file of that name.
+    const named = path.posix.basename(path.posix.dirname(body.path));
+    if (windows && body.back && !entries.some((entry) => entry.dir && entry.name === named)) return { status: 404, error: 'not-found' };
+    const box = inBase(body.back ? (windows ? named : item.archive) : archiveFolder(entries, item.archive));
+    const from = body.back ? box : base, to = body.back ? base : box;
+    const source = (from ? from + '/' : '') + name, moved = (to ? to + '/' : '') + name;
     // Review #659 4: with File protection on, the space and script registry are read-only to P9, and a move is a write.
-    if (configFile(target.root, body.path) || configFile(target.root, moved)) return { status: 403, error: 'registry-read-only' };
+    if (configFile(target.root, source) || configFile(target.root, moved)) return { status: 403, error: 'registry-read-only' };
     if (!body.back) {
       const list = await folderFiles(body.id);
       if (list.error) return list;
-      if (!list.files.some((file) => file.path === body.path && file.archive)) return { status: 404, error: 'not-found' };
+      if (!list.files.some((file) => file.path === source && file.archive)) return { status: 404, error: 'not-found' };
     } else if (item.match) {
       const line = item.match.trim();
       let held = false;
-      try { held = (await readFile(target.root, body.path, SPACE)).content.split('\n').some((text) => text.trim() === line); } catch {}
+      try { held = (await readFile(target.root, source, SPACE)).content.split('\n').some((text) => text.trim() === line); } catch {}
       if (!held) return { status: 404, error: 'not-found' };
     }
     stillAuthorized();
     try {
       if (!body.back) await createDirectory(target.root, box).catch((error) => { if (error.code !== 'EEXIST') throw error; });
-      await moveFile(target.root, body.path, moved);
+      await moveFile(target.root, source, moved);
     } catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code) || ['unsafe-file', 'path-changed'].includes(error.message)) return { status: 404, error: 'not-found' };

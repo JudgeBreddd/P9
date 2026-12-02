@@ -71,8 +71,15 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   assert.deepEqual([r.status, r.body.error], [413, 'too-large']);
   // Review #659 5: the route's own body limit stops a larger body before it is read as JSON (not the 12 MiB message limit).
   const raw = await http({ socketPath: instance.credentials.socketPath, route: '/mission/notes/attach', method: 'POST',
-    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: 'x'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 8192) });
+    // The size is declared and only a byte sent: the limit refuses on the header, before reading, so the test never writes
+    // into a socket the server already closed (EPIPE, dev space 2026-12-02).
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'content-length': String(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 8192) }, body: 'x' });
   assert.equal(raw.status, 413, raw.text.slice(0, 200));
+  // Round 2: the attach cap is picked before the 12 MiB message limit and the operation ledger read the body, so a body
+  // past both gets the attach route's own refusal, not the message limit's.
+  const past = await http({ socketPath: instance.credentials.socketPath, route: '/mission/notes/attach', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'content-length': String(13 * 1024 * 1024) }, body: 'x' });
+  assert.deepEqual([past.status, JSON.parse(past.text).error], [413, 'too-large'], past.text.slice(0, 200));
 
   // Review #659 2: a root saved as a link to another folder takes no new file, though it still lists.
   r = await call(instance, { root: 'linked', path: 'inbox/via-link.png', data: b64(PNG) });
