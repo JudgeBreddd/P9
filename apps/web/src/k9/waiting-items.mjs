@@ -81,10 +81,10 @@ export function groupWaiting(queue, limit, today) {
 export const oneLine = (text) => String(text ?? '').split(/\r\n|\r|\n|\u2028|\u2029/)
   .map((l) => l.replace(/[\x00-\x1f\x7f]/g, ' ').trim()).filter(Boolean).join(' / ');
 
-export const DECISIONS = [['claude', 'Hand to Claude'], ['park', `Park ${PARK_DAYS / 7} weeks`], ['drop', 'Drop']];
+export const DECISIONS = [['agent', 'Hand to Claude'], ['park', `Park ${PARK_DAYS / 7} weeks`], ['drop', 'Drop']];
 // A decision as the one-line answer written into the file.
 export function decisionText(kind, today) {
-  if (kind === 'claude') return 'Decision: hand to Claude';
+  if (kind === 'agent') return 'Decision: hand to Claude';
   if (kind === 'park') return `Decision: park until ${addDays(today, PARK_DAYS)}`;
   if (kind === 'drop') return 'Decision: drop';
   return '';

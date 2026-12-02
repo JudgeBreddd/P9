@@ -57,7 +57,7 @@ export function todoWords(verb, text, r) {
   return { ok: false, text: WORDS[code] ?? `Not saved (${code}).` };
 }
 
-// The rows, escaped. shown: the folds that are open ('snoozed', 'done'). say: the status line's { text, ok, undo }.
+// The rows, escaped. shown: the folds that are open: 'snoozed', 'done'. say: the status line's { text, ok, undo }.
 export function todoHtml(answer, esc, icon, shown = new Set(), say = null) {
   const g = todoGroups(answer), k = g.kinds;
   const btn = (verb, r, label, body, cls) => `<button type="button" class="${cls}" data-k9s="todo" data-verb="${verb}" data-f="${r.f}" data-n="${r.n}" aria-label="${esc(label + ': ' + r.text)}"`

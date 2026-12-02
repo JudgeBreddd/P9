@@ -233,8 +233,8 @@ function mountWaiting(box, inst, ctx) {
     // Answered items leave P9's queue; the tile drops them now (the board's next read of the overview agrees).
     if (saved.length) { const gone = new Set(saved); d.queue = queueOf(d).filter((q) => !gone.has(q.name)); redrawRows(); }
     let chatLine = '';
-    if (saved.length && send) {
-      const { how, chat } = await askAgent(bridge, claudePrompt(project, saved), { provider: 'claude', title: chatTitleFor(project) });
+    if (saved.length && send) { // askAgent's default: P9's first agent (Claude Code in P9's list)
+      const { how, chat } = await askAgent(bridge, claudePrompt(project, saved), { title: chatTitleFor(project) });
       chatLine = how === 'sent' ? ' · started a Claude chat' + (ctx.openChat ? `<button type="button" class="k9-action" data-k9w="chat" data-id="${esc(chat)}">${icon('out')}Open the chat</button>` : '')
         : ' · P9 could not start the Claude chat; the answers are saved';
     } else if (saved.length && sweep) chatLine = ` · the next sweep runs at ${sweepAt(today())}`;
@@ -265,7 +265,7 @@ function mountWaiting(box, inst, ctx) {
   function onInput(e) { if (e.target.dataset?.k9w === 'ans') answers.set(e.target.dataset.n, e.target.value); left(); }
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); return close(); }
-    if (e.key === 'Tab') { // the panel keeps focus while it is open (it covers the board's right side)
+    if (e.key === 'Tab') { // the panel keeps focus while it shows (it covers the board's right side)
       const all = [...side.querySelectorAll('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')];
       const first = all[0], last = all[all.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === side)) { e.preventDefault(); last?.focus(); }

@@ -6,16 +6,23 @@
 // after a reload with no change to K9's code.
 export const ASK_MAX = 500;
 
-// The agents P9 can start (P9's apps/server/agents.mjs CATALOG; compat/agents.test.mjs fails if P9's list changes).
-// Which one Omakase uses is picked in Edit layout and kept in this browser (builder 2026-11-29: "we can set a preferred
-// agent to use for Omakase").
-export const AGENTS = [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }];
+// The agents P9 can start, in P9's order: its own list (apps/server/agents.mjs CATALOG), read through p9.chat('agents')
+// (P9's GET /agents) by loadAgents when the board mounts, so no agent id is written here (P9's agent-literals check).
+// Until P9 answers the list is empty and Omakase offers the prompt to copy. Which one Omakase uses is picked in Edit
+// layout and kept in this browser; the first is the default.
+export const AGENTS = [];
+export async function loadAgents(bridge) {
+  const r = await Promise.resolve().then(() => bridge.chat('agents', {})).catch(() => null);
+  const list = r?.status === 200 && Array.isArray(r.body?.agents) ? r.body.agents.filter((a) => /^[a-z0-9-]+$/.test(a?.id ?? '')) : [];
+  if (list.length) AGENTS.splice(0, AGENTS.length, ...list.map((a) => ({ id: a.id, name: String(a.name || a.id).slice(0, 60) })));
+  return AGENTS;
+}
 export const AGENT_KEY = 'k9.omakase.agent.v1';
-export const agentName = (id) => AGENTS.find((a) => a.id === id)?.name ?? AGENTS[0].name;
+export const agentName = (id) => (AGENTS.find((a) => a.id === id) ?? AGENTS[0])?.name ?? 'an agent';
 export function loadAgent(storage) {
   let v = null;
   try { v = storage.getItem(AGENT_KEY); } catch { /* storage blocked */ }
-  return AGENTS.some((a) => a.id === v) ? v : AGENTS[0].id;
+  return AGENTS.some((a) => a.id === v) ? v : AGENTS[0]?.id ?? '';
 }
 export function saveAgent(storage, id) {
   if (!AGENTS.some((a) => a.id === id)) return false;
@@ -60,8 +67,8 @@ const ok = (r) => Number(r?.status) >= 200 && Number(r?.status) < 300;
 
 // -> { how: 'sent', chat } when P9 made the chat and sent the prompt; else { how: 'copy', chat? } (no p9.chat, or P9
 // refused; chat is set when the chat was made but the prompt was refused, so the user can paste it there).
-export async function askAgent(bridge, text, { provider = AGENTS[0].id, title = 'Omakase' } = {}) {
-  if (typeof bridge?.chat !== 'function') return { how: 'copy' };
+export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase' } = {}) {
+  if (typeof bridge?.chat !== 'function' || !provider) return { how: 'copy' };
   const call = (action, payload) => Promise.resolve().then(() => bridge.chat(action, payload)).catch(() => null);
   const made = await call('create', { provider, title });
   const chat = made?.body?.conversation;

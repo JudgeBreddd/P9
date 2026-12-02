@@ -30,7 +30,7 @@ export const badgeLevel = (x) => (['bad', 'warn'].includes(x?.level) ? x.level
     : /\b(due|today|tomorrow|soon|in [0-3] ?d(ays?)?)\b/i.test(String(x?.badge ?? '')) ? 'warn' : '');
 const badge = (x) => { const l = badgeLevel(x); return `<em${l ? ` data-l="${l}"` : ''}>${esc(x.badge)}</em>`; };
 
-const link = (x) => web(x.link)
+const titleHtml = (x) => web(x.link)
   ? `<a class="k9-link" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`
   : `<span>${esc(x.title)}</span>`;
 
@@ -45,7 +45,7 @@ export function shapeHtml(a, what = 'tile') {
   if (s.type === 'stat') return `<p class="k9-stat"><b>${esc(s.value)}</b>${s.unit ? `<span>${esc(s.unit)}</span>` : ''}</p>${s.label ? `<p class="k9-note">${esc(s.label)}</p>` : ''}`;
   if (s.type === 'list') {
     const rows = list(s.rows).filter((x) => x && typeof x === 'object');
-    return rows.length ? `<ul class="k9-rows">${rows.map((x) => `<li><div>${link(x)}${x.subtitle ? `<small>${esc(x.subtitle)}</small>` : ''}</div>`
+    return rows.length ? `<ul class="k9-rows">${rows.map((x) => `<li><div>${titleHtml(x)}${x.subtitle ? `<small>${esc(x.subtitle)}</small>` : ''}</div>`
       + `${x.badge !== undefined ? badge(x) : ''}</li>`).join('')}</ul>` : '<p class="k9-note">Nothing listed.</p>';
   }
   if (s.type === 'table') return `<div class="k9-table"><table><thead><tr>${list(s.columns).map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>`

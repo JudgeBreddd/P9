@@ -28,7 +28,7 @@ import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml } from './folder.mjs';
 import { GROUPS, groupOf, onBoard, shareDraft, draftText } from './ekiben.mjs';
-import { ASK_MAX, AGENTS, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
+import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, limitProblem } from './waiting-items.mjs';
@@ -105,6 +105,7 @@ export async function mountK9(outer, opts = {}) {
   const PHONE_FIT_MAX = 12; // rows: a phone tile grows to its content up to this, then scrolls inside
   let st = loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
+  if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, kept beside the layouts. A view never changes the saved (Normal) size.
   let views = loadViews(storage, space);
@@ -881,7 +882,7 @@ export async function mountK9(outer, opts = {}) {
   bandsEl.addEventListener('click', (e) => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true); // the press's own click
 
   outer.onclick = (e) => {
-    for (const open of outer.querySelectorAll('.k9-about:not([hidden])')) { // a click anywhere else closes an open (i) text
+    for (const open of outer.querySelectorAll('.k9-about:not([hidden])')) { // a click anywhere else closes an (i) text that is showing
       const host = open.closest(HOST);
       if (!host?.contains(e.target) || !e.target.closest('[data-k9="about"], .k9-about')) {
         open.hidden = true; host?.querySelector('[data-k9="about"]')?.setAttribute('aria-expanded', 'false');
