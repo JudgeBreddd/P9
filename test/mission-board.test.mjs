@@ -1,0 +1,56 @@
+// #661: the space file's board (Bento's layouts). The checks in mission-fields.mjs and parseSpace, without a daemon;
+// the save route and place_tile are in mcp.test.mjs ("#661 Bento board").
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { BOARD, BOARD_EXAMPLE, boardProblem, placeProblem } from '../apps/server/mission-fields.mjs';
+import { parseSpace } from '../apps/server/mission.mjs';
+import { boardOf } from '../apps/web/src/k9/layout.mjs';
+
+const one = (items, more = {}) => ({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [], ...more }] });
+
+test('#661 board: a usable board passes, each wrong one is named in words', { timeout: 5000 }, () => {
+  assert.equal(boardProblem(BOARD_EXAMPLE), undefined, 'the example describe_mission shows');
+  assert.equal(boardProblem(one({})), undefined, 'an empty layout');
+  assert.equal(boardProblem({ layouts: [{ name: 'Main', items: { 'p9:usage': { x: 0, y: 0, w: 24, h: 80 } } }] }), undefined, 'active, hidden and sections may be left out');
+  for (const [board, words] of [
+    [null, /board is an object/],
+    [[], /board is an object/],
+    [{ layouts: [] }, /1 to 20 layouts/],
+    [{ layouts: Array.from({ length: BOARD.layouts + 1 }, (_, n) => ({ name: 'L' + n, items: {} })) }, /1 to 20 layouts/],
+    [{ layouts: [{ name: '', items: {} }] }, /layout 1: name is 1 to 40/],
+    [{ layouts: [{ name: 'A', items: {} }, { name: ' A ', items: {} }] }, /layout 2: another layout is already named A/],
+    [{ layouts: [{ name: 'A', items: [] }] }, /items is an object/],
+    [one({ 'p9:usage': { x: 20, y: 0, w: 8, h: 2 } }), /p9:usage: w is at least 1 and x \+ w at most 24/],
+    [one({ 'p9:usage': { x: 0, y: 0, w: 4, h: 1.5 } }), /whole numbers/],
+    [one({ 'p9:usage': { x: 0, y: 0, w: 4, h: 81 } }), /h is 1 to 80/],
+    [one({ 'p9:usage': { x: 0, y: 2001, w: 4, h: 4 } }), /y is at most 2000/],
+    [one({ 'p9:usage': { x: 0, y: 0, w: 4, h: 4, s: 'x1' } }), /s is a section id/],
+    [one({ 'bad\nkey': { x: 0, y: 0, w: 4, h: 4 } }), /a tile key is 1 to 200/],
+    [one({}, { hidden: 'p9:usage' }), /hidden is a list of tile keys/],
+    [one({}, { sections: [{ id: 's1' }, { id: 's1' }] }), /each section has its own id/],
+    [one({}, { sections: [{ id: 's1', folded: 'yes' }] }), /folded is true or false/],
+    [{ ...one({}), active: 'School' }, /active names one of the layouts/],
+  ]) assert.match(boardProblem(board) ?? 'passed', words, JSON.stringify(board));
+  assert.equal(placeProblem({ x: 0, y: 0, w: 1, h: 1, s: 'main' }), undefined);
+  assert.match(placeProblem('0,0,1,1'), /a place is an object/);
+});
+
+test('#661 board: parseSpace keeps a usable board, names a bad one and still draws the sections', { timeout: 5000 }, () => {
+  const sections = [{ id: 'ops', title: 'Ops', kind: 'links', items: [] }];
+  assert.equal(parseSpace(JSON.stringify({ sections })).board, undefined, 'no board: as today');
+  const good = parseSpace(JSON.stringify({ sections, board: BOARD_EXAMPLE }));
+  assert.deepEqual([good.board, good.invalid.filter((entry) => /board/.test(entry.reason))], [BOARD_EXAMPLE, []]);
+  const bad = parseSpace(JSON.stringify({ sections, board: one({ 'p9:usage': { x: 23, y: 0, w: 2, h: 2 } }) }));
+  assert.equal(bad.board, undefined);
+  assert.deepEqual(bad.invalid.find((entry) => entry.reason === 'malformed-board'),
+    { kind: 'space', reason: 'malformed-board', detail: 'layout 1: p9:usage: w is at least 1 and x + w at most 24 (the board is 24 columns)' });
+  assert.equal(parseSpace(JSON.stringify({ sections, board: null })).board, undefined, 'null is no board');
+});
+
+test('#661 board: every board the server lets in, Bento draws as it is', { timeout: 5000 }, () => {
+  const drawn = boardOf(BOARD_EXAMPLE);
+  assert.deepEqual(drawn.layouts.map((l) => l.name), ['Main', 'School']);
+  assert.deepEqual(drawn.layouts[0].items['section:ops'], { x: 8, y: 0, w: 16, h: 6, s: 's1' });
+  assert.deepEqual(drawn.layouts[0].hidden, ['p9:usage']);
+  assert.equal(boardOf(null), null);
+});
