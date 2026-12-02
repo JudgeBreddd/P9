@@ -412,6 +412,7 @@ function spaceDelete() {
     if (r.status === 403 && !go.dataset.armed) { go.dataset.armed = '1'; pop.querySelector('[data-space-note]').textContent = 'File protection is on. Click Delete again to delete it.'; return; }
     if (r.status !== 200) { pop.querySelector('[data-space-note]').textContent = 'Not deleted: ' + (r.body?.detail || r.body?.error || r.status); return; }
     outer.spaceForm = null; outer.spacePop.close();
+    window.dispatchEvent(new CustomEvent('p9:space-deleted', { detail: { name } })); // Bento drops a layout it held for it (#667 r7)
     outer.toast({ kind: 'saved', txt: 'Space ' + name + ' deleted.', level: 'ok' }, true);
     refreshMission();
   };

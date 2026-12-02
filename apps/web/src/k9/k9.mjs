@@ -49,6 +49,14 @@ const noStore = { getItem: () => null, setItem: () => {} };
 // added or deleted, a read drawn), never across a reload. The last save finishes before the next mount reads the board.
 const held = new Map();
 const heldKey = (space, file) => (space ?? '') + '\n' + (file ?? '');
+// A space deleted in Mission (#667 r7): a layout held for it, or held later by a mount drawn before the delete, is never given
+// to a new space made under the same name (born: the deletes counted for that name when the mount was drawn).
+const deletes = new Map();
+globalThis.addEventListener?.('p9:space-deleted', (e) => {
+  const name = e.detail?.name ?? '';
+  deletes.set(name, (deletes.get(name) ?? 0) + 1);
+  for (const k of [...held.keys()]) if (k.startsWith(name + '\n')) held.delete(k);
+});
 let lastSave = Promise.resolve(), pendingKey = null; // the save on its way and the space file it writes
 const browserStore = () => { try { return globalThis.localStorage ?? noStore; } catch { return noStore; } };
 
@@ -119,8 +127,10 @@ export async function mountK9(outer, opts = {}) {
   // the browser's layouts from before, which the first save writes). #667 split (owner, 2026-12-02): no draft is kept between
   // loads; a change the file has not taken is said in the note and kept in memory (held) until it is saved or the page reloads.
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  const kept = fileBoard ? held.get(heldKey(space, data.spaceId ?? null)) ?? null : null;
-  if (kept) held.delete(heldKey(space, data.spaceId ?? null));
+  const born = deletes.get(space ?? '') ?? 0;
+  const found = fileBoard ? held.get(heldKey(space, data.spaceId ?? null)) ?? null : null;
+  const kept = found?.born === born ? found : null;
+  if (found) held.delete(heldKey(space, data.spaceId ?? null));
   const fromFile = fileBoard ? boardOf(data.board, sq()) : null;
   let boardSeen = kept ? kept.seen : boardText(data.board), boardT = null, sending = 0, saves = 0, again = null, theirs = kept?.theirs ?? null;
   // again: a save asked for while one is on its way (sent after it, from the board that one left); theirs: the board a board-changed answer named.
@@ -704,7 +714,7 @@ export async function mountK9(outer, opts = {}) {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
     if (boardT && !redrawing) { clearTimeout(boardT); void sendBoard(); } // Bento switched off: a change waiting for its write goes now
     clearTimeout(boardT); boardT = null;
-    if (fileBoard && (sending || (edited && boardText(st) !== boardSeen))) held.set(heldKey(space, fileNow), { st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
+    if (fileBoard && (sending || (edited && boardText(st) !== boardSeen))) held.set(heldKey(space, fileNow), { born, st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);

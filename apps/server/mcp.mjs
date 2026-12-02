@@ -335,7 +335,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const done = await drafting.run(space ?? '', () => edit('space', undefined, (data) => {
       // Compared with the board as the overview shows it: a malformed one is shown as none, so a save from none replaces it.
       const shown = data.board === undefined || data.board === null || boardProblem(data.board) !== undefined ? null : data.board;
-      if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: data.board ?? null, detail: 'The board in the space file changed since this one was drawn.' };
+      if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: shown, detail: 'The board in the space file changed since this one was drawn.' };
       if (board === null) delete data.board; else data.board = board;
       return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
     }, { user: true, confirm: confirm === true }));

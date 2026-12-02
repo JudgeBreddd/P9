@@ -451,7 +451,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.space.properties.board): move, size or hide one tile with place_tile; the user\'s own drags save there too.',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size or hide one tile with place_tile; the user\'s own drags save there too.',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };

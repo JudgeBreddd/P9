@@ -220,3 +220,16 @@ test('#667 split round 2: a redraw with no edit sends nothing; the import names 
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'nothing sent before the click');
   await page.close();
 });
+
+test('#667 round 1 on d2f99d45: a deleted space\'s held layout is not given to a new space under its name', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const again = overview(layout(12), 'scratch'); again.space = [{ ...section, title: 'Ops 2' }];
+  await mount(page, url, { overviews: [overview(layout(12), 'scratch'), again], answers: [{ status: 403, body: { error: 'registry-read-only' } }] });
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => { window.dispatchEvent(new CustomEvent('p9:space-deleted', { detail: { name: 'scratch' } })); document.getElementById('o').dispatchEvent(new Event('k9:refresh')); });
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the new space is drawn');
+  assert.deepEqual([await width(page), await note(page).isHidden()], [12, true], 'its own board, no note from the deleted one');
+});

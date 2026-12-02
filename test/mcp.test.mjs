@@ -763,6 +763,11 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   assert.deepEqual((await space()).board, agents, 'the agent\'s tile is kept');
   assert.equal((await save({ space: null, board: moved, base: { layouts: agents.layouts, active: agents.active } })).status, 200, 'the same board in another key order is no conflict');
   assert.deepEqual((await space()).board, moved);
+  // #667 r7: a hand-edited board that is not a board is shown as none, and a conflict names it as none, so Save over it goes through.
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify({ ...(await space()), board: { layouts: 'x' } }));
+  const junk = await save({ space: null, board: moved, base: moved });
+  assert.deepEqual([junk.status, junk.body.board], [409, null]);
+  assert.equal((await save({ space: null, board: moved, base: junk.body.board })).status, 200, 'the base the conflict named is the one compared');
 
   // A saved template keeps the board; a space made from it shows it, with its own name beside it.
   assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
