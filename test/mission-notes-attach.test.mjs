@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile, readFile, readdir, stat, symlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, stat, symlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
@@ -18,7 +18,9 @@ async function seed({ directory, workspace }) {
   await writeFile(path.join(workspace, 'projects/AGENTS.md'), '# Projects\n');
   await writeFile(path.join(workspace, SETTINGS.registry), JSON.stringify({ scripts: [], apps: [], pages: [] }));
   await writeFile(path.join(workspace, SETTINGS.space), JSON.stringify(SPACE));
-  const vault = path.join(directory, 'vault');
+  // As allow_folder saves it: the real path (the Windows runner's temp folder is a short 8.3 path, and a write root must
+  // be its own real path).
+  const vault = path.join(await realpath(directory), 'vault');
   for (const folder of ['inbox/sub', 'other']) await mkdir(path.join(vault, folder), { recursive: true });
   await writeFile(path.join(vault, 'inbox/taken.png'), 'the first one\n');
   await symlink(vault, path.join(directory, 'linked'));

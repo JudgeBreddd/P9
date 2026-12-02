@@ -262,6 +262,8 @@ export function argRefusal(item, arg, index) {
   if (target === 'ssh' && !SSH_WORD.test(arg)) return name + ' may use only letters, digits and . @ % + = : , / -';
 }
 
+// One folder, as two absolute paths: Windows paths are compared without case (C:\Users and c:\users are one folder).
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // A folder P9 reaches outside the workspace (notes, threat model row 34; the Dev Focus root, row 41). One that holds the
 // workspace, the recovery folder, the home folder or one of `also` (a drive root holds them all), or sits inside recovery or
@@ -457,7 +459,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     if (await rootRefused(root, { workspace, recovery, loose: loose() })) return { status: 403, error: 'root-refused' };
-    if (write && (root !== path.resolve(folder) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
+    if (write && (!samePath(root, path.resolve(folder)) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
     return { root };
   }
   // ponytail: a breadth-first walk of at most 2,000 folders, 8 deep; the newest 500 notes are sent, with the total found.
