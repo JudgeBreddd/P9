@@ -503,7 +503,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
         if (entry.name.startsWith('.')) continue;
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
         // A list's own archive folder is not walked: an archived file leaves the list.
-        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && !(folder === base && entry.name === item.archive)) folders.push(relative); }
+        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && !(folder === base && samePath(entry.name, item.archive ?? ''))) folders.push(relative); }
         else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs, ...(item.archive && folder === base ? { archive: true } : {}) });
       }
     }
