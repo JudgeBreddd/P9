@@ -739,6 +739,48 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
 });
 
+// #667 round 1: the board save is the guarded edit Mission's editor uses. A save from a board the file moved past is refused with
+// the file's board (an agent's place_tile kept); File protection takes the user's confirm; a fresh Main gets its first file; a
+// template keeps its board; the overview's board and space name come from one read.
+test('#667 board save: base conflict, confirm past File protection, first Main file, template board', { timeout: 90000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [] }] };
+  const save = (body, at = instance) => call(at, '/mission/board', 'POST', body);
+  assert.equal((await save({ space: null, board, base: null })).status, 403);
+  assert.equal((await save({ space: null, board, base: null, confirm: 'yes' })).status, 400);
+  assert.deepEqual([(await save({ space: null, board, base: null, confirm: true })).status, (await space()).board], [200, board], 'the user confirmed: saved past File protection');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'File protection is still on');
+  await call(instance, '/file-protection', 'POST', { on: false });
+
+  // An agent places a tile after the page drew the board: the page's save from the old board is refused, and says what the file has.
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).isError, false);
+  const agents = (await space()).board, moved = structuredClone(board);
+  moved.layouts[0].items['section:ops'].w = 24;
+  const stale = await save({ space: null, board: moved, base: board });
+  assert.deepEqual([stale.status, stale.body.error, stale.body.board], [409, 'board-changed', agents]);
+  assert.deepEqual((await space()).board, agents, 'the agent\'s tile is kept');
+  assert.equal((await save({ space: null, board: moved, base: { layouts: agents.layouts, active: agents.active } })).status, 200, 'the same board in another key order is no conflict');
+  assert.deepEqual((await space()).board, moved);
+
+  // A saved template keeps the board; a space made from it shows it, with its own name beside it.
+  assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
+  assert.equal((await call(instance, '/mission/template', 'POST', { name: 'mine', space: 'copy', confirm: true })).status, 201);
+  assert.equal((await call(instance, '/mission/space', 'POST', { name: 'copy' })).status, 200);
+  const shown = (await call(instance, '/mission')).body;
+  assert.deepEqual([shown.spaceName, shown.board], ['copy', moved]);
+  assert.equal((await save({ space: null, board, base: moved })).status, 409, 'a save for the space shown before is refused');
+
+  // A fresh profile with no space file: the confirmed first board makes Main's file, as any first write does.
+  const { space: ignored, ...bare } = SETTINGS;
+  const fresh = await start(t, '', bare, '.config/p9');
+  assert.equal((await save({ space: null, board, base: null }, fresh)).status, 403);
+  assert.equal((await save({ space: null, board, base: null, confirm: true }, fresh)).status, 200);
+  assert.deepEqual((await call(fresh, '/mission')).body.board, board);
+  assert.deepEqual(JSON.parse(await readFile(path.join(fresh.directory, '.config/p9/mission-space.json'), 'utf8')).board, board);
+});
+
 test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act without asking', async (t) => {
   const instance = await start(t);
   const { conversation, tool, cursor } = await agent(t, instance);

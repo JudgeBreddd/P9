@@ -629,7 +629,7 @@ export async function createDesktop({ state, open } = {}) {
     build: ({ provider, space, mode, template, confirm }) => AGENT_IDS.includes(provider) && ['POST', '/mission/build', { provider, ...(space !== undefined ? { space } : {}), ...(typeof mode === 'string' ? { mode } : {}),
       ...(typeof template === 'string' ? { template } : {}), ...(confirm === true ? { confirm } : {}) }],
     space: ({ name }) => (name === null || typeof name === 'string') && ['POST', '/mission/space', { name }],
-    board: ({ space, board }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board }], // #661: Bento's layout into the space
+    board: ({ space, board, base, confirm }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board, ...(base !== undefined ? { base } : {}), ...(confirm === true ? { confirm } : {}) }], // #661: Bento's layout into the space
     deleteSpace: ({ name, confirm }) => typeof name === 'string' && ['POST', '/mission/space/delete', { name, ...(confirm !== undefined ? { confirm } : {}) }],
     saveTemplate: ({ name, about, replace }) => typeof name === 'string' && ['POST', '/mission/template/save', { name, ...(about !== undefined ? { about } : {}), ...(replace !== undefined ? { replace } : {}) }],
     // Sprint tracker: the connected machine's status file, and a terminal attached to its sprint tmux session (no body).

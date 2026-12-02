@@ -347,11 +347,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   const parsed = { key: null, settings: null, combined: null };
   async function registry() {
     if (!settings) throw new Error('settings-missing');
+    const at = settings; // #667 r1: the space read and the name sent with it come from one settings, even if the picker switches mid-read
     const regFile = await settingFile('registry', (file) => readFile(workspace, file), { content: '{}', hash: 'none' });
     let spaceText = null, spaceHash = 'none';
     // The space picker's scratch space (settings.space_name) is shown instead of the main one; the main file is not read then.
-    const file = spaceFile(settings, drafts);
-    if (file || settings.space_name) {
+    const file = spaceFile(at, drafts);
+    if (file || at.space_name) {
       try { ({ content: spaceText, hash: spaceHash } = await readFile(...spaceAt(workspace, file))); }
       catch { spaceText = null; spaceHash = 'unreadable'; }
     }
@@ -365,7 +366,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       Object.assign(parsed, { key, settings, combined: combine(reg, space) });
     }
     const combined = parsed.combined;
-    return { ...combined, scripts: await named(combined.scripts), apps: await named(combined.apps) };
+    return { ...combined, spaceName: at.space_name ?? null, scripts: await named(combined.scripts), apps: await named(combined.apps) };
   }
   async function queue() {
     const items = [];
@@ -426,7 +427,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),
       board: reg.board ?? null, // #661: Bento's layouts, as the file has them (checked by parseSpace)
-      queue: waiting, primary: await primary(), spaceName: settings.space_name ?? null, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
+      queue: waiting, primary: await primary(), spaceName: reg.spaceName, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
       // A fresh profile (M4): nothing to show, so Mission draws only the onboarding card.
       empty: !settings.space_name && !reg.space.length && !reg.scripts.length && !reg.apps.length && !reg.pages.length && !waiting.length };
   }

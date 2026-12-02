@@ -25,6 +25,9 @@ const run = promisify(execFile);
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 // Under Codex's 60 s MCP tool timeout: a longer run is followed with status.
 const WAIT_MS = 45_000;
+// Two JSON values are the same whatever their key order (Bento's board as drawn vs as stored).
+const sortedJson = (v) => (Array.isArray(v) ? v.map(sortedJson) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedJson(v[k])])) : v);
+const sameJson = (a, b) => JSON.stringify(sortedJson(a)) === JSON.stringify(sortedJson(b));
 const HASH = /^[a-f0-9]{64}$/;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const rpcError = (code, message) => Object.assign(new Error(message), { rpc: { code, message } });
@@ -320,16 +323,21 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
-  // from (space: its name, null the main space). The user's drag is the write, so the agent lock does not stop it; File protection does.
-  async function saveBoard(space, board) {
+  // from (space: its name, null the main space). The user's drag is the write, so the agent lock does not stop it; File protection
+  // does, unless the user confirmed (confirm, as the edit form sends it). base: the file's board the drag started from, checked inside
+  // the guarded edit as patch() checks its base, so a board an agent or another machine changed meanwhile is refused, never overwritten.
+  async function saveBoard(space, board, base, confirm) {
     if (!(space === null || spaceName(space)) || (board !== null && boardProblem(board) !== undefined)) return { error: 'request-refused', ...(board !== null ? { detail: boardProblem(board) } : {}) };
     if ((current()?.space_name ?? null) !== space) return { error: 'space-changed', detail: 'Mission shows another space now.' };
-    // A scratch space deleted while Mission still names it is not made again just for a board.
-    if (space === null ? !current()?.space : !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
+    // A scratch space deleted while Mission still names it is not made again just for a board; Main is made by edit() as any first write makes it.
+    if (space !== null && !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
     return drafting.run(space ?? '', () => edit('space', undefined, (data) => {
+      // Compared with the board as the overview shows it: a malformed one is shown as none, so a save from none replaces it.
+      const shown = data.board === undefined || data.board === null || boardProblem(data.board) !== undefined ? null : data.board;
+      if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: data.board ?? null, detail: 'The board in the space file changed since this one was drawn.' };
       if (board === null) delete data.board; else data.board = board;
       return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
-    }, { user: true }));
+    }, { user: true, confirm: confirm === true }));
   }
   // The new space file: owner-only, never through a link or over another file; a plain file already there is used as is.
   async function makeSpace(file) {
@@ -367,6 +375,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (!Array.isArray(data.sections)) return { error: 'invalid-space' };
       if (data.sections.length) return { error: 'space-not-empty', detail: 'The space has sections already, so P9 adds no template to it.' };
       data.sections = structuredClone(template.space.sections);
+      if (template.space.board && boardProblem(template.space.board) === undefined && data.board === undefined) data.board = structuredClone(template.space.board); // #667 r1: a saved template keeps its layout
       return { changed: { action: 'installed', template: name, ...(space !== undefined ? { space } : {}) } };
     }, { user: true, confirm: confirm === true }));
   }

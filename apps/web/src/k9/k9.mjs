@@ -12,7 +12,7 @@
 import { register, instancesOf, renderInstance, mountInstance } from './registry.mjs';
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
-  boardOf, boardText, boardBase, setBoardBase,
+  boardOf, boardText, boardBase, setBoardBase, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey,
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
@@ -110,10 +110,14 @@ export async function mountK9(outer, opts = {}) {
   // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's. A change the file has
   // not taken yet keeps the browser's copy while the file still holds the board that change started from.
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  let boardSeen = boardText(data.board), boardT = null, boardNoted = null, sending = 0, saves = 0;
-  const base = fileBoard ? boardBase(storage, space) : null, fromFile = fileBoard && boardOf(data.board, sq());
-  if (base !== null && base !== boardSeen) setBoardBase(storage, space, null); // the file changed since: it wins
-  let st = (fromFile && base !== boardSeen ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  let boardSeen = boardText(data.board), boardT = null, draft = null, sending = 0, saves = 0;
+  let base = fileBoard ? boardBase(storage, space) : null;
+  const fromFile = fileBoard && boardOf(data.board, sq());
+  // #667 r1: a browser board from before the file kept boards is a draft to save (the upgrade's import), never dropped for the file's.
+  const stored = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
+  if (fileBoard && base === null && data.board === null && stored()) { base = boardSeen; setBoardBase(storage, space, base); }
+  // A draft (base set) is drawn from the browser even when the file changed since: the user picks which one stays (drawDraft).
+  let st = (fromFile && base === null ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
@@ -142,7 +146,7 @@ export async function mountK9(outer, opts = {}) {
   };
   let first = {};
 
-  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Mission Control layout"></div><div class="k9-tray" hidden></div>'
+  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Mission Control layout"></div><p class="k9-note k9-board-note" hidden></p><div class="k9-tray" hidden></div>'
     + '<section class="k9-add" aria-labelledby="k9-add-title" hidden></section>'
     + '<section class="k9-omakase" aria-labelledby="k9-omk-title" hidden></section>'
     + (folders.refused.length ? `<p class="k9-note k9-refused-note">${folders.refused.length === 1 ? 'One widget was' : folders.refused.length + ' widgets were'} not loaded. Edit layout says why.</p>` : '')
@@ -177,23 +181,49 @@ export async function mountK9(outer, opts = {}) {
     }
   };
 
-  // The browser keeps every change; the space file gets it a second later (one write for a run of drags).
-  const sendBoard = async () => {
-    boardT = null;
+  // #667 r1: a layout the space file has not taken is a browser draft, said on screen with the way to save it (d: null = saved).
+  const draftEl = outer.querySelector('.k9-board-note');
+  const drawDraft = (d) => {
+    const was = draft; draft = d;
+    if (!d) { draftEl.hidden = true; draftEl.textContent = ''; if (was) toast('Layout saved to the space file.'); return; }
+    const words = { protected: 'File protection is on, so P9 has not written it to the space file.',
+      changed: 'The layout in the space file changed since this one was drawn (an agent or another machine).',
+      'no-space': 'This space has no file, so the layout stays in this browser.',
+      failed: 'P9 did not save it to the space file (' + (d.error ?? 'no answer') + ').' }[d.why];
+    const btn = (act, label, primary) => `<button type="button" class="k9-action${primary ? ' is-primary' : ''}" data-k9-draft="${act}">${label}</button>`;
+    const buttons = { protected: btn('confirm', 'Save to space file', true), changed: btn('mine', 'Keep this layout', true) + ' ' + btn('file', 'Use the file’s layout'),
+      failed: btn('retry', 'Try again') }[d.why] ?? '';
+    draftEl.innerHTML = `<strong>Browser draft.</strong> ${esc(words)} ${buttons}`; draftEl.hidden = false;
+    if (was?.why !== d.why) say('Layout kept in this browser only: ' + words);
+  };
+  draftEl.addEventListener('click', (e) => {
+    const act = e.target.closest?.('[data-k9-draft]')?.dataset.k9Draft;
+    if (act === 'confirm' || act === 'retry') void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
+    else if (act === 'mine') { boardSeen = boardText(draft.file); setBoardBase(storage, space, boardSeen); void sendBoard(); } // over the file's, now seen
+    else if (act === 'file') { setBoardBase(storage, space, null); remount('Mission Control now shows the layout from the space file.'); }
+  });
+  // The browser keeps every change; the space file gets it a second later (one write for a run of drags). base: the file's board
+  // the change started from, so a board an agent or another machine changed meanwhile comes back board-changed, never overwritten.
+  const sendBoard = async (confirm = false) => {
+    clearTimeout(boardT); boardT = null;
     const board = structuredClone(st), text = boardText(board);
-    if (text === boardSeen) { setBoardBase(storage, space, null); return; }
+    if (text === boardSeen) { setBoardBase(storage, space, null); drawDraft(null); return; }
+    const from = boardBase(storage, space) ?? boardSeen;
     sending += 1; saves += 1;
-    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board })).catch(() => null);
+    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(from), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
+    const error = r?.body?.error;
     if (r?.status === 200) {
-      boardSeen = text; boardNoted = null;
+      boardSeen = text;
       // A change made while this one was on its way: it now starts from the board the file holds.
       setBoardBase(storage, space, boardText(st) === text ? null : text);
-    } else if (!stopped && r?.body?.error !== 'no-space') { // no space file: the board just lives in the browser
-      const why = r?.status === 403 ? 'File protection is on, so P9 does not write the space file.'
-        : 'P9 did not save it to the space file (' + (r?.body?.error ?? 'no answer') + ').';
-      if (boardNoted !== why) { boardNoted = why; say('Layout kept in this browser only: ' + why); } // once a reason, until a save works
     }
+    if (stopped) return; // the next board reads the browser's copy and says what it is
+    if (r?.status === 200) drawDraft(null);
+    else if (error === 'board-changed') drawDraft({ why: 'changed', file: r.body.board ?? null });
+    else if (r?.status === 403) drawDraft({ why: 'protected' });
+    else if (error === 'no-space') drawDraft({ why: 'no-space' });
+    else if (error !== 'space-changed') drawDraft({ why: 'failed', error: error ?? 'no answer' }); // space-changed: the next read draws the new space
   };
   const persist = () => {
     try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ }
@@ -201,6 +231,10 @@ export async function mountK9(outer, opts = {}) {
     if (boardBase(storage, space) === null) setBoardBase(storage, space, boardSeen);
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
+  // A draft this page found on load: the file changed since it started (the user picks), else it is sent again (and says why if refused).
+  if (base !== null && boardText(st) === boardSeen) setBoardBase(storage, space, null); // the file holds it already (the last save landed)
+  else if (base !== null && base !== boardSeen) drawDraft({ why: 'changed', file: data.board ?? null });
+  else if (base !== null) boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.
   // Not while build() draws a layout: that would store every default position, and Reset would stop meaning
@@ -1281,7 +1315,8 @@ export async function mountK9(outer, opts = {}) {
     if (stopped || a?.status !== 200 || !a.body || typeof a.body !== 'object') return; // a failed read keeps what is shown
     // A read that began before this page's last save holds the board from before it: keep the board the save left.
     const fresh = calm && gen === saves && !boardT && !sending;
-    if (fileBoard && !fresh) a.body.board = JSON.parse(boardSeen);
+    // Only for this page's own space (#667 r1): another space's overview keeps its own board.
+    if (fileBoard && !fresh && a.body.spaceName === space) a.body.board = JSON.parse(boardSeen);
     // The board changed outside this page (an agent's place_tile, another machine): redraw as for any other change.
     const boardMoved = fileBoard && fresh && boardText(a.body.board) !== boardSeen;
     if (keyOf(a.body) === seen && !boardMoved) { data.scripts = a.body.scripts; next = null; return; }
