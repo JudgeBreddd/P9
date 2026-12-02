@@ -132,28 +132,28 @@ const SKIP = ['node_modules', 'dist', 'out', 'build'];
 // ranges at the token's position collect, or on the same line right after a token, which only the trailing
 // ranges at that token's end return: the leading scan starts collecting past a line break, never before one.
 // Together they find every comment, including one inside an empty parameter list, array or object where no
-// node starts or ends, and a // inside a string, a template, a regex or JSX text is never a comment, because
-// those are tokens. JSX text runs are tokens that can read like comments, so they contribute no ranges; the
-// closing > of an opening, self-closing or opening-fragment element contributes no trailing ranges either,
-// because what follows it is JSX text, where a real comment can never sit (JSX comments live in expression
-// containers). A range counts each source line it spans whose slice of the comment matches; the Set holds a
-// line to one count however many ranges sit on it.
+// node starts or ends, and a // inside a string, a template or a regex is never a comment, because those are
+// tokens. JSX text runs read like comments to the scanner, so every JsxText span is kept on the way and any
+// range that starts inside one is dropped: it is rendered text, where a real comment never starts (JSX
+// comments live in expression containers), while a real comment after any JSX expression, self-closing or
+// paired, starts outside every span and stays. A range counts each source line it spans whose slice of the
+// comment matches; the Set holds a line to one count however many ranges sit on it.
 function commentLines(file, text) {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.(?:jsx|tsx)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const starts = sf.getLineStarts(), ranges = new Map();
+  const starts = sf.getLineStarts(), ranges = new Map(), spans = [];
   const add = (found) => {
     for (const range of found ?? []) if (range.kind === ts.SyntaxKind.SingleLineCommentTrivia || range.kind === ts.SyntaxKind.MultiLineCommentTrivia) ranges.set(range.pos, range);
   };
   const visit = (node) => {
+    if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.JsxTextAllWhiteSpaces) spans.push([node.pos, node.end]);
     const children = node.getChildren(sf);
     if (children.length) { for (const child of children) visit(child); return; }
-    if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.JsxTextAllWhiteSpaces) return;
     add(ts.getLeadingCommentRanges(text, node.pos));
-    const opensJsxText = node.parent && node.end === node.parent.end && (node.parent.kind === ts.SyntaxKind.JsxOpeningElement || node.parent.kind === ts.SyntaxKind.JsxOpeningFragment || node.parent.kind === ts.SyntaxKind.JsxSelfClosingElement);
-    if (!opensJsxText) add(ts.getTrailingCommentRanges(text, node.end));
+    add(ts.getTrailingCommentRanges(text, node.end));
   };
   visit(sf);
   add(ts.getLeadingCommentRanges(text, sf.endOfFileToken.pos));
+  for (const pos of [...ranges.keys()]) if (spans.some(([start, end]) => pos >= start && pos < end)) ranges.delete(pos);
   const lines = new Set();
   for (const range of ranges.values()) {
     if (!HISTORY.test(text.slice(range.pos, range.end))) continue;
@@ -227,6 +227,8 @@ if (process.env.COMMENT_HISTORY_PRINT) {
       ].join('\n'),
       'apps/web/src/b.jsx': '// O131 in a JSX file\nconst V = () => <span title="O132 in an attribute">// O146 in JSX text</span>;\n<a><b/>// O154 text</a>',
       'apps/web/src/c.tsx': '/* O133 in a TSX block */\nexport const C = () => null;',
+      'apps/web/src/d.jsx': 'const view = <div /> /* O155 */;',
+      'apps/web/src/e.jsx': '<a><b></b>// O156</a>',
       'apps/server/plain.mjs': '// says what and why, no history',
       'apps/server/code.ts': 'const id = "O139 in code, not a comment";',
       'apps/web/dist/x.mjs': '// O134 in build output',
@@ -236,7 +238,8 @@ if (process.env.COMMENT_HISTORY_PRINT) {
       'scripts/not-code.sh': '# O138 in a shell script',
     };
     assert.deepEqual(historyCounts(Object.keys(text), (f) => text[f]), {
-      'apps/server/a.mjs': 13, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
+      'apps/server/a.mjs': 13, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/web/src/d.jsx': 1, 'apps/web/src/e.jsx': 0,
+      'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
     });
   });
 
