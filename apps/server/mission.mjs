@@ -205,6 +205,8 @@ export function draftAt(drafts, name) {
 // The space file a name points at (W-A): a scratch space by name, else ("" or absent) the main space. Mission draws
 // settings.space_name's, and every MCP default and the edit form use the same one, so what they read is what is shown.
 export const spaceFile = (settings, drafts, name = settings.space_name) => (name ? draftAt(drafts, name) : settings.space);
+// #667 r2: which file a board came from, without sending its path: a Main draft never follows the user into another Main file.
+export const fileId = (file) => (file ? createHash('sha256').update(String(file)).digest('hex').slice(0, 16) : null);
 // The scratch spaces there are, by name; a file whose name fails the rule is not one.
 export async function draftNames(drafts) {
   if (!drafts) return [];
@@ -366,7 +368,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       Object.assign(parsed, { key, settings, combined: combine(reg, space) });
     }
     const combined = parsed.combined;
-    return { ...combined, spaceName: at.space_name ?? null, scripts: await named(combined.scripts), apps: await named(combined.apps) };
+    return { ...combined, spaceName: at.space_name ?? null, spaceId: fileId(file), scripts: await named(combined.scripts), apps: await named(combined.apps) };
   }
   async function queue() {
     const items = [];
@@ -427,7 +429,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),
       board: reg.board ?? null, // #661: Bento's layouts, as the file has them (checked by parseSpace)
-      queue: waiting, primary: await primary(), spaceName: reg.spaceName, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
+      queue: waiting, primary: await primary(), spaceName: reg.spaceName, spaceId: reg.spaceId, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
       // A fresh profile (M4): nothing to show, so Mission draws only the onboarding card.
       empty: !settings.space_name && !reg.space.length && !reg.scripts.length && !reg.apps.length && !reg.pages.length && !waiting.length };
   }

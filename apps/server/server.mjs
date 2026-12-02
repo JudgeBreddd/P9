@@ -968,9 +968,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/mission/board', boardLimit, editing, async (c) => {
     const body = (await json(c)) ?? {};
     const keys = body && typeof body === 'object' ? Object.keys(body) : [];
-    if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm'].includes(k))
-      || (body.confirm !== undefined && typeof body.confirm !== 'boolean')) return c.json({ error: 'request-refused' }, 400);
-    const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm);
+    if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))
+      || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
   });
   // Tile art (apps/server/icons.mjs): site icons fetched from the sites themselves, program icons, and the user's pictures,

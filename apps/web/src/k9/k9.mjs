@@ -12,7 +12,7 @@
 import { register, instancesOf, renderInstance, mountInstance } from './registry.mjs';
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
-  boardOf, boardText, boardBase, setBoardBase, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey,
+  boardOf, boardText, boardBase, setBoardBase, boardFile, boardImported, setBoardImported, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey,
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
@@ -110,12 +110,18 @@ export async function mountK9(outer, opts = {}) {
   // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's. A change the file has
   // not taken yet keeps the browser's copy while the file still holds the board that change started from.
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  let boardSeen = boardText(data.board), boardT = null, draft = null, sending = 0, saves = 0;
+  let boardSeen = boardText(data.board), boardT = null, draft = null, sending = 0, saves = 0, again = null, dropped = false;
+  // again: a save asked for while one is on its way (sent after it, from the board that one left); dropped: the user chose the file's.
+  const fileNow = data.spaceId ?? null, setBase = (text) => setBoardBase(storage, space, text, fileNow);
   let base = fileBoard ? boardBase(storage, space) : null;
   const fromFile = fileBoard && boardOf(data.board, sq());
-  // #667 r1: a browser board from before the file kept boards is a draft to save (the upgrade's import), never dropped for the file's.
+  // #667: browser layouts from before the file kept boards are offered to the file once (the upgrade's import), never dropped for
+  // the file's: as a draft from no board, so a file that already has one (an agent placed a tile first) asks which one stays.
   const stored = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
-  if (fileBoard && base === null && data.board === null && stored()) { base = boardSeen; setBoardBase(storage, space, base); }
+  if (fileBoard && !boardImported(storage, space)) {
+    if (base === null && stored()) { base = boardText(null); setBase(base); }
+    setBoardImported(storage, space);
+  }
   // A draft (base set) is drawn from the browser even when the file changed since: the user picks which one stays (drawDraft).
   let st = (fromFile && base === null ? fromFile : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
@@ -199,41 +205,50 @@ export async function mountK9(outer, opts = {}) {
   draftEl.addEventListener('click', (e) => {
     const act = e.target.closest?.('[data-k9-draft]')?.dataset.k9Draft;
     if (act === 'confirm' || act === 'retry') void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
-    else if (act === 'mine') { boardSeen = boardText(draft.file); setBoardBase(storage, space, boardSeen); void sendBoard(); } // over the file's, now seen
-    else if (act === 'file') { setBoardBase(storage, space, null); remount('Mission Control now shows the layout from the space file.'); }
+    else if (act === 'mine') { boardSeen = boardText(draft.file); setBase(boardSeen); void sendBoard(); } // over the file's, now seen
+    else if (act === 'file') { // nothing waiting or queued may still send the draft the user just let go
+      dropped = true; clearTimeout(boardT); boardT = null; again = null; setBoardBase(storage, space, null);
+      remount('Mission Control now shows the layout from the space file.');
+    }
   });
   // The browser keeps every change; the space file gets it a second later (one write for a run of drags). base: the file's board
   // the change started from, so a board an agent or another machine changed meanwhile comes back board-changed, never overwritten.
+  // One save at a time: a change made while one is on its way goes after it, from the board that save left (never a conflict with itself).
   const sendBoard = async (confirm = false) => {
     clearTimeout(boardT); boardT = null;
+    if (dropped) return;
+    if (sending) { again = confirm || again === true; return; }
     const board = structuredClone(st), text = boardText(board);
     if (text === boardSeen) { setBoardBase(storage, space, null); drawDraft(null); return; }
-    const from = boardBase(storage, space) ?? boardSeen;
+    const from = boardBase(storage, space) ?? boardSeen, file = boardBase(storage, space) !== null ? boardFile(storage, space) : fileNow;
     sending += 1; saves += 1;
-    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(from), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
+    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(from), ...(Object.hasOwn(data, 'spaceId') ? { file } : {}),
+      ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
     const error = r?.body?.error;
     if (r?.status === 200) {
       boardSeen = text;
       // A change made while this one was on its way: it now starts from the board the file holds.
-      setBoardBase(storage, space, boardText(st) === text ? null : text);
+      if (!dropped) setBase(boardText(st) === text ? null : text);
     }
-    if (stopped) return; // the next board reads the browser's copy and says what it is
+    const next = again; again = null;
+    if (stopped || dropped) return; // the next board reads the browser's copy and says what it is
     if (r?.status === 200) drawDraft(null);
     else if (error === 'board-changed') drawDraft({ why: 'changed', file: r.body.board ?? null });
     else if (r?.status === 403) drawDraft({ why: 'protected' });
     else if (error === 'no-space') drawDraft({ why: 'no-space' });
     else if (error !== 'space-changed') drawDraft({ why: 'failed', error: error ?? 'no answer' }); // space-changed: the next read draws the new space
+    if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
     try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ }
     if (!fileBoard) return;
-    if (boardBase(storage, space) === null) setBoardBase(storage, space, boardSeen);
+    if (boardBase(storage, space) === null) setBase(boardSeen);
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
   // A draft this page found on load: the file changed since it started (the user picks), else it is sent again (and says why if refused).
   if (base !== null && boardText(st) === boardSeen) setBoardBase(storage, space, null); // the file holds it already (the last save landed)
-  else if (base !== null && base !== boardSeen) drawDraft({ why: 'changed', file: data.board ?? null });
+  else if (base !== null && (base !== boardSeen || (Object.hasOwn(data, 'spaceId') && boardFile(storage, space) !== fileNow))) drawDraft({ why: 'changed', file: data.board ?? null });
   else if (base !== null) boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.

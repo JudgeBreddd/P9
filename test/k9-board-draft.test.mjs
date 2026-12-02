@@ -22,7 +22,7 @@ async function serve(t) {
   return 'http://127.0.0.1:' + server.address().port + '/';
 }
 const section = { id: 'ops', title: 'Ops', text: 'A note.', logs: [], folders: [], refs: [] };
-const overview = (board, spaceName = null) => ({ space: [section], scripts: [], apps: [], pages: [], queue: [], invalid: [], spaces: [], spaceName, board, waiting: '', icmFiles: false, primary: null, mainFile: true, empty: false });
+const overview = (board, spaceName = null, more = {}) => ({ ...more, space: [section], scripts: [], apps: [], pages: [], queue: [], invalid: [], spaces: [], spaceName, board, waiting: '', icmFiles: false, primary: null, mainFile: true, empty: false });
 // The page keeps a draft's base as sorted JSON (layout.mjs boardText).
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w, h: 6 } }, hidden: [], sections: [] }] });
@@ -48,6 +48,10 @@ async function mount(page, url, { overviews, store = {}, answers }) {
   }, { overviews, store, answers });
 }
 const note = (page) => page.locator('.k9-board-note');
+// A drag, as GridStack reports it: the ops tile resized to w.
+const resize = (page, w) => page.evaluate((w) => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); el.gridstackNode.grid.update(el, { w }); }, w);
+const until = async (page, fn, arg) => { for (let n = 0; n < 60 && !(await page.evaluate(fn, arg)); n++) await page.waitForTimeout(100); return page.evaluate(fn, arg); };
+const ops = (b) => b.layouts[0].items['section:ops'].w;
 
 test('#667 Bento draft: an old browser layout is saved once File protection is confirmed; a file changed meanwhile asks which one stays; another space keeps its own board', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
@@ -93,5 +97,56 @@ test('#667 Bento draft: an old browser layout is saved once File protection is c
   for (let n = 0; n < 50 && await width() !== 24; n++) await page.waitForTimeout(100);
   assert.deepEqual([await width(), await page.evaluate(() => window.mem['k9.board.base.v1.other'] ?? null)], [24, null], 'the other space\'s own board, no draft for it');
   await page.evaluate(() => window.release());
+  await page.close();
+});
+
+test('#667 round 2: one save at a time, Use the file\'s layout sends nothing, the import asks when the file has a board, a draft stays with its file', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const done = { 'k9.board.imported.v1.main': '1' };
+
+  // Finding 4: an agent wrote a board before the first Bento open after the upgrade: the browser's layout is offered, not hidden.
+  let page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Keep this layout' }).waitFor({ timeout: 5000 });
+  assert.equal((await page.evaluate(() => window.sent)).length, 0);
+  await page.close();
+
+  // Finding 11: a change made while the choice is up, then Use the file's layout before the change's save: nothing is sent.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(24))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': 'null' },
+    answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Use the file’s layout' }).waitFor({ timeout: 5000 });
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Use the file’s layout' }).click();
+  await page.waitForTimeout(1600);
+  assert.deepEqual([(await page.evaluate(() => window.sent)).length, await page.evaluate(() => window.mem['k9.board.base.v1.main'] ?? null)], [0, null], 'the discarded draft never reaches the file');
+  await page.close();
+
+  // Finding 13: a change made while the last save is on its way goes after it, from the board that save left.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(12))], store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))) },
+    answers: ['hold', { status: 200, body: {} }] });
+  await page.waitForFunction(() => window.release, null, { timeout: 5000 });
+  await resize(page, 20);
+  await page.waitForTimeout(1600);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'no second save while the first is open');
+  await page.evaluate(() => window.release());
+  assert.equal(await until(page, () => window.sent.length), 2);
+  const sent = await page.evaluate(() => window.sent);
+  assert.deepEqual([ops(sent[0].base), ops(sent[0].board), ops(sent[1].base), ops(sent[1].board)], [12, 18, 18, 20]);
+  await page.close();
+
+  // Finding 12: a draft made for one Main file, with Main now another file holding the same board: asked, never sent there.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(12), null, { spaceId: 'file-b' })],
+    store: { ...done, 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.base.v1.main': JSON.stringify(sorted(layout(12))), 'k9.board.file.v1.main': 'file-a' },
+    answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Keep this layout' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0);
+  await note(page).getByRole('button', { name: 'Keep this layout' }).click();
+  assert.equal(await until(page, () => window.sent.length), 1);
+  assert.equal((await page.evaluate(() => window.sent))[0].file, 'file-b', 'kept on purpose: saved to the file shown now');
   await page.close();
 });

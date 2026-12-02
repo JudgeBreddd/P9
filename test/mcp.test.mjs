@@ -767,9 +767,15 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   // A saved template keeps the board; a space made from it shows it, with its own name beside it.
   assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
   assert.equal((await call(instance, '/mission/template', 'POST', { name: 'mine', space: 'copy', confirm: true })).status, 201);
+  const mainId = (await call(instance, '/mission')).body.spaceId;
   assert.equal((await call(instance, '/mission/space', 'POST', { name: 'copy' })).status, 200);
   const shown = (await call(instance, '/mission')).body;
-  assert.deepEqual([shown.spaceName, shown.board], ['copy', moved]);
+  assert.deepEqual([shown.spaceName, shown.board, typeof mainId, shown.spaceId !== mainId], ['copy', moved, 'string', true]);
+  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same name and board.
+  assert.equal((await save({ space: 'copy', board, base: moved, file: 42 })).status, 400);
+  assert.deepEqual([(await save({ space: 'copy', board, base: moved, file: mainId })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
+  assert.equal((await save({ space: 'copy', board, base: moved, file: shown.spaceId })).status, 200);
+  assert.deepEqual((await call(instance, '/mission')).body.board, board);
   assert.equal((await save({ space: null, board, base: moved })).status, 409, 'a save for the space shown before is refused');
 
   // A fresh profile with no space file: the confirmed first board makes Main's file, as any first write does.

@@ -15,7 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
-import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile } from './mission.mjs';
+import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
@@ -326,9 +326,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   // from (space: its name, null the main space). The user's drag is the write, so the agent lock does not stop it; File protection
   // does, unless the user confirmed (confirm, as the edit form sends it). base: the file's board the drag started from, checked inside
   // the guarded edit as patch() checks its base, so a board an agent or another machine changed meanwhile is refused, never overwritten.
-  async function saveBoard(space, board, base, confirm) {
+  // file: the overview's spaceId the board was drawn from (another file now, even under the same name: space-changed).
+  async function saveBoard(space, board, base, confirm, file) {
     if (!(space === null || spaceName(space)) || (board !== null && boardProblem(board) !== undefined)) return { error: 'request-refused', ...(board !== null ? { detail: boardProblem(board) } : {}) };
-    if ((current()?.space_name ?? null) !== space) return { error: 'space-changed', detail: 'Mission shows another space now.' };
+    if ((current()?.space_name ?? null) !== space || (file !== undefined && file !== fileId(current() ? spaceFile(current(), drafts) : null))) return { error: 'space-changed', detail: 'Mission shows another space now.' };
     // A scratch space deleted while Mission still names it is not made again just for a board; Main is made by edit() as any first write makes it.
     if (space !== null && !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
     return drafting.run(space ?? '', () => edit('space', undefined, (data) => {

@@ -46,9 +46,15 @@ export const boardText = (board) => JSON.stringify(sorted(board ?? null));
 // A change the file has not taken yet (a save in flight, refused, or File protection on): the file's board it started from.
 // While the file still holds that board, the browser's copy is newer; once the file changed (an agent, another machine), the file wins.
 export const boardBaseKey = (space) => 'k9.board.base.v1.' + (space || 'main');
-export const boardBase = (storage, space) => { try { return storage.getItem(boardBaseKey(space)) || null; } catch { return null; } };
-export const setBoardBase = (storage, space, text) => { // '' when the host's storage has no removeItem
-  try { if (text !== null) storage.setItem(boardBaseKey(space), text); else if (storage.removeItem) storage.removeItem(boardBaseKey(space)); else storage.setItem(boardBaseKey(space), ''); }
-  catch { /* storage blocked */ }
+const boardFileKey = (space) => 'k9.board.file.v1.' + (space || 'main'); // #667 r2: the file (overview spaceId) the draft belongs to
+const put = (storage, key, text) => { // '' when the host's storage has no removeItem
+  try { if (text !== null) storage.setItem(key, text); else if (storage.removeItem) storage.removeItem(key); else storage.setItem(key, ''); } catch { /* storage blocked */ }
 };
+export const boardBase = (storage, space) => { try { return storage.getItem(boardBaseKey(space)) || null; } catch { return null; } };
+export const boardFile = (storage, space) => { try { return storage.getItem(boardFileKey(space)) || null; } catch { return null; } };
+export const setBoardBase = (storage, space, text, file = null) => { put(storage, boardBaseKey(space), text); put(storage, boardFileKey(space), text !== null ? file : null); };
+// #667 r2: set once a space's browser layouts were offered to its file (the upgrade's import), whether the file had a board or not.
+const importedKey = (space) => 'k9.board.imported.v1.' + (space || 'main');
+export const boardImported = (storage, space) => { try { return Boolean(storage.getItem(importedKey(space))); } catch { return true; } };
+export const setBoardImported = (storage, space) => put(storage, importedKey(space), '1');
 export const defaultLayout = (insts, rank, sq = ROW_PX) => packed(insts, rank, sq, COLUMNS);
