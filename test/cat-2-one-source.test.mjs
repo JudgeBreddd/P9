@@ -32,8 +32,8 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   try {
     assert.equal(typeof security.fillAgents, 'function', 'security.mjs fills the modes from GET /agents');
     // The catalog renames Claude's Auto and Bypass permissions: the window has no copy of the old names left to refuse them by.
-    const renamed = publicAgents().agents.map((a) => a.id !== 'claude' ? a : { ...a, auto: 'Auto pilot',
-      modes: a.modes.map((m) => ({ ...m, name: { Auto: 'Auto pilot', 'Bypass permissions': 'Skip asking' }[m.name] ?? m.name })) });
+    const renamed = publicAgents().agents.map((a) => ({ ...a, ...(a.id === 'claude' && { auto: 'Auto pilot' }),
+      modes: a.modes.map((m) => ({ ...m, name: (a.id === 'claude' ? { Auto: 'Auto pilot', 'Bypass permissions': 'Skip asking' } : { 'Bypass permissions': 'Skip asking' })[m.name] ?? m.name })) }));
     security.fillAgents(renamed);
     assert.ok(helpers.modes.claude.includes('Skip asking') && helpers.modes.claude.includes('Auto pilot'), 'the renamed modes are offered and pass the mode check');
     assert.ok(!helpers.modes.claude.includes('Bypass permissions'), 'the old name is gone');

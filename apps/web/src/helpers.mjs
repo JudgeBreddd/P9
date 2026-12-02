@@ -120,7 +120,7 @@ export const countdown = (ms) => { const m = Math.max(0, Math.round(ms / 60000))
 // One agent's windows as [label, window, minutes]: Session, Weekly, then a week window per model family when the plan has them.
 // group: the name the agent gives the main reading's models (AGY: Gemini Models), added to its labels.
 export const planWindows = (limits) => [...WINDOWS.map(([key, label, mins]) => [label + (typeof limits?.group === 'string' ? ' · ' + limits.group : ''), limits?.[key] ?? null, mins]),
-  ...(limits?.models || []).map((w) => ['Weekly · ' + String(w.name).replace(/^./, (c) => c.toUpperCase()), w, 10080])];
+  ...(limits?.models || []).map((w) => [(w.windowMins === 300 ? 'Session · ' : 'Weekly · ') + String(w.name).replace(/^./, (c) => c.toUpperCase()), w, w.windowMins === 300 ? 300 : 10080])];
 // One window as a row, the same on the desktop and the phone: label, "NN% left", the pace word, the bar (the fill is what is
 // used, the tick is where even use would be now) and the time to the reset. Every value is a number or one of P9's own words.
 export function paceRow(label, w, mins, now = Date.now()) {
@@ -236,7 +236,7 @@ export const limitLine = (name, limits, now = Date.now(), signedOut = false, sha
   const part = (label, w) => !w ? label + ' n/a' : w.resetsAt && w.resetsAt < now ? label + ' new window' : `${label} ${Math.round(w.usedPercent)}%` + (w.resetsAt ? ` (resets ${when(w.resetsAt)})` : '');
   const age = now - limits.asOf, hours = age / 3600000;
   const old = age < 15 * 60000 ? 'just now' : hours < 1 ? Math.round(age / 60000) + ' min old' : hours < 48 ? Math.round(hours) + ' h old' : Math.round(hours / 24) + ' d old';
-  return { name, text: part('5 h', limits.fiveHour) + ' · ' + part('week', limits.sevenDay) + (shared ? ' · shared plan with ' + shared : '') + ' · ' + old,
+  return { name, text: (typeof limits.group === 'string' ? limits.group + ': ' : '') + part('5 h', limits.fiveHour) + ' · ' + part('week', limits.sevenDay) + (shared ? ' · shared plan with ' + shared : '') + ' · ' + old,
     stale: typeof limits.stale === 'boolean' ? limits.stale : hours >= 1 };
 };
 // CAT-1g: /usage limits hold one key per catalog agent (an older daemon: claude, codex) and signedOut; names is GET /agents'.

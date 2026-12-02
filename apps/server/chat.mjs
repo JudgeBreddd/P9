@@ -31,7 +31,7 @@ import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, LAUNCH, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1172,7 +1172,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // O273: the no-write mode (the lock's, a solo turn's) is taken as set only when the answer names it; one the answer does
   // not name is a set that failed, so every path that waits on it (start, toggle, prompt) treats it so. Any other mode the
   // answer leaves out is taken as the one asked for. So session.mode is NARROW only once the agent has confirmed it.
-  const setMode = (session, provider, value = modeFor(provider), tell = true, ms) => setOption(session, 'mode', value, (result) => {
+  // Bypass (agents.mjs launch): a chat started with the flag is in it for good, so setMode only reports it; any other mode,
+  // or the lock's no-write mode (the lock toggle then stops the chat), is a set that failed. A chat started without it never gets it.
+  const setMode = (session, provider, value = session.launch && !locked ? session.launch : modeFor(provider), tell = true, ms) =>
+    session.launch || value === LAUNCH[provider]?.value
+      ? value === session.launch ? Promise.resolve((session.mode = value, tell && tellMode(session, provider)))
+        : Promise.reject(new Error('Bypass permissions is set only when the chat starts.'))
+      : setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
     if (value === NARROW[provider] && named !== value) { session.mode = named; throw new Error('The agent did not confirm its no-write mode.'); }
     session.mode = named ?? value;
@@ -1190,7 +1196,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const select = (o) => ({ id: o.id, name: String(o.name ?? o.id).slice(0, 60), current: String(o.currentValue ?? ''), category: typeof o.category === 'string' ? o.category.slice(0, 40) : '',
     options: o.options.flatMap((x) => Array.isArray(x?.options) ? x.options : [x]).filter((x) => typeof x?.value === 'string' && x.value.length <= 200)
       .slice(0, 50).map((x) => ({ value: x.value, name: String(x.name ?? x.value).slice(0, 200) })) });
-  const configOf = (session) => ({ model: session.models, pickers: session.pickers });
+  // r3 3: modes is the mode values the agent's session last listed (keepModes), so an open window refetches GET /agents.
+  const configOf = (session) => ({ model: session.models, pickers: session.pickers, ...(offered[session.provider] && { modes: offered[session.provider] }) });
   // O47: each agent's lists as last reported by a running agent, kept across restarts, so a chat's pickers are right
   // before its first message. Only models() writes here: a report from a live agent, never a replayed event.
   // def (MC-16): what a session starts on before anyone changes it, read from a session nobody has touched yet.
@@ -1215,6 +1222,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const listed = (options) => { const o = Array.isArray(options) && options.find((x) => x?.type === 'select' && x.id === 'model' && Array.isArray(x.options)); return o ? select(o).options.length : Infinity; };
   const models = (session, id, options, tell = true) => {
     const all = (Array.isArray(options) ? options : []).filter((x) => x?.type === 'select' && typeof x.id === 'string' && x.id.length <= 60 && Array.isArray(x.options));
+    keepModes(session, all.find((x) => x.id === 'mode')); // r3 3: kept whether or not a model list came with it
     const o = all.find((x) => x.id === 'model');
     if (!o) return false;
     const { current, options: list } = select(o);
@@ -1223,7 +1231,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     session.models = { current, options: session.profile ? [{ value: session.profile.model, name: session.profile.model }].filter((x) => list.some((m) => m.value === x.value)) : list };
     session.pickers = all.filter((x) => x.id !== 'model' && PICKERS.includes(x.category)).map(select).filter((x) => x.options.length > 1).slice(0, 6);
     if (session.provider && !session.profile) keepList(session);
-    keepModes(session, all.find((x) => x.id === 'mode'));
     if (tell) emit(id, 'config', configOf(session));
     return true;
   };
@@ -1257,15 +1264,16 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
-  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]
+  const command = (provider, launch) => [...(adapterOverride ? [process.execPath, adapterOverride, provider]
     : ADAPTER[provider] ? [process.execPath, adapterEntry(provider)]
-    : [BINARY[provider], ...ACP_ARGS[provider]];
+    : [BINARY[provider], ...ACP_ARGS[provider]]), ...(launch ? [LAUNCH[provider].flag] : [])];
   // O47 (option B): the lists are read fresh once per daemon run, the first time a window or phone
   // asks for them, with no chat: start the agent, open a session, read its lists, end it. No prompt is ever sent, so no
   // model is called. Not while the agent lock is on. A failure (signed out, offline, slow) is quiet: the kept list stays
   // and the reply says 'failed'. A second ask never starts a second read.
   const reading = new Map(), readState = {};
   async function readLists(provider) {
+    if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return false; // r3 4: not installed, nothing to start
     const proc = launchTree(command(provider), workspace, { instance, scope: true });
     let timer;
     try {
@@ -1408,16 +1416,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return result;
   }
 
-  async function connect(conversation) {
+  async function connect(conversation, launch = false) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
-    // Review 670 #2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary; a missing one is said plainly, not as a spawn error.
-    // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only); one only there still fails to spawn.
-    if (!adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]))) {
-      emit(conversation.id, 'error', { message: SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.' });
-      emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('agent-not-installed'), { status: 409, reason: 'agent-not-installed' });
-    }
     if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
     // O48: the adapter reads the model name from its own environment only (one outside model per agent process). Not a secret.
     // O39: on a resume the Claude adapter sets the session to the computer's default model (the user's own Claude settings)
@@ -1431,7 +1433,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const env = { ...ENV[conversation.provider], ...(tmp && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
-    const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    const proc = launchTree(command(conversation.provider, launch), workspace, { instance, scope: true, env });
     // #653: on Linux a chat without its scope runs in the daemon's own cgroup, with no 4 GB cap, so a runaway tool can freeze
     // P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && !proc.unit && !uncapped.has(conversation.id)) {
@@ -1441,7 +1443,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
+    const session = { id: conversation.id, provider: conversation.provider, ...(launch && { launch: LAUNCH[conversation.provider].value }), proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
     const mcpServers = () => (!socketPath ? []
@@ -2217,6 +2219,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       }
       // No turn running: a note starts none. A chat that moved to another machine reads nothing here again, so its note is refused.
       if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : park(id, body); }
+      // Bypass (LAUNCH): asked for at a chat's first message, in Unrestricted mode (loose), it starts the agent with its flag; a
+      // chat started so keeps it (its mode events say so) and can leave it only by a new chat. Refused before the chat is claimed.
+      const bypass = LAUNCH[conversation.provider], started = live.get(id), wants = Boolean(bypass) && MODES[conversation.provider][body.mode] === bypass?.value;
+      const isBypass = Boolean(bypass) && (started ? started.launch === bypass.value : lastOf(id, 'mode')?.mode === bypass.value);
+      const noBypass = wants && !isBypass ? (!loose() ? 'Bypass permissions needs Unrestricted mode (agent lock and File protection off).'
+          : started || db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' LIMIT 1").get(id) ? 'Bypass permissions is set only before a chat\'s first message. Start a new chat for it.' : null)
+        : isBypass && !loose() ? 'This chat runs with Bypass permissions, which needs Unrestricted mode (agent lock and File protection off).'
+        : isBypass && body.mode !== undefined && !wants ? 'This chat runs with Bypass permissions for its whole life. Start a new chat for another mode.' : null;
+      if (noBypass) { release(); emit(id, 'error', { message: noBypass }); return refused(409, 'bypass-refused'); }
+      // Review 670 #2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary; a missing one is said plainly, not
+      // as a spawn error. Checked before the chat is claimed (r3 1, 2): the chat stays as it was, and no Stop can land between.
+      // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).
+      if (!live.has(id) && !adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]))) {
+        release(); emit(id, 'error', { message: SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.' });
+        return refused(409, 'agent-not-installed');
+      }
       // A prompt during Stop, or after a cleanup P9 could not confirm, would launch a second adapter beside old work.
       if (!['idle', 'running', 'stopped'].includes(conversation.state)) { release(); return refused(409, conversation.state); }
       if (closing) { release(); return refused(503, 'shutting-down'); }
@@ -2256,7 +2274,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
       let session;
-      try { session = await connect(conversation); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
+      try { session = await connect(conversation, wants || isBypass); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt

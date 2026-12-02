@@ -599,9 +599,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const usageNow = async (look = true) => {
     const { claudeLive, ...usage } = ledger.usage(), window = await claudeWindow(agentDirs(os.homedir()).claudeDir);
     const contexts = usage.contexts?.map((item) => (window && item.provider === 'claude' && item.size > window ? { ...item, size: window } : item));
-    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
-    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id]).map((a) => a.id);
-    const all = { ...limits, ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
+    // r3 4: an agent P9 does not ship (AGY) and that is not installed is not polled and has no usage row (not "not logged in").
+    const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
+    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
+    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
+    const all = { ...Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id))), ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).

@@ -1063,6 +1063,7 @@ const chatModel = { claude: 'Claude Code · ACP', codex: 'Codex · ACP' };
 // over the preload) and names and chatModel hold the two built in. Called once, from list(); a failed read (the daemon still starting) asks again every 10 s and redraws.
 // The window and its daemon ship together, so the catalog only adds agents and the two built-in names are never taken out.
 // An id goes into HTML attributes, so only a-z 0-9 - is taken (agents.mjs keeps its ids to that).
+const seenModes = {};
 const loadAgents = async () => { const r = await window.p9.chat('agents', {}).catch(() => 0);
   if (r?.status !== 200) return outer.setTimeout(() => loadAgents().then(() => (refreshPill(), renderChats(), outer.$('#setDlg')?.open && outer.refreshDefaults())), 1e4);
   const agents = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
@@ -1260,7 +1261,9 @@ function applyChat(ev, into) {
     case 'moved-in': notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? '') }); break; // AR2: pin_card and unpin_card, pinned above the composer
-    case 'config': s.modelsAt = ev.at; if (!into && !s.profile) outer.newLists(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
+    // r3 3: the agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
+    case 'config': if (Array.isArray(d.modes) && seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(d.modes))) loadAgents().then(() => (refreshPill(), renderChats()));
+      s.modelsAt = ev.at; if (!into && !s.profile) outer.newLists(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
       if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current) s.modelPick = null; }
       if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const p of d.pickers) if (s.pick?.[p.id] === p.current) delete s.pick[p.id]; }
       break;

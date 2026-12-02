@@ -12,11 +12,11 @@ const TIMEOUT_MS = 15000; // agy takes about 2 s to start
 
 // agy's groups of models each have a 5 h and a weekly limit (review 670 #8: shown as agy reports them, under agy's own names).
 // The Gemini group (its buckets' ids start gemini-, found by id, not by place) is the meter's main 5 h and weekly reading,
-// labelled with its name (group); each other group (Claude and GPT models) is a weekly row of its own (seven_day_g<n>).
-// ponytail: another group's 5 h limit is not shown; the meter has one 5 h row per agent.
+// labelled with its name (group); with no Gemini group, the first group is. Each other group (Claude and GPT models) gets
+// its own 5 h and weekly rows (five_hour_g<n>, seven_day_g<n>), named by agy.
 export function limitsOf(answer) {
   const groups = (Array.isArray(answer?.command?.data?.groups) ? answer.command.data.groups : []).filter((g) => Array.isArray(g?.buckets));
-  const main = groups.find((g) => g.buckets.some((b) => String(b?.id).startsWith('gemini-')));
+  const main = groups.find((g) => g.buckets.some((b) => String(b?.id).startsWith('gemini-'))) ?? groups[0];
   const one = (group, window) => {
     const b = group?.buckets.find((x) => x?.window === window);
     // An unused group's buckets reset at 1970-01-01: no reset time rather than one in the past.
@@ -25,9 +25,9 @@ export function limitsOf(answer) {
   const name = (group) => typeof group?.name === 'string' && group.name.trim() ? group.name.trim().slice(0, 60) : null;
   const five_hour = one(main, '5h'), seven_day = one(main, 'weekly');
   if (!five_hour && !seven_day) throw new Error('no plan limits (signed out, or agy has no /usage)');
-  const others = groups.filter((g) => g !== main).map((g) => one(g, 'weekly') && name(g) ? { ...one(g, 'weekly'), name: name(g) } : null).filter(Boolean).slice(0, 4);
-  return { ...(five_hour ? { five_hour } : {}), ...(seven_day ? { seven_day } : {}), ...(name(main) ? { group: name(main) } : {}),
-    ...Object.fromEntries(others.map((w, i) => ['seven_day_g' + (i + 1), w])) };
+  const others = groups.filter((g) => g !== main && name(g)).slice(0, 8).flatMap((g, i) => [['five_hour_g', '5h'], ['seven_day_g', 'weekly']]
+    .map(([key, window]) => { const w = one(g, window); return w ? [key + (i + 1), { ...w, name: name(g) }] : null; }).filter(Boolean));
+  return { ...(five_hour ? { five_hour } : {}), ...(seven_day ? { seven_day } : {}), ...(name(main) ? { group: name(main) } : {}), ...Object.fromEntries(others) };
 }
 
 export function readOnce(bin = BINARY.agy, timeout = TIMEOUT_MS, started = () => {}) {

@@ -49,7 +49,7 @@ test('agy: external sign-in is refused cleanly, setup detects agy sign-in file, 
   // Review 670 #5: the sign-in file alone is not ready; agy must be installed too.
   assert.equal(after.body.agy, after.body.agyCli);
   await mkdir(path.join(instance.directory, '.local', 'bin'), { recursive: true });
-  await writeFile(path.join(instance.directory, '.local', 'bin', 'agy'), '#!/bin/sh\n', { mode: 0o755 });
+  await writeFile(path.join(instance.directory, '.local', 'bin', process.platform === 'win32' ? 'agy.cmd' : 'agy'), '#!/bin/sh\n', { mode: 0o755 }); // r3 8
   const installed = await call(instance, '/setup');
   assert.deepEqual([installed.body.agy, installed.body.agyCli], [true, true]);
 
@@ -66,9 +66,13 @@ test('agy: a chat with no agy installed says so plainly and starts nothing (revi
   const created = await call(instance, '/chat', 'POST', { provider: 'agy' });
   assert.equal(created.status, 201, created.text);
   const id = created.body.conversation;
-  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi' });
+  const first = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi' });
+  assert.deepEqual([first.status, first.body.error], [409, 'agent-not-installed']);
   const { hit } = await until(instance, (e) => e.conversation === id && e.type === 'error');
   assert.match(hit.data.message, /^AGY is not installed on this computer, and it does not come with P9\./);
+  // r3 1: the chat was never claimed, so sending again gets the same answer, not turn-running.
+  const again = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hi again' });
+  assert.deepEqual([again.status, again.body.error], [409, 'agent-not-installed']);
 });
 
 test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and cache tokens end-to-end', async (t) => {
@@ -98,7 +102,7 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.deepEqual({ used: ctx?.used, size: ctx?.size }, { used: 18667, size: 1048576 });
 
   // Review 670 #6: the window is offered only the modes agy's session listed (this fake, like agy 1.5.22 here, lists no auto).
-  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits']);
+  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits', 'Bypass permissions']);
 
   // Change effort (thought_level) and mode via P9's prompt body, then verify both took effect on the second turn.
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Plan', config: { thought_level: 'high' } })).status, 202);
@@ -111,6 +115,37 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.equal(usage.status, 200);
   assert.ok(usage.body.contexts.some((c) => c.conversation === id && c.provider === 'agy' && c.used === 18667 && c.size === 1048576), JSON.stringify(usage.body.contexts));
   assert.ok(usage.body.totals.cachedTokens >= 900, JSON.stringify(usage.body.totals));
+});
+
+test('agy: Bypass permissions starts agy with its flag, only in Unrestricted mode and only at a first message', async (t) => {
+  const instance = await start(t);
+  const chat = async () => (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  const errorOf = async (id) => (await until(instance, (e) => e.conversation === id && e.type === 'error')).hit.data.message;
+  // File protection is on (not Unrestricted): refused before anything starts.
+  const guarded = await chat();
+  const no = await call(instance, `/chat/${guarded}/prompt`, 'POST', { text: 'x', mode: 'Bypass permissions' });
+  assert.deepEqual([no.status, no.body.error], [409, 'bypass-refused']);
+  assert.match(await errorOf(guarded), /needs Unrestricted mode/);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  // First message: agy gets --dangerously-skip-permissions, and the chat keeps it.
+  const id = await chat();
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'go', mode: 'Bypass permissions' })).status, 202);
+  const first = await until(instance, (e) => e.conversation === id && e.type === 'turn-end');
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'again', mode: 'Bypass permissions' })).status, 202);
+  await until(instance, (e) => e.conversation === id && e.type === 'turn-end', first.cursor);
+  const left = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'leave', mode: 'Default' });
+  assert.deepEqual([left.status, left.body.error], [409, 'bypass-refused']);
+  const all = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
+  assert.ok(says(all).some((s) => s.includes('mode=skip:default:') && s.endsWith(':go')), JSON.stringify(says(all)));
+  assert.ok(says(all).some((s) => s.includes('mode=skip:') && s.endsWith(':again')), JSON.stringify(says(all)));
+  assert.equal(all.findLast((e) => e.type === 'mode')?.data.mode, 'bypass');
+  // A chat that already has a message cannot switch to it.
+  const later = await chat();
+  assert.equal((await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'plain', mode: 'Default' })).status, 202);
+  await until(instance, (e) => e.conversation === later && e.type === 'turn-end');
+  const late = await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'now bypass', mode: 'Bypass permissions' });
+  assert.deepEqual([late.status, late.body.error], [409, 'bypass-refused']);
+  assert.match(await errorOf(later), /only before a chat's first message/);
 });
 
 test('agy: automatic fallback to ACP v1 when server answers protocolVersion 1 or refuses v2', async (t) => {
@@ -164,18 +199,25 @@ test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures 
   const real = { status: 'SUCCESS', num_turns: 0, command: { name: 'usage', data: { groups: [
     { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7729105353355408, reset_time: '2026-12-09T01:58:31Z' },
       { id: 'gemini-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-12-02T17:46:41Z' }] },
-    { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }] }] } } };
+    { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+      { id: '3p-5h', window: '5h', remaining_fraction: 0.5, reset_time: '2026-12-02T18:00:00Z' }] }] } } };
   // Review 670 #8: every group shows, under agy's own name; the unused group's 1970 reset is no reset time.
   assert.deepEqual(limitsOf(real), { five_hour: { used_percentage: 0, resets_at: '2026-12-02T17:46:41Z' }, seven_day: { used_percentage: 22.7, resets_at: '2026-12-09T01:58:31Z' },
-    group: 'Gemini Models', seven_day_g1: { used_percentage: 0, resets_at: null, name: 'Claude and GPT models' } });
+    group: 'Gemini Models', five_hour_g1: { used_percentage: 50, resets_at: '2026-12-02T18:00:00Z', name: 'Claude and GPT models' },
+    seven_day_g1: { used_percentage: 0, resets_at: null, name: 'Claude and GPT models' } });
+  // r3 6: with no Gemini group, the first group is the main reading.
+  assert.equal(limitsOf({ command: { data: { groups: [real.command.data.groups[1]] } } }).five_hour.used_percentage, 50);
   const swapped = { ...real, command: { ...real.command, data: { groups: [...real.command.data.groups].reverse() } } };
   assert.deepEqual(limitsOf(swapped), limitsOf(real), 'the Gemini group is found by its buckets, not by place');
   assert.throws(() => limitsOf({ response: 'Unknown command' }), /no plan limits/);
   const shown = await READERS['agy-live']({ polled: { windows: limitsOf(real), at: 2000 }, live: { windows: { five_hour: { used_percentage: 50 } }, at: 1000 } });
   assert.deepEqual([shown.fiveHour.usedPercent, shown.sevenDay.usedPercent, shown.sevenDay.windowMins, shown.sevenDay.resetsAt, shown.asOf], [0, 22.7, 10080, Date.parse('2026-12-09T01:58:31Z'), 2000], 'the newer poll wins');
-  assert.deepEqual([shown.group, shown.models], ['Gemini Models', [{ name: 'Claude and GPT models', usedPercent: 0, resetsAt: null, windowMins: 10080 }]]);
+  assert.deepEqual([shown.group, shown.models], ['Gemini Models', [{ name: 'Claude and GPT models', usedPercent: 50, resetsAt: Date.parse('2026-12-02T18:00:00Z'), windowMins: 300 },
+    { name: 'Claude and GPT models', usedPercent: 0, resetsAt: null, windowMins: 10080 }]]);
   const { planWindows } = await import('../apps/web/src/helpers.mjs');
-  assert.deepEqual(planWindows(shown).map(([label]) => label), ['Session · Gemini Models', 'Weekly · Gemini Models', 'Weekly · Claude and GPT models']);
+  assert.deepEqual(planWindows(shown).map(([label]) => label), ['Session · Gemini Models', 'Weekly · Gemini Models', 'Session · Claude and GPT models', 'Weekly · Claude and GPT models']);
+  const { limitLine } = await import('../apps/web/src/helpers.mjs');
+  assert.match(limitLine('AGY', shown, 3000).text, /^Gemini Models: 5 h /); // r3 7
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-agy-usage-'));
   t.after(() => rm(dir, { recursive: true }));
   const bin = path.join(dir, 'agy');
