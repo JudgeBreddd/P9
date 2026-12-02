@@ -16,21 +16,21 @@ const ALLOW = {
   'apps/desktop/dev-preload.cjs': 1,
   'apps/desktop/editor-host.mjs': 4,
   'apps/desktop/installed-offer.mjs': 1,
-  'apps/desktop/main.mjs': 20,
+  'apps/desktop/main.mjs': 23,
   'apps/desktop/pets-ipc.mjs': 2,
-  'apps/desktop/project-routes.mjs': 7,
+  'apps/desktop/project-routes.mjs': 8,
   'apps/desktop/remote.mjs': 4,
   'apps/desktop/server-update.mjs': 1,
   'apps/desktop/use-installed.mjs': 2,
   'apps/dev/client.js': 5,
-  'apps/server/acp-v2.mjs': 14,
+  'apps/server/acp-v2.mjs': 15,
   'apps/server/acp.mjs': 3,
   'apps/server/agents.mjs': 3,
   'apps/server/agy-usage.mjs': 1,
   'apps/server/auth.mjs': 1,
   'apps/server/auto-archive.mjs': 6,
   'apps/server/carry.mjs': 3,
-  'apps/server/chat.mjs': 201,
+  'apps/server/chat.mjs': 208,
   'apps/server/child-env.mjs': 2,
   'apps/server/claude-usage.mjs': 1,
   'apps/server/delegate.mjs': 81,
@@ -43,7 +43,7 @@ const ALLOW = {
   'apps/server/mcp.mjs': 3,
   'apps/server/memory.mjs': 1,
   'apps/server/mission-fields.mjs': 1,
-  'apps/server/mission.mjs': 20,
+  'apps/server/mission.mjs': 21,
   'apps/server/move.mjs': 3,
   'apps/server/phone-errors.mjs': 1,
   'apps/server/projects.mjs': 18,
@@ -54,7 +54,7 @@ const ALLOW = {
   'apps/server/sprint-files.mjs': 12,
   'apps/server/sprint-hooks.mjs': 40,
   'apps/server/telemetry.mjs': 3,
-  'apps/server/update.mjs': 1,
+  'apps/server/update.mjs': 2,
   'apps/server/usage-history.mjs': 1,
   'apps/server/worker-folders.mjs': 21,
   'apps/server/xfer.mjs': 1,
@@ -63,7 +63,7 @@ const ALLOW = {
   'apps/web/src/artifact.mjs': 2,
   'apps/web/src/cards-modal.mjs': 3,
   'apps/web/src/chat-files.mjs': 3,
-  'apps/web/src/chat-view.mjs': 71,
+  'apps/web/src/chat-view.mjs': 74,
   'apps/web/src/commands.mjs': 1,
   'apps/web/src/composer.mjs': 8,
   'apps/web/src/controller.mjs': 51,
@@ -86,15 +86,15 @@ const ALLOW = {
   'apps/web/src/k9/widgets/waiting.mjs': 1,
   'apps/web/src/landing-sky.mjs': 1,
   'apps/web/src/lib/theme.ts': 1,
-  'apps/web/src/macro-card.mjs': 21,
+  'apps/web/src/macro-card.mjs': 22,
   'apps/web/src/mission-sprint.mjs': 2,
-  'apps/web/src/mission-view.mjs': 19,
+  'apps/web/src/mission-view.mjs': 20,
   'apps/web/src/morph.mjs': 4,
   'apps/web/src/move-fx.mjs': 1,
   'apps/web/src/panel.mjs': 20,
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/phone-projects.mjs': 2,
-  'apps/web/src/phone.ts': 117,
+  'apps/web/src/phone.ts': 122,
   'apps/web/src/pinned.mjs': 4,
   'apps/web/src/press-hold.mjs': 1,
   'apps/web/src/projects-view.mjs': 14,
@@ -102,7 +102,7 @@ const ALLOW = {
   'apps/web/src/settings-view.mjs': 16,
   'apps/web/src/shell-start.ts': 3,
   'apps/web/src/shots.mjs': 1,
-  'apps/web/src/side.mjs': 2,
+  'apps/web/src/side.mjs': 3,
   'apps/web/src/sprint-copy-view.mjs': 1,
   'apps/web/src/sprint-scripts-view.mjs': 4,
   'apps/web/src/sprint-view.mjs': 15,
@@ -127,21 +127,30 @@ const HISTORY = /\bO\d{3}\b|#\d{3,}\b|\b20\d\d-\d\d-\d\d\b|\bround \d+\b|\bthe o
 const CODE = /\.(?:mjs|cjs|js|jsx|mts|cts|ts|tsx)$/;
 const SKIP = ['node_modules', 'dist', 'out', 'build'];
 
-// The history-bearing source lines of a code file, as the parser attaches its comments: the leading and trailing
-// ranges of every node, so a // inside a string, a template, a regex or JSX text is never a comment. A range counts
-// each source line it spans whose slice of the comment matches; the Set holds a line to one count however many
-// ranges sit on it. JSX text runs collect no ranges: the raw-text comment scan at a text boundary would read the
-// JSX text itself as a comment, and a real comment can never sit there.
+// The history-bearing source lines of a code file, read the way the parser attaches its comments. The walk is
+// over tokens. Every comment is either on a later line inside a token's leading trivia, which the leading
+// ranges at the token's position collect, or on the same line right after a token, which only the trailing
+// ranges at that token's end return: the leading scan starts collecting past a line break, never before one.
+// Together they find every comment, including one inside an empty parameter list, array or object where no
+// node starts or ends, and a // inside a string, a template, a regex or JSX text is never a comment, because
+// those are tokens. JSX text runs are tokens that can read like comments, so they contribute no ranges; the
+// closing > of an opening, self-closing or opening-fragment element contributes no trailing ranges either,
+// because what follows it is JSX text, where a real comment can never sit (JSX comments live in expression
+// containers). A range counts each source line it spans whose slice of the comment matches; the Set holds a
+// line to one count however many ranges sit on it.
 function commentLines(file, text) {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, /\.(?:jsx|tsx)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.(?:jsx|tsx)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const starts = sf.getLineStarts(), ranges = new Map();
   const add = (found) => {
     for (const range of found ?? []) if (range.kind === ts.SyntaxKind.SingleLineCommentTrivia || range.kind === ts.SyntaxKind.MultiLineCommentTrivia) ranges.set(range.pos, range);
   };
   const visit = (node) => {
-    if (node.kind !== ts.SyntaxKind.JsxText) add(ts.getLeadingCommentRanges(text, node.pos));
-    if (node.kind !== ts.SyntaxKind.JsxOpeningElement && node.kind !== ts.SyntaxKind.JsxOpeningFragment) add(ts.getTrailingCommentRanges(text, node.end));
-    ts.forEachChild(node, visit);
+    const children = node.getChildren(sf);
+    if (children.length) { for (const child of children) visit(child); return; }
+    if (node.kind === ts.SyntaxKind.JsxText || node.kind === ts.SyntaxKind.JsxTextAllWhiteSpaces) return;
+    add(ts.getLeadingCommentRanges(text, node.pos));
+    const opensJsxText = node.parent && node.end === node.parent.end && (node.parent.kind === ts.SyntaxKind.JsxOpeningElement || node.parent.kind === ts.SyntaxKind.JsxOpeningFragment || node.parent.kind === ts.SyntaxKind.JsxSelfClosingElement);
+    if (!opensJsxText) add(ts.getTrailingCommentRanges(text, node.end));
   };
   visit(sf);
   add(ts.getLeadingCommentRanges(text, sf.endOfFileToken.pos));
@@ -206,6 +215,9 @@ if (process.env.COMMENT_HISTORY_PRINT) {
         'const t = `a${x} // O141 inside a template tail`;',
         'const u = `a${x}`; // O140 after a template',
         'const re = /\\/\\/O145/;',
+        'function f(/* O150 */) {}',
+        'const a = [ /* O151 */ ];',
+        'const t = `a${x /* O152 */}b // O153 not a comment`;',
         '/* O142 */ /* O143 */',
         'const when = "2026-03-04"; // O127 the only name on this line',
         '/* O128 on the first line of a block',
@@ -213,7 +225,7 @@ if (process.env.COMMENT_HISTORY_PRINT) {
         '// says what the code does and why',
         'const n = 2026-03-04;',
       ].join('\n'),
-      'apps/web/src/b.jsx': '// O131 in a JSX file\nconst V = () => <span title="O132 in an attribute">// O146 in JSX text</span>;',
+      'apps/web/src/b.jsx': '// O131 in a JSX file\nconst V = () => <span title="O132 in an attribute">// O146 in JSX text</span>;\n<a><b/>// O154 text</a>',
       'apps/web/src/c.tsx': '/* O133 in a TSX block */\nexport const C = () => null;',
       'apps/server/plain.mjs': '// says what and why, no history',
       'apps/server/code.ts': 'const id = "O139 in code, not a comment";',
@@ -224,7 +236,7 @@ if (process.env.COMMENT_HISTORY_PRINT) {
       'scripts/not-code.sh': '# O138 in a shell script',
     };
     assert.deepEqual(historyCounts(Object.keys(text), (f) => text[f]), {
-      'apps/server/a.mjs': 10, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
+      'apps/server/a.mjs': 13, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
     });
   });
 
