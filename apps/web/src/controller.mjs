@@ -16,7 +16,7 @@ import { pinned, applyCard } from './pinned.mjs';
 import { createSide, SIDE_GAP, SIDE_MIN } from './side.mjs';
 import { PARTS, partOrder, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { artifactView, artifactsIn, chipArtifact, mountCard, KIND_NAMES } from './artifact.mjs';
-import { installMission } from './mission-view.mjs';
+import { installMission } from './k9-mount.mjs';
 import { installChat, askKey } from './chat-view.mjs';
 import { installPanel } from './panel.mjs';
 import { commands } from './commands.mjs';

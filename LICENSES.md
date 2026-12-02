@@ -14,6 +14,7 @@ the handlers and security boundary here are new code.
 | @lezer/highlight, @lezer/javascript, @lezer/python, @lezer/json, @lezer/css, @lezer/markdown (build time, bundled into the pages as code colour chunks) | 1.2.5, 1.5.6, 1.1.19, 1.0.3, 1.3.9, 1.8.1 | MIT |
 | @codemirror/legacy-modes (build time, only its shell mode is bundled) | 6.5.5 | MIT |
 | qrcode-generator (build time, bundled into the phone page) | 2.0.4 | MIT |
+| gridstack (build time, bundled into the Mission board) | 14.1.1 | MIT |
 | @hono/node-server | 2.1.4 | MIT |
 | astro | 7.4.0 | MIT |
 | @astrojs/react | 7.1.0 | MIT |
