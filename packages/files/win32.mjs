@@ -458,7 +458,9 @@ export async function renameNamed(root, parts, to, folder) {
     if (finalPath(source.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
     // Review #659 3: the folder renamed into is checked as createNamed checks its own, so a short (8.3) alias of it or a
     // folder swapped since cannot send the file somewhere File protection never checked.
-    if (into !== parent && finalPath(into.handle) !== path.join(root, ...folder)) throw new Error('path-changed');
+    // Round 2: compared without case (NTFS folders are case-insensitive), so a configured _archive opens an existing
+    // _Archive; an 8.3 alias (ARCHIV~1) still differs in more than case and is refused.
+    if (into !== parent && finalPath(into.handle).toLowerCase() !== path.join(root, ...folder).toLowerCase()) throw new Error('path-changed');
     const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
     info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
     info.writeBigUInt64LE(BigInt(into.handle), 8);

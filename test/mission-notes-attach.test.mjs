@@ -73,6 +73,11 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   const raw = await http({ socketPath: instance.credentials.socketPath, route: '/mission/notes/attach', method: 'POST',
     headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: 'x'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 8192) });
   assert.equal(raw.status, 413, raw.text.slice(0, 200));
+  // Round 2: the attach cap is picked before the 12 MiB message limit and the operation ledger read the body, so a body
+  // past both gets the attach route's own refusal, not the message limit's.
+  const past = await http({ socketPath: instance.credentials.socketPath, route: '/mission/notes/attach', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: 'x'.repeat(13 * 1024 * 1024) });
+  assert.deepEqual([past.status, JSON.parse(past.text).error], [413, 'too-large'], past.text.slice(0, 200));
 
   // Review #659 2: a root saved as a link to another folder takes no new file, though it still lists.
   r = await call(instance, { root: 'linked', path: 'inbox/via-link.png', data: b64(PNG) });

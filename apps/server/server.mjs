@@ -214,7 +214,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
   };
-  const limit = bodyLimit({ maxSize: MAX_BYTES * 6 + 8192, onError: (c) => c.json({ error: 'body-too-large', message: 'The message and its files are over 12 MiB; nothing was sent.' }, 413) });
+  const messageLimit = bodyLimit({ maxSize: MAX_BYTES * 6 + 8192, onError: (c) => c.json({ error: 'body-too-large', message: 'The message and its files are over 12 MiB; nothing was sent.' }, 413) });
+  // Review #659 5: the attach route's own cap (the 8 MiB file as base64 plus its JSON), picked here so the read stops at
+  // it before the operation ledger reads the body, not after the 12 MiB every other route has.
+  const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  const limit = (c, next) => (c.req.path === '/mission/notes/attach' ? attachLimit : messageLimit)(c, next);
 
   // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
   const api = new Hono();
@@ -568,9 +572,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
   // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
-  // Review #659 5: the 8 MiB file as base64 plus its JSON, not the 12 MiB message limit every other route has.
-  const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
-  api.post('/mission/notes/attach', attachLimit, async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
+  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
   api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
