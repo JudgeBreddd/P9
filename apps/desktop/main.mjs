@@ -660,7 +660,9 @@ export async function createDesktop({ state, open } = {}) {
     checklist: ({ id: item }) => id(item) && ['GET', '/mission/checklist?' + new URLSearchParams({ id: item })],
     checklistSet: body => ['POST', '/mission/checklist', body],
     noteCreate: body => ['POST', '/mission/notes/create', body],
+    noteAttach: body => ['POST', '/mission/notes/attach', body],
     noteRename: body => ['POST', '/mission/notes/rename', body],
+    folderArchive: body => ['POST', '/mission/folder/archive', body],
     // The Mission edit form (names and icons): the daemon checks the kind, fields, hash and File protection.
     editState: () => ['GET', '/mission/edit'],
     edit: body => ['POST', '/mission/edit', body],

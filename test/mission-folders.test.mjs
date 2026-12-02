@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, symlink, utimes, realpath } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, symlink, utimes, realpath, access } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { daemon, http, authenticated, root, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
@@ -171,7 +171,8 @@ test('allow_folder: nothing is added without the user\'s yes; P9\'s own folders 
 
   let pending = tool('allow_folder', { name: 'other', folder: other });
   let asked = await approval(cursor);
-  assert.equal(asked.hit.data.toolCall.title, 'P9 Mission Control: let Mission list the folder ' + await realpath(other) + ', named other. Mission reads it, and a checklist in your space can change the review and mark lines of files in it, nothing else.');
+  assert.equal(asked.hit.data.toolCall.title, 'P9 Mission Control: let Mission list the folder ' + await realpath(other) + ', named other. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
+    + 'a Quick note can add new files of any type to it, and an Archive button can move a listed file into its archive subfolder and back. Nothing in it is replaced or deleted.');
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal(await readFile(settingsFile, 'utf8'), before);
@@ -269,5 +270,12 @@ test('folder lists and references on the phone at 390x844', { timeout: 90000, sk
   const vault = await page.evaluate(async (csrf) => { const r = await fetch('/mission/vault', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ folder: '/tmp' }) });
     return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
   assert.deepEqual(vault, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot set the vault');
+  // Attach (any bytes) and folder archive are desktop only too: the phone has no control for either.
+  for (const [route, body] of [['/mission/notes/attach', { root: 'vault', path: 'plans/phone.png', data: 'iVBORw0KGgo=' }], ['/mission/folder/archive', { id: 'open-plans', path: 'projects/a.md' }]]) {
+    const result = await page.evaluate(async ([csrf, route, body]) => { const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify(body) });
+      return { status: r.status, body: await r.json().catch(() => ({})) }; }, [session.csrf, route, body]);
+    assert.deepEqual(result, { status: 403, body: { error: 'desktop-only' } }, route);
+  }
+  await assert.rejects(access(path.join(vaultDir, 'plans', 'phone.png')), 'nothing was written');
   console.log('PASS phone: counts 3/3/2/refused, 3 refs + not found, files newest first, one opens read-only');
 });

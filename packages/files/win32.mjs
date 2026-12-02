@@ -440,26 +440,38 @@ export async function renameAt(parent, from, to, replace = true) {
   } finally { if (!(ok && parent.keep && source.release)) await done(parent, from, source, ok); }
 }
 
-// Linux: renameFile's link then unlink. Without REPLACE_IF_EXISTS a name already there fails with
+// Linux: renameFile's link then unlink, moveFile's renameat2. Without REPLACE_IF_EXISTS a name already there fails with
 // STATUS_OBJECT_NAME_COLLISION (EEXIST), so a rename never replaces a file; RootDirectory keeps it in the same folder.
-export async function renameNamed(root, parts, to) {
+// folder (Mission folder archive): the parts of another folder in the same root to rename into; its handle is RootDirectory.
+export async function renameNamed(root, parts, to, folder) {
   const handles = [];
   try {
     let parent = openRoot(root);
     handles.push(parent);
     for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
+    let into = parent;
+    if (folder) { into = openRoot(root); handles.push(into); for (const part of folder) { into = openDirectory(into, part); handles.push(into); } }
     const source = openRelative(parent, parts.at(-1), { access: DELETE, options: FILE_NON_DIRECTORY_FILE });
     handles.push(source);
     const stat = information(source.handle);
     if (!stat.isFile() || stat.nlink !== 1) throw new Error('unsafe-file');
-    if (finalPath(source.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
+    // Round 3: every path here is compared without case (NTFS names are case-insensitive), so Undo of a file archived into
+    // an existing _Archive under a configured _archive finds it; an 8.3 alias still differs in more than case and is refused.
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    if (!same(finalPath(source.handle), path.join(root, ...parts))) throw new Error('path-changed');
+    // Review #659 3: the folder renamed into is checked as createNamed checks its own, so a short (8.3) alias of it or a
+    // folder swapped since cannot send the file somewhere File protection never checked.
+    // Round 2: compared without case (NTFS folders are case-insensitive), so a configured _archive opens an existing
+    // _Archive; an 8.3 alias (ARCHIV~1) still differs in more than case and is refused.
+    if (into !== parent && !same(finalPath(into.handle), path.join(root, ...folder))) throw new Error('path-changed');
     const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
     info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
-    info.writeBigUInt64LE(BigInt(parent.handle), 8);
+    info.writeBigUInt64LE(BigInt(into.handle), 8);
     info.writeUInt32LE(name.length, 16);
     name.copy(info, 20);
     setInformation(source, FileRenameInformationEx, info, `rename(${parts.at(-1)})`);
     await parent.sync();
+    if (into !== parent) await into.sync();
   } finally { await Promise.all(handles.map((handle) => handle.close())); }
 }
 
