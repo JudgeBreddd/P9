@@ -70,6 +70,8 @@ test('CAT-1: GET /agents through a real daemon serves each agent, its modes and 
     const names = a.id === 'agy' ? ['Default'] : Object.keys(BEFORE.MODES[a.id]);
     assert.deepEqual(a.modes.map((m) => [m.name, m.tier]), names.map((name) => [name, BEFORE.TIER[a.id][name]]));
     assert.deepEqual([a.start, a.auto, a.narrow], { claude: ['Manual', 'Auto', 'Plan'], codex: ['Auto review', 'Auto review', 'Read-only'], agy: ['Default', 'Accept edits', 'Plan'] }[a.id]);
+    // r4 1: a new window chat starts in first: the worker's auto, except AGY's, which starts in Default.
+    assert.equal(a.first, { claude: 'Auto', codex: 'Auto review', agy: 'Default' }[a.id]);
     // CAT-1e: the setup wizard's name, pick line, sign-in line and sign-in kind, read from here (no list of its own).
     assert.deepEqual([a.short, a.pick, a.account, a.signIn], WIZARD[a.id], 'wizard ' + a.id);
     assert.equal(a.moves, a.id !== 'agy', 'review 670 #7: only a Claude or Codex chat offers Move to a server ' + a.id);

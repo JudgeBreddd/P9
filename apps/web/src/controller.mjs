@@ -196,7 +196,7 @@ function startDefaults(s, model) {
   const e = defaultEffort(s.agent), p = lastPickers[s.agent]?.find(x => pickerKind(x) === 'effort'); if (e && p?.options.some(o => o.value === e)) (s.pick ||= {})[p.id] = e;
 }
 // Each agent's own mode names (the daemon's allowlist, chat.mjs MODES). Threat model row 25: a new chat starts in the last mode
-// picked for its agent on this computer (at first the catalog's auto, helpers AUTO); the loosened modes ask first, in red.
+// picked for its agent on this computer (at first the catalog's first, else its auto: helpers AUTO); the loosened modes ask first, in red.
 // With no catalog at all (none over the preload, GET /agents not read) no mode is known: '' (the send names none, and the
 // daemon keeps the chat's own).
 // D2 (row 25a): Settings > New chats start in, once set, wins over the last pick; a chat's own pick does not change it.

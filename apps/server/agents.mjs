@@ -2,6 +2,7 @@
 // No imports: scripts/deps.mjs (install.sh's check) loads deps.mjs, which reads this, before the daemon's modules are built.
 // modes: name -> { value: what the agent is sent, tier: 0 reads only, 1 asks before each action, 2 edits files, 3 acts with
 // a reviewer, 4 acts unasked }. start: the mode value a chat starts in; auto: the mode name a sprint worker starts in;
+// first (optional, else auto): the mode name a new chat in the window starts in until the user picks one;
 // narrow: the no-write mode value (the agent lock's, and a turn answering another chat's question).
 // usage: reader, the limits.mjs reader of its plan limits; poll, the daemon's live poll of them (main.mjs POLLS), if any; staleMs, how old a reading may be before it is marked stale (the
 // ledger's own 15 min line); pool, the plan the reading counts against; hideSignedOut, the limits are shown as signed out
@@ -48,7 +49,8 @@ export const CATALOG = Object.freeze([
     // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
     modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
-    start: 'default', auto: 'Accept edits', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
+    // first (r4 1): a new chat in the window starts in Default, not the sprint worker's Accept edits; the user picks any other.
+    start: 'default', auto: 'Accept edits', first: 'Default', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
     signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
     why: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start.",
     short: 'AGY', pick: 'Antigravity (AGY), by Google. Uses your installed agy CLI and Google account.', account: 'Sign in once in a terminal by running agy with your Google account.' }),
@@ -92,5 +94,5 @@ export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder
 // offered: { agent: [mode value] } from the agent's last session (chat.mjs offeredModes). r3 3: unknown offers only its start mode.
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
   modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
-  auto: a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
+  auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
   moves: a.adapter !== null })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

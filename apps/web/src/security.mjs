@@ -41,7 +41,7 @@ export const fillAgents = (agents, ours = true) => {
   for (const a of agents) {
     const all = a.modes ?? []; // an older server's GET /agents names none: no modes offered, nothing thrown
     modes[a.id] = all.map((m) => m.name);
-    if (a.auto) AUTO[a.id] = a.auto;
+    if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
     if (a.moves === false) NO_MOVE.add(a.id);
     for (const m of all) if (m.tier === 4) { LOOSEST[a.id] = m.name;
       LOOSE[m.name] ??= LOOSE_SAID[m.name] ?? (a.short || a.name) + ' acts without asking first: it can run any command and change any file it can reach.'; }
