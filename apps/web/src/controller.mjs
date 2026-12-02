@@ -306,7 +306,7 @@ Object.assign(svg, {
   code: ic('<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/><path d="m14.5 4-5 16"/>'),
   bars: ic('<path d="M6 20v-6"/><path d="M12 20V4"/><path d="M18 20v-10"/>'),
   gauge: ic('<path d="m12 14 4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/>'),
-  bento: ic('<circle cx="6.5" cy="6.5" r="4"/><circle cx="6.5" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="17.5" cy="6.5" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="6.5" cy="17.5" r="4"/><circle cx="6.5" cy="17.5" r="1" fill="currentColor" stroke="none"/><circle cx="17.5" cy="17.5" r="4"/><circle cx="17.5" cy="17.5" r="1" fill="currentColor" stroke="none"/>'), // four sushi rolls: a bento
+  bento: ic([6.5, 17.5].flatMap(y => [6.5, 17.5].map(x => '<circle cx="' + x + '" cy="' + y + '" r="4"/><circle cx="' + x + '" cy="' + y + '" r="1" fill="currentColor" stroke="none"/>')).join('')), // four sushi rolls: a bento
   clock: ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   bell: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>'),
   bot: ic('<path d="M12 4v3"/><circle cx="12" cy="3" r="1"/><rect x="4" y="7" width="16" height="13" rx="3"/><circle cx="9" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1.4" fill="currentColor" stroke="none"/><path d="M9.5 17h5M2 12v3M22 12v3"/>'),
