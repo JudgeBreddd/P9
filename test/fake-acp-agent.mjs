@@ -616,7 +616,9 @@ const connection = acp.connectAgent(stream, {
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'M3', content: { type: 'text', text: 'twice: end' } } });
       return { stopReason: 'end_turn' };
     }
-    if (text === 'late') { await new Promise((resolve) => setTimeout(resolve, 1500)); await say('late reply'); return { stopReason: 'end_turn' }; }
+    // 'late long' is 'late' held 5 s, for a test that must do several daemon round trips while the turn still runs.
+    // ponytail: still a timer, not a gate; a runner over 5 s slower than usual would flake it again.
+    if (text === 'late' || text === 'late long') { await new Promise((resolve) => setTimeout(resolve, text === 'late long' ? 5000 : 1500)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).

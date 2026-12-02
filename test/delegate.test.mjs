@@ -1272,7 +1272,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // While it answers: its own P9 tools only read (so no second question), and a message sent to it waits and does not
   // pin it in Plan.
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  pending = a.tool('ask_chat', { chat: B, text: 'late' });
+  pending = a.tool('ask_chat', { chat: B, text: 'late long' });
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.ask, at);
   assert.equal((await b.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('set_rules', { rules: 'x' })).error, 'answer-only');
