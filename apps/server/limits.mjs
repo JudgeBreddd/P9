@@ -127,11 +127,11 @@ export const READERS = Object.freeze({
     const files = await codexFiles(codexHome), asked = codexPolledLimits(polled);
     return asked && (!files || asked.asOf >= files.asOf) ? asked : files;
   },
-  // Antigravity (AGY): no local rate-limit file; uses any live reading emitted during a session.
-  'agy-live': ({ live }) => {
-    if (!live || !Number.isFinite(live.at)) return null;
-    const windows = claudeWindows(live.windows);
-    return windows ? { ...windows, asOf: live.at } : null;
+  // Antigravity (AGY): no local rate-limit file; the newest of the daemon's /usage poll (agy-usage.mjs) and a chat's own reading.
+  'agy-live': ({ live, polled }) => {
+    const read = (r) => r && Number.isFinite(r.at) && claudeWindows(r.windows) ? { ...claudeWindows(r.windows), asOf: r.at } : null;
+    const a = read(polled), b = read(live);
+    return a && (!b || a.asOf >= b.asOf) ? a : b;
   },
 });
 

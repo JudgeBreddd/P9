@@ -1239,7 +1239,7 @@ $('#welDlg').addEventListener('click', async e => {
   if (act === 'install') {
     if (W.note.pick?.error || wizReady()) { W.note.pick = null; W.i += 1; return wizRender(); }
     const on = wizPicked();
-    const r = await run(() => liveChat.call('installAgents', { claude: on.includes('claude'), codex: on.includes('codex') }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
+    const r = await run(() => liveChat.call('installAgents', Object.fromEntries(AGENTS_PICK().map(({ id }) => [id, on.includes(id)]))).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
     W.picked = on;
     W.note.pick = r.status === 200 ? null : { error: r.body?.error || String(r.status), detail: r.body?.detail };
     if (r.status === 200) W.i += 1;

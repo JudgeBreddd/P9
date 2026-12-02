@@ -135,3 +135,26 @@ test('agy: telemetry schema accepts agy turns with cache and reasoning tokens', 
   assert.equal(rows.length, 1);
   assert.deepEqual({ ...rows[0] }, { provider: 'agy', model: 'gemini-4-neon', input_tokens: 1200, output_tokens: 85, cached_read_tokens: 900, cached_write_tokens: 150, thought_tokens: 40 });
 });
+
+// #670 usage: agy answers /usage itself in print mode (no turn). The poll's read turns its first group (its own models)
+// into the 5 h and 7 d windows the meters read, from agy 1.5.13's real answer; a missing agy or no limits throws, never agy's text.
+test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures name no account', async (t) => {
+  const { limitsOf, readOnce, READ_ARGS } = await import('../apps/server/agy-usage.mjs');
+  const { READERS } = await import('../apps/server/limits.mjs');
+  const real = { status: 'SUCCESS', num_turns: 0, command: { name: 'usage', data: { groups: [
+    { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7729105353355408, reset_time: '2026-12-09T01:58:31Z' },
+      { id: 'gemini-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-12-02T17:46:41Z' }] },
+    { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }] }] } } };
+  assert.deepEqual(limitsOf(real), { five_hour: { used_percentage: 0, resets_at: '2026-12-02T17:46:41Z' }, seven_day: { used_percentage: 22.7, resets_at: '2026-12-09T01:58:31Z' } });
+  assert.throws(() => limitsOf({ response: 'Unknown command' }), /no plan limits/);
+  const shown = await READERS['agy-live']({ polled: { windows: limitsOf(real), at: 2000 }, live: { windows: { five_hour: { used_percentage: 50 } }, at: 1000 } });
+  assert.deepEqual([shown.fiveHour.usedPercent, shown.sevenDay.usedPercent, shown.sevenDay.windowMins, shown.sevenDay.resetsAt, shown.asOf], [0, 22.7, 10080, Date.parse('2026-12-09T01:58:31Z'), 2000], 'the newer poll wins');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-agy-usage-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const bin = path.join(dir, 'agy');
+  await writeFile(bin, `#!/bin/sh\n[ "$*" = "${READ_ARGS.join(' ')}" ] || { echo "you@example.com: bad args" >&2; exit 2; }\necho '${JSON.stringify(real)}'\n`, { mode: 0o755 });
+  assert.equal((await readOnce(bin)).seven_day.used_percentage, 22.7);
+  await writeFile(bin, '#!/bin/sh\necho "you@example.com is signed out" >&2; exit 1\n', { mode: 0o755 });
+  await assert.rejects(readOnce(bin), (e) => e.message === 'agy ended with an error');
+  await assert.rejects(readOnce(path.join(dir, 'none')), (e) => e.message === 'agy not found');
+});

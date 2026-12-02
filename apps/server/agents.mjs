@@ -46,7 +46,7 @@ export const CATALOG = Object.freeze([
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
     acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
-    start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: null, staleMs: STALE, pool: 'agy', hideSignedOut: true },
+    start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
     signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
     why: "Antigravity (AGY) is Google's agent CLI, not part of P9. P9 runs your installed agy binary over ACP; without it, AGY chats cannot start.",
     short: 'AGY', pick: 'Antigravity (AGY), by Google. Uses your installed agy CLI and Google account.', account: 'Sign in once in a terminal by running agy with your Google account.' }),

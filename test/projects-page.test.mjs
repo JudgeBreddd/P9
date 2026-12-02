@@ -700,7 +700,7 @@ test('projects: New sprint makes a prep whose roles and role files are edited on
   // swap): a poll reads that as null, which no check below takes as done.
   const polled = () => roles().catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   assert.deepEqual(await page.locator('[data-role-row]').evaluateAll((r) => r.map((x) => x.dataset.roleRow)), ['lead', 'review']);
-  assert.deepEqual(await page.locator('[data-spr="agent"][data-role="lead"] option').evaluateAll((o) => o.map((x) => x.value)), ['', 'claude', 'codex', 'profile:' + profile.id], 'the same agents Settings > Delegation offers, empty first');
+  assert.deepEqual(await page.locator('[data-spr="agent"][data-role="lead"] option').evaluateAll((o) => o.map((x) => x.value)), ['', 'claude', 'codex', 'agy', 'profile:' + profile.id], 'the same agents Settings > Delegation offers, empty first');
   // The lead's agent: written to roles.json, the model and effort it had cleared.
   await pick('lead', 'codex');
   await until(async () => (await polled())?.[0]?.provider === 'codex', 'the lead\'s agent saved to roles.json');

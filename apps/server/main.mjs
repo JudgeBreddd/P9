@@ -21,6 +21,7 @@ import { internalEndpoint, lockFolders, lockPipe, trimLog, windowsLockEndpoint, 
 import { keepOldPhotos } from './chat.mjs';
 import { createClaudeUsage, openQuery } from './claude-usage.mjs';
 import { createCodexUsage, readOnce } from './codex-usage.mjs';
+import { createAgyUsage } from './agy-usage.mjs';
 import { CATALOG } from './agents.mjs';
 import { watchIdle } from './idle.mjs';
 
@@ -180,7 +181,9 @@ delete process.env.P9_GITHUB_API;
 // USE-1: one live usage poll per catalog agent whose usage names one, keyed by agent id. With --acp-override, a poll runs
 // only when its flag above gives a stand-in.
 const POLLS = { 'claude-sdk': { make: createClaudeUsage, stub: usageSdk && { open: () => openQuery(usageSdk) } },
-  'codex-app': { make: createCodexUsage, stub: codexUsageEntry && { read: () => readOnce(codexUsageEntry) } } };
+  'codex-app': { make: createCodexUsage, stub: codexUsageEntry && { read: () => readOnce(codexUsageEntry) } },
+  // ponytail: no test stand-in; under --acp-override the agy poll does not run (test/agy-usage.test.mjs covers its read).
+  'agy-cli': { make: createAgyUsage, stub: null } };
 const polls = Object.fromEntries(CATALOG.flatMap((a) => {
   const poll = Object.hasOwn(POLLS, a.usage.poll ?? '') ? POLLS[a.usage.poll] : null;
   const made = poll && (adapterOverride === undefined ? poll.make() : poll.stub && poll.make(poll.stub));
