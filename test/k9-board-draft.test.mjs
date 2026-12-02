@@ -75,7 +75,7 @@ test('#667 Bento save: File protection and a changed file are said with their bu
   await page.waitForFunction(() => document.querySelector('.k9-board-note').hidden);
   sent = await page.evaluate(() => window.sent);
   assert.deepEqual([sent.length, sent[1].confirm, sent[1].base], [2, true, null]);
-  assert.deepEqual(await boardKeys(page), [], 'no draft is kept in the browser');
+  assert.deepEqual(await boardKeys(page), ['k9.board.legacy.v1.main'], 'no draft is kept in the browser: only the mark that its old layouts are in the file');
   await page.close();
 
   // The file changed under the change (an agent placed a tile): said, and Save over it sends over the board the file now holds.
@@ -149,5 +149,52 @@ test('#667 Bento save: one save at a time, one choice per save, a read during a 
   await page.evaluate(() => document.getElementById('busy').remove());
   assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the rename is drawn');
   assert.equal(await width(page), 18, 'with the saved layout');
+  await page.close();
+});
+
+test('#667 split round 1: no browser write once the file keeps boards; a held layout survives a redraw; another file is drawn as such; old browser layouts are offered', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const refused = { status: 403, body: { error: 'registry-read-only' } };
+
+  // Findings 1 and 2: a refused change is not written to the browser's layouts, and a redraw (here an agent's rename) keeps it and its note.
+  let page = await browser.newPage();
+  const renamed = overview(layout(12)); renamed.space = [{ ...section, title: 'Ops 2' }];
+  await mount(page, url, { overviews: [overview(layout(12)), renamed], answers: [refused] });
+  const before = await page.evaluate(() => JSON.stringify(window.mem));
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => JSON.stringify(window.mem)), before, 'nothing written to the browser');
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the rename is drawn');
+  assert.deepEqual([await width(page), await note(page).getByRole('button', { name: 'Save to space file' }).count()], [20, 1], 'held across the redraw, still said');
+  await page.close();
+
+  // Finding 3: Main pointed at another file: that file's board is drawn, not this page's held layout.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(12), null, { spaceId: 'file-a' }), overview(layout(6), null, { spaceId: 'file-b' })], answers: [refused] });
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  assert.equal(await until(page, () => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w === 6), true, 'file B\'s board');
+  assert.equal(await note(page).isHidden(), true);
+  await page.close();
+
+  // Finding 4: the file got a board first (an agent's place_tile): the browser's older layouts are offered, and Use them saves them over it.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
+  assert.equal(await width(page), 24, 'the file\'s board is drawn');
+  await note(page).getByRole('button', { name: 'Use them' }).click({ timeout: 5000 });
+  assert.equal(await until(page, () => window.sent.length), 1);
+  const sent = await page.evaluate(() => window.sent);
+  assert.deepEqual([ops(sent[0].base), ops(sent[0].board), await width(page)], [24, 18, 18]);
+  assert.equal(await until(page, () => window.mem['k9.board.legacy.v1.main'] === '1'), true, 'offered once: saved');
+  await page.close();
+
+  // Keep the file's: not offered again.
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)) }, answers: [{ status: 200, body: {} }] });
+  await note(page).getByRole('button', { name: 'Keep the file’s' }).click({ timeout: 5000 });
+  assert.deepEqual([await page.evaluate(() => window.mem['k9.board.legacy.v1.main']), (await page.evaluate(() => window.sent)).length, await width(page)], ['1', 0, 24]);
   await page.close();
 });

@@ -12,7 +12,7 @@
 import { register, instancesOf, renderInstance, mountInstance } from './registry.mjs';
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
-  boardOf, boardText,
+  boardOf, boardText, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey,
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
@@ -45,6 +45,11 @@ for (const w of [waiting, primary, usage, apps, section, card, data]) register(w
 register(folder);
 
 const noStore = { getItem: () => null, setItem: () => {} };
+// #667 r5: a layout the space file has not taken yet, per space and file, kept in memory across Bento's own redraws (a widget
+// added or deleted, a read drawn), never across a reload. The last save finishes before the next mount reads the board.
+const held = new Map();
+const heldKey = (space, file) => (space ?? '') + '\n' + (file ?? '');
+let lastSave = Promise.resolve(), pendingKey = null; // the save on its way and the space file it writes
 const browserStore = () => { try { return globalThis.localStorage ?? noStore; } catch { return noStore; } };
 
 // A widget that has no Minimal line of its own gets K9's: its icon and title.
@@ -79,7 +84,10 @@ export async function mountK9(outer, opts = {}) {
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
-  const r = given ? { status: 200, body: given } : await Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
+  const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
+  let r = given ? { status: 200, body: given } : await readOverview();
+  // A save from the mount before this one still on its way to this same file: its answer is part of what this one draws.
+  if (!given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
   const fail = (why) => {
     outer.innerHTML = `<div class="k9-error" role="alert"><p>Mission Control could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
       + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
@@ -108,13 +116,22 @@ export async function mountK9(outer, opts = {}) {
   const sq = () => Math.max(40, Math.round((outer.clientWidth || 1200) / COLUMNS));
   const PHONE_FIT_MAX = 12; // rows: a phone tile grows to its content up to this, then scrolls inside
   // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's (a file with no board yet:
-  // the browser's layout is the one the first save writes). #667 split (owner, 2026-12-02): no draft is kept between loads; a change
-  // the file refused stays on screen, said in the note, until it is saved or the page reloads.
+  // the browser's layouts from before, which the first save writes). #667 split (owner, 2026-12-02): no draft is kept between
+  // loads; a change the file has not taken is said in the note and kept in memory (held) until it is saved or the page reloads.
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  let boardSeen = boardText(data.board), boardT = null, sending = 0, saves = 0, again = null, theirs = null;
+  const kept = fileBoard ? held.get(heldKey(space, data.spaceId ?? null)) ?? null : null;
+  if (kept) held.delete(heldKey(space, data.spaceId ?? null));
+  const fromFile = fileBoard ? boardOf(data.board, sq()) : null;
+  let boardSeen = kept ? kept.seen : boardText(data.board), boardT = null, sending = 0, saves = 0, again = null, theirs = kept?.theirs ?? null;
   // again: a save asked for while one is on its way (sent after it, from the board that one left); theirs: the board a board-changed answer named.
   let fileNow = data.spaceId ?? null;
-  let st = (fileBoard ? boardOf(data.board, sq()) : null) ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  // The browser's layouts are only read once the file keeps boards: for a file with no board yet, or as an import the user picks.
+  const legacyKey = 'k9.board.legacy.v1.' + (space || 'main');
+  const legacyDone = () => { try { return Boolean(storage.getItem(legacyKey)); } catch { return true; } };
+  const setLegacyDone = () => { try { storage.setItem(legacyKey, '1'); } catch { /* storage blocked */ } };
+  const hasLegacy = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
+  let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy(); // a save of it brings the browser's layouts into the file
+  let st = kept?.st ?? fromFile ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
@@ -180,21 +197,31 @@ export async function mountK9(outer, opts = {}) {
 
   // #667: a layout the space file has not taken, said on screen with the way to save it (why: null = saved).
   const noteEl = outer.querySelector('.k9-board-note');
-  const drawNote = (why, error) => {
-    if (!why) { const was = !noteEl.hidden; noteEl.hidden = true; noteEl.textContent = ''; delete noteEl.dataset.why; if (was) toast('Layout saved to the space file.'); return; }
+  const drawNote = (why, error, quiet = false) => {
+    if (!why) { const was = !noteEl.hidden; noteEl.hidden = true; noteEl.textContent = ''; delete noteEl.dataset.why; delete noteEl.dataset.error; if (was && !quiet) toast('Layout saved to the space file.'); return; }
+    if (why === 'legacy') {
+      noteEl.innerHTML = 'This browser has Bento layouts from before they were kept in the space file. '
+        + '<button type="button" class="k9-action is-primary" data-k9-draft="legacy">Use them</button> <button type="button" class="k9-action" data-k9-draft="skip">Keep the file’s</button>';
+      noteEl.dataset.why = why; noteEl.hidden = false; return;
+    }
     const words = { protected: 'File protection is on, so P9 has not written it to the space file.',
       changed: 'The layout in the space file changed since this one was drawn (an agent or another machine).',
       'no-space': 'This space has no file yet.',
       failed: 'P9 did not save it to the space file (' + (error ?? 'no answer') + ').' }[why];
     const btn = (act, label) => `<button type="button" class="k9-action is-primary" data-k9-draft="${act}">${label}</button>`;
     const button = { protected: btn('confirm', 'Save to space file'), changed: btn('over', 'Save over it'), failed: btn('retry', 'Try again') }[why] ?? '';
-    const was = noteEl.dataset.why; noteEl.dataset.why = why;
+    const was = noteEl.dataset.why; noteEl.dataset.why = why; if (error) noteEl.dataset.error = error;
     noteEl.innerHTML = `<strong>Not saved.</strong> ${esc(words)} This layout is shown until you reload. ${button}`; noteEl.hidden = false;
     if (was !== why) say('Layout not saved: ' + words);
   };
   noteEl.addEventListener('click', (e) => {
     const act = e.target.closest?.('[data-k9-draft]')?.dataset.k9Draft;
     if (!act || sending) return; // a save is on its way: its answer comes first
+    if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
+    if (act === 'legacy') { // drawn, then saved over the file's board like any change
+      drawNote(null, null, true); fromLegacy = true; st = loadLayouts(storage, space, sq());
+      remount('Bento now shows this browser’s earlier layouts.'); return;
+    }
     if (act === 'over') boardSeen = boardText(theirs); // the user's own yes over the file's board, now seen
     void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
   });
@@ -207,6 +234,8 @@ export async function mountK9(outer, opts = {}) {
     const board = structuredClone(st), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }
     sending += 1; saves += 1;
+    let landed; lastSave = new Promise((resolve) => { landed = resolve; });
+    const mine = heldKey(space, fileNow); pendingKey = mine;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = true;
     const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
       ...(Object.hasOwn(data, 'spaceId') ? { file: fileNow } : {}), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
@@ -215,20 +244,35 @@ export async function mountK9(outer, opts = {}) {
     if (r?.status === 200) {
       boardSeen = text;
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
+      if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
     }
+    const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
+    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(h.st) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
+    else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
+    else if (h && r?.status === 403) h.why = 'protected';
+    pendingKey = null; landed();
     if (stopped) return;
+    for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
     if (r?.status === 200) drawNote(null);
     else if (error === 'board-changed') { theirs = r.body.board ?? null; drawNote('changed'); }
     else if (r?.status === 403) drawNote('protected');
     else if (error === 'no-space') drawNote('no-space');
-    else if (error !== 'space-changed') drawNote('failed', error ?? 'no answer'); // space-changed: the next read draws the new space
+    else if (error === 'space-changed') void refresh(); // Mission shows another space or file now: draw it
+    else drawNote('failed', error ?? 'no answer');
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
-    try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ }
-    if (!fileBoard) return;
+    if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
+  // What this mount found: a layout held from the last redraw (said again, or sent), or the browser's earlier layouts to offer.
+  if (kept) {
+    const now = boardText(data.board);
+    if (boardText(st) === now) boardSeen = now; // the file holds it already
+    else if (now !== boardSeen) { theirs = data.board ?? null; drawNote('changed'); } // the file moved meanwhile: the user picks
+    else if (kept.why) drawNote(kept.why, kept.error);
+    else boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
+  } else if (fromFile && hasLegacy() && !legacyDone() && boardText(loadLayouts(storage, space, sq())) !== boardText(fromFile)) drawNote('legacy');
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.
   // Not while build() draws a layout: that would store every default position, and Reset would stop meaning
@@ -646,13 +690,15 @@ export async function mountK9(outer, opts = {}) {
   };
   // Draws the board again from P9's answer (a widget was added or deleted here); note is said once it is up.
   let watch = null; // the ResizeObserver below, let go on a remount
-  let stopped = false, pollT = 0; // the refresh below; a remount ends it (the new board starts its own)
+  let redrawing = false, stopped = false, pollT = 0; // the refresh below; a remount ends it (the new board starts its own)
   const onAsk = () => void refresh(); // k9:refresh on outer: the host says P9 changed (a space switch)
   // Ends this board: its read timer, cards, previews, grids and watchers. k9:stop on outer: the host turned the board off
   // (P9's Bento switched off in Settings), so nothing of it keeps running or reading.
   const teardown = () => {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
-    if (boardT) { clearTimeout(boardT); void sendBoard(); } // a change waiting for its write goes now
+    if (boardT && !redrawing) { clearTimeout(boardT); void sendBoard(); } // Bento switched off: a change waiting for its write goes now
+    clearTimeout(boardT); boardT = null;
+    if (fileBoard && (sending || boardText(st) !== boardSeen)) held.set(heldKey(space, fileNow), { st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);
@@ -663,7 +709,7 @@ export async function mountK9(outer, opts = {}) {
   };
   // overview: an answer already read; focusKey: the tile that had focus, given it back on the new board.
   const remount = (note, overview = null, focusKey = null) => {
-    teardown();
+    redrawing = true; teardown();
     return mountK9(outer, { ...opts, note, editing, overview, focusKey });
   };
 
@@ -1294,18 +1340,20 @@ export async function mountK9(outer, opts = {}) {
   const busy = () => !!(editing || mode || omk || adding || menu || peek)
     || !!outer.querySelector('.k9-side:not([hidden]), [data-running], [data-armed], [data-k9-busy], [aria-busy="true"]')
     || (outer.contains(document.activeElement) && !!document.activeElement.matches?.('input, textarea, select'));
+  // This page's own board: the same space and the same file (Settings can point Main at another file).
+  const ownBoard = (b) => b.spaceName === space && (b.spaceId ?? null) === (fileNow ?? b.spaceId ?? null);
   const apply = () => {
     const body = next;
-    if (fileBoard && body.spaceName === space) {
-      // This page's own board: a save on its way or a layout not saved yet goes first (the read waits); a read that overlapped a
-      // save holds the board from before it, so the board that save left is drawn (#667 r4).
-      if (sending || boardT || !noteEl.hidden) return;
+    if (fileBoard && ownBoard(body)) {
+      // This page's own board: a save on its way goes first (the read waits); a read that overlapped a save holds the board
+      // from before it, so the board that save left is drawn (#667 r4). A layout not saved yet is held across the redraw.
+      if (sending || boardT) return;
       if (!nextFresh || nextGen !== saves) body.board = JSON.parse(boardSeen);
     }
     next = null;
-    const moved = body.spaceName !== space;
+    const moved = !ownBoard(body);
     const at = moved ? null : document.activeElement?.closest?.('.grid-stack-item')?.gridstackNode?.id ?? null;
-    return remount(moved ? `Mission Control now shows ${body.spaceName ?? 'another space'}.` : null, body, at);
+    return remount(moved ? (body.spaceName !== space ? `Mission Control now shows ${body.spaceName ?? 'another space'}.` : 'Mission Control now shows another space file.') : null, body, at);
   };
   async function refresh() {
     if (stopped || reading) return;
@@ -1317,12 +1365,12 @@ export async function mountK9(outer, opts = {}) {
     // A read that began before this page's last save holds the board from before it: keep the board the save left.
     const fresh = calm && gen === saves && !boardT && !sending;
     // Only for this page's own space (#667 r1): another space's overview keeps its own board.
-    if (fileBoard && !fresh && a.body.spaceName === space) a.body.board = JSON.parse(boardSeen);
+    if (fileBoard && !fresh && ownBoard(a.body)) a.body.board = JSON.parse(boardSeen);
     // The board changed outside this page (an agent's place_tile, another machine): redraw as for any other change.
     const boardMoved = fileBoard && fresh && boardText(a.body.board) !== boardSeen;
     if (keyOf(a.body) === seen && !boardMoved) { data.scripts = a.body.scripts; next = null; return; }
     next = a.body; nextGen = gen; nextFresh = fresh;
-    if (next.spaceName !== space || !busy()) apply();
+    if (!ownBoard(next) || !busy()) apply();
   }
   const tick = () => {
     if (stopped) return;
