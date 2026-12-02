@@ -77,11 +77,14 @@ const checkPet = p => exactly(p, 'claude,codex,on,pane,size,system,top') && type
 export function checkSettings(value) {
   if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(value.xfer) || typeof value.closeOnSend !== 'boolean' || !Number.isFinite(value.zoom)
       || typeof value.name !== 'string' || !NAME.test(value.name)
-      || value.zoom < 0.5 || value.zoom > 3 || !exactly(value.focus, 'chat,dev,mission') || !exactly(value.pet, 'chat,dev,mission')) return null;
+      || value.zoom < 0.5 || value.zoom > 3 || !(exactly(value.focus, 'chat,dev,mission') || exactly(value.focus, 'bento,chat,dev,mission'))
+      || !exactly(value.pet, 'chat,dev,mission')) return null;
   const focus = value.focus, pet = { chat: checkPet(value.pet.chat), dev: checkPet(value.pet.dev), mission: checkPet(value.pet.mission) };
-  if (![focus.chat, focus.dev, focus.mission].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission)) return null;
+  // bento (the widget board, apps/web/src/k9-mount.mjs) is optional and off when missing, so older files load as they are.
+  const bento = 'bento' in focus ? [focus.bento] : [];
+  if (![focus.chat, focus.dev, focus.mission, ...bento].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission || focus.bento)) return null;
   if (!pet.chat || !pet.dev || !pet.mission) return null;
-  return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission }, pet, name: value.name,
+  return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission, ...(bento.length ? { bento: focus.bento } : {}) }, pet, name: value.name,
     xfer: { fileMiB: value.xfer.fileMiB, files: value.xfer.files, sendGiB: value.xfer.sendGiB } };
 }
 // Older files: no pet, one pet name, or one pet per agent ({ claude, codex, system }) become every focus's pets, shown in Chat only.
@@ -1181,12 +1184,12 @@ export async function createDesktop({ state, open } = {}) {
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
-    // Ctrl/Alt+1/2/3 switch focus from inside the editor too: hand the key to the shell.
+    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell.
     devView.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && (input.control || input.alt) && !input.shift && ['1', '2', '3'].includes(input.key)) {
+      if (input.type === 'keyDown' && (input.control || input.alt) && !input.shift && ['1', '2', '3', '4'].includes(input.key)) {
         event.preventDefault();
         window.webContents.focus();
-        window.webContents.send('p9:focus', { 1: 'chat', 2: 'dev', 3: 'mission' }[input.key]);
+        window.webContents.send('p9:focus', { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key]);
       }
     });
     window.contentView.addChildView(devView);

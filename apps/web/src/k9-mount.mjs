@@ -1,7 +1,7 @@
-// K9 drop-in for P9 (apps/web/src/k9-mount.mjs). The one edit to P9: controller.mjs imports installMission from
-// './k9-mount.mjs' instead of './mission-view.mjs'. Undo = put that import back.
-// P9's own Mission keeps running (its functions also serve the Usage window, notes and modals), drawn into #fMission as
-// always but not shown; K9's board is a pane beside it that shows and hides with Mission focus.
+// K9 drop-in for P9 (apps/web/src/k9-mount.mjs). The one edit to P9's Mission: controller.mjs imports installMission from
+// './k9-mount.mjs' instead of './mission-view.mjs'. P9's own Mission runs and shows exactly as before.
+// K9's board lives on its own focus, Bento (#fBento in shell.html, Ctrl 4), off until turned on in Settings > Focus modes.
+// It starts the first time Bento is shown, so with Bento off nothing of K9 runs.
 // K9 itself sits in apps/web/src/k9/ (a copy of K9's src/), gridstack is the one new package.
 import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
@@ -21,44 +21,14 @@ const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } 
 
 export function installMission(outer) {
   const api = installP9Mission(outer);
-  const p9pane = document.getElementById('fMission');
-  if (!p9pane || !window.p9?.mission) return api; // not the desktop shell: P9's Mission as it was
-  const pane = document.createElement('section');
-  pane.className = 'fpane k9-pane';
-  pane.id = 'fK9';
-  pane.dataset.focus = 'mission'; // setFocus() turns every .fpane of this focus on and off, so K9 follows Mission focus
-  pane.setAttribute('aria-label', 'Mission Control');
-  pane.inert = true;
+  const pane = document.getElementById('fBento');
+  if (!pane || !window.p9?.mission) return api; // not the desktop shell: no Bento
   pane.style.cssText = 'display:block;overflow:auto';
-  // K9 does not draw everything P9's Mission does (section notes, logs and refs; the notifications, idea, sprint and edit
-  // widgets; onboarding), so P9's own Mission stays one press away: "Classic Mission" here, "Widget board" on P9's pane.
-  // A space with nothing in it yet (P9's onboarding card) shows P9's own Mission until the space has something, and so
-  // does P9's "add to Mission" flow (live.adding) while it is open, whatever was picked.
-  const bar = document.createElement('div');
-  bar.style.cssText = 'display:flex;justify-content:flex-end;padding:4px 12px 0';
-  bar.innerHTML = '<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-k9-classic title="P9\'s own Mission: section notes, logs and the widgets this board does not draw">Classic Mission</button>';
-  const back = document.createElement('div');
-  back.style.cssText = 'display:flex;justify-content:flex-end;padding:4px 12px 0;grid-column:1/-1';
-  back.innerHTML = '<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-k9-board>Widget board</button>';
   const root = document.createElement('main');
   root.className = 'k9-root';
-  pane.append(bar, root);
-  p9pane.after(pane);
-  let picked = null; // this window's own pick: true = P9's own Mission, false = K9; null = by the space (empty = P9's)
+  pane.append(root);
   // controller.mjs declares live below its installMission() call (like FRAME): reading it during install throws.
   const live = () => { try { return outer.live; } catch { return null; } };
-  const classic = () => live()?.adding === true || (picked ?? live()?.empty === true);
-  const keepBack = new MutationObserver(() => { if (classic() && !back.isConnected) p9pane.prepend(back); }); // P9 redraws its pane
-  const show = () => {
-    const p9 = classic();
-    p9pane.style.display = p9 ? '' : 'none';
-    pane.style.display = p9 ? 'none' : 'block';
-    if (p9) { if (!back.isConnected) p9pane.prepend(back); keepBack.observe(p9pane, { childList: true }); }
-    else { keepBack.disconnect(); back.remove(); }
-  };
-  bar.querySelector('button').onclick = () => { picked = true; show(); back.querySelector('button').focus(); };
-  back.querySelector('button').onclick = () => { picked = false; show(); root.dispatchEvent(new Event('k9:refresh')); bar.querySelector('button').focus(); };
-  show();
   // A space switch (P9's space button, or one made on the phone) redraws P9's Mission, and renderMission draws the space
   // button first: K9 hears it there and reads the overview again at once (k9:refresh), instead of at its next 20 s read.
   const drawBtn = api.renderSpaceBtn;
@@ -68,7 +38,6 @@ export function installMission(outer) {
     const now = live()?.spaceName ?? null;
     if (spaceSeen !== undefined && now !== spaceSeen) root.dispatchEvent(new Event('k9:refresh'));
     spaceSeen = now;
-    show();
     return r;
   };
   // Opening a chat K9 made (Omakase, Waiting's Send to Claude): Chat focus, then that chat.
@@ -89,15 +58,15 @@ export function installMission(outer) {
   };
   // A card's p9open(path): P9's own file window for that card's folder (the card checks the click; the daemon checks the path).
   const openFile = (id, p) => outer.openModal({ kind: 'hubtext', title: String(p).split('/').pop(), req: { id, path: p }, call: 'folderFile' });
-  const mark = (v) => { if (!testing()) return; p9pane.dataset.k9 = v; if (v === 'ok') pane.dataset.k9Ready = 'ok'; };
+  const mark = (v) => { if (testing()) pane.dataset.k9 = v; };
   // After controller.mjs has finished: it defines FRAME below its installMission() call, so reading it now throws.
-  // If K9 throws, P9's own Mission comes back for good, so Mission Control is never left empty. If P9 only did not answer
-  // yet (mountK9 returns null and shows its own Try again), K9 stays and tries again on its own every 5 s for half a minute.
-  const fallBack = (e) => { console.error('K9 did not start; showing P9\'s own Mission', e); keepBack.disconnect(); back.remove(); pane.remove(); p9pane.style.display = ''; };
+  // If K9 throws, Bento says so in place (Mission Control is P9's own and unaffected). If P9 only did not answer yet
+  // (mountK9 returns null and shows its own Try again), K9 tries again on its own every 5 s for half a minute.
+  const fallBack = (e) => { console.error('K9 did not start', e); root.innerHTML = '<p class="muted sm" style="padding:24px">The widget board did not start. Mission Control has everything it shows.</p>'; };
   const start = async (n = 0) => {
     try {
       const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME.page, widgets: community, openChat, openFolder, openFile,
-        shown: () => !document.hidden && pane.classList.contains('on') && pane.style.display !== 'none' });
+        shown: () => !document.hidden && pane.classList.contains('on') });
       if (!k9) {
         mark('retry');
         if (n < 6) setTimeout(() => { if (root.querySelector('[data-k9="retry"]')) void start(n + 1); }, 5000); // not if Try again was pressed
@@ -107,6 +76,9 @@ export function installMission(outer) {
       mark('ok');
     } catch (e) { mark('error'); fallBack(e); }
   };
-  setTimeout(() => void start(), 0);
+  // The first time Bento is shown (setFocus() adds .on): after controller.mjs has finished, so FRAME can be read.
+  const first = new MutationObserver(() => { if (pane.classList.contains('on')) { first.disconnect(); void start(); } });
+  first.observe(pane, { attributes: true, attributeFilter: ['class'] });
+  setTimeout(() => { if (pane.classList.contains('on')) { first.disconnect(); void start(); } }, 0);
   return api;
 }
