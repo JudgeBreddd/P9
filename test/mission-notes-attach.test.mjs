@@ -91,9 +91,10 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
 
 test('notes attach: createFile still refuses a string that is not text, and takes a Buffer as it is', async (t) => {
   const { createFile } = await import('../packages/files/index.mjs');
-  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { mkdtemp, rm, realpath } = await import('node:fs/promises');
   const os = await import('node:os');
-  const root = await mkdtemp(path.join(os.tmpdir(), 'p9-attach-'));
+  // realpath: the Windows runner's temp folder is a short (8.3) path, and createFile refuses a root that is not canonical.
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-attach-')));
   t.after(() => rm(root, { recursive: true }));
   await assert.rejects(createFile(root, 'a.md', 'x\0y'));
   await assert.rejects(createFile(root, 'b.md', 5), /invalid-save/);
