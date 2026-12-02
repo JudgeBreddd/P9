@@ -97,6 +97,8 @@
 .k9-refused ul { margin: 4px 0 0; padding-left: 18px; }
 .k9-refused b { font-weight: 600; }
 .k9-refused-note { margin: 0 7px 10px; }
+.k9-board-note { margin: 0 7px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.k9-board-note[hidden] { display: none; }
 
 /* + Add (Edit layout): the three groups, each widget with what it shows and, for folder widgets, a live preview. */
 .k9-add { max-width: none; }

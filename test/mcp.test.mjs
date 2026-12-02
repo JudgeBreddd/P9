@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 64); // + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 65); // + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -684,6 +684,114 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
 
 // v0.1.6 U3 (threat model row 33): in Unrestricted mode (agent lock off and File protection off) run_script, answer_needs_you
 // and allow_folder act without asking (a prompt would hang the call); the other checks stay. Off, they ask as before.
+// #661: the Bento board lives in the space file, so it follows the space. The desktop saves the user's own board (File
+// protection keeps it in the browser), place_tile moves one tile under the agent's rules, and a bad board is named, never drawn.
+test('#661 Bento board: kept in the space; the desktop saves it, place_tile places one tile, a bad one is named', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [{ id: 's1', name: 'Top', folded: false }] }] };
+  const save = (body) => call(instance, '/mission/board', 'POST', body);
+  assert.equal((await call(instance, '/mission')).body.board, null);
+  assert.deepEqual([(await save({ space: null, board })).status, (await save({ space: null, board })).body.error], [403, 'registry-read-only'], 'File protection on: the board stays in the browser');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only');
+  await call(instance, '/file-protection', 'POST', { on: false });
+  assert.equal((await save({ space: null, board, extra: 1 })).status, 400);
+  assert.equal((await save({ space: null })).status, 400);
+  assert.deepEqual([(await save({ space: 'other', board })).status], [409], 'another space than the one shown');
+  assert.equal((await save({ space: null, board: { layouts: [] } })).status, 400);
+  assert.equal((await save({ space: null, board: { layouts: [{ name: 'Main', items: { a: { x: 20, y: 0, w: 8, h: 2 } } }] } })).status, 400, 'past the 24 columns');
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const saved = await save({ space: null, board });
+  assert.deepEqual([saved.status, saved.body.action], [200, 'board'], 'the user\'s own drag: the agent lock does not stop it');
+  assert.deepEqual([(await space()).board, (await space()).sections.length], [board, 1]);
+  assert.deepEqual((await call(instance, '/mission')).body.board, board);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'agent-lock-on');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  // place_tile: one tile at a time, in the shown layout or a named one (added when missing); bad places refused with a reason.
+  const placed = await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4, section: 's1' });
+  assert.deepEqual([placed.isError, placed.layout, placed.place], [false, 'Main', { x: 0, y: 6, w: 6, h: 4, s: 's1' }]);
+  assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', w: 8, section: null })).place, { x: 0, y: 6, w: 8, h: 4 }, 'a tile with a place keeps what is not given');
+  assert.match((await tool('place_tile', { tile: 'card:new', x: 0 })).detail, /has no place on Main yet/);
+  assert.match((await tool('place_tile', { tile: 'p9:usage', x: 20 })).detail, /x \+ w at most 24/);
+  assert.match((await tool('place_tile', { tile: 'p9:usage', section: 's9' })).detail, /no board section s9/);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', h: 1.5 })).error, 'request-refused');
+  for (const tile of ['__proto__', 'constructor']) assert.equal((await tool('place_tile', { tile, x: 0, y: 0, w: 2, h: 2 })).error, 'request-refused', tile + ' is no tile key');
+  assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', hidden: true })).hidden, true);
+  assert.deepEqual((await space()).board.layouts[0].hidden, ['p9:usage']);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', hidden: false })).hidden, false);
+  assert.equal((await tool('place_tile', { tile: 'section:ops', layout: 'School', x: 0, y: 0, w: 24, h: 4 })).layout, 'School');
+  assert.deepEqual((await space()).board.layouts.map((entry) => entry.name), ['Main', 'School']);
+  assert.deepEqual((await space()).board.active, 'Main');
+
+  // A bad board: named by the overview and validate_space, never drawn, and never replaced by place_tile.
+  const text = JSON.stringify({ ...(await space()), board: { layouts: [{ name: 'Main', items: { x: { x: 0, y: 0, w: 0, h: 1 } } }] } });
+  assert.match(JSON.stringify(await tool('validate_space', { text })), /malformed-board/);
+  await writeFile(path.join(instance.workspace, SETTINGS.space), text);
+  const overview = (await call(instance, '/mission')).body;
+  assert.deepEqual([overview.board, overview.invalid.find((entry) => entry.reason === 'malformed-board')?.detail], [null, 'layout 1: x: w is at least 1 and x + w at most 24 (the board is 24 columns)']);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 0, w: 4, h: 4 })).error, 'invalid-board');
+  assert.equal((await save({ space: null, board: null })).status, 200, 'null drops it');
+  assert.deepEqual([(await space()).board, (await call(instance, '/mission')).body.board], [undefined, null]);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 0, w: 4, h: 4 })).isError, false, 'the first place makes a board');
+  assert.deepEqual((await space()).board, { active: 'Main', layouts: [{ name: 'Main', items: { 'p9:usage': { x: 0, y: 0, w: 4, h: 4 } }, hidden: [], sections: [] }] });
+  assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
+});
+
+// #667 round 1: the board save is the guarded edit Mission's editor uses. A save from a board the file moved past is refused with
+// the file's board (an agent's place_tile kept); File protection takes the user's confirm; a fresh Main gets its first file; a
+// template keeps its board; the overview's board and space name come from one read.
+test('#667 board save: base conflict, confirm past File protection, first Main file, template board', { timeout: 90000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [] }] };
+  const save = (body, at = instance) => call(at, '/mission/board', 'POST', body);
+  assert.equal((await save({ space: null, board, base: null })).status, 403);
+  assert.equal((await save({ space: null, board, base: null, confirm: 'yes' })).status, 400);
+  assert.deepEqual([(await save({ space: null, board, base: null, confirm: true })).status, (await space()).board], [200, board], 'the user confirmed: saved past File protection');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'File protection is still on');
+  await call(instance, '/file-protection', 'POST', { on: false });
+
+  // An agent places a tile after the page drew the board: the page's save from the old board is refused, and says what the file has.
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).isError, false);
+  const agents = (await space()).board, moved = structuredClone(board);
+  moved.layouts[0].items['section:ops'].w = 24;
+  const stale = await save({ space: null, board: moved, base: board });
+  assert.deepEqual([stale.status, stale.body.error, stale.body.board], [409, 'board-changed', agents]);
+  assert.deepEqual((await space()).board, agents, 'the agent\'s tile is kept');
+  assert.equal((await save({ space: null, board: moved, base: { layouts: agents.layouts, active: agents.active } })).status, 200, 'the same board in another key order is no conflict');
+  assert.deepEqual((await space()).board, moved);
+  // #667 r7: a hand-edited board that is not a board is shown as none, and a conflict names it as none, so Save over it goes through.
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify({ ...(await space()), board: { layouts: 'x' } }));
+  const junk = await save({ space: null, board: moved, base: moved });
+  assert.deepEqual([junk.status, junk.body.board], [409, null]);
+  assert.equal((await save({ space: null, board: moved, base: junk.body.board })).status, 200, 'the base the conflict named is the one compared');
+
+  // A saved template keeps the board; a space made from it shows it, with its own name beside it.
+  assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
+  assert.equal((await call(instance, '/mission/template', 'POST', { name: 'mine', space: 'copy', confirm: true })).status, 201);
+  const mainId = (await call(instance, '/mission')).body.spaceId;
+  assert.equal((await call(instance, '/mission/space', 'POST', { name: 'copy' })).status, 200);
+  const shown = (await call(instance, '/mission')).body;
+  assert.deepEqual([shown.spaceName, shown.board, typeof mainId, shown.spaceId !== mainId], ['copy', moved, 'string', true]);
+  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same name and board.
+  assert.equal((await save({ space: 'copy', board, base: moved, file: 42 })).status, 400);
+  assert.deepEqual([(await save({ space: 'copy', board, base: moved, file: mainId })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
+  assert.equal((await save({ space: 'copy', board, base: moved, file: shown.spaceId })).status, 200);
+  assert.deepEqual((await call(instance, '/mission')).body.board, board);
+  assert.equal((await save({ space: null, board, base: moved })).status, 409, 'a save for the space shown before is refused');
+
+  // A fresh profile with no space file: the confirmed first board makes Main's file, as any first write does.
+  const { space: ignored, ...bare } = SETTINGS;
+  const fresh = await start(t, '', bare, '.config/p9');
+  assert.equal((await save({ space: null, board, base: null }, fresh)).status, 403);
+  const first = await save({ space: null, board, base: null, confirm: true }, fresh), after = (await call(fresh, '/mission')).body;
+  assert.deepEqual([first.status, typeof first.body.spaceId, first.body.spaceId === after.spaceId, after.board], [200, 'string', true, board], 'the reply names the file it made, so the next save can');
+  assert.deepEqual(JSON.parse(await readFile(path.join(fresh.directory, '.config/p9/mission-space.json'), 'utf8')).board, board);
+});
+
 test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act without asking', async (t) => {
   const instance = await start(t);
   const { conversation, tool, cursor } = await agent(t, instance);

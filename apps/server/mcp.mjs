@@ -15,8 +15,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
-import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName } from './mission-fields.mjs';
+import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -25,6 +25,9 @@ const run = promisify(execFile);
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 // Under Codex's 60 s MCP tool timeout: a longer run is followed with status.
 const WAIT_MS = 45_000;
+// Two JSON values are the same whatever their key order (Bento's board as drawn vs as stored).
+const sortedJson = (v) => (Array.isArray(v) ? v.map(sortedJson) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedJson(v[k])])) : v);
+const sameJson = (a, b) => JSON.stringify(sortedJson(a)) === JSON.stringify(sortedJson(b));
 const HASH = /^[a-f0-9]{64}$/;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const rpcError = (code, message) => Object.assign(new Error(message), { rpc: { code, message } });
@@ -56,7 +59,7 @@ const input = (properties, required = []) => ({ type: 'object', properties, requ
 const spaceField = { type: 'string', description: 'Optional. Without it a tool reads and writes the space Mission shows (the main space, or the scratch space '
   + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
-const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button']);
+const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile']);
 const setField = { type: 'object', description: 'The fields to write, by name, each to its new value; null removes one. Checked by the same tables as the file (describe_mission).' };
 // A save racing another edit (the desktop form, or an agent that read the file a while ago): with base, a changed file is no reason to refuse.
 const baseField = { type: 'object', description: 'Optional, with hash: each field of set as it was when you read the record (null or left out: it had none). If the file changed since hash, '
@@ -115,6 +118,13 @@ export const TOOLS = [
   ['move_button', 'Move a space button to index within its section (0 is first), or into another section with to (at index, default last).',
     input({ id: { type: 'string' }, section: { type: 'string', description: 'The button\'s section. ' + sectionName }, to: { type: 'string', description: 'The section to move it into. ' + sectionName },
       index: { type: 'integer', minimum: 0 }, space: spaceField, hash: hashField }, ['id', 'section'])],
+  ['place_tile', 'Move, size or hide one tile of the Bento board, kept in the space\'s board field (#661). The board is ' + BOARD.columns + ' columns wide; x and y count from the top left. '
+    + 'A tile is named by its key: ' + BOARD_KEYS + '. The first call on a space with no board makes one, with a layout named Main; every tile not placed keeps the place Bento gives it. '
+    + 'A layout named that is not there yet is added. Bento moves a tile that overlaps another down when it draws.',
+    input({ tile: { type: 'string', description: 'The tile\'s key, like section:ops or p9:waiting.' }, layout: { type: 'string', description: 'The layout\'s name. Default: the one shown.' },
+      x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, w: { type: 'integer', minimum: 1 }, h: { type: 'integer', minimum: 1 },
+      hidden: { type: 'boolean', description: 'true takes the tile off this layout, false puts it back.' },
+      section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' }, space: spaceField, hash: hashField }, ['tile'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -273,6 +283,64 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (saved.kind !== 'saved') return { error: 'save-failed', file, code: saved.code };
     return { file, ...done.changed, hash: saved.hash };
   }
+  // The Bento board (#661). place_tile changes one tile's place; a board that is there but bad is named, never replaced.
+  function placeTile({ tile, layout, x, y, w, h, hidden, section, hash }) {
+    const box = { x, y, w, h };
+    if (typeof tile !== 'string' || !tile || tile.length > 200 || tile in Object.prototype || /[\x00-\x1f\x7f]/.test(tile) || (layout !== undefined && !words(layout))
+      || Object.values(box).some((n) => n !== undefined && !(Number.isSafeInteger(n) && n >= 0)) || (hidden !== undefined && typeof hidden !== 'boolean')
+      || (section !== undefined && section !== null && !(typeof section === 'string' && BOARD_SECTION.test(section)))) {
+      return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null' };
+    }
+    return edit('space', hash, (data) => {
+      if (data.board !== undefined && data.board !== null) {
+        const wrong = boardProblem(data.board);
+        if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
+      }
+      const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
+      const name = layout?.trim() ?? board.active ?? board.layouts[0].name;
+      let at = board.layouts.find((entry) => entry.name.trim() === name);
+      if (!at) {
+        if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
+        at = { name, items: {}, hidden: [], sections: [] };
+        board.layouts.push(at);
+      }
+      const old = Object.hasOwn(at.items, tile) ? at.items[tile] : undefined;
+      if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
+        if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
+        const place = { ...old, ...Object.fromEntries(Object.entries(box).filter(([, n]) => n !== undefined)) };
+        if (section === null) delete place.s;
+        else if (section !== undefined) {
+          if (!(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
+          place.s = section;
+        }
+        at.items[tile] = place;
+      }
+      if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
+      const wrong = boardProblem(board);
+      if (wrong) return { error: 'request-refused', detail: wrong };
+      data.board = board;
+      return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile) }, accepted: (all) => all.board !== null };
+    });
+  }
+  // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
+  // from (space: its name, null the main space). The user's drag is the write, so the agent lock does not stop it; File protection
+  // does, unless the user confirmed (confirm, as the edit form sends it). base: the file's board the drag started from, checked inside
+  // the guarded edit as patch() checks its base, so a board an agent or another machine changed meanwhile is refused, never overwritten.
+  // file: the overview's spaceId the board was drawn from (another file now, even under the same name: space-changed).
+  async function saveBoard(space, board, base, confirm, file) {
+    if (!(space === null || spaceName(space)) || (board !== null && boardProblem(board) !== undefined)) return { error: 'request-refused', ...(board !== null ? { detail: boardProblem(board) } : {}) };
+    if ((current()?.space_name ?? null) !== space || (file !== undefined && file !== fileId(current() ? spaceFile(current(), drafts) : null))) return { error: 'space-changed', detail: 'Mission shows another space now.' };
+    // A scratch space deleted while Mission still names it is not made again just for a board; Main is made by edit() as any first write makes it.
+    if (space !== null && !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
+    const done = await drafting.run(space ?? '', () => edit('space', undefined, (data) => {
+      // Compared with the board as the overview shows it: a malformed one is shown as none, so a save from none replaces it.
+      const shown = data.board === undefined || data.board === null || boardProblem(data.board) !== undefined ? null : data.board;
+      if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: shown, detail: 'The board in the space file changed since this one was drawn.' };
+      if (board === null) delete data.board; else data.board = board;
+      return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
+    }, { user: true, confirm: confirm === true }));
+    return done.error ? done : { ...done, spaceId: fileId(done.file) }; // the file written (a first Main save made it)
+  }
   // The new space file: owner-only, never through a link or over another file; a plain file already there is used as is.
   async function makeSpace(file) {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -309,6 +377,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (!Array.isArray(data.sections)) return { error: 'invalid-space' };
       if (data.sections.length) return { error: 'space-not-empty', detail: 'The space has sections already, so P9 adds no template to it.' };
       data.sections = structuredClone(template.space.sections);
+      if (template.space.board && boardProblem(template.space.board) === undefined && data.board === undefined) data.board = structuredClone(template.space.board); // #667 r1: a saved template keeps its layout
       return { changed: { action: 'installed', template: name, ...(space !== undefined ? { space } : {}) } };
     }, { user: true, confirm: confirm === true }));
   }
@@ -684,6 +753,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     preview_card: (args) => previewCard(args),
     move_section: ({ section: key, index, hash }) => (index === undefined ? { error: 'request-refused', detail: 'index: 0 is first' } : move({ section: key, index, hash })),
     move_button: ({ id, section: key, to, index, hash }) => (id === undefined ? { error: 'request-refused' } : move({ section: key, id, to, index, hash })),
+    place_tile: (args) => placeTile(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },
@@ -823,5 +893,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const reg = read(registry), spc = read(space), lists = (data, key) => (Array.isArray(data[key]) ? data[key].filter(object) : []);
     return { registry: registry.hash, space: space?.hash ?? null, protection: protection(), records: { scripts: lists(reg, 'scripts'), apps: lists(reg, 'apps'), pages: lists(reg, 'pages'), sections: lists(spc, 'sections') } };
   }
-  return { handle, update, patch, move, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay };
+  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay };
 }

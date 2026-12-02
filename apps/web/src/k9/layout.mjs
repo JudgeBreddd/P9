@@ -35,4 +35,12 @@ export function loadLayouts(storage, space, sq = ROW_PX) {
   return doubled(load(storage, space, sq * 2, NS, UNIT_COLUMNS));
 }
 export const saveLayouts = (storage, space, st) => storage.setItem(layoutsKey(space), JSON.stringify(st));
+
+// #661: P9 keeps the board in the space file (the overview's board), so it follows the space to another machine. It is read
+// as a stored board is, so a hand-edited one never breaks the page: null when it holds no usable layout.
+export const boardOf = (board, sq = ROW_PX) => (board && typeof board === 'object'
+  ? read({ getItem: (k) => (k === lk('', NS) ? JSON.stringify(board) : null) }, '', sq, NS, COLUMNS) : null);
+// Two boards are the same when their JSON is, keys in any order.
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+export const boardText = (board) => JSON.stringify(sorted(board ?? null));
 export const defaultLayout = (insts, rank, sq = ROW_PX) => packed(insts, rank, sq, COLUMNS);

@@ -10,7 +10,7 @@ import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fs
 import { readFile, listDirectory, guardedSave, createFile, createDirectory, renameFile, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
-import { ID, web, problem, unknownFields, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf, portableName } from './mission-fields.mjs';
+import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf, portableName } from './mission-fields.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -126,7 +126,12 @@ export function parseSpace(text) {
   const space = JSON.parse(stripBom(text));
   if (!space || typeof space !== 'object' || !Array.isArray(space.sections)) throw new Error('invalid-space');
   const result = { sections: [], invalid: [] };
-  for (const detail of unknownFields(space, { sections: true }, 'the space')) result.invalid.push({ kind: 'space', reason: 'unknown-field', detail });
+  for (const detail of unknownFields(space, { sections: true, board: true }, 'the space')) result.invalid.push({ kind: 'space', reason: 'unknown-field', detail });
+  // The Bento board (#661): a bad one is named and left out, so Bento keeps the layout it has in the browser.
+  if (space.board !== undefined && space.board !== null) {
+    const detail = boardProblem(space.board);
+    if (detail) result.invalid.push({ kind: 'space', reason: 'malformed-board', detail }); else result.board = space.board;
+  }
   const ids = new Set();
   withIds(space.sections).forEach((section, index) => {
     const wrong = problem(section, SECTION);
@@ -200,6 +205,8 @@ export function draftAt(drafts, name) {
 // The space file a name points at (W-A): a scratch space by name, else ("" or absent) the main space. Mission draws
 // settings.space_name's, and every MCP default and the edit form use the same one, so what they read is what is shown.
 export const spaceFile = (settings, drafts, name = settings.space_name) => (name ? draftAt(drafts, name) : settings.space);
+// #667 r2: which file a board came from, without sending its path: a Main draft never follows the user into another Main file.
+export const fileId = (file) => (file ? createHash('sha256').update(String(file)).digest('hex').slice(0, 16) : null);
 // The scratch spaces there are, by name; a file whose name fails the rule is not one.
 export async function draftNames(drafts) {
   if (!drafts) return [];
@@ -218,7 +225,7 @@ export function combine(reg, space) {
   const sections = space.sections.map((section) => ({ ...section, logs: section.logs.filter((log) => logs.has(log)), folders: section.folders.filter((folder) => folders.has(folder)),
     ...(section.checklists ? { checklists: section.checklists.filter((item) => folders.has(item)) } : {}),
     ...(section.data ? { data: section.data.filter((tile) => logs.has(tile)) } : {}), ...(section.cards ? { cards: section.cards.filter((card) => logs.has(card)) } : {}) }));
-  return { ...reg, scripts, invalid, space: sections };
+  return { ...reg, scripts, invalid, space: sections, board: space.board ?? null };
 }
 
 // Every record sharing an ID with another is dropped and reported, as parseRegistry does within one kind.
@@ -342,11 +349,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   const parsed = { key: null, settings: null, combined: null };
   async function registry() {
     if (!settings) throw new Error('settings-missing');
+    const at = settings; // #667 r1: the space read and the name sent with it come from one settings, even if the picker switches mid-read
     const regFile = await settingFile('registry', (file) => readFile(workspace, file), { content: '{}', hash: 'none' });
     let spaceText = null, spaceHash = 'none';
     // The space picker's scratch space (settings.space_name) is shown instead of the main one; the main file is not read then.
-    const file = spaceFile(settings, drafts);
-    if (file || settings.space_name) {
+    const file = spaceFile(at, drafts);
+    if (file || at.space_name) {
       try { ({ content: spaceText, hash: spaceHash } = await readFile(...spaceAt(workspace, file))); }
       catch { spaceText = null; spaceHash = 'unreadable'; }
     }
@@ -360,7 +368,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       Object.assign(parsed, { key, settings, combined: combine(reg, space) });
     }
     const combined = parsed.combined;
-    return { ...combined, scripts: await named(combined.scripts), apps: await named(combined.apps) };
+    return { ...combined, spaceName: at.space_name ?? null, spaceId: fileId(file), scripts: await named(combined.scripts), apps: await named(combined.apps) };
   }
   async function queue() {
     const items = [];
@@ -420,7 +428,8 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
         ...(data ? { data: data.map((item) => ({ ...extras(item, DATA), id: item.id, title: item.title, ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),
-      queue: waiting, primary: await primary(), spaceName: settings.space_name ?? null, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
+      board: reg.board ?? null, // #661: Bento's layouts, as the file has them (checked by parseSpace)
+      queue: waiting, primary: await primary(), spaceName: reg.spaceName, spaceId: reg.spaceId, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
       // A fresh profile (M4): nothing to show, so Mission draws only the onboarding card.
       empty: !settings.space_name && !reg.space.length && !reg.scripts.length && !reg.apps.length && !reg.pages.length && !waiting.length };
   }
