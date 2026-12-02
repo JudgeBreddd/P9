@@ -155,7 +155,7 @@ test('folder archive: a mixed-case archive folder archives, undoes and stays out
   const ideas = path.join(instance.workspace, 'ideas');
   await mkdir(path.join(ideas, '_Archive'));
   let r = await archive(instance, { id: 'deep', path: 'ideas/a.md' });
-  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_archive/a.md']);
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_Archive/a.md'], 'the path returned is the folder as it is spelled on disk');
   assert.deepEqual(await names(path.join(ideas, '_Archive')), ['a.md']);
   const listed = (await call(instance, '/mission/folder?id=deep')).body.files.map((f) => f.path);
   assert.ok(!listed.some((p) => p.toLowerCase().includes('_archive')), JSON.stringify(listed));
@@ -163,6 +163,14 @@ test('folder archive: a mixed-case archive folder archives, undoes and stays out
   assert.deepEqual([r.status, r.body.path], [200, 'ideas/a.md']);
   assert.deepEqual(await names(path.join(ideas, '_Archive')), []);
   assert.equal(await readFile(path.join(ideas, 'a.md'), 'utf8'), '# a.md\n');
+  // A list with a match line reads the archived file before Undo: it reads it where it is.
+  r = await archive(instance, { id: 'matched', path: 'ideas/m.md' });
+  assert.deepEqual([r.status, r.body.path], [200, 'ideas/_Archive/m.md']);
+  assert.deepEqual((await archive(instance, { id: 'matched', path: r.body.path, back: true })).status, 200);
+  // A client holding the configured spelling is still understood.
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/b.md' })).status, 200);
+  assert.equal((await archive(instance, { id: 'ideas', path: 'ideas/_archive/b.md', back: true })).status, 200);
+  assert.deepEqual(await names(path.join(ideas, '_Archive')), []);
 });
 
 // A source folder that cannot lose a name (read-only) while the archive folder can gain one: the move is undone, so the file
