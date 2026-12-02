@@ -16,116 +16,140 @@ const ALLOW = {
   'apps/desktop/dev-preload.cjs': 1,
   'apps/desktop/editor-host.mjs': 4,
   'apps/desktop/installed-offer.mjs': 1,
-  'apps/desktop/main.mjs': 4,
+  'apps/desktop/main.mjs': 20,
   'apps/desktop/pets-ipc.mjs': 2,
-  'apps/desktop/project-routes.mjs': 8,
+  'apps/desktop/project-routes.mjs': 7,
   'apps/desktop/remote.mjs': 4,
   'apps/desktop/server-update.mjs': 1,
   'apps/desktop/use-installed.mjs': 2,
-  'apps/dev/client.js': 1,
-  'apps/server/acp-v2.mjs': 15,
+  'apps/dev/client.js': 5,
+  'apps/server/acp-v2.mjs': 14,
   'apps/server/acp.mjs': 3,
   'apps/server/agents.mjs': 3,
   'apps/server/agy-usage.mjs': 1,
   'apps/server/auth.mjs': 1,
   'apps/server/auto-archive.mjs': 6,
   'apps/server/carry.mjs': 3,
-  'apps/server/chat.mjs': 17,
+  'apps/server/chat.mjs': 201,
   'apps/server/child-env.mjs': 2,
   'apps/server/claude-usage.mjs': 1,
-  'apps/server/delegate.mjs': 11,
-  'apps/server/folder-copy.mjs': 8,
+  'apps/server/delegate.mjs': 81,
+  'apps/server/deps.mjs': 2,
+  'apps/server/folder-copy.mjs': 9,
   'apps/server/idle-stop.mjs': 1,
-  'apps/server/macros.mjs': 11,
+  'apps/server/ledger.mjs': 15,
+  'apps/server/macros.mjs': 16,
+  'apps/server/main.mjs': 4,
   'apps/server/mcp.mjs': 3,
+  'apps/server/memory.mjs': 1,
   'apps/server/mission-fields.mjs': 1,
+  'apps/server/mission.mjs': 20,
   'apps/server/move.mjs': 3,
   'apps/server/phone-errors.mjs': 1,
   'apps/server/projects.mjs': 18,
   'apps/server/schedules.mjs': 3,
-  'apps/server/server.mjs': 15,
-  'apps/server/setup-routes.mjs': 20,
+  'apps/server/server.mjs': 27,
+  'apps/server/setup-routes.mjs': 22,
   'apps/server/shell-edits.mjs': 7,
-  'apps/server/sprint-files.mjs': 2,
-  'apps/server/sprint-hooks.mjs': 12,
-  'apps/server/update.mjs': 2,
+  'apps/server/sprint-files.mjs': 12,
+  'apps/server/sprint-hooks.mjs': 40,
+  'apps/server/telemetry.mjs': 3,
+  'apps/server/update.mjs': 1,
   'apps/server/usage-history.mjs': 1,
-  'apps/server/worker-folders.mjs': 12,
+  'apps/server/worker-folders.mjs': 21,
   'apps/server/xfer.mjs': 1,
   'apps/web/public/duwop-boot.js': 1,
   'apps/web/public/sw.js': 1,
-  'apps/web/src/artifact.mjs': 1,
+  'apps/web/src/artifact.mjs': 2,
   'apps/web/src/cards-modal.mjs': 3,
-  'apps/web/src/chat-files.mjs': 1,
-  'apps/web/src/chat-view.mjs': 7,
+  'apps/web/src/chat-files.mjs': 3,
+  'apps/web/src/chat-view.mjs': 71,
   'apps/web/src/commands.mjs': 1,
-  'apps/web/src/composer.mjs': 3,
-  'apps/web/src/controller.mjs': 10,
+  'apps/web/src/composer.mjs': 8,
+  'apps/web/src/controller.mjs': 51,
   'apps/web/src/devices-view.mjs': 1,
   'apps/web/src/drafts.mjs': 1,
   'apps/web/src/files-view.mjs': 3,
-  'apps/web/src/helpers.mjs': 4,
+  'apps/web/src/helpers.mjs': 15,
   'apps/web/src/k9/bento/layout.mjs': 1,
-  'apps/web/src/k9/k9.mjs': 3,
+  'apps/web/src/k9/k9.mjs': 11,
   'apps/web/src/k9/layout.mjs': 2,
   'apps/web/src/k9/menu.mjs': 3,
   'apps/web/src/k9/omakase.mjs': 2,
   'apps/web/src/k9/quick-note.mjs': 2,
   'apps/web/src/k9/settings.mjs': 1,
   'apps/web/src/k9/views.mjs': 1,
-  'apps/web/src/k9/waiting-items.mjs': 1,
+  'apps/web/src/k9/waiting-items.mjs': 2,
   'apps/web/src/k9/widgets/apps.mjs': 1,
   'apps/web/src/k9/widgets/data.mjs': 2,
   'apps/web/src/k9/widgets/section.mjs': 1,
   'apps/web/src/k9/widgets/waiting.mjs': 1,
   'apps/web/src/landing-sky.mjs': 1,
-  'apps/web/src/macro-card.mjs': 18,
+  'apps/web/src/lib/theme.ts': 1,
+  'apps/web/src/macro-card.mjs': 21,
   'apps/web/src/mission-sprint.mjs': 2,
-  'apps/web/src/mission-view.mjs': 11,
+  'apps/web/src/mission-view.mjs': 19,
   'apps/web/src/morph.mjs': 4,
   'apps/web/src/move-fx.mjs': 1,
-  'apps/web/src/panel.mjs': 12,
+  'apps/web/src/panel.mjs': 20,
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/phone-projects.mjs': 2,
-  'apps/web/src/phone.ts': 39,
-  'apps/web/src/pinned.mjs': 3,
+  'apps/web/src/phone.ts': 117,
+  'apps/web/src/pinned.mjs': 4,
   'apps/web/src/press-hold.mjs': 1,
-  'apps/web/src/projects-view.mjs': 11,
+  'apps/web/src/projects-view.mjs': 14,
   'apps/web/src/quote.mjs': 10,
-  'apps/web/src/settings-view.mjs': 3,
+  'apps/web/src/settings-view.mjs': 16,
   'apps/web/src/shell-start.ts': 3,
   'apps/web/src/shots.mjs': 1,
-  'apps/web/src/side.mjs': 3,
+  'apps/web/src/side.mjs': 2,
   'apps/web/src/sprint-copy-view.mjs': 1,
-  'apps/web/src/sprint-scripts-view.mjs': 2,
-  'apps/web/src/sprint-view.mjs': 11,
+  'apps/web/src/sprint-scripts-view.mjs': 4,
+  'apps/web/src/sprint-view.mjs': 15,
   'apps/web/src/terminal.mjs': 2,
-  'packages/files/index.mjs': 1,
+  'packages/files/index.mjs': 2,
+  'packages/files/win32.mjs': 13,
   'scripts/agents.mjs': 1,
   'scripts/gate.mjs': 7,
-  'scripts/green-check.mjs': 2,
+  'scripts/green-check.mjs': 6,
   'scripts/launch-diag.mjs': 1,
   'scripts/mem-guard.mjs': 1,
+  'scripts/package-windows.mjs': 2,
   'scripts/shot.mjs': 1,
-  'scripts/teh.mjs': 1,
+  'scripts/teh.mjs': 7,
   'scripts/with-tmp.mjs': 2
 };
 
 // A history line names where work came from instead of what it does: a row id, an issue or PR number, a date, a review
 // round, or work attributed to the owner. One line counts once, however many names it carries.
-const HISTORY = /\bO\d{3}\b|#\d{3,}\b|\b20\d\d-\d\d-\d\d\b|\bround \d\b|\bthe owner\b/i;
+const HISTORY = /\bO\d{3}\b|#\d{3,}\b|\b20\d\d-\d\d-\d\d\b|\bround \d+\b|\bthe owner\b/i;
 // Only code is read; a script or markup file's comments are out of reach, and node_modules and build output are not ours.
 const CODE = /\.(?:mjs|cjs|js|jsx|mts|cts|ts|tsx)$/;
 const SKIP = ['node_modules', 'dist', 'out', 'build'];
 
-// The comment lines of a code file as the scanner reads them: a // or /* inside a string, a template or a regex is never
-// a comment, and a /* */ block is split per line so a long block counts by line. JSX files read with the JSX variant.
+// The history-bearing source lines of a code file, as the parser attaches its comments: the leading and trailing
+// ranges of every node, so a // inside a string, a template, a regex or JSX text is never a comment. A range counts
+// each source line it spans whose slice of the comment matches; the Set holds a line to one count however many
+// ranges sit on it.
 function commentLines(file, text) {
-  const variant = /\.(?:jsx|tsx)$/.test(file) ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard;
-  const scan = ts.createScanner(ts.ScriptTarget.Latest, false, variant, text);
-  const lines = [];
-  for (let kind = scan.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scan.scan()) {
-    if (kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia) lines.push(...scan.getTokenText().split(/\r?\n/));
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, /\.(?:jsx|tsx)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const starts = sf.getLineStarts(), ranges = new Map();
+  const add = (found) => {
+    for (const range of found ?? []) if (range.kind === ts.SyntaxKind.SingleLineCommentTrivia || range.kind === ts.SyntaxKind.MultiLineCommentTrivia) ranges.set(range.pos, range);
+  };
+  const visit = (node) => {
+    add(ts.getLeadingCommentRanges(text, node.pos));
+    add(ts.getTrailingCommentRanges(text, node.end));
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  add(ts.getLeadingCommentRanges(text, sf.endOfFileToken.pos));
+  const lines = new Set();
+  for (const range of ranges.values()) {
+    if (!HISTORY.test(text.slice(range.pos, range.end))) continue;
+    for (let line = sf.getLineAndCharacterOfPosition(range.pos).line, last = sf.getLineAndCharacterOfPosition(range.end).line; line <= last; line++) {
+      if (HISTORY.test(text.slice(Math.max(range.pos, starts[line]), Math.min(range.end, line + 1 < starts.length ? starts[line + 1] : text.length)))) lines.add(line);
+    }
   }
   return lines;
 }
@@ -136,7 +160,9 @@ export function historyCounts(files, read) {
   const counts = {};
   for (const file of files) {
     if (!CODE.test(file) || file.split('/').some((part) => SKIP.includes(part))) continue;
-    counts[file] = commentLines(file, read(file)).filter((line) => HISTORY.test(line)).length;
+    const text = read(file);
+    // A matching comment slice is a substring of the raw text, so a file with no match anywhere needs no parse.
+    counts[file] = HISTORY.test(text) ? commentLines(file, text).size : 0;
   }
   return counts;
 }
@@ -167,21 +193,26 @@ if (process.env.COMMENT_HISTORY_PRINT) {
     assert.deepEqual(historyProblems(historyCounts(walk(), (f) => readFileSync(path.join(root, f), 'utf8'))), []);
   });
 
-  test('the count is per comment line: strings, templates and code are not comments, skipped folders are not read', () => {
+  test('the count is per source line: a string, a template, a regex or JSX text holds no comment, and one line counts once', () => {
     const text = {
       'apps/server/a.mjs': [
-        '// O123 and #456 in one line, which counts once',
-        '// O124 fixed after round 2, set 2026-03-04, the owner asked',
+        '// O123 names the row',
+        '// fixed in #456',
+        '// set on 2026-03-04',
+        '// changed in round 10',
+        '// the owner asked',
         'const s = "// O125 inside a string is not a comment";',
-        'const t = `O126 inside a template is not a comment`;',
+        'const t = `a${x} // O141 inside a template tail`;',
+        'const u = `a${x}`; // O140 after a template',
+        'const re = /\\/\\/O145/;',
+        '/* O142 */ /* O143 */',
         'const when = "2026-03-04"; // O127 the only name on this line',
         '/* O128 on the first line of a block',
         '   and O129 on the second */',
-        '// O130 with a plain tail after the name',
         '// says what the code does and why',
         'const n = 2026-03-04;',
       ].join('\n'),
-      'apps/web/src/b.jsx': '// O131 in a JSX file\nconst V = () => <span title="O132 in an attribute">text</span>;',
+      'apps/web/src/b.jsx': '// O131 in a JSX file\nconst V = () => <span title="O132 in an attribute">// O146 in JSX text</span>;',
       'apps/web/src/c.tsx': '/* O133 in a TSX block */\nexport const C = () => null;',
       'apps/server/plain.mjs': '// says what and why, no history',
       'apps/server/code.ts': 'const id = "O139 in code, not a comment";',
@@ -192,7 +223,7 @@ if (process.env.COMMENT_HISTORY_PRINT) {
       'scripts/not-code.sh': '# O138 in a shell script',
     };
     assert.deepEqual(historyCounts(Object.keys(text), (f) => text[f]), {
-      'apps/server/a.mjs': 6, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
+      'apps/server/a.mjs': 10, 'apps/web/src/b.jsx': 1, 'apps/web/src/c.tsx': 1, 'apps/server/plain.mjs': 0, 'apps/server/code.ts': 0,
     });
   });
 
