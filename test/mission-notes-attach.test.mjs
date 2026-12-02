@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
 
@@ -10,7 +10,8 @@ import { daemon, http, authenticated } from './helpers.mjs';
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [
   { title: 'Brain dump', quick_note: { root: 'vault', path: 'inbox' } },
-  { title: 'Gone', quick_note: { root: 'vault', path: 'gone' } }] };
+  { title: 'Gone', quick_note: { root: 'vault', path: 'gone' } },
+  { title: 'Linked', quick_note: { root: 'linked', path: 'inbox' } }] };
 
 async function seed({ directory, workspace }) {
   for (const folder of ['projects', 'hub', '_waiting']) await mkdir(path.join(workspace, folder), { recursive: true });
@@ -20,7 +21,8 @@ async function seed({ directory, workspace }) {
   const vault = path.join(directory, 'vault');
   for (const folder of ['inbox/sub', 'other']) await mkdir(path.join(vault, folder), { recursive: true });
   await writeFile(path.join(vault, 'inbox/taken.png'), 'the first one\n');
-  await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ ...SETTINGS, notes_roots: { vault } }));
+  await symlink(vault, path.join(directory, 'linked'));
+  await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ ...SETTINGS, notes_roots: { vault, linked: path.join(directory, 'linked') } }));
   return { args: ['--settings', path.join(directory, 'settings.json')] };
 }
 const call = async (instance, body) => {
@@ -57,7 +59,7 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   assert.equal(await readFile(path.join(inbox, 'taken.png'), 'utf8'), 'the first one\n');
 
   // Names Windows keeps for devices or cannot open (any case, with or without an ending), and names ending in a dot or space.
-  for (const name of ['CON', 'nul.txt', 'Aux.pdf', 'com1', 'LPT9.png', 'x.', 'x ', 'report.pdf.', 'con .txt', 'NUL  .tar.gz', 'line\nbreak.png', 'tab\there.png']) {
+  for (const name of ['CON', 'nul.txt', 'Aux.pdf', 'com1', 'CONIN$', 'conout$.txt', 'LPT9.png', 'x.', 'x ', 'report.pdf.', 'con .txt', 'NUL  .tar.gz', 'line\nbreak.png', 'tab\there.png']) {
     r = await call(instance, { root: 'vault', path: 'inbox/' + name, data: b64(PNG) });
     assert.deepEqual([r.status, r.body.error], [400, 'request-refused'], name);
   }
@@ -65,6 +67,15 @@ test('notes attach: any file lands in the quick note folder as its bytes, never 
   // Size: over 8 MiB is refused before it is decoded or written.
   r = await call(instance, { root: 'vault', path: 'inbox/huge.pdf', data: 'A'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 4) });
   assert.deepEqual([r.status, r.body.error], [413, 'too-large']);
+  // Review #659 5: the route's own body limit stops a larger body before it is read as JSON (not the 12 MiB message limit).
+  const raw = await http({ socketPath: instance.credentials.socketPath, route: '/mission/notes/attach', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: 'x'.repeat(Math.ceil(8 * 1024 * 1024 / 3) * 4 + 8192) });
+  assert.equal(raw.status, 413, raw.text.slice(0, 200));
+
+  // Review #659 2: a root saved as a link to another folder takes no new file, though it still lists.
+  r = await call(instance, { root: 'linked', path: 'inbox/via-link.png', data: b64(PNG) });
+  assert.deepEqual([r.status, r.body.error], [403, 'root-refused']);
+  await assert.rejects(stat(path.join(instance.directory, 'vault/inbox/via-link.png')));
 
   // Refused: empty, not base64, not the quick note folder, a subfolder, climbing out, a dot name, odd characters, extra or missing keys.
   for (const body of [

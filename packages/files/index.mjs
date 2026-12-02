@@ -318,8 +318,24 @@ export async function renameFile(root, relative, name) {
   } finally { await safe.close(); }
 }
 
-// A file moved into another folder of the same root (Mission folder archive), never over a name that exists: renameFile's
-// link then unlink, the new folder walked like createFile's (no links followed); Windows renames into that folder's handle.
+// Linux's renameat2 with RENAME_NOREPLACE (review #659 1): one atomic move between two open folders that fails with EEXIST
+// rather than replace a name. Loaded on first use through node:ffi, as win32.mjs loads its calls (glibc's libc.so.6).
+let libc;
+async function renameNoReplace(fromFolder, from, toFolder, to) {
+  libc ??= await quietFfi(async () => process.getBuiltinModule('node:ffi').dlopen('libc.so.6', {
+    renameat2: { return: 'int32', arguments: ['int32', 'buffer', 'int32', 'buffer', 'uint32'] },
+    __errno_location: { return: 'pointer', arguments: [] },
+  }).functions);
+  const name = (text) => Buffer.from(text + '\0');
+  if (libc.renameat2(fromFolder.fd, name(from), toFolder.fd, name(to), 1 /* RENAME_NOREPLACE */) === 0) return;
+  const errno = process.getBuiltinModule('node:ffi').getInt32(libc.__errno_location());
+  const code = Object.keys(os.constants.errno).find((key) => os.constants.errno[key] === errno) ?? 'EIO';
+  throw Object.assign(new Error('renameat2: ' + code), { code, errno });
+}
+
+// A file moved into another folder of the same root (Mission folder archive), never over a name that exists. Linux: one
+// renameat2(RENAME_NOREPLACE) between the two opened folders, each checked first to still be its path in the root, so a
+// file swapped in at the old name is moved, never deleted, and a crash leaves one name. Windows renames into that folder's handle.
 export async function moveFile(root, relative, to) {
   const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
   if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
@@ -333,16 +349,15 @@ export async function moveFile(root, relative, to) {
       parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       handles.push(parent);
     }
-    const target = `/proc/self/fd/${parent.fd}/${toParts.at(-1)}`;
-    // ponytail: the same same-user race as renameFile; each step checks the inode it opened.
+    // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
+    if (await realpath(`/proc/self/fd/${safe.parent.fd}`) !== path.join(canonicalRoot, ...parts.slice(0, -1))
+      || await realpath(`/proc/self/fd/${parent.fd}`) !== path.join(canonicalRoot, ...toParts.slice(0, -1))) throw new Error('path-changed');
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
-    await link(safe.anchored, target);
-    if ((await lstat(target)).ino !== safe.stat.ino) throw new Error('path-changed');
-    try { await unlink(safe.anchored); } catch (error) {
-      // The source could not be removed (say its folder is read-only): take the new name away again, so the file is not
-      // left with two links, which every guarded read refuses. If that fails too, say so rather than the first error.
-      try { if ((await lstat(target)).ino === safe.stat.ino) await unlink(target); } catch { throw new Error('move-half-done', { cause: error }); }
-      throw error;
+    await renameNoReplace(safe.parent, parts.at(-1), parent, toParts.at(-1));
+    // A file swapped in at the old name after that check was moved instead: it goes back, never lost, and the move is refused.
+    if ((await lstat(`/proc/self/fd/${parent.fd}/${toParts.at(-1)}`)).ino !== safe.stat.ino) {
+      await renameNoReplace(parent, toParts.at(-1), safe.parent, parts.at(-1));
+      throw new Error('path-changed');
     }
     await parent.sync();
     await safe.parent.sync();

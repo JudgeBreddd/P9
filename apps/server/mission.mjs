@@ -276,7 +276,10 @@ export async function rootRefused(root, { workspace, recovery, also = [], loose 
 // allowed: the file holding the user's Allow answers for data tiles (threat model row 70), beside settings.json; none keeps them in memory.
 // loose: Unrestricted mode, asked at each use (server.mjs passes chat.loose()).
 // lastRuns: the file holding each script's last run (O237), beside settings.json; none keeps them in memory.
-export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false }) {
+// Quick note's file limit; server.mjs sizes the attach route's body limit from it (review #659 5).
+export const ATTACH_LIMIT = 8 * 1024 * 1024;
+// configReadOnly: server.mjs's File protection rule for the space and script registry (a workspace path), so a Mission move or new file never reaches them.
+export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false, configReadOnly = () => false }) {
   // The settings file is read again when it changes (M2); setSettings swaps the parsed value, the next request sees it.
   const setSettings = (next) => { settings = next; plansCache.at = 0; };
   const runs = new Map();
@@ -435,6 +438,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // Notes (threat model row 34): a folder named in settings.notes_roots and shown by a space section. Every path is
   // relative to the folder's realpath and goes through packages/files, so links out of it and locked names are refused.
   const refused = { status: 400, error: 'request-refused' };
+  const configFile = (root, relative) => { const full = path.join(root, ...relative.split('/')); return inside(workspace, full) && configReadOnly(path.relative(workspace, full).split(path.sep).join('/')); };
   const fields = (body, keys) => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).sort().join(',') === keys;
   // .md only; a name starting with a dot (.obsidian, .trash, .git, .env) is neither listed nor opened.
   const note = (value) => typeof value === 'string' && value.length <= 1024 && /\.md$/i.test(value) && !value.split('/').some((part) => part.startsWith('.'));
@@ -444,12 +448,16 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return namedRoot(name);
   }
   // A settings.notes_roots folder by its key, as its realpath; refused when it holds the workspace, home or recovery folder.
-  async function namedRoot(name) {
+  // write (review #659 2), for a new file or a move: the folder as saved, which allow_folder saves as its real path, must
+  // still be its own real path, so a root later replaced by a link to another tree takes no write; and no part of it may be
+  // a name File protection keeps (a root that is itself _private or secrets), which the walk below the root never sees.
+  async function namedRoot(name, { write = false } = {}) {
     const folder = settings.notes_roots && Object.hasOwn(settings.notes_roots, name) ? settings.notes_roots[name] : undefined;
     if (!folder) return { status: 404, error: 'unknown-root' };
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     if (await rootRefused(root, { workspace, recovery, loose: loose() })) return { status: 403, error: 'root-refused' };
+    if (write && (root !== path.resolve(folder) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
     return { root };
   }
   // ponytail: a breadth-first walk of at most 2,000 folders, 8 deep; the newest 500 notes are sent, with the total found.
@@ -494,7 +502,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
         // A list's own archive folder is not walked: an archived file leaves the list.
         if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && !(folder === base && entry.name === item.archive)) folders.push(relative); }
-        else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs });
+        else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs, ...(item.archive && folder === base ? { archive: true } : {}) });
       }
     }
     files.sort((a, b) => b.modified - a.modified);
@@ -515,6 +523,8 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   }
   // Folder archive: a folder list with archive moves one file listed directly in its folder into that subfolder;
   // back: true moves a file directly in the subfolder back. Either way a name already there is refused (409), never replaced.
+  // Review #659 7, one rule both ways: only a file directly in the folder or the subfolder, passing the list's pattern and
+  // match (a recursive list's nested files are listed without archive: true, so a page shows no Archive on them).
   async function folderArchive(body) {
     if (!(fields(body, 'id,path') || (fields(body, 'back,id,path') && body.back === true)) || typeof body.path !== 'string' || body.path.length > 1024) return refused;
     if (typeof body.id !== 'string' || !ID.test(body.id)) return refused;
@@ -524,15 +534,22 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const base = item.path ?? '', box = (base ? base + '/' : '') + item.archive, name = path.posix.basename(body.path);
     const from = body.back ? box : base, to = body.back ? base : box;
     if (path.posix.dirname(body.path) !== (from || '.') || name.startsWith('.') || !wildcard(item.pattern ?? '*', name)) return refused;
-    const target = item.root ? await namedRoot(item.root) : { root: workspace };
+    const target = item.root ? await namedRoot(item.root, { write: true }) : { root: workspace };
     if (target.error) return target;
+    const moved = (to ? to + '/' : '') + name;
+    // Review #659 4: with File protection on, the space and script registry are read-only to P9, and a move is a write.
+    if (configFile(target.root, body.path) || configFile(target.root, moved)) return { status: 403, error: 'registry-read-only' };
     if (!body.back) {
       const list = await folderFiles(body.id);
       if (list.error) return list;
-      if (!list.files.some((file) => file.path === body.path)) return { status: 404, error: 'not-found' };
+      if (!list.files.some((file) => file.path === body.path && file.archive)) return { status: 404, error: 'not-found' };
+    } else if (item.match) {
+      const line = item.match.trim();
+      let held = false;
+      try { held = (await readFile(target.root, body.path, SPACE)).content.split('\n').some((text) => text.trim() === line); } catch {}
+      if (!held) return { status: 404, error: 'not-found' };
     }
     stillAuthorized();
-    const moved = (to ? to + '/' : '') + name;
     try {
       if (!body.back) await createDirectory(target.root, box).catch((error) => { if (error.code !== 'EEXIST') throw error; });
       await moveFile(target.root, body.path, moved);
@@ -669,7 +686,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // a section's quick_note folder, never a replace, never executable (createFile opens it 0644 under the umask). data is base64; at most 8 MiB (the
   // base64 fits under the body limit). P9 never renders a kept file as a page: /files answers JSON text and /files/image
   // checks image bytes itself, so an .html or .svg kept here is only bytes on disk.
-  const ATTACH_LIMIT = 8 * 1024 * 1024;
   async function notesAttach(body) {
     if (!fields(body, 'data,path,root') || typeof body.root !== 'string' || typeof body.path !== 'string' || body.path.length > 1024 || typeof body.data !== 'string') return refused;
     const at = body.path.lastIndexOf('/'), name = body.path.slice(at + 1);
@@ -680,8 +696,9 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const bytes = Buffer.from(body.data, 'base64');
     if (bytes.length > ATTACH_LIMIT) return { status: 413, error: 'too-large' };
     if (!bytes.length) return refused;
-    const target = await namedRoot(body.root);
+    const target = await namedRoot(body.root, { write: true });
     if (target.error) return target;
+    if (configFile(target.root, body.path)) return { status: 403, error: 'registry-read-only' };
     stillAuthorized();
     try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, bytes)).hash }; }
     catch (error) {

@@ -16,8 +16,8 @@ export const strings = (value) => Array.isArray(value) && value.every((item) => 
 export const optional = (record, key, check) => !(key in record) || check(record[key]);
 export const web = (value) => typeof value === 'string' && /^https?:\/\/[^\s]+$/.test(value);
 // One file or folder name every system can open: not hidden, no control or reserved characters, not a name Windows keeps for a
-// device (CON, nul.txt, "com1 .md"), not ending in a dot or space (Explorer, sync tools and Node could not open or remove those).
-const windowsOdd = (name) => /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i.test(name) || /[. ]$/.test(name);
+// device (CON, nul.txt, "com1 .md", CONIN$, CONOUT$), not ending in a dot or space (Explorer, sync tools and Node could not open or remove those).
+const windowsOdd = (name) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i.test(name) || /[. ]$/.test(name);
 export const portableName = (name) => typeof name === 'string' && Boolean(name) && !name.startsWith('.') && !/[\x00-\x1f\x7f/\\:*?"<>|]/.test(name) && !windowsOdd(name);
 
 // A page may open with a scheme the user listed in settings.page_schemes. These never open, even when listed (they run code or read files).

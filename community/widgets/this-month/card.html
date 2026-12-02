@@ -1,0 +1,70 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 8px 4px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .head b { font-size: 15px; font-weight: 600; }
+  .head span { font-size: 12px; opacity: 0.7; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+  th { font-size: 11px; font-weight: 500; opacity: 0.6; padding-bottom: 4px; }
+  td { text-align: center; font-size: 13px; padding: 2px 0; }
+  td span { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; }
+  td.off { opacity: 0.3; }
+  td [aria-current="date"] { background: currentColor; font-weight: 700; }
+  td i { font-style: normal; }
+  td [aria-current="date"] i { color: Canvas; }
+  #line { display: none; }
+  /* K9's Minimal view (data-view="min"): one line, today and the week number. */
+  :root[data-view="min"] body { display: flex; align-items: center; box-sizing: border-box; height: 100vh; padding: 0 2px; }
+  :root[data-view="min"] .head, :root[data-view="min"] table { display: none; }
+  :root[data-view="min"] #line { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<div class="head"><b id="title"></b><span id="wk"></span></div>
+<table id="cal" role="grid"></table>
+<div id="line"></div>
+<script>
+  // No data: it reads only the device clock, so it works in any space.
+  // Weeks start on the day its setting says (window.p9settings.start), else the day your language and region start
+  // them; the week number is the ISO one (Monday weeks).
+  const lang = navigator.language;
+  const loc = new Intl.Locale(lang);
+  const pick = { Sunday: 7, Monday: 1 }[(window.p9settings || {}).start];
+  const firstDay = pick || ((loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo) || {}).firstDay || 1; // 1 = Monday ... 7 = Sunday
+  const isoWeek = (d) => {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+    return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+  };
+  let drawn = '';
+  const draw = () => {
+    const now = new Date(), key = now.toDateString();
+    if (key === drawn) return;
+    drawn = key;
+    const y = now.getFullYear(), m = now.getMonth(), today = now.getDate();
+    document.getElementById('title').textContent = now.toLocaleDateString(lang, { month: 'long', year: 'numeric' });
+    document.getElementById('wk').textContent = 'Week ' + isoWeek(now);
+    document.getElementById('line').textContent =
+      now.toLocaleDateString(lang, { weekday: 'short', month: 'long', day: 'numeric' }) + ' · week ' + isoWeek(now);
+    const start = firstDay % 7; // 0 = Sunday, as getDay() counts
+    const names = [], cells = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(2024, 0, 7 + ((start + i) % 7)); // 7 Jan 2024 was a Sunday
+      names.push('<th scope="col" abbr="' + d.toLocaleDateString(lang, { weekday: 'long' }) + '">' +
+        d.toLocaleDateString(lang, { weekday: 'narrow' }) + '</th>');
+    }
+    const lead = (new Date(y, m, 1).getDay() - start + 7) % 7;
+    const first = new Date(y, m, 1 - lead);
+    const weeks = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7);
+    for (let i = 0; i < weeks * 7; i++) {
+      const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i);
+      const inMonth = d.getMonth() === m, isToday = inMonth && d.getDate() === today;
+      cells.push('<td' + (inMonth ? '' : ' class="off"') + '><span' + (isToday ? ' aria-current="date"' : '') +
+        ' aria-label="' + d.toLocaleDateString(lang, { weekday: 'long', month: 'long', day: 'numeric' }) + '"><i>' + d.getDate() + '</i></span></td>');
+    }
+    let body = '';
+    for (let w = 0; w < weeks; w++) body += '<tr>' + cells.slice(w * 7, w * 7 + 7).join('') + '</tr>';
+    document.getElementById('cal').innerHTML = '<thead><tr>' + names.join('') + '</tr></thead><tbody>' + body + '</tbody>';
+  };
+  draw();
+  setInterval(draw, 60000);
+</script>
