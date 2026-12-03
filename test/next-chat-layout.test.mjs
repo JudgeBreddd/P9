@@ -628,3 +628,47 @@ test('review #683 r2b #10: cards reopened in the drawer stay open after widening
   assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer gives way');
   assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the floating stack carries the reopened cards');
 });
+
+test('review #683 r1c #1: every cards control shares one open state across widths', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open workspace panels"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'phone button opens the drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'cards closed in the drawer stay closed after widening');
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the header toggle reopens them');
+});
+
+test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('button[aria-label="Settings"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Settings page opens');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'the chosen chat replaces the page');
+});
+
+test('review #683 r1c #3: the reply names the model the composer shows', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.keyboard.press('Control+Digit2');
+  await page.waitForTimeout(150);
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  await box.fill('hello');
+  await box.press('Enter');
+  await page.waitForTimeout(300);
+  assert.ok((await page.getByText('Model Balanced').count()) >= 2, 'the composer and the reply both say Model Balanced');
+  const last = await page.getByText(/^(Primary|Review|Fast) Agent · Model /).last().textContent();
+  assert.match(last ?? '', /Model Balanced/, `last reply author was ${last}`);
+});
+
+test('review #683 r1c #4: no Workspace command that does nothing', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  assert.equal(await page.locator('button[aria-label="More ways to open workspace"]').count(), 0, 'the open-elsewhere menu waits for a handler');
+});

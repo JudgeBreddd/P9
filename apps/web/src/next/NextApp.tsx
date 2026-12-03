@@ -144,7 +144,9 @@ export default function NextApp() {
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const isWide = useMediaQuery("(min-width: 64rem)")
   const [sidebarWidth, setSidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
-  const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | "right" | null>(null)
+  const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
+  // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
+  const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
   const [stackFits, setStackFits] = React.useState(true)
   const floatStack = isDesktop && stackFits
@@ -166,10 +168,19 @@ export default function NextApp() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [store])
-  const drawerOpen = (mobileDrawer === "nav" && !isDesktop) || (mobileDrawer === "right" && !floatStack)
+  // Narrowing from floating to drawer width puts open cards back to the drawer's default (closed), so a drawer never pops over a window the user shrank
+  const [prevFloat, setPrevFloat] = React.useState(floatStack)
+  if (prevFloat !== floatStack) {
+    setPrevFloat(floatStack)
+    if (!floatStack && cardsPref) setCardsPref(null)
+  }
+  const cardsOpen = cardsPref ?? floatStack
+  const navOpen = mobileDrawer === "nav" && !isDesktop
+  const cardsDrawer = cardsOpen && !floatStack
+  const drawerOpen = navOpen || cardsDrawer
   React.useEffect(() => {
-    if (mobileDrawer && !drawerOpen) setMobileDrawer(null)
-  }, [mobileDrawer, drawerOpen])
+    if (mobileDrawer && !navOpen) setMobileDrawer(null)
+  }, [mobileDrawer, navOpen])
 
   const [searchQuery, setSearchQuery] = React.useState("")
   const [fileQuery, setFileQuery] = React.useState("")
@@ -201,8 +212,17 @@ export default function NextApp() {
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const [stackOpen, setStackOpen] = React.useState(true)
-  const hasRightPanel = stackOpen && (showMacros || showFiles || showArtifacts || showWorkspace)
+  const anyCard = showMacros || showFiles || showArtifacts || showWorkspace
+  const hasRightPanel = cardsOpen && floatStack && anyCard
+  // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
+  const openCards = () => {
+    setCardsPref(true)
+    if (!anyCard) {
+      setShowMacros(true)
+      setShowWorkspace(true)
+    }
+  }
+  const closeCards = () => setCardsPref(false)
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
@@ -307,6 +327,13 @@ export default function NextApp() {
   const settledThreads = visibleChats.filter((c) => !c.archived && c.state !== "running")
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
+  const replyAuthor = () => {
+    const st = store.getState()
+    const model = st.models.find((m: { id: string }) => m.id === st.modelConfig.modelId)
+    const agent = st.agents.find((a: { id: string }) => a.id === st.modelConfig.agentId)
+    return `${agent?.name ?? "Agent"} · ${model?.name ?? "Model"}`
+  }
+
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
@@ -316,12 +343,13 @@ export default function NextApp() {
       activeChat.id,
       "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
       "assistant",
-      { author: "Primary Agent · Model Large" }
+      { author: replyAuthor() }
     )
   }
 
   const handleSelectThread = (id: string) => {
     store.selectChat(id)
+    setPage(null)
     setMobileDrawer(null)
   }
 
@@ -349,6 +377,7 @@ export default function NextApp() {
             projectId: targetProject?.id ?? "proj-p9",
             projectName: targetProject?.name ?? "P9 · Event Horizon",
           })
+          setPage(null)
           setMobileDrawer(null)
         }}
         className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
@@ -612,7 +641,7 @@ export default function NextApp() {
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Open workspace panels"
-                onClick={() => setMobileDrawer((d) => (d === "right" ? null : "right"))}
+                onClick={() => (cardsOpen ? closeCards() : openCards())}
                 className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <SlidersHorizontalIcon className="size-4" />
@@ -805,8 +834,7 @@ export default function NextApp() {
                     aria-label="Attach file"
                     onClick={() => {
                       setShowFiles(true)
-                      setStackOpen(true)
-                      if (!floatStack) setMobileDrawer("right")
+                      setCardsPref(true)
                     }}
                     className="size-7 text-muted-foreground hover:text-foreground"
                   >
@@ -875,22 +903,8 @@ export default function NextApp() {
           variant="ghost"
           size="icon-sm"
           aria-label="Toggle side cards"
-          aria-pressed={floatStack ? hasRightPanel : drawerOpen}
-          onClick={() => {
-            if (!floatStack) {
-              setStackOpen(true)
-              setShowMacros(true)
-              setShowWorkspace(true)
-              setMobileDrawer((d) => (d === "right" ? null : "right"))
-              return
-            }
-            if (hasRightPanel) return setStackOpen(false)
-            setStackOpen(true)
-            if (!(showMacros || showFiles || showArtifacts || showWorkspace)) {
-              setShowMacros(true)
-              setShowWorkspace(true)
-            }
-          }}
+          aria-pressed={floatStack ? hasRightPanel : cardsDrawer}
+          onClick={() => ((floatStack ? hasRightPanel : cardsDrawer) ? closeCards() : openCards())}
           className="hidden size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground md:inline-flex"
         >
           <PanelRightIcon className="size-4" />
@@ -939,20 +953,20 @@ export default function NextApp() {
             {renderChatStage()}
           </>
         )}
-        <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) setMobileDrawer(null) }}>
+        <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
           <DialogContent
             showCloseButton={false}
-            aria-label={mobileDrawer === "nav" ? "Chats" : "Workspace panels"}
+            aria-label={navOpen ? "Chats" : "Workspace panels"}
             className={cn(
               "top-0 h-full max-h-none translate-x-0 translate-y-0 content-start gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
-              mobileDrawer === "nav" ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)]"
+              navOpen ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)]"
             )}
           >
-            {mobileDrawer === "nav" && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}
-            {mobileDrawer === "right" && (
+            {navOpen && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}
+            {!navOpen && cardsDrawer && (
               <>
                 <div className="flex justify-end">
-                  <Button type="button" variant="outline" size="icon-xs" aria-label="Close panels" onClick={() => setMobileDrawer(null)}>
+                  <Button type="button" variant="outline" size="icon-xs" aria-label="Close panels" onClick={closeCards}>
                     <XIcon className="size-3.5" />
                   </Button>
                 </div>

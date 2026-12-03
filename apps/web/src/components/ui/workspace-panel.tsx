@@ -158,6 +158,7 @@ export function WorkspacePanel({
             <Code2Icon className="size-3.5" />
             Open in Dev
           </Button>
+          {onOpenExternal && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -187,6 +188,7 @@ export function WorkspacePanel({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
 
         {/* Project scripts */}

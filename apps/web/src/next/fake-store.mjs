@@ -160,7 +160,7 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
-    addMacro({ title = 'Custom check', shortcut = 'Alt 5' } = {}) {
+    addMacro({ title = 'Custom check', shortcut = '' } = {}) {
       const macro = { id: `macro-${seq++}`, title, shortcut, running: false };
       state.macros.push(macro);
       emit();
