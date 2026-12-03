@@ -19,6 +19,7 @@ const PARA = 'The second paragraph';
 // Selects PARA in the reply under root (a CSS selector for the replies), keeps its text node, and counts how often a
 // reply node holding it is taken out of the page.
 const select = (page, replies, hist) => page.evaluate(([replies, hist, want]) => {
+  document.activeElement?.blur(); // as a drag over the text does: the press takes the focus out of the message box
   const reply = [...document.querySelectorAll(replies)].find((el) => el.textContent.includes(want));
   const walk = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT); let node; while ((node = walk.nextNode()) && !node.data.includes(want));
   const at = node.data.indexOf(want), range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + want.length);
@@ -99,7 +100,7 @@ test('O313 phone: a selection keeps its words and a working Comment, and the com
     await until(async () => (await page.locator('#events').innerText()).includes(PARA), 'the reply is drawn');
     return () => writeFile(path.join(server.workspace, go), '');
   };
-  const tools = async (n) => { await until(async () => (await page.locator('#events').innerText()).includes('Read part 3'), 'the tool calls are drawn ' + n); await page.waitForTimeout(800); };
+  const tools = async (n) => { await until(async () => (await page.locator('#events').textContent()).includes('Read part 3'), 'the tool calls are drawn ' + n); await page.waitForTimeout(800); };
   // The selection, its button, then the tool calls.
   let go = await run('go');
   await select(page, '#events article[data-kind="agent"]', '#events');
