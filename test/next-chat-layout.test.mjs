@@ -487,3 +487,59 @@ test('review #683 r1 #11: a model can be favorited from the keyboard', { timeout
   assert.equal(await page.locator('[data-slot="model-menu-popover"]').count(), 1, 'Enter on the star must not also choose the model and close the menu');
   assert.equal(await page.locator('[data-slot="model-menu-trigger"]').textContent(), triggerBefore, 'model choice unchanged');
 });
+
+test('review #683 r2 #16: a click on the resize handle never lets a window resize overwrite the saved width', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const handle = page.locator('[aria-label="Resize sidebar"]');
+  const hb = await handle.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 90, hb.y + hb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  const saved = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  await handle.click();
+  await handle.focus();
+  await page.setViewportSize({ width: 1030, height: 900 });
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  const after = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  assert.ok(Math.abs(after - saved) <= 1, `saved width ${saved} replaced by ${after} after a click and a window resize`);
+});
+
+test('review #683 r2 #17: Ctrl+K is not swallowed (the shortcut is cut until search is wired)', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  const prevented = await page.evaluate(() => {
+    const e = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  assert.equal(prevented, false, 'Ctrl+K must reach the browser');
+  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no shortcut hint without a shortcut');
+});
+
+test('review #683 r2 #18: widening the window closes the drawer its floating twin replaces', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer opens at 900px');
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer closes once the stack floats');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'narrowing again does not bring back a stale drawer');
+  const composer = page.locator('[data-slot="composer"] textarea, [data-slot="composer"] [contenteditable]').first();
+  await composer.click();
+  assert.equal(await composer.evaluate((el) => el === document.activeElement), true, 'composer is usable');
+});
+
+test('review #683 r2 #14: no old fixture name left in the fake data', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../apps/web/src/next/fake-store.mjs', import.meta.url), 'utf8');
+  assert.equal(/launchbay/i.test(src), false);
+});

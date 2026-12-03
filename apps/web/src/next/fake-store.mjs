@@ -248,7 +248,7 @@ export function createSeededFakeStore() {
     },
     projects: [
       { id: 'proj-p9', name: 'P9 · Event Horizon', folder: 'event-horizon' },
-      { id: 'proj-lb', name: 'Dockyard', folder: 'launchbay' },
+      { id: 'proj-lb', name: 'Dockyard', folder: 'dockyard' },
       { id: 'proj-srv', name: 'Server Management', folder: 'server-stack' },
       { id: 'proj-tools', name: 'Workspace Tools', folder: 'tools' },
     ],
@@ -428,7 +428,7 @@ export function createSeededFakeStore() {
         model: 'Model Large',
         projectId: 'proj-lb',
         projectName: 'Dockyard',
-        branch: 'launchbay · main',
+        branch: 'dockyard · main',
         updated: '1d',
         state: 'idle',
         pinned: false,
@@ -669,7 +669,7 @@ export function createSeededFakeStore() {
         ],
       },
       'proj-lb': {
-        folder: 'launchbay',
+        folder: 'dockyard',
         hasGit: true,
         branch: 'main',
         status: 'Clean working tree',

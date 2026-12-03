@@ -23,7 +23,6 @@ import {
 import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
 import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
-import { Kbd } from "@/components/ui/kbd"
 import { MacroCard } from "@/components/ui/macro-card"
 import {
   ModelMenu,
@@ -148,6 +147,11 @@ export default function NextApp() {
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
   const [stackFits, setStackFits] = React.useState(true)
   const floatStack = isDesktop && stackFits
+  // A drawer exists only in the mode that needs it, so widening the window can never leave one open over its desktop twin
+  const drawerOpen = (mobileDrawer === "nav" && !isDesktop) || (mobileDrawer === "right" && !floatStack)
+  React.useEffect(() => {
+    if (mobileDrawer && !drawerOpen) setMobileDrawer(null)
+  }, [mobileDrawer, drawerOpen])
 
   const [searchQuery, setSearchQuery] = React.useState("")
   const [fileQuery, setFileQuery] = React.useState("")
@@ -168,19 +172,6 @@ export default function NextApp() {
   }))
 
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
-  const userResizeRef = React.useRef(false)
-  const searchRef = React.useRef<HTMLInputElement>(null)
-  // Ctrl/Cmd+K focuses search (files, macros and commands join it in Part 2)
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        searchRef.current?.focus()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [])
   const chatMainRef = React.useRef<HTMLElement>(null)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
@@ -850,14 +841,10 @@ export default function NextApp() {
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            ref={searchRef}
             placeholder="Search chats and projects..."
             aria-label="Search chats"
-            className="h-8 rounded-lg border-border bg-panel pr-14 pl-8 text-[12px] placeholder:text-muted-foreground/75"
+            className="h-8 rounded-lg border-border bg-panel pr-3 pl-8 text-[12px] placeholder:text-muted-foreground/75"
           />
-          <Kbd className="pointer-events-none absolute right-2 bg-secondary px-1.5 text-[10.5px]">
-            Ctrl K
-          </Kbd>
         </div>
 
         {/* Right side: one toggle for the side cards (Usage & Macros, Workspace) */}
@@ -866,7 +853,7 @@ export default function NextApp() {
           variant="ghost"
           size="icon-sm"
           aria-label="Toggle side cards"
-          aria-pressed={floatStack ? showMacros || showWorkspace : mobileDrawer === "right"}
+          aria-pressed={floatStack ? showMacros || showWorkspace : drawerOpen}
           onClick={() => {
             if (!floatStack) {
               setShowMacros(true)
@@ -889,10 +876,9 @@ export default function NextApp() {
         {isDesktop ? (
           <ResizablePanelGroup
             orientation="horizontal"
-            onLayoutChanged={() => {
-              // Save the whole panel (not the inner card) and only after the user moved the handle, so reloads never shrink it.
-              if (userResizeRef.current) {
-                userResizeRef.current = false
+            onLayoutChanged={(_layout, meta) => {
+              // Save the whole panel (not the inner card), and only when the library says the user moved it, so reloads and window resizes never overwrite it.
+              if (meta?.isUserInteraction) {
                 const panel = sidebarElRef.current?.closest('[data-slot="resizable-panel"]')
                 const w = panel?.getBoundingClientRect().width
                 if (w && w > 0) writeSavedSidebarWidth(w)
@@ -913,8 +899,6 @@ export default function NextApp() {
             <ResizableHandle
               withHandle
               aria-label="Resize sidebar"
-              onPointerDown={() => { userResizeRef.current = true }}
-              onKeyDown={() => { userResizeRef.current = true }}
               className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
             />
             <ResizablePanel id="next-main" minSize={420} className="h-full min-w-0">
@@ -926,7 +910,7 @@ export default function NextApp() {
             {renderChatStage()}
           </>
         )}
-        <Dialog open={mobileDrawer !== null} onOpenChange={(open) => { if (!open) setMobileDrawer(null) }}>
+        <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) setMobileDrawer(null) }}>
           <DialogContent
             showCloseButton={false}
             aria-label={mobileDrawer === "nav" ? "Chats" : "Workspace panels"}
