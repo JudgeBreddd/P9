@@ -1167,7 +1167,11 @@ function history(s, until = outer.liveChat.cursor) {
     try {
       for (let after = 0; !outer.lifetime.signal.aborted && gen === jumps;) {
         // A call that throws (the window's bridge dropped it) is retried like a refused one; a load that rejected would stay stuck.
+        // fetching: this request is in flight, answered or not (the catch-up guard below reads it). A token, so a request a
+        // jump left behind cannot clear the next one's; a jump clears every chat's keys, so it never holds catch-up past one.
+        const mine = {}; s.fetching = mine;
         const r = await window.p9.chat('events', { after, only: [s.id], until, ...(after ? {} : { tail: TAIL }) }).catch(() => ({}));
+        if (s.fetching === mine) s.fetching = null;
         if (outer.lifetime.signal.aborted || gen !== jumps) return false;
         // ponytail: refused (an ID that is not a UUID, which only a seeded test ledger has) leaves the chat empty, not stuck.
         if (r?.status === 400) break;
@@ -1565,9 +1569,11 @@ async function loadChat() {
       // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
       // Not while a shown chat still loads from the last jump: a new jump would cancel that load, and a chat streaming fast
       // enough to fill a page meanwhile kept every window on "Loading this chat…". Its events wait for the load (behind).
-      // The chats drawn (tabs, the History modal, the Dev side pane) are the ones whose loads a jump would restart; a load
-      // that is retrying (loadError: a dropped link) does not hold catch-up back, nor does a tab that is not drawn.
-      const reloading = [...chatsInView(), outer.side.current()?.slot === 'dan-chat' && outer.sideSession()?.id].some(id => { const s = id && sess(id); return s?.stub && s.loading && !s.loadError; });
+      // Held only while a drawn chat's history request is in flight: tabs in Chat Focus, the History modal, the Dev side pane.
+      // Between retries nothing is in flight, so a dropped link's load does not hold catch-up back.
+      const drawn = [...(outer.S.focus === 'chat' ? chatsInView() : []), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id,
+        outer.S.focus === 'dev' && outer.side.current()?.slot === 'dan-chat' && outer.sideSession()?.id];
+      const reloading = drawn.some(id => id && sess(id)?.fetching);
       if (!replaying && !reloading && r.body.events.length >= 500 && await jump(r.body.events)) continue;
       const ended = [], answered_ = [], held = new Map();
       for (const ev of r.body.events) {

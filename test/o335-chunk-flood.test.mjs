@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,11 +24,16 @@ const ledger = (t, instance) => { const db = new DatabaseSync(ledgerPath(instanc
 // A desktop window on the daemon, closed and its profile removed when the test ends.
 const desktop = async (t, instance) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-o335-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  // Electron is closed and gone before its profile is removed: on Windows it holds the profile's files open until it exits.
+  t.after(async () => {
+    const exited = proc.exitCode !== null || proc.signalCode !== null ? null : once(proc, 'exit');
+    await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]);
+    proc.kill(); await exited;
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -139,4 +145,87 @@ test('O335: a window that falls a page behind while a shown chat still loads fro
   assert.equal(await page.locator('#chats .welcome', { hasText: 'Loading this chat' }).count(), 0, 'the shown chat is still on "Loading this chat…"');
   assert.deepEqual(errors, []);
   console.log('PASS O335 jump guard');
+});
+
+// #686 r2: the guard holds only while a drawn chat's history request is in flight. A tab hidden behind Mission does not
+// hold catch-up back; the Dev side pane's chat does; and a retry in flight after a failed read is not cut short by a jump.
+test('O335: catch-up waits only for a drawn chat\'s history request in flight (Mission, Dev side pane, a retry)', { timeout: 300000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const db = ledger(t, instance);
+  const { app, page, errors } = await desktop(t, instance);
+  const shown = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await call(instance, '/chat/' + shown + '/prompt', 'POST', { text: 'mode' });
+  await until(() => stored(db, shown).some(([kind]) => kind === 'turn-end'), 'the shown chat answers');
+  const busy = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await page.locator('#nav .row[data-chat="' + shown + '"]').click();
+  await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 15000 });
+  // history: 'hold' holds the shown chat's reads, 'fail' answers the next one with an error and then holds.
+  await app.evaluate(({ ipcMain }, id) => {
+    const real = ipcMain._invokeHandlers.get('p9:chat'), hold = globalThis.o335 = { history: 'hold', live: true, waiting: { live: [], history: [] }, held: 0, loads: 0, jumps: 0 };
+    const gate = (kind) => new Promise((resolve) => hold.waiting[kind].push(resolve));
+    ipcMain.removeHandler('p9:chat');
+    ipcMain.handle('p9:chat', async (event, action, payload) => {
+      if (action === 'events' && payload?.only?.length === 0 && !payload.after) hold.jumps += 1;
+      else if (action === 'events' && payload?.only?.length === 1 && payload.only[0] === id && !payload.after) {
+        hold.loads += 1;
+        if (hold.history === 'fail') { hold.history = 'hold'; return { status: 503, body: { error: 'o335-test' } }; }
+        if (hold.history === 'hold') await gate('history');
+      } else if (action === 'events' && payload?.wait && hold.live) { hold.held += 1; await gate('live'); }
+      return real(event, action, payload);
+    });
+  }, shown);
+  const read = () => app.evaluate(() => ({ held: globalThis.o335.held, loads: globalThis.o335.loads, jumps: globalThis.o335.jumps }));
+  const release = (kind) => app.evaluate((_, k) => { for (const resolve of globalThis.o335.waiting[k].splice(0)) resolve(); }, kind);
+  let turns = 0;
+  // One full live page reaches the window; resolves once the window has taken it (its next live read is held).
+  const fullPage = async () => {
+    const { held } = await read();
+    await call(instance, '/chat/' + busy + '/prompt', 'POST', { text: 'tool flood 600' });
+    turns += 1;
+    await until(() => stored(db, busy).filter(([kind]) => kind === 'turn-end').length >= turns, 'the busy chat\'s turn ends (' + turns + ')');
+    await release('live');
+    await until(async () => (await read()).held > held, 'the window takes the full page', 30000);
+    await page.waitForTimeout(500); // a jump the page started has sent its first read
+    return read();
+  };
+  const pass = async (where) => {
+    await app.evaluate(() => { globalThis.o335.history = 'pass'; }); await release('history');
+    await page.locator(where + ' .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
+    await app.evaluate(() => { globalThis.o335.history = 'hold'; });
+  };
+  await until(async () => (await read()).held >= 1, 'a live read is held', 20000);
+  // Chat Focus: a full page jumps, and the tab's history read goes through.
+  await fullPage();
+  await pass('#chats');
+  // (2) The next jump's read of the tab fails; its retry is held, and a full page meanwhile waits for it.
+  const base = (await read()).loads;
+  await app.evaluate(() => { globalThis.o335.history = 'fail'; });
+  const jumped = await fullPage();
+  await until(async () => (await read()).loads >= base + 2, 'the failed read is retried', 20000);
+  const retrying = await read();
+  const after = await fullPage();
+  console.log('O335 r2 retry: jumps ' + retrying.jumps + ' -> ' + after.jumps + ', history reads ' + retrying.loads + ' -> ' + after.loads);
+  await pass('#chats');
+  // (3) Dev side pane: a jump makes its chat load again; while that read is held, the next full page waits.
+  await page.click('[data-focus-btn="dev"]');
+  if (await page.evaluate(() => window.__side.current()?.slot) !== 'dan-chat') await page.click('#sideToggle');
+  await page.waitForFunction(() => window.__side.current()?.slot === 'dan-chat', null, { timeout: 5000 });
+  const devJump = await fullPage();
+  await until(async () => (await read()).loads > after.loads, 'the side pane loads its chat again', 20000);
+  const side = await fullPage();
+  console.log('O335 r2 side pane: jumps ' + devJump.jumps + ' -> ' + side.jumps);
+  // (1) Mission, with that read still held: no chat is drawn, so the next full page jumps.
+  await page.click('[data-focus-btn="mission"]');
+  const mission = await fullPage();
+  console.log('O335 r2 Mission: jumps ' + side.jumps + ' -> ' + mission.jumps);
+  await app.evaluate(() => { globalThis.o335.live = false; globalThis.o335.history = 'pass'; });
+  await release('history'); await release('live');
+  await page.click('[data-focus-btn="chat"]');
+  await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
+  assert.equal(jumped.jumps, retrying.jumps, 'the page before the failed read did not jump');
+  assert.deepEqual([after.jumps, after.loads], [retrying.jumps, retrying.loads], 'a full page cut short a history retry in flight');
+  assert.equal(side.jumps, devJump.jumps, 'the Dev side pane\'s history read in flight did not hold catch-up back');
+  assert.equal(mission.jumps, side.jumps + 1, 'in Mission a hidden tab\'s history read held catch-up back');
+  assert.deepEqual(errors, []);
+  console.log('PASS O335 r2 guard');
 });
