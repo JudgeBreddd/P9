@@ -624,7 +624,10 @@ const connection = acp.connectAgent(stream, {
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
-    if (text === 'rate-limit') throw new acp.RequestError(429, 'Too Many Requests');
+    if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
+    if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
+    if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
+    if (text === 'context-429') throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
     if (text === 'slow') {
       cancelled.delete(sessionId);

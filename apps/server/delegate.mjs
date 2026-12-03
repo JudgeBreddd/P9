@@ -1320,8 +1320,9 @@ export function createDelegate({ chat, allowed, usage }) {
       ...chat.profiles.list().profiles.map((p) => ({ provider: 'profile:' + p.id, name: p.name, models: p.models.map((m) => ({ value: m, name: m })), efforts: efforts('claude') })),
     ] };
   }
-  // O141 review 9: the plan a chat spends, as plan_usage's pool names it, so a usage watch holds only a worker on the window
-  // running hot. A profile chat spends its profile's service, not its agent's plan (SECURITY.md § Provider profiles): null.
+  // The plan a chat spends, as plan_usage's pool names it, so a usage watch holds only a worker on the window running hot.
+  // A profile chat never spends Claude's plan: supported cloud profiles whose key matches the tracked Usage row report that
+  // pool; local, keyless, or untracked-key profiles return null (SECURITY.md § Provider profiles).
   const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
     const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller);

@@ -600,6 +600,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const accountUsage = createAccountUsage({
     profiles: () => chat.profiles.list().profiles,
     savedKey: (id) => chat.profileSavedKey(id),
+    liveAccounts: () => chat.liveAccounts(),
     limitHits: () => chat.limitHits(),
     onLimitHit: (account) => chat.recordAccountLimitHit(account),
     apiOverrides: accountApi,

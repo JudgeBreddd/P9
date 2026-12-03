@@ -2,6 +2,7 @@
 // account polls its own exact HTTPS origin on the shared createPoll timer while someone looks at usage, using one
 // stored key per poll (never running a command). Errors become fixed categories before logging or storing, and a newer
 // failure replaces an older reading.
+import { createHash } from 'node:crypto';
 import { createPoll } from './claude-usage.mjs';
 
 const STALE_MS = 15 * 60 * 1000;
@@ -63,21 +64,25 @@ export function classifyOpenRouterKey(body, now = Date.now()) {
   const d = body?.data;
   if (!d || typeof d !== 'object' || Array.isArray(d)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
   const budget = d.effective_budget;
-  if (budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0) {
+  const hasBudgetCap = Boolean(budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0);
+  if (hasBudgetCap) {
     const spent = Number.isFinite(budget.spend_usd) ? budget.spend_usd
       : Number.isFinite(budget.remaining_usd) ? budget.limit_usd - budget.remaining_usd : NaN;
-    if (!Number.isFinite(spent)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
-    const interval = String(budget.reset_interval ?? '').toLowerCase();
-    const key = INTERVAL_KEY[interval] ?? 'budget';
-    return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+    if (Number.isFinite(spent)) {
+      const interval = String(budget.reset_interval ?? '').toLowerCase();
+      const key = INTERVAL_KEY[interval] ?? 'budget';
+      return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+    }
   }
   if (Number.isFinite(d.limit) && d.limit > 0) {
-    if (!Number.isFinite(d.limit_remaining)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
-    const interval = String(d.limit_reset ?? '').toLowerCase();
-    const key = INTERVAL_KEY[interval] ?? 'budget';
-    return { windows: { [key]: { usedPercent: clampPct(((d.limit - d.limit_remaining) / d.limit) * 100), resetsAt: nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+    if (Number.isFinite(d.limit_remaining)) {
+      const interval = String(d.limit_reset ?? '').toLowerCase();
+      const key = INTERVAL_KEY[interval] ?? 'budget';
+      return { windows: { [key]: { usedPercent: clampPct(((d.limit - d.limit_remaining) / d.limit) * 100), resetsAt: nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+    }
+    return { notReported: true, reason: "OpenRouter's reply was not understood" };
   }
-  if (d.limit === null) return { notReported: true, reason: 'no spending limit set' };
+  if (!hasBudgetCap && d.limit === null) return { notReported: true, reason: 'no spending limit set' };
   return { notReported: true, reason: "OpenRouter's reply was not understood" };
 }
 
@@ -166,18 +171,47 @@ export const accountOfProfile = (profile) => {
 // Cloud pool a profile spends: exact HTTPS origin only, so local/LAN Ollama workers get null.
 export const poolOfProfile = (profile) => (profile ? ACCOUNTS.find((a) => a.keyOrigin(profile))?.pool ?? null : null);
 
-const QUOTA_CODES = /^(?:rate_limit_exceeded|rate_limited|too_many_requests|insufficient_quota|quota_exceeded|resource_exhausted)$/i;
-// Known quota codes win before a non-429 status can rule a hit out; narrow text fallback runs only without a structured status.
+// Credential identity for matching a worker against the single polled key per pool without keeping raw keys in memory.
+export const credentialHash = (key) => (typeof key === 'string' && key ? createHash('sha256').update(key).digest('hex') : null);
+export const hitKeyOf = (accountId, keyHash) => (keyHash ? `${accountId}:${keyHash}` : accountId);
+
+// Hash of the first saved key that polls this pool's Usage row, or null when no saved key is polled.
+export function polledKeyHash(poolId, profiles, savedKey) {
+  const account = ACCOUNTS.find((a) => a.id === poolId);
+  if (!account || typeof savedKey !== 'function') return null;
+  for (const p of Array.isArray(profiles) ? profiles : []) {
+    if (account.keyOrigin(p) && p.secret === 'key') {
+      const k = savedKey(p.id);
+      if (k) return credentialHash(k);
+    }
+  }
+  return null;
+}
+
+const QUOTA_CODES = /^(?:rate_limit|rate_limit_exceeded|rate_limited|too_many_requests|insufficient_quota|quota_exceeded|resource_exhausted|usage_limit_exceeded|usageLimitExceeded)$/i;
+// Adapter quota fields and nested quota codes win before a non-429 status can rule a hit out; narrow text fallback runs only without a structured HTTP status.
 export function isRateLimitError(error) {
   if (!error) return false;
-  const code = error.code ?? error.data?.code ?? error.error?.code;
-  if (code === 429 || (typeof code === 'string' && QUOTA_CODES.test(code))) return true;
+  const codes = [
+    error.data?.errorKind,
+    error.data?.codexErrorInfo,
+    error.data?.code,
+    error.error?.data?.errorKind,
+    error.error?.data?.codexErrorInfo,
+    error.error?.data?.code,
+    error.error?.code,
+    error.code,
+  ];
+  for (const code of codes) {
+    if (code === 429 || (typeof code === 'string' && QUOTA_CODES.test(code))) return true;
+  }
   const status = Number.isInteger(error.status) ? error.status
     : Number.isInteger(error.httpStatus) ? error.httpStatus
-    : Number.isInteger(error.data?.status) ? error.data.status : null;
+    : Number.isInteger(error.data?.status) ? error.data.status
+    : Number.isInteger(error.data?.httpStatus) ? error.data.httpStatus : null;
   if (status !== null) return status === 429;
   const text = String(error.message ?? error);
-  return /rate[\s-]?limit|too many requests|quota exceeded|usage limit|http\s*429|\b429\b/i.test(text);
+  return /rate[\s-]?limit|too many requests|quota exceeded|usage limit|http\s*429/i.test(text);
 }
 
 export function groupProfilesByAccount(profiles) {
@@ -208,10 +242,18 @@ export function notReportedRow(account, { reason = 'not reported', lastLimitHit 
 }
 
 // One poll per active account, reusing createPoll (60 s while looking, 10 min idle stop).
-export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}), onLimitHit = () => {}, apiOverrides = {}, fetchFn = globalThis.fetch, now = Date.now, log = (line) => console.error(line), wait }) {
+export function createAccountUsage({ profiles, savedKey, liveAccounts = () => [], limitHits = () => ({}), onLimitHit = () => {}, apiOverrides = {}, fetchFn = globalThis.fetch, now = Date.now, log = (line) => console.error(line), wait }) {
   const active = new Map(); // account id -> { poll, reqAc, stopped }
   const known = new Map(); // account id -> { kind, windows?, reason?, at }
   let closed = false;
+
+  // Credential hash owning an account's single Usage row: the polled saved key, or the lone live session key when unpolled.
+  function rowKeyHash(accountId, allProfiles, liveList) {
+    const polled = polledKeyHash(accountId, allProfiles, savedKey);
+    if (polled) return polled;
+    const hashes = new Set(liveList.filter((item) => item?.pool === accountId && item.keyHash).map((item) => item.keyHash));
+    return hashes.size === 1 ? [...hashes][0] : null;
+  }
 
   function stopOne(id) {
     const entry = active.get(id);
@@ -264,7 +306,7 @@ export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}),
           return result;
         } catch (err) {
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
-          if (err?.httpStatus === 429) onLimitHit(account.id);
+          if (err?.httpStatus === 429) onLimitHit(hitKeyOf(account.id, credentialHash(key)));
           const cat = categorizeError(err);
           known.set(account.id, { kind: 'notReported', reason: cat, at: now() });
           throw makeError(cat);
@@ -279,13 +321,15 @@ export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}),
 
   return {
     read(look = true) {
-      const groups = groupProfilesByAccount(profiles());
+      const allProfiles = profiles();
+      const groups = groupProfilesByAccount(allProfiles);
       const activeIds = new Set(groups.map((g) => g.account.id));
       if (!closed) {
         for (const id of [...active.keys()]) {
           if (!activeIds.has(id)) { known.delete(id); void stopOne(id); }
         }
       }
+      const liveList = Array.isArray(liveAccounts()) ? liveAccounts() : [];
       const hits = limitHits() ?? {};
       const out = {};
       const t = now();
@@ -296,7 +340,9 @@ export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}),
           if (entry) { if (look) entry.poll.look(); else entry.poll.peek(); }
         }
         const latest = known.get(account.id);
-        const hit = Number.isFinite(hits[account.id]) ? hits[account.id] : null;
+        const kHash = rowKeyHash(account.id, allProfiles, liveList);
+        const hitKey = kHash ? hitKeyOf(account.id, kHash) : null;
+        const hit = hitKey && Number.isFinite(hits[hitKey]) ? hits[hitKey] : null;
         if (latest?.kind === 'ok') {
           out[account.id] = {
             name: account.name,
@@ -318,6 +364,15 @@ export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}),
           const reason = latest?.reason ?? defaultReason;
           out[account.id] = notReportedRow(account, { reason, lastLimitHit: hit, profiles: names, now: latest?.at ?? t });
         }
+      }
+      // Keep a hit-only row for any pool still spent by a live session after its profile was edited away; start no poll.
+      for (const account of ACCOUNTS) {
+        if (activeIds.has(account.id)) continue;
+        if (!liveList.some((item) => item?.pool === account.id)) continue;
+        const kHash = rowKeyHash(account.id, allProfiles, liveList);
+        const hitKey = kHash ? hitKeyOf(account.id, kHash) : null;
+        const hit = hitKey && Number.isFinite(hits[hitKey]) ? hits[hitKey] : null;
+        out[account.id] = notReportedRow(account, { reason: 'profile changed; active chat still running', lastLimitHit: hit, profiles: [], now: hit ?? t });
       }
       return out;
     },

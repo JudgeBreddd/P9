@@ -24,7 +24,7 @@ export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
-import { poolOfProfile, isRateLimitError } from './provider-usage.mjs';
+import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
@@ -706,15 +706,41 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (typeof account === 'string' && account) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('limit-hit:' + account, String(Date.now()));
   };
   const recordLimitHit = (session, error) => {
-    if (isRateLimitError(error) && session.account) recordAccountLimitHit(session.account);
+    if (!isRateLimitError(error) || !session.account) return;
+    if (session.profile) {
+      if (session.keyHash) recordAccountLimitHit(hitKeyOf(session.account, session.keyHash));
+      return;
+    }
+    recordAccountLimitHit(session.account);
   };
   const limitHits = () => Object.fromEntries(db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'limit-hit:%'").all()
     .map((r) => [r.key.slice('limit-hit:'.length), Number(r.value)]).filter(([, v]) => Number.isFinite(v)));
+  const liveAccounts = () => [...live.values()]
+    .filter((s) => s.profile && s.account && s.keyHash)
+    .map((s) => ({ pool: s.account, keyHash: s.keyHash }));
   const profileAccount = (id) => {
+    const all = profiles.list();
+    const saved = (pid) => profiles.savedKey(pid);
     const activeSession = live.get(id);
-    if (activeSession) return activeSession.profile ? activeSession.account : null;
+    if (activeSession) {
+      if (!activeSession.profile || !activeSession.account || !activeSession.keyHash) return null;
+      const polled = polledKeyHash(activeSession.account, all, saved);
+      if (polled) return activeSession.keyHash === polled ? activeSession.account : null;
+      const hashes = new Set(liveAccounts().filter((a) => a.pool === activeSession.account).map((a) => a.keyHash));
+      return hashes.size === 1 && hashes.has(activeSession.keyHash) ? activeSession.account : null;
+    }
     const p = profileOf(id);
-    return p ? poolOfProfile(profiles.get(p.id)) : null;
+    if (!p) return null;
+    const cur = profiles.get(p.id);
+    if (!cur || cur.secret === 'none') return null;
+    const pool = poolOfProfile(cur);
+    if (!pool) return null;
+    const polled = polledKeyHash(pool, all, saved);
+    if (cur.secret === 'key') {
+      const hash = credentialHash(saved(cur.id));
+      return hash && hash === polled ? pool : null;
+    }
+    return polled === null ? pool : null;
   };
   // Agent lock (threat model row 15): kept in the ledger so a restart keeps it. While on, sessions run in the provider's
   // no-write mode and the daemon answers every permission request Reject itself.
@@ -1452,7 +1478,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
     const mcpServers = () => (!socketPath ? []
@@ -1582,6 +1608,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (profile) {
         const creds = await bounded(profiles.credentials(profile.id));
         session.account = poolOfProfile(creds);
+        session.keyHash = session.account ? credentialHash(creds.key) : null;
         _meta = { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
       }
       // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
@@ -2885,6 +2912,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
     })(),
     limitHits,
+    liveAccounts,
     recordAccountLimitHit,
     profileAccount,
     profileSavedKey: (id) => profiles.savedKey(id),
