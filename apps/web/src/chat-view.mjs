@@ -1146,7 +1146,9 @@ function history(s, until = outer.liveChat.cursor) {
         if (r?.status === 400) break;
         if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
           // Every refusal is retried: a 401 or 404 can come from a daemon restarting under a live tunnel, and clears on its own.
-          const msg = r?.body?.error === 'daemon-outdated' ? `P9 on ${r.body.host || 'this computer'} is out of date. Update or restart it to open this chat. Retrying…`
+          const where = r?.body?.host || 'this computer';
+          const msg = r?.body?.error === 'daemon-outdated' ? `P9 on ${where} is out of date. Update or restart it to open this chat. Retrying…`
+            : r?.status === 401 || r?.status === 403 ? `P9 on ${where} refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
             : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…` : 'Cannot reach P9. Retrying…';
           if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
           await waitRetry(2000);
@@ -1182,10 +1184,10 @@ function history(s, until = outer.liveChat.cursor) {
     } catch (e) {
       console.error('chat history', e);
       return false;
-    } finally {
-      if (s.loading === job) s.loading = null;
     }
   })();
+  // A failed load lets the next call try again; a finished one stays, so a chat already loaded is never replayed (late()).
+  job.then((ok) => { if (!ok && s.loading === job) s.loading = null; });
   return (s.loading = job);
 }
 // P20 on the desktop: a chat loads with its newest TAIL blocks (the daemon's ledger.tail), not its whole history, which
@@ -1510,14 +1512,16 @@ async function loadChat() {
   const behind = (s, evs) => {
     if (s.behind) return void s.behind.push(...evs);
     s.behind = [...evs];
-    history(s, evs[0].cursor - 1).then(unlessJumped((ok) => {
-      if (!ok || s.stub) return;
+    // A load that failed (an unexpected throw) tries again up to the same cutoff, so the buffer is not left waiting.
+    const load = () => history(s, evs[0].cursor - 1).then(unlessJumped((ok) => {
+      if (!ok) { if (s.behind && !outer.lifetime.signal.aborted) waitRetry(2000).then(load); return; }
       const buffered = s.behind || [], ended = [], answered_ = []; s.behind = null;
       for (const e of buffered) take(e, ended, answered_);
       const end = ended.length ? [ended.at(-1)] : [];
       settle(end, answered_);
       try { outer.renderTabs(); renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); }
     }), (e) => console.error('chat history', e));
+    load();
   };
   while (!outer.lifetime.signal.aborted) {
     try {

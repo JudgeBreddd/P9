@@ -182,6 +182,9 @@ test('chat-view main loop recovers on its retry timer after a bridge rejection a
   assert.ok(observedLoadErrors.some((m) => /Cannot reach test-host/i.test(m)), 'stub recorded unreachable message instead of silent Loading');
   assert.equal(stub.stub, false, 'stub finished loading after retry');
   assert.equal(stub.loadError ?? null, null, 'loadError cleared after load');
+  const callsAfterLoad = stubCalls;
+  await chat.history(stub);
+  assert.equal(stubCalls, callsAfterLoad, 'a chat already loaded is not read or replayed again');
 
   // A 404 daemon-outdated says so, and it and a 401 (a daemon restarting under a live tunnel) are retried until history loads.
   const outdated = outer.S.sessions.find((s) => s.id === outdatedId);
@@ -189,6 +192,7 @@ test('chat-view main loop recovers on its retry timer after a bridge rejection a
   outer.renderSideChat = () => { if (outdated.loadError) observedLoadErrors.push(outdated.loadError); };
   const ok = await chat.history(outdated);
   assert.ok(observedLoadErrors.some((m) => /out of date/i.test(m)), 'the 404 named the version mismatch');
+  assert.ok(observedLoadErrors.some((m) => /refused this window \(unauthorized\)/i.test(m)), 'the 401 says P9 answered and refused, not that it is unreachable');
   assert.equal(outdatedCalls, 3, 'the 404 and the 401 were both retried');
   assert.equal(ok, true, 'history completed after the refusals');
   assert.equal(outdated.stub, false, 'the chat loaded');
@@ -268,7 +272,7 @@ test('history isolates draw errors from buffered live events and ignores stale r
     },
   });
 
-  t.after(() => releaseStale());
+  t.after(() => { releaseStale(); staleStarted(); });
   startLoop();
 
   // Wait for behind() to finish after the first 503 + draw throw + second 200 retry.
@@ -290,6 +294,37 @@ test('history isolates draw errors from buffered live events and ignores stale r
   assert.equal(afterJump.loadError ?? null, null, 'stale 503 did not overwrite replacement stub loadError');
 });
 
+test('a buffered live reply drains after a history load that threw once, up to the same cutoff', { timeout: 30000 }, async (t) => {
+  const stubId = '66666666-6666-4666-8666-666666666666';
+  let lists = 0, delivered = false, eventStep = 0;
+  const stubUntil = [];
+  const { outer, startLoop } = makeChatFixture(t, async (action, payload = {}) => {
+    if (action === 'agents') return { status: 200, body: { agents: [] } };
+    if (action === 'list') { lists += 1; return { status: 200, body: { conversations: [{ id: stubId, provider: 'claude', title: 'Throw stub', state: 'stopped', created: 1, used: 1 }], lists: {} } }; }
+    if (action === 'events' && payload.only?.[0] === stubId) {
+      stubUntil.push(payload.until);
+      const older = [{ cursor: 5, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'older history' } } }];
+      // The first page is malformed: reading it throws inside history, before anything applies.
+      if (stubUntil.length === 1) return { status: 200, body: { cursor: 5, get events() { throw new Error('malformed page'); } } };
+      return { status: 200, body: { cursor: 5, events: older } };
+    }
+    if (action === 'events') {
+      eventStep += 1;
+      // The live reply comes once the window is caught up (the list read twice: at start and after the replay), so the stub waits for it.
+      if (lists < 2 || delivered) { if (lists >= 2) await new Promise((resolve) => setTimeout(resolve, 50)); return { status: 200, body: { cursor: delivered ? 6 : 5, events: [] } }; }
+      delivered = true;
+      return { status: 200, body: { cursor: 6, events: [{ cursor: 6, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live reply' } } }] } };
+    }
+    return { status: 200, body: {} };
+  });
+  startLoop();
+  const stub = () => outer.S.sessions.find((s) => s.id === stubId);
+  for (let i = 0; i < 100 && !(stub() && !stub().stub && !stub().behind); i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.ok(stubUntil.length >= 2, 'the throwing load was tried again');
+  assert.deepEqual([...new Set(stubUntil)], [5], 'every try used the cutoff before the buffered event');
+  assert.equal(stub().behind ?? null, null, 'the live buffer drained');
+  assert.deepEqual(stub().events.filter((e) => e.t === 'agent').map((e) => e.text), ['older historylive reply'], 'the buffered reply applied once, after history');
+});
 test('remote chat survives a dropped-then-restored tunnel without switching modes', { skip, timeout: 120000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const local = await daemon(t);
@@ -365,6 +400,7 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   // Restore the tunnel: both the stub chat and the open chat must recover on their retry timers without switching modes or reloading.
   await unlink(downMarker);
   await page.locator(`.pane[data-id="${chatStub}"] .msg.agent`).getByText('stub message').first().waitFor({ timeout: 30000 });
+  assert.equal(await page.locator(`.pane[data-id="${chatStub}"] [data-send]`).isDisabled(), false, 'Send is enabled on the recovered stub');
   await page.locator(`#nav .row[data-chat="${chatOpen}"]`).click({ timeout: 10000 });
   await page.locator(`.pane[data-id="${chatOpen}"] .msg.agent`).getByText('after sleep').first().waitFor({ timeout: 20000 });
   const sendDisabled = await page.locator(`.pane[data-id="${chatOpen}"] [data-send]`).isDisabled();
