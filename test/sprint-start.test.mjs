@@ -277,7 +277,7 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   let pending = a.tool('start_sprint', { sprint: made.sprint });
   let asked = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', a.cursor);
   assert.match(asked.hit.data.toolCall.title, /^P9: start the sprint "S3": lead \(claude opus high\), review \(claude haiku low\)\. This is your approval of its plan/);
-  assert.match(asked.hit.data.toolCall.title, /It also approves these 2 scripts, which P9 will run as you, outside every agent's mode, one per line:\ntidy \(after-close\): node tidy\.mjs\nkeep \(after-close\): node keep\.mjs$/);
+  assert.match(asked.hit.data.toolCall.title, /It also approves these 2 scripts, which P9 will run as you, outside every agent's mode, one per line:\n"tidy" \(after-close\): "node tidy\.mjs"\n"keep" \(after-close\): "node keep\.mjs"$/);
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, n3, 'a rejected start made a chat');

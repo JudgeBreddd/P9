@@ -34,8 +34,9 @@ export const MACRO_TOOLS = (input) => {
 
 // A value as an approval shows it, JSON-quoted. An allowlist, not a list of bad characters: only printable ASCII
 // (0x20-0x7E) shows as itself and every other character as \u{hex}, so nothing can hide, join or reorder what the user
-// reads. Cost: non-English names and paths show escaped. ponytail: display only, never what runs; readable non-ASCII needs direction isolation.
-export const quote = (value) => JSON.stringify(value).replace(/[^\x20-\x7e]/gu, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
+// reads. plain() is the same without the quotes, for text P9 builds around a value. Cost: non-English names and paths show escaped. ponytail: display only, never what runs; readable non-ASCII needs direction isolation.
+export const plain = (text) => text.replace(/[^\x20-\x7e]/gu, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
+export const quote = (value) => plain(JSON.stringify(value));
 // The macro as the user approves it: every field that changes what it does, each on its own line, nothing cut.
 const shown = (m) => [
   m.kind === 'command' ? 'Command: ' + quote(m.command) : 'Prompt: ' + quote(m.text),

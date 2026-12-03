@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
+import { quote } from './macro-tools.mjs';
 import { hashOf, phasesOf, planItems } from './sprint-files.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -93,8 +94,9 @@ export function parse(text, what = 'hooks.json', max = MAX_SCRIPTS) {
 }
 // What the owner is shown before approving: one line per script, the whole command.
 const DRAIN = 250; // ms after the script ends for its last output to arrive
-// An every row says it repeats (new trust: one yes runs it many times).
-export const said = (s) => `${s.name} (${s.point === 'every' ? `repeats every ${s.every} minutes while the sprint is started and not paused, until it is closed` : s.point}${s.blocking ? ', blocking' : ''}${s.notify ? ', may also message chat ' + s.notify : ''}): ${s.command}`;
+// An every row says it repeats (new trust: one yes runs it many times). Name, chat and command are quoted like every
+// P9 approval value, so a command cannot fake a second line or hide what it runs.
+export const said = (s) => `${quote(s.name)} (${s.point === 'every' ? `repeats every ${s.every} minutes while the sprint is started and not paused, until it is closed` : s.point}${s.blocking ? ', blocking' : ''}${s.notify ? ', may also message chat ' + quote(s.notify) : ''}): ${quote(s.command)}`;
 
 // One run: no shell, the allow-list environment, input on stdin, the last KEEP bytes of output kept. Never throws.
 // -> { exit (the code, or null), reason (null | 'timeout' | 'not-started' | 'killed'), ms, line (the last output line) }.

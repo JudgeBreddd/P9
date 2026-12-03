@@ -9,7 +9,7 @@ import { childEnv } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
-import { quote } from './macro-tools.mjs';
+import { plain, quote } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
 import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT } from './agents.mjs';
@@ -631,7 +631,7 @@ export function createDelegate({ chat, allowed, usage }) {
       };
       if (caller) {
         const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute',
-          title: `P9: start the sprint "${(prep?.title ?? lead.title).slice(0, 120)}": ${[kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', ')}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
+          title: `P9: start the sprint ${quote((prep?.title ?? lead.title).slice(0, 120))}: ${plain([kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', '))}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
             + (file.scripts.length ? ` It also approves ${file.scripts.length === 1 ? 'this script' : `these ${file.scripts.length} scripts`}, which P9 will run as you, outside every agent's mode, one per line:\n${file.scripts.map(scriptSaid).join('\n')}` : '') };
         if (!await chat.approve(caller, request, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
         if (signal?.aborted) return { error: 'cancelled' };
@@ -748,7 +748,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const inside = caller && (caller === sprint || below(chat.family(), sprint).includes(caller));
     try {
       if (caller) {
-        const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: `P9: close the sprint "${(lead?.title ?? prep.title).slice(0, 120)}": stop every chat of it, keep its record and turn its scripts off.${inside ? ' No worker folder is removed (this chat is one of the sprint\'s).' : ' Worker folders whose work is merged and saved are removed; a saved branch not merged is kept as a git bundle beside the sprint\'s notes and its folder removed; the rest stay.'} A closed sprint is not started again.` };
+        const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: `P9: close the sprint ${quote((lead?.title ?? prep.title).slice(0, 120))}: stop every chat of it, keep its record and turn its scripts off.${inside ? ' No worker folder is removed (this chat is one of the sprint\'s).' : ' Worker folders whose work is merged and saved are removed; a saved branch not merged is kept as a git bundle beside the sprint\'s notes and its folder removed; the rest stay.'} A closed sprint is not started again.` };
         if (!await chat.approve(caller, request, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
         if (signal?.aborted) return { error: 'cancelled' };
         if (chat.lock(caller).on) return { error: 'agent-lock-on' };
