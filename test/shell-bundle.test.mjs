@@ -28,8 +28,9 @@ const dist = path.join(root, 'apps/web/dist');
 // 471910: O324 review round 1 (#676), the dialog's close-to-tour handling and the chunk-missing Reload button moved into
 // the shell's always-loaded startup JS, where the review asked them to live (+257 on 471653; raised on purpose, owner ask).
 // 472911: the Usage page's per-account rows (+1001 on 471910).
-// 473849: chat event-loop recovery, terminal/transient stub status, and draw-error isolation (+938 on 472911).
-const BUDGET = 473849;
+// 472934: single redraw owner for the Usage modal (+23 on 472911).
+// 473872: chat event-loop recovery, unreachable stub status, and draw-error isolation (+938 on 472934).
+const BUDGET = 473872;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
