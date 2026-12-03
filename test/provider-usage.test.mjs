@@ -193,13 +193,15 @@ test('limitLine: the reading\'s own spent string rides its own field; text stays
   assert.equal(spent, '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'each amount names the period the reading reported, never "this" one');
   const withSpent = limitLine('openrouter', { ...row, spent }, NOW);
   assert.equal(withSpent.text, 'monthly 35% · just now', 'the dollars never ride in text: the age stays last, which the phone reads as Last read');
-  assert.equal(withSpent.spent, '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'the daemon\'s label passes through untouched');
+  assert.equal(withSpent.spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'the daemon\'s label passes through untouched, with the row separator in front');
   assert.equal(limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW).spent, '', 'raw spentUsd alone draws nothing: no client clock ever relabels a reading');
   const nr = { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
   assert.equal(limitLine('openrouter', nr, NOW).text, 'not reported (no spending limit set) · no limit hit recorded', 'no dollars: the exact old not-reported text');
   const nrSpent = limitLine('openrouter', { ...nr, spent }, NOW);
   assert.equal(nrSpent.text, 'not reported (no spending limit set) · no limit hit recorded', 'the not-reported text is unchanged too');
-  assert.equal(nrSpent.spent, '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)');
+  assert.equal(nrSpent.spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)');
+  assert.equal(limitLine('openrouter', { ...row, spent }, NOW, true).spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'a signed-out line has the field too');
+  assert.equal(limitLine('openrouter', null, NOW).spent, '', 'a line with no reading has an empty field, never undefined, so callers print it as is');
 });
 
 test('an open Usage panel keeps its amounts labeled for their own periods across a UTC reset, with no new reading', async () => {

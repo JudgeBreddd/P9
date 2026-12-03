@@ -43,7 +43,7 @@ export const usageHtml = (u, now = Date.now()) => {
   const ringsHtml = rings.length ? shapeHtml({ shape: { type: 'rings', rings } }) : '';
   const notes = [
     ...resets.map((r) => `<p class="k9-note"><b>${esc(r.label)}</b>: ${esc(r.word)}</p>`),
-    ...spent.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.spent)}</p>`),
+    ...spent.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.spent.slice(3))}</p>`),
     ...stale.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b> (stale): ${esc(l.text)}</p>`),
     ...notReported.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.text)}</p>`),
   ].join('');
