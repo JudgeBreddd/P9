@@ -573,6 +573,15 @@ test('redesign (F6, F9, F10): OpenRouter uses /key only, records 429, and close(
   assert.equal(afterClose.openrouter.notReported, true, 'read() after close() returns known state');
 });
 
+// Poll tests wait for the row they expect (bounded), not a fixed sleep, so a slow runner cannot sample the previous row.
+async function untilRow(usage, ok, ms = 2000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 5))) {
+    const row = usage.read(true).openrouter;
+    if (row && ok(row)) return row;
+  }
+  return usage.read(true).openrouter;
+}
+
 test('O337: a success with spentUsd followed by a failed reading of the same key leaves no spentUsd on the row', async () => {
   const { createAccountUsage } = await load();
   let mode = 'ok';
@@ -586,14 +595,10 @@ test('O337: a success with spentUsd followed by a failed reading of the same key
       : { ok: false, status: 500, json: async () => ({}) }),
   });
   try {
-    usage.read(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    const good = usage.read(true).openrouter;
+    const good = await untilRow(usage, (r) => r.spentUsd);
     assert.deepEqual(good.spentUsd, { week: 1.234, month: 9.5 }, 'the successful reading carries spentUsd');
     mode = 'fail'; // the profile stays in place: the same entry is polled again
-    usage.read(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    const row = usage.read(true).openrouter;
+    const row = await untilRow(usage, (r) => r.notReported);
     assert.equal(row.notReported, true);
     assert.equal(row.reason, 'http 500');
     assert.equal('spentUsd' in row, false, 'the failed reading leaves no spentUsd on the row');
@@ -603,9 +608,12 @@ test('O337: a success with spentUsd followed by a failed reading of the same key
   }
 });
 
-test('O337: a reading whose request crosses the Monday 00:00 UTC reset drops its spend; the next reading fills it in', async () => {
+for (const [what, start, label] of [
+  ['the Monday 00:00 UTC week reset', Date.UTC(2026, 11, 6, 23, 59, 59), '$1.23 week of Dec 7 (UTC) · $9.50 month of Dec 1 (UTC)'],
+  ['a month reset on a Tuesday (Dec 1)', Date.UTC(2026, 10, 30, 23, 59, 59), '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)'],
+]) test(`O337: a reading whose request crosses ${what} drops its spend; the next reading fills it in`, async () => {
   const { createAccountUsage } = await load();
-  let clock = Date.UTC(2026, 11, 6, 23, 59, 59); // Sunday 23:59:59 UTC
+  let clock = start;
   let straddle = true, release;
   const gate = new Promise((resolve) => { release = resolve; }); // later polls wait here, so the crossed reading holds still while it is checked
   const usage = createAccountUsage({
@@ -615,21 +623,18 @@ test('O337: a reading whose request crosses the Monday 00:00 UTC reset drops its
     now: () => clock,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
     fetchFn: async () => {
-      if (straddle) { clock += 2000; straddle = false; } // the body lands at Monday 00:00:01, after the reset
+      if (straddle) { clock += 2000; straddle = false; } // the body lands 1 s after the reset
       else await gate;
       return { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly', usage_weekly: 1.234, usage_monthly: 9.5 } }) };
     },
   });
   try {
-    usage.read(true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    const crossed = usage.read(true).openrouter;
+    const crossed = await untilRow(usage, (r) => r.monthly);
     assert.equal(crossed.monthly.usedPercent, 60, 'the limit itself still shows');
-    assert.equal('spent' in crossed, false, 'last week\'s total is never labeled with the new week');
+    assert.equal('spent' in crossed, false, 'the old period\'s total is never labeled with the new period');
     release();
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    const next = usage.read(true).openrouter;
-    assert.equal(next.spent, '$1.23 week of Dec 7 (UTC) · $9.50 month of Dec 1 (UTC)', 'a reading wholly inside the new week shows it again');
+    const next = await untilRow(usage, (r) => r.spent);
+    assert.equal(next.spent, label, 'a reading wholly inside the new period shows it again');
   } finally {
     release();
     await usage.close();
