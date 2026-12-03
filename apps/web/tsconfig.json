@@ -1,6 +1,16 @@
 {
   "extends": "astro/tsconfigs/strict",
-  "compilerOptions": { "jsx": "react-jsx", "baseUrl": ".", "paths": { "@/*": ["src/*"] }, "ignoreDeprecations": "6.0" },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "cn": ["src/lib/utils.ts"]
+    },
+    "typeRoots": ["../../node_modules/@types"],
+    "ignoreDeprecations": "6.0"
+  },
   "include": [".astro/types.d.ts", "src/**/*"],
-  "exclude": ["dist"]
+  "exclude": ["dist", "src/frame-react.mjs"]
 }

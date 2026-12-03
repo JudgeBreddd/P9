@@ -209,6 +209,118 @@
     }
   },
   {
+    "name": "@babel/code-frame@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/compat-data@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/core@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/generator@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-annotate-as-pure@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-compilation-targets@7.29.13",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-create-class-features-plugin@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-globals@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-member-expression-to-functions@7.29.14",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-module-imports@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-module-transforms@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-optimise-call-expression@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-plugin-utils@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-replace-supers@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-skip-transparent-expression-wrappers@7.29.13",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helper-string-parser@7.29.15",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
     "name": "@babel/helper-string-parser@7.29.7",
     "license": "MIT",
     "files": {
@@ -223,10 +335,66 @@
     }
   },
   {
+    "name": "@babel/helper-validator-option@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/helpers@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "4be9d87b56a306293223b490c0d0b245e9e94f39884147bf051a6c7b825aeb30"
+    }
+  },
+  {
+    "name": "@babel/parser@7.29.15",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "2e97627cb278aa7556fb9e8817368302301a595b6c7582512b8d74c57b773652"
+    }
+  },
+  {
     "name": "@babel/parser@7.29.9",
     "license": "MIT",
     "files": {
       "LICENSE": "2e97627cb278aa7556fb9e8817368302301a595b6c7582512b8d74c57b773652"
+    }
+  },
+  {
+    "name": "@babel/plugin-syntax-jsx@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/plugin-syntax-typescript@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/plugin-transform-modules-commonjs@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/plugin-transform-typescript@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/preset-typescript@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
     }
   },
   {
@@ -237,10 +405,45 @@
     }
   },
   {
+    "name": "@babel/template@7.29.7",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/traverse@7.29.16",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@babel/types@7.29.15",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
     "name": "@babel/types@7.29.8",
     "license": "MIT",
     "files": {
       "LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76"
+    }
+  },
+  {
+    "name": "@base-ui/react@1.9.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "07fc1b39d69d14bc7d40482a628f47226258eb01265db68ae684944b916beb2a"
+    }
+  },
+  {
+    "name": "@base-ui/utils@0.5.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "07fc1b39d69d14bc7d40482a628f47226258eb01265db68ae684944b916beb2a"
     }
   },
   {
@@ -637,6 +840,20 @@
     "files": {}
   },
   {
+    "name": "@dotenvx/dotenvx@1.75.1",
+    "license": "BSD-3-Clause",
+    "files": {
+      "LICENSE": "2edeb009148c36c249712564871d8297d92094b88e417228e4f3ce7db59ee9ed"
+    }
+  },
+  {
+    "name": "@dotenvx/primitives@0.8.0",
+    "license": "BSD-3-Clause",
+    "files": {
+      "LICENSE": "2edeb009148c36c249712564871d8297d92094b88e417228e4f3ce7db59ee9ed"
+    }
+  },
+  {
     "name": "@electron-internal/extract-zip@1.0.5",
     "license": "BSD-2-Clause",
     "files": {}
@@ -716,6 +933,34 @@
     "license": "MIT",
     "files": {
       "LICENSE": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa"
+    }
+  },
+  {
+    "name": "@floating-ui/core@1.8.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    }
+  },
+  {
+    "name": "@floating-ui/dom@1.8.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    }
+  },
+  {
+    "name": "@floating-ui/react-dom@2.1.9",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    }
+  },
+  {
+    "name": "@floating-ui/utils@0.2.12",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
     }
   },
   {
@@ -928,7 +1173,42 @@
     "installed": false
   },
   {
+    "name": "@isaacs/nonrecursive-glob-match@1.1.0",
+    "license": "BlueOak-1.0.0",
+    "files": {
+      "LICENSE.md": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004"
+    }
+  },
+  {
+    "name": "@jridgewell/gen-mapping@0.3.13",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c"
+    }
+  },
+  {
+    "name": "@jridgewell/remapping@2.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c"
+    }
+  },
+  {
+    "name": "@jridgewell/resolve-uri@3.1.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "b8778b155bfde5a28b023a558753c0fa058a52bb9de35c343c250be1bbcdedab"
+    }
+  },
+  {
     "name": "@jridgewell/sourcemap-codec@1.6.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c"
+    }
+  },
+  {
+    "name": "@jridgewell/trace-mapping@0.3.31",
     "license": "MIT",
     "files": {
       "LICENSE": "769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c"
@@ -1012,6 +1292,13 @@
     }
   },
   {
+    "name": "@modelcontextprotocol/core@2.4.0",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+    }
+  },
+  {
     "name": "@modelcontextprotocol/sdk@1.32.1",
     "license": "MIT",
     "files": {
@@ -1019,9 +1306,37 @@
     }
   },
   {
+    "name": "@modelcontextprotocol/server@2.4.0",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+    }
+  },
+  {
     "name": "@napi-rs/wasm-runtime@1.2.4",
     "license": "MIT",
     "files": {}
+  },
+  {
+    "name": "@nodelib/fs.scandir@2.1.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9363d160bf41d46d83901a5d24fc3fe2094c2afc17b4a2378914b273977ee2de"
+    }
+  },
+  {
+    "name": "@nodelib/fs.stat@2.0.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9363d160bf41d46d83901a5d24fc3fe2094c2afc17b4a2378914b273977ee2de"
+    }
+  },
+  {
+    "name": "@nodelib/fs.walk@1.2.8",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9363d160bf41d46d83901a5d24fc3fe2094c2afc17b4a2378914b273977ee2de"
+    }
   },
   {
     "name": "@openai/codex-darwin-arm64@0.171.0-darwin-arm64",
@@ -1256,6 +1571,20 @@
     }
   },
   {
+    "name": "@sec-ant/readable-stream@0.4.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "7e32638e170fa7342000a703a8ed950e05095b2f73fc689992a82776a3c3bd3c"
+    }
+  },
+  {
+    "name": "@shadcn/registry@0.2.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "1564074e13439397221ffd522e2e504d56561994a23d371aa5e3ad43e4f5423f"
+    }
+  },
+  {
     "name": "@shikijs/core@4.5.0",
     "license": "MIT",
     "files": {
@@ -1319,10 +1648,97 @@
     }
   },
   {
+    "name": "@sindresorhus/merge-streams@4.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "@stablelib/base64@1.0.1",
     "license": "MIT",
     "files": {
       "LICENSE": "1605b77bebe018db1fc27bd22fbcdeed1335c617937a124299a8b042b42b0fb6"
+    }
+  },
+  {
+    "name": "@tailwindcss/node@4.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+    }
+  },
+  {
+    "name": "@tailwindcss/oxide-android-arm64@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-darwin-arm64@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-darwin-x64@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-freebsd-x64@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-linux-arm-gnueabihf@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-linux-arm64-gnu@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-linux-arm64-musl@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-linux-x64-gnu@4.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+    }
+  },
+  {
+    "name": "@tailwindcss/oxide-linux-x64-musl@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-wasm32-wasi@4.3.5",
+    "license": "MIT",
+    "files": {}
+  },
+  {
+    "name": "@tailwindcss/oxide-win32-arm64-msvc@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide-win32-x64-msvc@4.3.5",
+    "installed": false
+  },
+  {
+    "name": "@tailwindcss/oxide@4.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+    }
+  },
+  {
+    "name": "@tailwindcss/vite@4.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+    }
+  },
+  {
+    "name": "@ts-morph/common@0.29.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "c2a4cfb69592431f4b3a179c114909bb76a979d5748c19ca595c94133c623b12"
     }
   },
   {
@@ -1627,6 +2043,13 @@
     }
   },
   {
+    "name": "@types/validate-npm-package-name@4.0.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    }
+  },
+  {
     "name": "@ungap/structured-clone@1.4.0",
     "license": "ISC",
     "files": {
@@ -1784,6 +2207,13 @@
     }
   },
   {
+    "name": "ajv-formats@2.1.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9df3bb69929a3b650ed73b3bfa1756725aaff0ac296461605753547004eafeaf"
+    }
+  },
+  {
     "name": "ajv-formats@3.0.1",
     "license": "MIT",
     "files": {
@@ -1808,6 +2238,20 @@
     "name": "am-i-vibing@0.5.0",
     "license": "MIT",
     "files": {}
+  },
+  {
+    "name": "ansi-colors@4.1.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "94e1923e52409cfd50e97988d9772c0de15f65700097e3227fec367a39e82b94"
+    }
+  },
+  {
+    "name": "ansi-regex@5.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
   },
   {
     "name": "ansi-regex@6.4.0",
@@ -1852,10 +2296,24 @@
     }
   },
   {
+    "name": "ast-types@0.16.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "a374b737c41b30b1ec04c5fcc17d1b853f008f217cc43a9dbea441abd9afde70"
+    }
+  },
+  {
     "name": "astro@7.4.0",
     "license": "MIT",
     "files": {
       "LICENSE": "4aa72be797aad0e5e21827eaae6a1df9e122d7a401f07d2c308a6b9a5f0e1278"
+    }
+  },
+  {
+    "name": "atomically@1.7.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "716bd9213ef82d9017ed813688703837aaa99fc56de205a7b97475d40056a500"
     }
   },
   {
@@ -1873,6 +2331,20 @@
     }
   },
   {
+    "name": "balanced-match@4.0.4",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "d408f38ffa3355c5faec517153295338892eb0f1ea43f57874bb23c6075979b5"
+    }
+  },
+  {
+    "name": "baseline-browser-mapping@2.11.41",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  },
+  {
     "name": "body-parser@2.3.0",
     "license": "MIT",
     "files": {
@@ -1883,6 +2355,27 @@
     "name": "boolbase@1.0.0",
     "license": "ISC",
     "files": {}
+  },
+  {
+    "name": "brace-expansion@5.1.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9c63a23124d68cd30cd316a94a1a0bca34f032786df6df69fc4b5f136bac8d2e"
+    }
+  },
+  {
+    "name": "braces@3.0.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2"
+    }
+  },
+  {
+    "name": "browserslist@4.29.6",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "21c2679a63d7699c0e644409e2f17d0adbc7a965003feb06b3ff4b833d21f722"
+    }
   },
   {
     "name": "builder-util-runtime@9.7.0",
@@ -1920,10 +2413,24 @@
     }
   },
   {
+    "name": "caniuse-lite@1.0.30001829",
+    "license": "CC-BY-4.0",
+    "files": {
+      "LICENSE": "fd3a263fe19ed8faa9068b43abaebafc02c77897b0c6fc09abc04bb592e5f16e"
+    }
+  },
+  {
     "name": "ccount@2.0.1",
     "license": "MIT",
     "files": {
       "license": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf"
+    }
+  },
+  {
+    "name": "chalk@5.6.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -1969,6 +2476,27 @@
     }
   },
   {
+    "name": "class-variance-authority@0.7.1",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "0ccbf956cffc8dcf515809433cb5242ee67c94513d46e48c261d68d0880de406"
+    }
+  },
+  {
+    "name": "cli-cursor@5.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "cli-spinners@2.9.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "cliui@9.0.1",
     "license": "ISC",
     "files": {
@@ -1980,6 +2508,20 @@
     "license": "MIT",
     "files": {
       "license": "9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97"
+    }
+  },
+  {
+    "name": "cn@0.2.6",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "00ff8408e93e2ecc4d90c0edeabdf434100c3aff50acc5d330e17eccd4a3faa5"
+    }
+  },
+  {
+    "name": "code-block-writer@13.0.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "2769ffd3960ca1197b672b10d18b5216f423cb5c07dc328590548c47724d50fd"
     }
   },
   {
@@ -1998,6 +2540,13 @@
   },
   {
     "name": "commander@11.1.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b"
+    }
+  },
+  {
+    "name": "commander@14.0.3",
     "license": "MIT",
     "files": {
       "LICENSE": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b"
@@ -2025,6 +2574,13 @@
     }
   },
   {
+    "name": "conf@10.2.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "content-disposition@2.0.1",
     "license": "MIT",
     "files": {
@@ -2043,6 +2599,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "257aed98914108e91a337912727b6a802eef218248507f74b76faffaff517a38"
+    }
+  },
+  {
+    "name": "convert-source-map@2.0.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "1fa6ee8bb95a81ae3d73a5bd074a3ac380ffec13697051063ca1a601921b91db"
     }
   },
   {
@@ -2438,10 +3001,31 @@
     }
   },
   {
+    "name": "debounce-fn@4.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "debug@4.4.3",
     "license": "MIT",
     "files": {
       "LICENSE": "3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95"
+    }
+  },
+  {
+    "name": "dedent@1.7.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "76c9d5f5ea942054715c026f33f8717c9e24603196a3737b8899afa216bcbdab"
+    }
+  },
+  {
+    "name": "deepmerge@4.3.1",
+    "license": "MIT",
+    "files": {
+      "license.txt": "6cfc4687cb2f2d86f4a77e6b526290d3878e5e512f3fec2f4cb36a9cb36f798b"
     }
   },
   {
@@ -2456,6 +3040,13 @@
     "license": "MIT",
     "files": {
       "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "define-lazy-prop@2.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
     }
   },
   {
@@ -2522,6 +3113,13 @@
     }
   },
   {
+    "name": "diff@8.0.4",
+    "license": "BSD-3-Clause",
+    "files": {
+      "LICENSE": "eda81a415869e67809f6a9f3fd6056062cb83a462118e07eec5e92b2e0c40ce9"
+    }
+  },
+  {
     "name": "diff@9.0.0",
     "license": "BSD-3-Clause",
     "files": {
@@ -2571,6 +3169,20 @@
     }
   },
   {
+    "name": "dot-prop@6.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "dotenv@17.4.2",
+    "license": "BSD-2-Clause",
+    "files": {
+      "LICENSE": "74b629b24865e1e83c5277ee84590b7937644d6fd959d0c7bdce758676cd2ced"
+    }
+  },
+  {
     "name": "dset@3.1.4",
     "license": "MIT",
     "files": {
@@ -2589,6 +3201,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "965ef284f7f4c176842ec2e87fa13e79feed777d56d7a21a5a3b38f1bb6dc288"
+    }
+  },
+  {
+    "name": "electron-to-chromium@1.5.496",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "25ba5c59dad3e0dd8f9540beaa0f0a86a10e3aec35af5fdc8e88c5f6a5c0d8c6"
     }
   },
   {
@@ -2632,10 +3251,31 @@
     }
   },
   {
+    "name": "enhanced-resolve@5.27.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e"
+    }
+  },
+  {
+    "name": "enquirer@2.4.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "6be6dd088b7136b4e5d99223e88d5d49ea6587b8d81e634548fec49b95ee140b"
+    }
+  },
+  {
     "name": "entities@4.5.0",
     "license": "BSD-2-Clause",
     "files": {
       "LICENSE": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164"
+    }
+  },
+  {
+    "name": "env-paths@2.2.1",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
     }
   },
   {
@@ -2696,6 +3336,13 @@
     }
   },
   {
+    "name": "esprima@4.0.1",
+    "license": "BSD-2-Clause",
+    "files": {
+      "LICENSE.BSD": "94bcb9959136723aa4fb36e1a6c4d5c662a2369978cfae344dabfb83ae619e79"
+    }
+  },
+  {
     "name": "etag@1.8.1",
     "license": "MIT",
     "files": {
@@ -2724,6 +3371,20 @@
     }
   },
   {
+    "name": "execa@5.1.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "execa@9.6.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "express-rate-limit@8.7.1",
     "license": "MIT",
     "files": {
@@ -2749,6 +3410,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "7bf9b2de73a6b356761c948d0e9eeb4be6c1270bd04c79cd489c1e400ffdfc1a"
+    }
+  },
+  {
+    "name": "fast-glob@3.3.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9363d160bf41d46d83901a5d24fc3fe2094c2afc17b4a2378914b273977ee2de"
     }
   },
   {
@@ -2787,6 +3455,13 @@
     }
   },
   {
+    "name": "fastq@1.20.3",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "c3367f6d01a79d368fc4fbb41b3615fcd92f243d6597ab96742f6f976f9325af"
+    }
+  },
+  {
     "name": "fdir@6.5.0",
     "license": "MIT",
     "files": {
@@ -2794,10 +3469,31 @@
     }
   },
   {
+    "name": "figures@6.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "fill-range@7.1.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2"
+    }
+  },
+  {
     "name": "finalhandler@2.1.1",
     "license": "MIT",
     "files": {
       "LICENSE": "47dcccf62bf40469d23849b0b1dc8df9fc91bce219b880c638d4dc4596e6b5cf"
+    }
+  },
+  {
+    "name": "find-up@3.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
     }
   },
   {
@@ -2850,6 +3546,13 @@
     }
   },
   {
+    "name": "fs-extra@11.4.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "c6a7de1428955aa5a692f4d3a3d3ede658d959616944713337cda296736442e1"
+    }
+  },
+  {
     "name": "fsevents@2.3.3",
     "installed": false
   },
@@ -2858,6 +3561,20 @@
     "license": "MIT",
     "files": {
       "LICENSE": "773e131a7684726005a7e4688a80b4620033bc08499bc1404dd1a1eb3bca725e"
+    }
+  },
+  {
+    "name": "fuzzysort@3.1.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "626c3f57d6c312eb777f144bf8e255ece53a9bd081daf75fb12584584f75791c"
+    }
+  },
+  {
+    "name": "gensync@1.0.0-beta.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "e3a956681ee067f971ac413994171b3d90ca801ec6324e76c9c55366cfe31cb0"
     }
   },
   {
@@ -2882,10 +3599,31 @@
     }
   },
   {
+    "name": "get-own-enumerable-keys@1.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "get-proto@1.0.1",
     "license": "MIT",
     "files": {
       "LICENSE": "be46ce1e3b0479af9ce82d22b465a6d7d2ff084fca0aaf3d54172da2b5eb5781"
+    }
+  },
+  {
+    "name": "get-stream@6.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "get-stream@9.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -2900,6 +3638,13 @@
     "license": "ISC",
     "files": {
       "LICENSE": "542aefa99456832996da0cc63b14d8b89f04a30ba403e241dbe3e5aaf49fa372"
+    }
+  },
+  {
+    "name": "glob-parent@5.1.2",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "2c46f1325bd3822a33c1e2c1e49c18d13127ac00f9c8b3b79196c7a126f73cd9"
     }
   },
   {
@@ -3001,6 +3746,20 @@
     }
   },
   {
+    "name": "human-signals@2.1.0",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "0f2c1c521a08ca2e202316a29c57cba39077ebe2618cf10f23df410f4047f60a"
+    }
+  },
+  {
+    "name": "human-signals@8.0.1",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "f4ff0f211345d2496a6e9dc56d6f13f4ee52c0223ab718bfe7ebc77945af3942"
+    }
+  },
+  {
     "name": "iconv-lite@0.6.3",
     "license": "MIT",
     "files": {
@@ -3013,6 +3772,11 @@
     "files": {
       "LICENSE": "ac779f7314c74f232ef847ea86e714abe25cf6eeb5cc97b69451b74e2af6492d"
     }
+  },
+  {
+    "name": "ignore@5.3.2",
+    "license": "MIT",
+    "files": {}
   },
   {
     "name": "import-meta-resolve@4.2.0",
@@ -3064,6 +3828,13 @@
     }
   },
   {
+    "name": "is-docker@2.2.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "is-docker@3.0.0",
     "license": "MIT",
     "files": {
@@ -3078,6 +3849,20 @@
     }
   },
   {
+    "name": "is-extglob@2.1.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "73b5283588baa142c5baaef5f56d3e8fdea7a30b214e8c5737e87640f882453a"
+    }
+  },
+  {
+    "name": "is-glob@4.0.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "4cd903859549d4b20b571041f96dfae1136ed079c476126268f9d7cc1b611150"
+    }
+  },
+  {
     "name": "is-in-ssh@1.0.0",
     "license": "MIT",
     "files": {
@@ -3086,6 +3871,34 @@
   },
   {
     "name": "is-inside-container@1.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-interactive@2.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-number@7.0.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2"
+    }
+  },
+  {
+    "name": "is-obj@2.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "is-obj@3.0.0",
     "license": "MIT",
     "files": {
       "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
@@ -3106,6 +3919,48 @@
     }
   },
   {
+    "name": "is-regexp@3.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-stream@2.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-stream@4.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-unicode-supported@1.3.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-unicode-supported@2.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "is-wsl@2.2.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "is-wsl@3.1.1",
     "license": "MIT",
     "files": {
@@ -3120,10 +3975,31 @@
     }
   },
   {
+    "name": "isexe@3.1.5",
+    "license": "BlueOak-1.0.0",
+    "files": {
+      "LICENSE.md": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004"
+    }
+  },
+  {
+    "name": "jiti@2.7.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "46231df5a7733c3f52f11b71f3df61813007745b62b09031acfb45fb42d75082"
+    }
+  },
+  {
     "name": "jose@6.2.12",
     "license": "MIT",
     "files": {
       "LICENSE.md": "8078b0829d6c3e9ecde2f003e1966e4cad3efc6e7a640efbab0313cc166b1af1"
+    }
+  },
+  {
+    "name": "js-tokens@4.0.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "2213d91c606205c71eb051a199478cdc2adde945893404d7f1421436dd6d5cc1"
     }
   },
   {
@@ -3141,6 +4017,11 @@
     }
   },
   {
+    "name": "jsesc@3.1.0",
+    "license": "MIT",
+    "files": {}
+  },
+  {
     "name": "json-schema-to-ts@3.1.1",
     "license": "MIT",
     "files": {
@@ -3155,10 +4036,24 @@
     }
   },
   {
+    "name": "json-schema-typed@7.0.3",
+    "license": "BSD-2-Clause",
+    "files": {
+      "LICENSE": "59992f12a42bfad11b6586e1bffda51749bb468847ca27c7070647462a66ed7b"
+    }
+  },
+  {
     "name": "json-schema-typed@8.0.2",
     "license": "BSD-2-Clause",
     "files": {
       "LICENSE.md": "bbe87b573c12bda5baf18742117330efa177e0886b3b0a278dacf8f236e1e129"
+    }
+  },
+  {
+    "name": "json5@2.2.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "53e59feb13058722d977c699eb0407c7bce2f93c949b681bbd2ff31698535927"
     }
   },
   {
@@ -3194,6 +4089,13 @@
     "license": "MIT",
     "files": {
       "license": "66b333b0f66759a0b710459e03f7029abe17f4358114a128d2c972e642961b49"
+    }
+  },
+  {
+    "name": "kleur@3.0.3",
+    "license": "MIT",
+    "files": {
+      "license": "306fa513e39b23a6e8747520de761809d206b99800ef41907b530226574c59ae"
     }
   },
   {
@@ -3277,6 +4179,13 @@
     }
   },
   {
+    "name": "locate-path@3.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "lodash-es@4.18.1",
     "license": "MIT",
     "files": {
@@ -3298,6 +4207,13 @@
     }
   },
   {
+    "name": "log-symbols@6.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "lru-cache@11.5.3",
     "license": "BlueOak-1.0.0",
     "files": {
@@ -3305,10 +4221,24 @@
     }
   },
   {
+    "name": "lru-cache@5.1.1",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
+    }
+  },
+  {
     "name": "lru-cache@6.0.0",
     "license": "ISC",
     "files": {
       "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
+    }
+  },
+  {
+    "name": "lucide-react@1.85.0",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     }
   },
   {
@@ -3389,6 +4319,20 @@
     }
   },
   {
+    "name": "merge-stream@2.0.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "2cee71bf4612fc2efe1c6261e3f2b21f3c7259ef8a4f3593b095ae7a7bd65ad9"
+    }
+  },
+  {
+    "name": "merge2@1.4.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "b2590e53ea6e050512c3993bfc746c394bbba9242fd6909245201bdc1dc6862a"
+    }
+  },
+  {
     "name": "mermaid@12.2.0",
     "license": "MIT",
     "files": {
@@ -3431,6 +4375,13 @@
     }
   },
   {
+    "name": "micromatch@4.0.8",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2"
+    }
+  },
+  {
     "name": "mime-db@1.54.0",
     "license": "MIT",
     "files": {
@@ -3442,6 +4393,41 @@
     "license": "MIT",
     "files": {
       "LICENSE": "71f83c4c0621102a56d9853812777b85751bce7e9726f686f5b056c1f8a4b0e6"
+    }
+  },
+  {
+    "name": "mimic-fn@2.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "mimic-fn@3.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "mimic-function@5.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "minimatch@11.0.10",
+    "license": "BlueOak-1.0.0",
+    "files": {
+      "LICENSE.md": "2c7c5d22ed5a8ee968c64757710979afcd77438c48b4a265b94e615babd8a901"
+    }
+  },
+  {
+    "name": "minimist@1.2.8",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "435a6722c786b0a56fbe7387028f1d9d3f3a2d0fb615bb8fee118727c3f59b7b"
     }
   },
   {
@@ -3508,10 +4494,31 @@
     }
   },
   {
+    "name": "node-releases@2.0.67",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "3706296ed611888111ceccc1dff4712844dea4bde0b185c82d718c3b69895abe"
+    }
+  },
+  {
     "name": "normalize-path@3.0.0",
     "license": "MIT",
     "files": {
       "LICENSE": "e70ff771504ba41f2be55de812a017ff46433d7a250c862e38fc419159e44500"
+    }
+  },
+  {
+    "name": "npm-run-path@4.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "npm-run-path@6.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -3533,6 +4540,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "bd40cc437e28a3ad7bef2ad34e6b72e757b182e67bda1acadbab4ef0476f8232"
+    }
+  },
+  {
+    "name": "object-treeify@1.1.33",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "825311b35022a789d246bad9c8f7579344784ca99503ebda403b08765e6e65f3"
     }
   },
   {
@@ -3564,6 +4578,20 @@
     }
   },
   {
+    "name": "onetime@5.1.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "onetime@7.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "oniguruma-parser@0.12.2",
     "license": "MIT",
     "files": {
@@ -3585,6 +4613,13 @@
     }
   },
   {
+    "name": "open@8.4.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "opentype.js@0.8.0",
     "license": "MIT",
     "files": {
@@ -3592,10 +4627,31 @@
     }
   },
   {
+    "name": "ora@8.2.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "p-limit@2.3.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "p-limit@7.3.3",
     "license": "MIT",
     "files": {
       "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "p-locate@3.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
     }
   },
   {
@@ -3613,10 +4669,24 @@
     }
   },
   {
+    "name": "p-try@2.2.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "package-manager-detector@1.9.0",
     "license": "MIT",
     "files": {
       "LICENSE": "05c365176db3cc00e951c44b921c809c75b8e99d2d724f7daf00381e26fb0850"
+    }
+  },
+  {
+    "name": "parse-ms@4.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -3641,10 +4711,24 @@
     }
   },
   {
+    "name": "path-exists@3.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "6fb9754611c20f6649f68805e8c990e83261f29316e29de9e6cedae607b8634c"
+    }
+  },
+  {
     "name": "path-key@3.1.1",
     "license": "MIT",
     "files": {
       "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "path-key@4.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -3688,6 +4772,13 @@
     }
   },
   {
+    "name": "pkg-up@3.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "playwright-core@1.64.1",
     "license": "Apache-2.0",
     "files": {
@@ -3718,6 +4809,11 @@
     }
   },
   {
+    "name": "postcss-selector-parser@7.2.1",
+    "license": "MIT",
+    "files": {}
+  },
+  {
     "name": "postcss@8.5.30",
     "license": "MIT",
     "files": {
@@ -3739,6 +4835,13 @@
     }
   },
   {
+    "name": "pretty-ms@9.3.1",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "prismjs@1.30.0",
     "license": "MIT",
     "files": {
@@ -3755,6 +4858,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "d7d2a7786de7c7cfd96f920c6f12927d74e1d2a861ca4498bf465c3bc3f4c21c"
+    }
+  },
+  {
+    "name": "prompts@2.4.2",
+    "license": "MIT",
+    "files": {
+      "license": "ade66f698fd417addc4d948a85ef33e8abb302daff6453feda18b191d250e54d"
     }
   },
   {
@@ -3781,6 +4891,13 @@
     "license": "BSD-3-Clause",
     "files": {
       "LICENSE.md": "e7dc37bf662d7f786efcb46c545615e70c1daf458a38385521c63cf6607cdfe1"
+    }
+  },
+  {
+    "name": "queue-microtask@1.2.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "d4c2065e2b936e62a4eb400efb4576edec9ca1388a9f78aa288e147275e7bc8b"
     }
   },
   {
@@ -3833,6 +4950,13 @@
     }
   },
   {
+    "name": "recast@0.23.21",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "6ca87d1dce5b82873603e566fd83dabe8771fb169013337d4a14bb9bbf794687"
+    }
+  },
+  {
     "name": "reflect-metadata@0.2.2",
     "license": "Apache-2.0",
     "files": {
@@ -3882,6 +5006,13 @@
     }
   },
   {
+    "name": "reselect@5.3.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "e98047a5dee068b33f82e8c4b7a63037b5108c93393198efd4097753004af5dd"
+    }
+  },
+  {
     "name": "resolve-pkg-maps@1.0.0",
     "license": "MIT",
     "files": {
@@ -3889,10 +5020,24 @@
     }
   },
   {
+    "name": "restore-cursor@5.1.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "retext-smartypants@6.2.0",
     "license": "MIT",
     "files": {
       "license": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb"
+    }
+  },
+  {
+    "name": "reusify@1.1.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "93a1506953b08ad4874e1cc0971a1d2ac387ca510da91e4d05e460a6c4966fa3"
     }
   },
   {
@@ -3931,6 +5076,13 @@
     }
   },
   {
+    "name": "run-parallel@1.2.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "d4c2065e2b936e62a4eb400efb4576edec9ca1388a9f78aa288e147275e7bc8b"
+    }
+  },
+  {
     "name": "rw@1.3.3",
     "license": "BSD-3-Clause",
     "files": {
@@ -3966,6 +5118,13 @@
     }
   },
   {
+    "name": "semver@6.3.2",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
+    }
+  },
+  {
     "name": "semver@7.7.4",
     "license": "ISC",
     "files": {
@@ -3998,6 +5157,13 @@
     "license": "ISC",
     "files": {
       "LICENSE": "76d6d1ea0c268da37dd3c961b4fcfb23dee8417fff9e8786d4d44c585b781b69"
+    }
+  },
+  {
+    "name": "shadcn@4.23.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "1564074e13439397221ffd522e2e504d56561994a23d371aa5e3ad43e4f5423f"
     }
   },
   {
@@ -4057,10 +5223,31 @@
     }
   },
   {
+    "name": "signal-exit@3.0.7",
+    "license": "ISC",
+    "files": {
+      "LICENSE.txt": "e05b1eaf5b5f99b7ad75cd1f38858ff9a311780b97715ead67936d60bf96aa7e"
+    }
+  },
+  {
+    "name": "signal-exit@4.1.0",
+    "license": "ISC",
+    "files": {
+      "LICENSE.txt": "b173e19b9a78df305577ace0e52ef45a4bcc915ea28b47b256dc3b68dcb1f7e7"
+    }
+  },
+  {
     "name": "sisteransi@1.0.5",
     "license": "MIT",
     "files": {
       "license": "ade66f698fd417addc4d948a85ef33e8abb302daff6453feda18b191d250e54d"
+    }
+  },
+  {
+    "name": "smart-buffer@4.2.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "c46e2c333e1c9e6fcfd130cf91b8e54bf67b60fabbc04996f7e199b990353ff3"
     }
   },
   {
@@ -4071,7 +5258,21 @@
     }
   },
   {
+    "name": "socks@2.8.11",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "4f4f28866154c8d758241a64296e8790d45d7d912ff7b029930778c06d8f2a72"
+    }
+  },
+  {
     "name": "source-map-js@1.2.2",
+    "license": "BSD-3-Clause",
+    "files": {
+      "LICENSE": "6cb0631f71c7749763fd3dd1d5bee52dd1070ec17f2edc1710079ad070bd2fbd"
+    }
+  },
+  {
+    "name": "source-map@0.6.1",
     "license": "BSD-3-Clause",
     "files": {
       "LICENSE": "6cb0631f71c7749763fd3dd1d5bee52dd1070ec17f2edc1710079ad070bd2fbd"
@@ -4104,6 +5305,13 @@
     }
   },
   {
+    "name": "stdin-discarder@0.2.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
     "name": "string-width@7.2.0",
     "license": "MIT",
     "files": {
@@ -4125,7 +5333,42 @@
     }
   },
   {
+    "name": "stringify-object@5.0.0",
+    "license": "BSD-2-Clause",
+    "files": {
+      "LICENSE": "55ebc02db1f1610e3b4924d0dba2dcef3c3e3f930676b4990cad04ab8d5cb842"
+    }
+  },
+  {
+    "name": "strip-ansi@6.0.1",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
     "name": "strip-ansi@7.2.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "strip-bom@3.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "6fb9754611c20f6649f68805e8c990e83261f29316e29de9e6cedae607b8634c"
+    }
+  },
+  {
+    "name": "strip-final-newline@2.0.0",
+    "license": "MIT",
+    "files": {
+      "license": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+    }
+  },
+  {
+    "name": "strip-final-newline@4.0.0",
     "license": "MIT",
     "files": {
       "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
@@ -4160,10 +5403,45 @@
     }
   },
   {
+    "name": "systeminformation@5.33.31",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "6d8a81695f864778d1fa5bb09cf8a8743049ca472b48658b1fff24a4d41300bd"
+    }
+  },
+  {
+    "name": "tailwind-merge@3.7.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "d4c70c7ce38cea8778f0aed3fc0bef0a9dbd27f13bd8b6773cbd6d37941971e5"
+    }
+  },
+  {
+    "name": "tailwindcss@4.3.5",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+    }
+  },
+  {
+    "name": "tapable@2.3.4",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "824ef6c33ae5ecbbab65d37f2b37da2bfc81d76cf7676ec0f59d00a0a38bdb75"
+    }
+  },
+  {
     "name": "tiny-inflate@1.0.3",
     "license": "MIT",
     "files": {
       "LICENSE": "c0df7f551401f8f80197ff31bf69b8cd23727d127423403282514d242a3ab132"
+    }
+  },
+  {
+    "name": "tiny-invariant@1.3.3",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "b1c501095de70182748cb8e8d97ac5577701a4ef3b755ba30d59fd87b24bdb0f"
     }
   },
   {
@@ -4202,6 +5480,13 @@
     }
   },
   {
+    "name": "to-regex-range@5.0.1",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "e7d1fee7347ffddccc5fd03327ffdb50f8c112be0d5016d62388a92c4ae6e7a9"
+    }
+  },
+  {
     "name": "toidentifier@1.0.1",
     "license": "MIT",
     "files": {
@@ -4237,6 +5522,20 @@
     }
   },
   {
+    "name": "ts-morph@28.0.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "c2a4cfb69592431f4b3a179c114909bb76a979d5748c19ca595c94133c623b12"
+    }
+  },
+  {
+    "name": "tsconfig-paths@4.2.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "8850a2d4828514113042db6ec97237b7ca6cb1599734874e5817d521f8f84e1c"
+    }
+  },
+  {
     "name": "tslib@1.14.1",
     "license": "0BSD",
     "files": {
@@ -4256,6 +5555,18 @@
     "files": {
       "LICENSE": "27ebda9d51f0a56b7e281ccd8230a27236dcb51c05f64b07869ecf6e965d68b0"
     }
+  },
+  {
+    "name": "tw-animate-css@1.4.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "039184dfa0a822397b3f45a435b5b1e538721587fbade96b9fa80f86cb354109"
+    }
+  },
+  {
+    "name": "type-fest@4.41.0",
+    "license": "(MIT OR CC0-1.0)",
+    "files": {}
   },
   {
     "name": "type-is@2.1.0",
@@ -4325,6 +5636,13 @@
     "license": "MIT",
     "files": {
       "LICENSE": "a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27"
+    }
+  },
+  {
+    "name": "unicorn-magic@0.3.0",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
     }
   },
   {
@@ -4398,10 +5716,38 @@
     }
   },
   {
+    "name": "update-browserslist-db@1.4.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "9877e90da14aa8c931a1f9d07cc2a20ce119106e5dab1ebb41af865266d0cd2a"
+    }
+  },
+  {
+    "name": "use-sync-external-store@1.7.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    }
+  },
+  {
+    "name": "util-deprecate@1.0.2",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "0154425673db15cdfa80ecba2c9b1f1a867f7197a006764712849bfc3a93cbb7"
+    }
+  },
+  {
     "name": "uuid@14.0.3",
     "license": "MIT",
     "files": {
       "LICENSE.md": "beaa6b04fb82e41dd2ad679e19e27953afb5999b1abbb455b6564e78ebfeb332"
+    }
+  },
+  {
+    "name": "validate-npm-package-name@7.0.2",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "f3e1645267f7dd77ee6545283cc1766e5883e8fb3b5088fe2cfb995defbb3dde"
     }
   },
   {
@@ -4606,6 +5952,13 @@
     }
   },
   {
+    "name": "which@4.0.0",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
+    }
+  },
+  {
     "name": "wrap-ansi@9.0.2",
     "license": "MIT",
     "files": {
@@ -4645,6 +5998,13 @@
     "license": "ISC",
     "files": {
       "LICENSE": "2034cce3b6fafcddd642c4175e01d3ddfc332a53b9f20fdc46b1466dc89ac469"
+    }
+  },
+  {
+    "name": "yallist@3.1.1",
+    "license": "ISC",
+    "files": {
+      "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
     }
   },
   {
@@ -4691,6 +6051,20 @@
   },
   {
     "name": "yocto-queue@1.2.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "yocto-spinner@1.2.2",
+    "license": "MIT",
+    "files": {
+      "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+    }
+  },
+  {
+    "name": "yoctocolors@2.2.0",
     "license": "MIT",
     "files": {
       "license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
