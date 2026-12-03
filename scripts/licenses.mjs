@@ -5,17 +5,17 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-// Dependency updates merge by themselves when CI is green (owner, 2026-12-03), so this checks rules, not a frozen list:
-// every installed package must state a licence and every licence must be on this list. A version bump never fails here;
-// a package that brings a licence not listed does, and adding it below is the owner's call (LICENSES.md says what ships).
+// Dependency updates merge by themselves when CI is green, so this checks rules, not a frozen list: every installed
+// package must state a licence and every licence must be on this list. A version bump never fails here; a package that
+// brings a licence not listed does, and adding it below is a decision for whoever owns the release (LICENSES.md says what ships).
 export const ALLOWED = new Set([
   'MIT', 'MIT-0', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'BlueOak-1.0.0', 'Unlicense', 'CC0-1.0',
   'CC-BY-4.0', 'Zlib', 'Python-2.0', 'OFL-1.1', 'MPL-2.0', 'EPL-2.0', 'LGPL-2.1+', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later',
 ]);
 // A package whose package.json states no SPDX licence: the licence its own file states, checked by hand. Keyed by name, not
 // version, so a version bump keeps the decision; the check below still fails when that file goes missing or the package
-// starts stating a licence itself (then the override is not needed and comes out). Anthropic's agent SDK (and its per-platform binaries) is under Anthropic's
-// own terms, run locally with the user's login and not redistributed (LICENSES.md).
+// starts stating a licence itself (then the override is not needed and comes out). Anthropic's agent SDK (and its
+// per-platform binaries) is under Anthropic's own terms, run locally with the user's login and not redistributed.
 const overrides = { khroma: { license: 'MIT', file: 'license' } };
 const custom = name => name === '@anthropic-ai/claude-agent-sdk' || name.startsWith('@anthropic-ai/claude-agent-sdk-');
 
