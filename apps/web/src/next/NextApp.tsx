@@ -4,15 +4,12 @@ import {
   ChevronRightIcon,
   FileTextIcon,
   FolderIcon,
-  LayersIcon,
-  ListChecksIcon,
-  MonitorIcon,
   PanelLeftIcon,
+  PanelRightIcon,
   PaperclipIcon,
   PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
-  SquareIcon,
   XIcon,
 } from "lucide-react"
 
@@ -21,7 +18,6 @@ import { AskCard } from "@/components/ui/ask-card"
 import { Button } from "@/components/ui/button"
 import {
   Composer,
-  ComposerFooter,
 } from "@/components/ui/composer"
 import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
 import { GoalBar } from "@/components/ui/goal-bar"
@@ -41,9 +37,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { ServerPicker } from "@/components/ui/server-picker"
-import { SidebarFooter, SidebarNav } from "@/components/ui/sidebar-nav"
-import { StatusGlyph } from "@/components/ui/status-glyph"
+import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
 import { Tag } from "@/components/ui/tag"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -129,6 +123,13 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
+const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = {
+  settings: { title: "Settings", body: "Tool step visibility, Anymouse, Guard status, and daemon preferences wire in Phase 3 Part 2." },
+  usage: { title: "Usage", body: "The full usage page (each plan, its pace and history) moves over from P9 in Phase 3 Part 2." },
+  terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
+  split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
+}
+
 export default function NextApp() {
   const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
   if (!storeRef.current) storeRef.current = createSeededFakeStore()
@@ -147,14 +148,14 @@ export default function NextApp() {
   const [searchQuery, setSearchQuery] = React.useState("")
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
-  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
+  const [page, setPage] = React.useState<SidebarFooterAction | null>(null)
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
-  const [showTasks, setShowTasks] = React.useState(false)
   const [showMacros, setShowMacros] = React.useState(true)
-  const [showWorkspace, setShowWorkspace] = React.useState(false)
+  const [showWorkspace, setShowWorkspace] = React.useState(true)
 
   // Composer state
   const [draft, setDraft] = React.useState("")
@@ -164,7 +165,6 @@ export default function NextApp() {
   const chatMainRef = React.useRef<HTMLElement>(null)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
-  const breadcrumbColRef = React.useRef<HTMLDivElement>(null)
   const threadColRef = React.useRef<HTMLDivElement>(null)
   const dockColRef = React.useRef<HTMLDivElement>(null)
   const colAnimTimer = React.useRef<number | null>(null)
@@ -172,7 +172,7 @@ export default function NextApp() {
   const chats = snap.chats as ChatThread[]
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
-  const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks || showWorkspace
+  const hasRightPanel = showMacros || showFiles || showArtifacts || showWorkspace
 
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
@@ -186,7 +186,7 @@ export default function NextApp() {
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
-    const cols = [breadcrumbColRef.current, threadColRef.current, dockColRef.current].filter(
+    const cols = [threadColRef.current, dockColRef.current].filter(
       (c): c is HTMLDivElement => Boolean(c)
     )
     const rect = el.getBoundingClientRect()
@@ -236,12 +236,12 @@ export default function NextApp() {
       ro.disconnect()
       window.removeEventListener("resize", computeSteadyColumn)
     }
-  }, [computeSteadyColumn, isDesktop, snap.focus, settingsOpen])
+  }, [computeSteadyColumn, isDesktop, snap.focus, page])
 
   // Panel open/close: the only time the column width animates.
   const firstPanelRun = React.useRef(true)
   React.useLayoutEffect(() => {
-    const cols = [threadColRef.current, dockColRef.current, breadcrumbColRef.current].filter(
+    const cols = [threadColRef.current, dockColRef.current].filter(
       (c): c is HTMLDivElement => Boolean(c)
     )
     if (firstPanelRun.current) {
@@ -336,13 +336,9 @@ export default function NextApp() {
       />
 
       <SidebarFooter
-        usageActive={showMacros}
-        onOpenUsage={() => {
-          setShowMacros((v) => !v)
-          if (!isDesktop) setMobileDrawer("right")
-        }}
-        onOpenSettings={() => {
-          setSettingsOpen((v) => !v)
+        active={page}
+        onAction={(action) => {
+          setPage((cur) => (cur === action ? null : action))
           setMobileDrawer(null)
         }}
       />
@@ -438,7 +434,7 @@ export default function NextApp() {
                     }
                     sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
                     artifactCount={snap.artifacts.length}
-                    onOpenSession={() => setShowTasks((v) => !v)}
+                    onOpenSession={() => setShowWorkspace(true)}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                   />
                 </div>
@@ -453,8 +449,9 @@ export default function NextApp() {
               serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
               serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
               workspace={workspaceInfo}
-              onClose={() => setShowWorkspace(false)}
-              onOpenFolder={() => setShowFiles(true)}
+              onOpenFolder={() => setShowFiles((v) => !v)}
+              tasks={snap.tasks}
+              onStopTask={(id) => store.stopTask(id)}
               onOpenDev={() => store.setFocus("dev")}
               onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
               onAddScript={() =>
@@ -520,57 +517,6 @@ export default function NextApp() {
           </div>
         )}
 
-        {showTasks && (
-          <div className={wrapClass}>
-            <Panel
-              data-slot="tasks-panel"
-              title="Background tasks"
-              onClose={() => setShowTasks(false)}
-              className={panelClass}
-            >
-              <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
-                {snap.tasks.map((task: { id: string; title: string; kind: string; status: string; elapsed: string; detail: string }) => (
-                  <div
-                    key={task.id}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                        {task.status === "running" ? (
-                          <StatusGlyph activity="running" />
-                        ) : (
-                          <span
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              task.status === "done" ? "bg-success" : "bg-status-interrupted"
-                            )}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{task.title}</span>
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {task.kind} · {task.elapsed}
-                      </div>
-                    </div>
-                    {task.status === "running" && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Stop ${task.title}`}
-                        onClick={() => store.stopTask(task.id)}
-                        className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                      >
-                        <SquareIcon className="size-3 fill-current" />
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          </div>
-        )}
       </div>
     )
   }
@@ -585,9 +531,9 @@ export default function NextApp() {
         {/* Breadcrumb row: clean title + Resume only when stopped */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
           <div
-            ref={breadcrumbColRef}
             data-slot="breadcrumb-column"
-            className="next-col flex w-full min-w-0 items-center justify-between gap-3"
+            className="flex w-full min-w-0 items-center justify-between gap-3"
+            style={isDesktop && hasRightPanel ? { paddingRight: 300 } : undefined}
           >
             <div className="flex min-w-0 items-center gap-2.5">
               {!isDesktop && (
@@ -652,17 +598,15 @@ export default function NextApp() {
             data-slot="thread-column"
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
-            {settingsOpen ? (
-              <div className="mt-6 rounded-2xl border border-border bg-panel p-5">
+            {page ? (
+              <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
-                  <div className="text-[14px] font-medium text-foreground">Settings (placeholder)</div>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => setSettingsOpen(false)}>
+                  <div className="text-[14px] font-medium text-foreground">{PAGE_COPY[page].title}</div>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setPage(null)}>
                     Done
                   </Button>
                 </div>
-                <p className="mt-2 text-[12.5px] text-muted-foreground">
-                  Tool step visibility, Anymouse, Guard status, and daemon preferences wire in Phase 3 Part 2.
-                </p>
+                <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
             ) : snap.focus !== "chat" ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
@@ -788,6 +732,16 @@ export default function NextApp() {
                     : "Message agent…"
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
+                className="border border-transparent focus-within:border-ring/50"
+                trailing={
+                  <ModelMenu
+                    agents={snap.agents as ModelAgent[]}
+                    models={snap.models as ModelOption[]}
+                    config={snap.modelConfig as ModelConfig}
+                    onChange={(patch) => store.setModelConfig(patch)}
+                    onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
+                  />
+                }
                 above={
                   chips.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -817,15 +771,6 @@ export default function NextApp() {
                 }
               />
 
-              <ComposerFooter className="flex-wrap gap-x-1 gap-y-1 px-1">
-                <ModelMenu
-                  agents={snap.agents as ModelAgent[]}
-                  models={snap.models as ModelOption[]}
-                  config={snap.modelConfig as ModelConfig}
-                  onChange={(patch) => store.setModelConfig(patch)}
-                  onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
-                />
-              </ComposerFooter>
             </div>
           </div>
         )}
@@ -883,78 +828,22 @@ export default function NextApp() {
           </Kbd>
         </div>
 
-        {/* Right side: compact server picker + one quiet icon group */}
-        <div className="flex shrink-0 items-center gap-2">
-          <ServerPicker
-            value={snap.serverId}
-            options={snap.servers}
-            onValueChange={(id) => store.setServer(id)}
-            className="hidden h-7 px-2 text-[12px] sm:inline-flex"
-          />
-
-          <div
-            data-slot="panel-toggle-group"
-            role="group"
-            aria-label="Workspace panel toggles"
-            className="hidden items-center gap-0.5 rounded-lg border border-border bg-panel p-0.5 md:inline-flex"
-          >
-            <Button
-              type="button"
-              variant={showFiles ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="Toggle Files panel"
-              aria-pressed={showFiles}
-              onClick={() => setShowFiles((v) => !v)}
-              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <FolderIcon className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={showArtifacts ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="Toggle Artifacts panel"
-              aria-pressed={showArtifacts}
-              onClick={() => setShowArtifacts((v) => !v)}
-              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <LayersIcon className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={showTasks ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="Toggle Background tasks panel"
-              aria-pressed={showTasks}
-              onClick={() => setShowTasks((v) => !v)}
-              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <ListChecksIcon className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={showWorkspace ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="Toggle Workspace panel"
-              aria-pressed={showWorkspace}
-              onClick={() => setShowWorkspace((v) => !v)}
-              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <MonitorIcon className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={showMacros ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="Toggle Macros panel"
-              aria-pressed={showMacros}
-              onClick={() => setShowMacros((v) => !v)}
-              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <SlidersHorizontalIcon className="size-3.5" />
-            </Button>
-          </div>
-        </div>
+        {/* Right side: one toggle for the side cards (Usage & Macros, Workspace) */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Toggle side cards"
+          aria-pressed={showMacros || showWorkspace}
+          onClick={() => {
+            const next = !(showMacros || showWorkspace)
+            setShowMacros(next)
+            setShowWorkspace(next)
+          }}
+          className="hidden size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground md:inline-flex"
+        >
+          <PanelRightIcon className="size-4" />
+        </Button>
       </header>
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}

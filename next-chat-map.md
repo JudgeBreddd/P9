@@ -15,7 +15,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Brand mark + `Event Horizon` | `#brandBtn` (`shell.html`) | Brand mark + title | `next/NextApp.tsx` |
 | Segmented `Chat \| Dev \| Mission` switcher | `#rChat`, `#rDev`, `#rMission` (`shell.html`) | `FocusSwitcher` (composed from `Button`) | `components/ui/focus-switcher.tsx` (P9 composed, pinned) |
 | Universal search input (`Ctrl K`) | `#rCmd`, `#stripSearch`, `#navQ` (`shell.html`) | `Input` + `Kbd` (replaces redundant sidebar filter input) | `components/ui/input.tsx`, `components/ui/kbd.tsx` |
-| Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | `ServerPicker` (composed from `DropdownMenu`, `Button`) | `components/ui/server-picker.tsx` (P9 composed, pinned) |
+| Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | `ServerPicker` (composed from `DropdownMenu`, `Button`), **moved** from the top bar into the Workspace card (round 6) | `components/ui/server-picker.tsx` (P9 composed, pinned) |
 | Quiet right-panel toggle icon group (Files, Artifacts, Tasks, Workspace, Macros) | `#files`, `openChatFiles`, `openArtifact` (`chat-view.mjs`) | Grouped `Button` (`ghost`/`secondary`, `icon-xs`) | `components/ui/button.tsx` |
 | Active sessions count (`2 active` pill) | `#agentInd`, `#rBots` (`shell.html`) | **Replaced** by the **Working** group count at the top of the sidebar | `components/ui/sidebar-nav.tsx` |
 | Settings button | `#setBtn` (`shell.html`) | **Moved** from top bar into compact sidebar icon footer | `components/ui/sidebar-nav.tsx` (`SidebarFooter`) |
@@ -30,7 +30,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Thread filter input (`Filter threads...`) | `#navQ` (`shell.html`) | **Removed** (covered by top-center search input) | — |
 | Active pinned thread card (`ACTIVE`) | `renderTabs`, `focus` (`chat-view.mjs`) | **Removed** (current chat gets soft selected fill directly in its card) | `components/ui/sidebar-nav.tsx` |
 | State-grouped two-line chat cards (**Working** count, collapsible **Settled** count with first 10 + `Show N more`, collapsible **Archived**) | `#navList`, `#navArch`, `Recent` (`shell.html`) | `SidebarNav` (composed from `Collapsible`, `Button`, hover-reveal pill scrollbar, bottom gradient fade) — **replaces** Projects tree, Recent section, and `2 active` pill | `components/ui/sidebar-nav.tsx` (P9 composed, pinned) |
-| Compact single-row icon footer (`Usage`, `Settings` with tooltips) | `#rUsage`, `#setBtn` (`shell.html`) | `SidebarFooter` (composed from `Tooltip`, `Button`) — replaces two-column text footer | `components/ui/sidebar-nav.tsx` |
+| Compact single-row icon footer (`Usage` with three-bar icon, `Terminal`, `Split view`, `Settings`, tooltips); each opens a placeholder page until Part 2 | `#rUsage`, `#setBtn` (`shell.html`) | `SidebarFooter` (composed from `Tooltip`, `Button`) — replaces two-column text footer | `components/ui/sidebar-nav.tsx` |
 | `Anymouse · Guard on` status/action | `#amBtn` (`shell.html`) | **Moved to Settings** (wired in Part 2) | Deferred to Settings |
 
 ## 3. Center reading column (Chat Focus, pure `#000` void)
@@ -45,7 +45,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Borderless inline tool steps + expandable diff/output | `event` tool calls, `lineDiff` | `StepGroup`, `DiffView` | `components/ui/tool-steps.tsx`, `components/ui/diff-view.tsx` (Solid Glass) |
 | Pending approval / decision card | `ask`, `answered` | `AskCard` | `components/ui/ask-card.tsx` (Solid Glass) |
 | Collapsible Goal / Plan bar above composer | `openPlan`, goal line | `GoalBar` (composed from `Button`) | `components/ui/goal-bar.tsx` (P9 composed, pinned) |
-| Taller floating Composer dock; while running, send becomes a round red stop button | `composer.mjs`, `pickImages`, `sendText`, `interrupt` | `Composer`, `ComposerFooter`, `Tag` + `.next-composer-tall` / running red stop rule | `components/ui/composer.tsx`, `styles/next.css` |
+| Taller floating Composer dock; while running, send becomes a round red stop button | `composer.mjs`, `pickImages`, `sendText`, `interrupt` | `Composer` (model chip in its `trailing` slot, border while focused), `Tag` + `.next-composer-tall` / running red stop rule | `components/ui/composer.tsx`, `styles/next.css` |
 | Single Model & Reasoning chip + popover (agent icon rail, searchable models with stars & `Ctrl+1..9` + `Show more`, 5-level reasoning column, `Standard`/`Fast` speed toggle, 4-icon permissions segmented control + description) | Four footer pickers (`Agent`, `Model`, `Effort`, `Mode` via `ComposerPick`) | `ModelMenu` (composed from `Popover`, `Command`, `ToggleGroup`, `Collapsible`, `Button`) — **replaces** all four footer pickers | `components/ui/model-menu.tsx` (P9 composed, pinned) |
 | Composer bottom-right context ring / spinner | `ContextRing` in `ComposerFooterEnd` | **Removed** from composer footer (context % remains in Usage & Macros card) | — |
 
@@ -65,3 +65,13 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 - Live daemon SSE/WebSocket streaming, real `window.p9` IPC calls, real image picker/upload, real file transfer, real command palette search across disk, and full Settings modal (including Hide steps, Anymouse, Guard on) wire in **Phase 3, Part 2**.
 - Dev Focus editor shell (`#fDev`, `#devTabs`, Monaco) migrates in **Phase 5**.
 - Bento board replacing Mission Control (`#fMission`, `#fBento`) migrates in **Phase 6**.
+
+## Round 6 (2026-12-03)
+
+| Change | Where |
+|---|---|
+| Top-bar panel pills and server picker **removed**; one `Toggle side cards` icon shows/hides the right stack (Usage & Macros + Workspace, both open by default) | `next/NextApp.tsx` header |
+| Files opens from the Workspace folder button; Artifacts from the Macros card; the Tasks panel is **replaced** by the Workspace card's background-tasks row (1 = row, 2+ = accordion, 0 = hidden, per-task stop) | `components/ui/workspace-panel.tsx` |
+| Project scripts list is an accordion, open by default | `components/ui/workspace-panel.tsx` |
+| Breadcrumb left-aligned at the chat edge, padded clear of the right stack | `next/NextApp.tsx` `renderChatStage` |
+| Model chip moved from the composer footer into the composer (`trailing` slot, before send); `ComposerFooter` dropped | `components/ui/composer.tsx` (now `p9/composed/composer`) |

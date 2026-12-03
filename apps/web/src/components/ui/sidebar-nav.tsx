@@ -1,12 +1,14 @@
 import * as React from "react"
 import {
-  ActivityIcon,
   BotIcon,
+  ChartNoAxesColumnIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  Columns2Icon,
   Loader2Icon,
   SettingsIcon,
   ShieldIcon,
+  TerminalIcon,
   ZapIcon,
 } from "lucide-react"
 
@@ -272,16 +274,23 @@ export function SidebarNav({
   )
 }
 
-/* Quiet single-row icon footer with tooltips and room for future actions. */
+/* Quiet single-row icon footer: Usage, Terminal, Split view, Settings. */
+export type SidebarFooterAction = "usage" | "terminal" | "split" | "settings"
+
+const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
+  { id: "terminal", label: "Terminal", Icon: TerminalIcon },
+  { id: "split", label: "Split view", Icon: Columns2Icon },
+  { id: "settings", label: "Settings", Icon: SettingsIcon },
+]
+
 export function SidebarFooter({
-  usageActive,
-  onOpenUsage,
-  onOpenSettings,
+  active,
+  onAction,
   className,
 }: {
-  usageActive?: boolean
-  onOpenUsage: () => void
-  onOpenSettings: () => void
+  active?: SidebarFooterAction | null
+  onAction: (action: SidebarFooterAction) => void
   className?: string
 }) {
   return (
@@ -289,49 +298,32 @@ export function SidebarFooter({
       data-slot="sidebar-footer"
       className={cn("flex shrink-0 items-center gap-1 border-t border-border pt-2.5", className)}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-slot="sidebar-footer-usage"
-              aria-label="Usage"
-              aria-pressed={Boolean(usageActive)}
-              onClick={onOpenUsage}
-              className={cn(
-                "size-8 rounded-lg",
-                usageActive
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-              )}
-            />
-          }
-        >
-          <ActivityIcon className="size-4" />
-        </TooltipTrigger>
-        <TooltipContent side="top">Usage &amp; Macros</TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-slot="sidebar-footer-settings"
-              aria-label="Settings"
-              onClick={onOpenSettings}
-              className="size-8 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            />
-          }
-        >
-          <SettingsIcon className="size-4" />
-        </TooltipTrigger>
-        <TooltipContent side="top">Settings</TooltipContent>
-      </Tooltip>
+      {FOOTER_ITEMS.map(({ id, label, Icon }) => (
+        <Tooltip key={id}>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-slot={`sidebar-footer-${id}`}
+                aria-label={label}
+                aria-pressed={active === id}
+                onClick={() => onAction(id)}
+                className={cn(
+                  "size-8 rounded-lg",
+                  active === id
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                )}
+              />
+            }
+          >
+            <Icon className="size-4" />
+          </TooltipTrigger>
+          <TooltipContent side="top">{label}</TooltipContent>
+        </Tooltip>
+      ))}
     </div>
   )
 }

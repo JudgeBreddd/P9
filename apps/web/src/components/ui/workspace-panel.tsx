@@ -13,6 +13,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,6 +38,46 @@ export type WorkspaceInfo = {
   scripts: WorkspaceScript[]
 }
 
+export type WorkspaceTask = {
+  id: string
+  title: string
+  kind: string
+  status: string
+  elapsed: string
+}
+
+function TaskRow({ task, onStop }: { task: WorkspaceTask; onStop: (id: string) => void }) {
+  return (
+    <div
+      data-slot="workspace-task-row"
+      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
+          <StatusGlyph activity="running" />
+          <span className="truncate">{task.title}</span>
+        </div>
+        <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+          {task.kind} · {task.elapsed}
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Stop ${task.title}`}
+        onClick={() => onStop(task.id)}
+        className="size-6 shrink-0 rounded-md text-destructive hover:bg-destructive/15"
+      >
+        <SquareIcon className="size-3 fill-current" />
+      </Button>
+    </div>
+  )
+}
+
+const sectionTrigger =
+  "flex h-6 w-full items-center justify-between rounded-md px-0.5 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+
 export function WorkspacePanel({
   serverLabel,
   serverOnline = true,
@@ -48,12 +89,17 @@ export function WorkspacePanel({
   onToggleScript,
   onAddScript,
   onInitGit,
+  tasks = [],
+  onStopTask,
   className,
 }: {
   serverLabel: string
   serverOnline?: boolean
   workspace: WorkspaceInfo
-  onClose: () => void
+  onClose?: () => void
+  /** Background tasks; only running ones show. Hidden when none run, one runs as a row, more as an accordion. */
+  tasks?: WorkspaceTask[]
+  onStopTask?: (id: string) => void
   onOpenFolder: () => void
   onOpenDev: () => void
   onOpenExternal?: (kind: "terminal" | "files" | "copy") => void
@@ -62,6 +108,7 @@ export function WorkspacePanel({
   onInitGit: () => void
   className?: string
 }) {
+  const running = tasks.filter((t) => t.status === "running")
   return (
     <Panel
       data-slot="workspace-panel"
@@ -143,10 +190,30 @@ export function WorkspacePanel({
         </div>
 
         {/* Project scripts */}
-        <div className="flex flex-col gap-1.5">
-          <div className="px-0.5 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
-            Project scripts
-          </div>
+        {running.length === 1 && <TaskRow task={running[0]} onStop={(id) => onStopTask?.(id)} />}
+        {running.length > 1 && (
+          <Collapsible data-slot="workspace-tasks" className="flex flex-col gap-1.5">
+            <CollapsibleTrigger className={sectionTrigger}>
+              <span className="flex items-center gap-1.5 normal-case tracking-normal text-[12px] text-foreground">
+                <StatusGlyph activity="running" />
+                {running.length} background tasks
+              </span>
+              <ChevronDownIcon className="size-3.5 transition-transform [[data-panel-open]>&]:rotate-180" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="flex flex-col gap-1">
+              {running.map((t) => (
+                <TaskRow key={t.id} task={t} onStop={(id) => onStopTask?.(id)} />
+              ))}
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+
+        <Collapsible defaultOpen data-slot="workspace-scripts" className="flex flex-col gap-1.5">
+          <CollapsibleTrigger className={sectionTrigger}>
+            <span>Project scripts · {workspace.scripts.length}</span>
+            <ChevronDownIcon className="size-3.5 transition-transform [[data-panel-open]>&]:rotate-180" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-1.5">
           <div className="flex flex-col gap-1">
             {workspace.scripts.map((sc) => (
               <div
@@ -196,7 +263,8 @@ export function WorkspacePanel({
             <PlusIcon className="size-3.5" />
             Add project script
           </Button>
-        </div>
+          </CollapsibleContent>
+        </Collapsible>
 
         {/* Separator + Git status or Initialize Git */}
         <div className="border-t border-border pt-2.5">

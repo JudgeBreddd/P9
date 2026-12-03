@@ -653,6 +653,7 @@ export function createSeededFakeStore() {
     ],
     tasks: [
       { id: 't-1', title: 'Nightly test shard 2', kind: 'Command', status: 'running', elapsed: '1m 14s', detail: 'node scripts/with-tmp.mjs' },
+      { id: 't-3', title: 'Index workspace search', kind: 'Index', status: 'running', elapsed: '24s', detail: 'p9 index --watch' },
       { id: 't-2', title: 'Build static web bundle', kind: 'Build', status: 'done', elapsed: '2.1s', detail: 'astro build --root apps/web' },
     ],
     workspaces: {

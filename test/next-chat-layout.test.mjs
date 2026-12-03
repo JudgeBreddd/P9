@@ -151,7 +151,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   const colBefore = await page.locator('[data-slot="thread-column"]').boundingBox();
   assert.ok(macrosBefore && mainBefore && colBefore);
 
-  await page.click('button[aria-label="Toggle Files panel"]');
+  await page.click('[data-slot="workspace-folder-btn"]');
   await page.waitForTimeout(260);
   const filesBox = await page.locator('[data-slot="files-panel"]').boundingBox();
   const macrosWithFiles = await page.locator('[data-slot="macros-panel"]').boundingBox();
@@ -204,8 +204,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.ok(overlap1200.asideZ > overlap1200.dockZ, `right panels z-index (${overlap1200.asideZ}) must sit above dock (${overlap1200.dockZ})`);
 
   // Close Files and Macros at 1200px and confirm left x stays unchanged (<= 1px) while right edge expands back
-  await page.click('button[aria-label="Toggle Files panel"]');
-  await page.click('button[aria-label="Toggle Macros panel"]');
+  await page.click('[data-slot="workspace-folder-btn"]');
+  await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(300);
   const col1200Closed = await page.locator('[data-slot="thread-column"]').boundingBox();
   assert.ok(Math.abs(col1200Open.x - col1200Closed.x) <= 1,
@@ -215,13 +215,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
 
   // Restore 1440px and Macros open
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.click('button[aria-label="Toggle Macros panel"]');
+  await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
   // 7b. Workspace panel: stacks under Macros, Macros box unchanged, scripts + git, Initialize Git, Open in Dev
   const macrosPreWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
-  await page.click('button[aria-label="Toggle Workspace panel"]');
-  await page.waitForTimeout(260);
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   const macrosWithWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');
@@ -233,6 +231,55 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('[data-slot="workspace-add-script"]');
   await page.waitForTimeout(100);
   assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 4, 'Add project script adds a row');
+  // Scripts list is an accordion
+  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 0, 'scripts accordion collapses');
+  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 4, 'scripts accordion reopens');
+
+  // Top bar is calm: no panel pills, no server picker; one side-card toggle
+  assert.equal(await page.locator('header [data-slot="panel-toggle-group"], header [data-slot="server-picker"]').count(), 0, 'top bar has no panel pills or server picker');
+  assert.equal(await page.locator('header button[aria-label="Toggle side cards"]').count(), 1);
+
+  // Background tasks: 2 running = accordion row on the Workspace card; 1 = plain row; 0 = hidden
+  const tasksRow = page.locator('[data-slot="workspace-tasks"]');
+  assert.match((await tasksRow.textContent()) || '', /2 background tasks/);
+  await tasksRow.locator('[data-slot="collapsible-trigger"]').click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
+  await page.click('button[aria-label="Stop Index workspace search"]');
+  await page.waitForTimeout(100);
+  assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]').count(), 1, 'one running task shows as a row');
+  await page.click('button[aria-label="Stop Nightly test shard 2"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]').count(), 0, 'no running tasks hides the row');
+
+  // Model chip sits inside the composer, before send; composer shows a border while in use
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="model-menu-trigger"]').count(), 1, 'model chip is inside the composer');
+  await page.locator('textarea[aria-label="Message composer"]').focus();
+  await page.waitForTimeout(200);
+  const composerBorder = await page.locator('[data-slot="composer"]').evaluate((el) => getComputedStyle(el).borderTopColor);
+  assert.notEqual(composerBorder, 'rgba(0, 0, 0, 0)', `composer border shows while focused (got ${composerBorder})`);
+  await page.locator('textarea[aria-label="Message composer"]').blur();
+
+  // Sidebar footer: Usage (bars), Terminal, Split view, Settings; each opens its page and toggles closed
+  for (const label of ['Usage', 'Terminal', 'Split view', 'Settings']) {
+    const btn = page.locator(`[data-slot="sidebar-footer"] button[aria-label="${label}"]`);
+    await btn.click();
+    await page.waitForTimeout(100);
+    assert.match((await page.locator('[data-slot="footer-page"]').textContent()) || '', new RegExp(label));
+    await btn.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, `${label} closes on second click`);
+  }
+
+  // Breadcrumb sits at the chat's left edge, not with the centred reading column
+  const crumb = await page.locator('[data-slot="breadcrumb-column"]').boundingBox();
+  const mainBox = await page.locator('[data-slot="chat-main"]').boundingBox();
+  assert.ok(Math.abs(crumb.x - (mainBox.x + 32)) <= 2, `breadcrumb starts at the chat edge (${crumb.x} vs ${mainBox.x + 32})`);
 
   // A project without git shows Initialize Git, which then shows a branch
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Server radar health check' }).click();
@@ -248,7 +295,6 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.match((await page.locator('[data-slot="thread-column"]').textContent()) || '', /Dev Focus/);
   await page.click('button:has-text("Back to Chat")');
   await page.waitForTimeout(150);
-  await page.click('button[aria-label="Toggle Workspace panel"]');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
   await page.waitForTimeout(260);
 

@@ -34,6 +34,7 @@ function Composer({
   placeholder,
   textareaProps,
   leading,
+  trailing,
   tags,
   above,
   canSubmit,
@@ -52,6 +53,8 @@ function Composer({
   /** Names and describes the input; other HTML attributes belong to the wrapper. */
   textareaProps?: Pick<React.ComponentProps<"textarea">, "id" | "aria-label" | "aria-labelledby" | "aria-describedby">
   leading?: React.ReactNode
+  /** Sits between the text and the send mark: the model chip. */
+  trailing?: React.ReactNode
   tags?: React.ReactNode
   /** Stands above the line of text: pictures going with the message. */
   above?: React.ReactNode
@@ -148,6 +151,7 @@ function Composer({
               "scrollbar-thin max-h-50 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
             )}
           />
+          {trailing}
           <Button
             size="icon"
             aria-label={stops ? stopLabel : sendLabel}

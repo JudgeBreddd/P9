@@ -20,8 +20,8 @@
     },
     {
       "path": "apps/web/src/components/ui/composer.tsx",
-      "source": "deeplethe/solid-glass/composer",
-      "sha256": "fd8244424f03d2aaae9bbd0ab685f823fe3b1da2d9ffaa1597f8fc54cfe0b637"
+      "source": "p9/composed/composer",
+      "sha256": "e26a682a9a168bc0cb9f46f23ab3b05926e17f641e5162a22ed55e6f4d1946e8"
     },
     {
       "path": "apps/web/src/components/ui/context-ring.tsx",
@@ -111,7 +111,7 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "42c48070da61210d5b34f9769266ef7fed9c3a616c19c889388f652e7ef44bc3"
+      "sha256": "7751daae1999d7bccf345f93e1bde4fef247fe04e818e94c181b507fb622b49b"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
@@ -171,7 +171,7 @@
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",
       "source": "p9/composed/workspace-panel",
-      "sha256": "05a14bda17dd5f113ebab96fccfcc5b7a8e522685f1b86b4d981e94dbfe48d61"
+      "sha256": "4172bffc980b2ed3ac87d08da36dc1f8119dc0067c13c884d82f1844be30dcaa"
     }
   ]
 }
