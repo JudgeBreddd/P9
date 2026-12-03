@@ -111,6 +111,7 @@ const custom = process.env.ANTHROPIC_CUSTOM_MODEL_OPTION;
 // O190: like claude-agent-acp 0.106.0, it sends a raw SDK result as '_claude/sdkMessage' only when the session asked for it
 // (_meta.claudeCode.emitRawSDKMessages, new and resume), filtered by type and origin as the adapter's shouldEmitRawMessage.
 let rawAsked = false;
+let replyTurns = 0; // the turn number of 'reply then tools'
 const rawWanted = (message) => rawAsked === true || (Array.isArray(rawAsked) && rawAsked.some((f) => f.type === message.type && (f.subtype === undefined || f.subtype === message.subtype) && (f.origin === undefined || f.origin === message.origin?.kind)));
 const provider = (what, params) => {
   if (existsSync('dirs.log')) appendFileSync('dirs.log', JSON.stringify({ what, dirs: params.additionalDirectories ?? null }) + '\n'); // A2 step 1
@@ -372,6 +373,35 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // A long chat: 250 steps, then one reply.
+    // A reply, then (once 'go' is in the folder) three tool calls one by one while the turn runs; it ends after 'go2'.
+    if (text === 'reply then tools') { // each turn's reply and tool calls are its own (turn n: 'Read part n.1' to 'n.3')
+      const n = ++replyTurns;
+      await say(`The first paragraph of reply ${n}.\n\nThe second paragraph, the one being read.`);
+      const wait = async (file) => { while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20)); };
+      await wait('go');
+      for (let i = 1; i <= 3; i++) {
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: `read-${n}-${i}`, title: `Read part ${n}.${i}`, kind: 'read', status: 'in_progress' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: `read-${n}-${i}`, status: 'completed' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      await wait('go2');
+      await say('tools read');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'two shots then steps') { // two screenshots at the top of a full window, then steps that slide it past the first
+      const shot = (id, size) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: id, title: 'Shot ' + id, kind: 'read', status: 'completed',
+        content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png(size, size) } }] } });
+      const fill = (i) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'fill-' + i, title: 'Fill ' + i, kind: 'read', status: 'completed' } });
+      // the prompt, shot 1, 10 steps, shot 2, 185 steps and the reply: 199 drawn steps, so both shots are in the window
+      await shot('shot-1', 4); for (let i = 1; i <= 10; i++) await fill(i);
+      await shot('shot-2', 6); for (let i = 11; i <= 195; i++) await fill(i);
+      await say('Shots up.');
+      while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let i = 1; i <= 5; i++) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'more-' + i, title: 'More ' + i, kind: 'read', status: 'completed' } }); await new Promise((resolve) => setTimeout(resolve, 150)); }
+      await say('Slid.');
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'many steps') {
       for (let i = 1; i <= 250; i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'step-' + i, title: 'Step ' + i, kind: 'read', status: 'completed' } });
       await say('All steps done.');

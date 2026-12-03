@@ -1,0 +1,88 @@
+import * as React from "react"
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+
+export type GoalStep = {
+  id: string
+  label: string
+  done: boolean
+}
+
+export function GoalBar({
+  title,
+  steps,
+  defaultOpen = false,
+  className,
+}: {
+  title: string
+  steps: GoalStep[]
+  defaultOpen?: boolean
+  className?: string
+}) {
+  const [open, setOpen] = React.useState(defaultOpen)
+  const doneCount = steps.filter((s) => s.done).length
+  const allDone = steps.length > 0 && doneCount === steps.length
+
+  return (
+    <div
+      data-slot="goal-bar"
+      className={cn(
+        "rounded-xl border border-border bg-panel/95 text-[12.5px] transition-colors",
+        open && "border-input",
+        className
+      )}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-9 w-full items-center justify-between gap-2 rounded-xl px-3 text-left font-normal hover:bg-accent/50"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn("size-2 shrink-0 rounded-full", allDone ? "bg-success" : "bg-ring")}
+            aria-hidden="true"
+          />
+          <span className="truncate text-foreground">
+            <span className="font-medium text-muted-foreground">Goal:</span> {title}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground tabular-nums">
+          <span>
+            Plan {doneCount}/{steps.length}
+          </span>
+          {open ? (
+            <ChevronDownIcon className="size-3.5" />
+          ) : (
+            <ChevronRightIcon className="size-3.5" />
+          )}
+        </span>
+      </Button>
+      {open && steps.length > 0 && (
+        <div className="flex flex-col gap-1 border-t border-border px-3 py-2">
+          {steps.map((step) => (
+            <div key={step.id} className="flex items-center gap-2 text-[12px]">
+              {step.done ? (
+                <CheckIcon className="size-3.5 shrink-0 text-success" />
+              ) : (
+                <span className="size-2 shrink-0 rounded-full border border-ring" aria-hidden="true" />
+              )}
+              <span
+                className={cn(
+                  "truncate",
+                  step.done ? "text-muted-foreground line-through" : "text-foreground"
+                )}
+              >
+                {step.label}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

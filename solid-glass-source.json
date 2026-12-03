@@ -1,0 +1,177 @@
+{
+  "repository": "deeplethe/solid-glass",
+  "commit": "6e8903e494a15491ceda38fafea5056c95a74d44",
+  "shadcnStyle": "base-nova",
+  "files": [
+    {
+      "path": "apps/web/src/solid-glass.css",
+      "source": "deeplethe/solid-glass/solid-glass",
+      "sha256": "c3c9e4e739f2b3f991d2412c07970f53df4a54f9d416ec3e8e1c0d5261e84bc3"
+    },
+    {
+      "path": "apps/web/src/components/agent-workspace.tsx",
+      "source": "deeplethe/solid-glass/agent-workspace",
+      "sha256": "bc376ab6ca91dbb9aa15f00272848aad9713af60b2b753fbb58bc185158549e6"
+    },
+    {
+      "path": "apps/web/src/components/ui/ask-card.tsx",
+      "source": "deeplethe/solid-glass/ask-card",
+      "sha256": "867b2d22b1fdfef4506a2867ea31b855f24e3106ce8399e02d62d4b5c5cb9afe"
+    },
+    {
+      "path": "apps/web/src/components/ui/composer.tsx",
+      "source": "p9/composed/composer",
+      "sha256": "e26a682a9a168bc0cb9f46f23ab3b05926e17f641e5162a22ed55e6f4d1946e8"
+    },
+    {
+      "path": "apps/web/src/components/ui/context-ring.tsx",
+      "source": "deeplethe/solid-glass/context-ring",
+      "sha256": "f6c7441e7a9147f4c52af502c35a15ad7712034ce46fd37c721be92846b62304"
+    },
+    {
+      "path": "apps/web/src/components/ui/diff-view.tsx",
+      "source": "deeplethe/solid-glass/diff-view",
+      "sha256": "f2661b83cbd3e3994ae865c3de399ebe8fe136c9d6e5dadd9d44d200438ae00c"
+    },
+    {
+      "path": "apps/web/src/components/ui/panel.tsx",
+      "source": "deeplethe/solid-glass/panel",
+      "sha256": "af8e720b49589abf0720486c3d92f9291633bbb6ab3512f3c38ae6454e152f01"
+    },
+    {
+      "path": "apps/web/src/components/ui/status-glyph.tsx",
+      "source": "deeplethe/solid-glass/status-glyph",
+      "sha256": "248c3de628f366138aaba13641238fba16f3ff2b175cf41bce8ada394f9eefea"
+    },
+    {
+      "path": "apps/web/src/components/ui/tag.tsx",
+      "source": "deeplethe/solid-glass/tag",
+      "sha256": "2f1b734d1ec6524cd7f395e941cd3229c208aebcae238cab4bd15b6fe78c8938"
+    },
+    {
+      "path": "apps/web/src/components/ui/tool-steps.tsx",
+      "source": "deeplethe/solid-glass/tool-steps",
+      "sha256": "65d161ca73c2c6ace8782302db0557ef4c101e39c78513f9de3dd00bb986f7bb"
+    },
+    {
+      "path": "apps/web/src/components/ui/turn-status.tsx",
+      "source": "deeplethe/solid-glass/turn-status",
+      "sha256": "c04bfe27e83c34c73308e2c7543c349fff8c934674903c0a6f9988ba8759a36c"
+    },
+    {
+      "path": "apps/web/src/components/ui/button.tsx",
+      "source": "shadcn/base-nova/button",
+      "sha256": "313353436d0fcc8e44ab470adb614b9fd013d28626f624328ea0d66d41a6c81b"
+    },
+    {
+      "path": "apps/web/src/components/ui/dropdown-menu.tsx",
+      "source": "shadcn/base-nova/dropdown-menu",
+      "sha256": "f88a55cce74538b4da818d754c7ceecbef2a3dcaf23385f41a0d97c69f8cae3e"
+    },
+    {
+      "path": "apps/web/src/components/ui/input.tsx",
+      "source": "shadcn/base-nova/input",
+      "sha256": "dab990dfefa0ba78854ab6602ad074270dba9d7d1262184d9bfbb62bd990903b"
+    },
+    {
+      "path": "apps/web/src/components/ui/kbd.tsx",
+      "source": "shadcn/base-nova/kbd",
+      "sha256": "d17724eb15923ea4f0432cd1cf22538addb14a386f4f9326661efcce7f97e33b"
+    },
+    {
+      "path": "apps/web/src/components/ui/popover.tsx",
+      "source": "shadcn/base-nova/popover",
+      "sha256": "b6bc5045e7b67414816f813788b5f699d0cc5e4a23debe76c89a6ddb68079c26"
+    },
+    {
+      "path": "apps/web/src/components/ui/resizable.tsx",
+      "source": "shadcn/base-nova/resizable",
+      "sha256": "565714189484affdabde40be5028fa7232c91a045ad7e955423703fd8ed8c73b"
+    },
+    {
+      "path": "apps/web/src/components/ui/focus-switcher.tsx",
+      "source": "p9/composed/focus-switcher",
+      "sha256": "0ae5f81463676d38f4ed7f1511d0fabb2f3555dc9d5956f0b69d40cfa354c695"
+    },
+    {
+      "path": "apps/web/src/components/ui/goal-bar.tsx",
+      "source": "p9/composed/goal-bar",
+      "sha256": "63baeee85ac6b950774e58bd3bc48ae73004fefc547219143e3203704fa43691"
+    },
+    {
+      "path": "apps/web/src/components/ui/macro-card.tsx",
+      "source": "p9/composed/macro-card",
+      "sha256": "79ad52e1c45cf12ff7399d1cbb21573b9efa8b7dd1e6fe8e2967ba311e398488"
+    },
+    {
+      "path": "apps/web/src/components/ui/server-picker.tsx",
+      "source": "p9/composed/server-picker",
+      "sha256": "4bf0c0dd960fd9f26175ee2061db33bd995377ac6ca486c2399905938f82d0bd"
+    },
+    {
+      "path": "apps/web/src/components/ui/sidebar-nav.tsx",
+      "source": "p9/composed/sidebar-nav",
+      "sha256": "7751daae1999d7bccf345f93e1bde4fef247fe04e818e94c181b507fb622b49b"
+    },
+    {
+      "path": "apps/web/src/components/ui/usage-pace.tsx",
+      "source": "p9/composed/usage-pace",
+      "sha256": "fc9d0f611524339033e8eb12e9427c2de3970fab08dea8f45707d9e8336a7b96"
+    },
+    {
+      "path": "apps/web/src/components/ui/collapsible.tsx",
+      "source": "shadcn/base-nova/collapsible",
+      "sha256": "3de60b605e64c835588cecc189fbcf907eb602b0158f970d614b067e868b491e"
+    },
+    {
+      "path": "apps/web/src/components/ui/command.tsx",
+      "source": "shadcn/base-nova/command",
+      "sha256": "35de96d755a49978e2e8bc2282d968eddbf4bdb8e9a54d39ede8c57910f921c1"
+    },
+    {
+      "path": "apps/web/src/components/ui/dialog.tsx",
+      "source": "shadcn/base-nova/dialog",
+      "sha256": "8081cc14ab4d744b75925706523192f60cc75863e05cb986aaf6a08677c83304"
+    },
+    {
+      "path": "apps/web/src/components/ui/input-group.tsx",
+      "source": "shadcn/base-nova/input-group",
+      "sha256": "7e768d41f247b1a4a3b0d214453dbeb1c2150aba500f5c0037b0285dfbe6a899"
+    },
+    {
+      "path": "apps/web/src/components/ui/textarea.tsx",
+      "source": "shadcn/base-nova/textarea",
+      "sha256": "82601c91ffc6c727d924162c78d7cb853114bcced4e2eb922a68ca12d4239c0f"
+    },
+    {
+      "path": "apps/web/src/components/ui/toggle.tsx",
+      "source": "shadcn/base-nova/toggle",
+      "sha256": "039be815aed401e7e652271040fad53286ffa734743381a65f84ac61cb2ea4db"
+    },
+    {
+      "path": "apps/web/src/components/ui/toggle-group.tsx",
+      "source": "shadcn/base-nova/toggle-group",
+      "sha256": "ea72fb41374a94a1585e282cc77b4c90de0c50715f912286646ec24f4c092c2d"
+    },
+    {
+      "path": "apps/web/src/components/ui/tooltip.tsx",
+      "source": "shadcn/base-nova/tooltip",
+      "sha256": "f83d5f511812573f4ac98b866d397a46fda0f27eeb0af0ea89af01969eefbc5a"
+    },
+    {
+      "path": "apps/web/src/components/ui/model-menu.tsx",
+      "source": "p9/composed/model-menu",
+      "sha256": "8c880b078ed8135207fe232a5858116bfc096d6c3b59a2668459707f0c22eab0"
+    },
+    {
+      "path": "apps/web/src/components/ui/project-switcher.tsx",
+      "source": "p9/composed/project-switcher",
+      "sha256": "c92785ec520b29506a68373541f05d5a18178751ada863320ae79cd776b42f72"
+    },
+    {
+      "path": "apps/web/src/components/ui/workspace-panel.tsx",
+      "source": "p9/composed/workspace-panel",
+      "sha256": "245729b3f6a0818cde21684dcd452d470575e6f84d587d44f42b12933bf13c45"
+    }
+  ]
+}

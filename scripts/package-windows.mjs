@@ -61,7 +61,7 @@ pnpm(['build']);
 // dependency list, DUWOP's MIT text, Node's licence (node.exe is bundled) and each bundled font's OFL.
 const licenses = path.join(build, 'licenses');
 await mkdir(path.join(licenses, 'fonts'), { recursive: true });
-for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
+for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md', 'third-party/SOLID-GLASS-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
 await copyFile(nodeLicense, path.join(licenses, 'node-LICENSE'));
 const fonts = Object.keys(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).devDependencies).filter((name) => name.startsWith('@fontsource'));
 for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, 'LICENSE'), path.join(licenses, 'fonts', font.slice(1).replace('/', '-') + '-LICENSE'));

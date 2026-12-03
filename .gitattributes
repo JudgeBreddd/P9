@@ -11,3 +11,39 @@
 /AGENTS.md export-ignore
 /CLAUDE.md export-ignore
 /.gitattributes export-ignore
+
+# Pinned registry files are hashed byte for byte (scripts/check-component-pins.mjs): keep LF on every checkout
+/apps/web/src/solid-glass.css text eol=lf
+/apps/web/src/components/agent-workspace.tsx text eol=lf
+/apps/web/src/components/ui/ask-card.tsx text eol=lf
+/apps/web/src/components/ui/composer.tsx text eol=lf
+/apps/web/src/components/ui/context-ring.tsx text eol=lf
+/apps/web/src/components/ui/diff-view.tsx text eol=lf
+/apps/web/src/components/ui/panel.tsx text eol=lf
+/apps/web/src/components/ui/status-glyph.tsx text eol=lf
+/apps/web/src/components/ui/tag.tsx text eol=lf
+/apps/web/src/components/ui/tool-steps.tsx text eol=lf
+/apps/web/src/components/ui/turn-status.tsx text eol=lf
+/apps/web/src/components/ui/button.tsx text eol=lf
+/apps/web/src/components/ui/dropdown-menu.tsx text eol=lf
+/apps/web/src/components/ui/input.tsx text eol=lf
+/apps/web/src/components/ui/kbd.tsx text eol=lf
+/apps/web/src/components/ui/popover.tsx text eol=lf
+/apps/web/src/components/ui/resizable.tsx text eol=lf
+/apps/web/src/components/ui/focus-switcher.tsx text eol=lf
+/apps/web/src/components/ui/goal-bar.tsx text eol=lf
+/apps/web/src/components/ui/macro-card.tsx text eol=lf
+/apps/web/src/components/ui/server-picker.tsx text eol=lf
+/apps/web/src/components/ui/sidebar-nav.tsx text eol=lf
+/apps/web/src/components/ui/usage-pace.tsx text eol=lf
+/apps/web/src/components/ui/collapsible.tsx text eol=lf
+/apps/web/src/components/ui/command.tsx text eol=lf
+/apps/web/src/components/ui/dialog.tsx text eol=lf
+/apps/web/src/components/ui/input-group.tsx text eol=lf
+/apps/web/src/components/ui/textarea.tsx text eol=lf
+/apps/web/src/components/ui/toggle.tsx text eol=lf
+/apps/web/src/components/ui/toggle-group.tsx text eol=lf
+/apps/web/src/components/ui/tooltip.tsx text eol=lf
+/apps/web/src/components/ui/model-menu.tsx text eol=lf
+/apps/web/src/components/ui/project-switcher.tsx text eol=lf
+/apps/web/src/components/ui/workspace-panel.tsx text eol=lf
