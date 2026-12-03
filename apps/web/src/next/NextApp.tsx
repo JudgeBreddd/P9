@@ -44,6 +44,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
 import { createSeededFakeStore } from "./fake-store.mjs"
+import { createLiveStore } from "./live-store.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -91,6 +92,7 @@ type ChatThread = {
   archived: boolean
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   messages: ChatMessage[]
+  loading?: boolean
 }
 
 function readSavedSidebarWidth(): number {
@@ -130,14 +132,22 @@ const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = 
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
 
+// In the app (the window's bridge is there) the chats are live; in a plain browser and the layout tests, the fake store.
+function makeStore(): ReturnType<typeof createSeededFakeStore> {
+  const fake = createSeededFakeStore()
+  return (window as { p9?: { chat?: unknown } }).p9?.chat ? createLiveStore(fake).start() : fake
+}
+
 export default function NextApp() {
   const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
-  if (!storeRef.current) storeRef.current = createSeededFakeStore()
+  if (!storeRef.current) storeRef.current = makeStore()
   const store = storeRef.current
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
     const unsub = store.subscribe(setSnap)
+    // What the store took before this effect ran (a live daemon can answer before the first paint) is read once here.
+    setSnap(store.getState())
     return () => { unsub() }
   }, [store])
 
@@ -209,6 +219,8 @@ export default function NextApp() {
   const colAnimTimer = React.useRef<number | null>(null)
 
   const chats = snap.chats as ChatThread[]
+  // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
+  const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
@@ -337,7 +349,8 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
-    store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    // A live chat takes no message from /next yet (PR 3): the draft stays in the box.
+    if (!store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })) return
     patchDraft(() => ({ text: "", chips: [] }))
     store.sendMessage(
       activeChat.id,
@@ -694,6 +707,10 @@ export default function NextApp() {
                 >
                   Back to Chat
                 </Button>
+              </div>
+            ) : liveError || activeChat?.loading ? (
+              <div data-slot="live-status" className="mt-12 text-center text-[12.5px] text-muted-foreground">
+                {liveError ?? "Loading this chat…"}
               </div>
             ) : (
               (activeChat?.messages ?? []).map((msg) => {
