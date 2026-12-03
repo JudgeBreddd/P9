@@ -690,9 +690,12 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
     await page.evaluate(() => document.querySelector('#sheet').close());
   }
 
-  // 5. After a good /projects load, a transient 503 keeps "In <name>"; on a fresh deep link with 503, + offers plain choices only.
+  // 5. After a good /projects load, an observed 503 refresh keeps "In <name>"; on a fresh deep link with 503, + offers plain choices only.
   const blockProjects = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
   await page.route(/\/projects$/, blockProjects);
+  const failedProjects = page.waitForResponse((r) => new URL(r.url()).pathname === '/projects' && r.status() === 503, { timeout: 10000 });
+  await call(server, '/chat/' + chatA + '/rename', { title: 'Site chat' });
+  await failedProjects;
   await page.click(`#chatList [data-chat="${chatA}"]`);
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 10000 });
   await page.click('[data-bar="chat"] #newChat');
@@ -713,7 +716,35 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   await page.evaluate(() => document.querySelector('#sheet').close());
   await page.unroute(/\/projects$/, blockProjects);
 
-  // 6. Ask to start shows the refusal notice when chat creation fails (and inside another open sheet if one opened).
+  // 6. Ask to start writes the sprint prompt to the new chat's draft even if Theme opens while create is in flight.
+  await page.goto(server.origin + '/phone/');
+  await page.waitForSelector('h1:text("Chats")');
+  let releaseAsk;
+  const askHold = new Promise((r) => { releaseAsk = r; });
+  await page.route(/\/chat$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await askHold;
+    return route.continue();
+  }, { times: 1 });
+  await page.click(`#chatList [data-project="${broken}"]`);
+  await page.locator('#sheet[open] [data-sprint-ask="start"]').waitFor({ timeout: 5000 });
+  await page.click('#sheet[open] [data-sprint-ask="start"]');
+  await page.click('[data-bar="chat"] #themeBtn');
+  await page.waitForSelector('#sheet[open] #themeMenu');
+  const askRefreshed = page.waitForResponse((r) => r.url().includes('/chat?lists=fresh'), { timeout: 10000 });
+  releaseAsk();
+  await askRefreshed;
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
+  assert.equal(await page.locator('#sheet[open] #themeMenu').count(), 1, 'delayed Ask to start did not close Theme');
+  const askChat = (await call(server, '/chat')).conversations.find((c) => c.project === broken);
+  assert.ok(askChat, 'Ask to start created a chat in Broken');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+  await page.click(`#chatList [data-chat="${askChat.id}"]`);
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), askChat.id, { timeout: 10000 });
+  assert.match(await page.locator('#prompt').inputValue(), /Start the sprint "S1"/, 'new chat composer holds the sprint prompt even when Theme was open during create');
+  assert.equal((await call(server, '/chat/' + askChat.id + '/delete', {})).status, 200);
+
+  // 7. Ask to start shows the refusal notice when chat creation fails (and inside another open sheet if one opened).
   await page.goto(server.origin + '/phone/');
   await page.waitForSelector('h1:text("Chats")');
   await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-missing'));

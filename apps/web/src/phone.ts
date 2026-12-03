@@ -1062,11 +1062,14 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
 });
 function createNotice(reason: string, view: string | undefined, from: string) {
   if (document.body.dataset.view !== view || openId !== from) return;
-  if (openId) { note(reason); return; }
-  if (!sheet.open) { openSheet('Could not start chat', `<p class="empty" role="status">${escape(reason)}</p>`); return; }
-  const prev = one('#sheetBody').querySelector('[data-create-error]');
-  if (prev) prev.textContent = reason;
-  else one('#sheetBody').insertAdjacentHTML('afterbegin', `<p class="muted" data-create-error role="status">${escape(reason)}</p>`);
+  if (sheet.open) {
+    const prev = one('#sheetBody').querySelector('[data-create-error]');
+    if (prev) prev.textContent = reason;
+    else one('#sheetBody').insertAdjacentHTML('afterbegin', `<p class="muted" data-create-error role="status">${escape(reason)}</p>`);
+    return;
+  }
+  if (openId) note(reason);
+  else openSheet('Could not start chat', `<p class="empty" role="status">${escape(reason)}</p>`);
 }
 one('#sheetBody').addEventListener('click', async (event) => {
   const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), projectNew = target.closest<HTMLElement>('[data-project-new]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
@@ -1093,9 +1096,8 @@ one('#sheetBody').addEventListener('click', async (event) => {
     const existing = askingChat(state.conversations, open.id, open.sprints);
     const made = existing ? { id: existing, error: '' } : await madeChat('claude', { project: open.id });
     if (!made.id) { createNotice(made.error, view, from); return; }
-    if (sheet.open || document.body.dataset.view !== view || openId !== from) return;
     editDraft(made.id, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text);
-    openChat(made.id);
+    if (!sheet.open && document.body.dataset.view === view && openId === from) openChat(made.id);
   }
 });
 // A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else the failure reason.
