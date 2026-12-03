@@ -36,13 +36,27 @@ export async function fixture() {
 // The daemon's ledger in a fixture home: its ownership folder as main.mjs picks it on each platform.
 export const ledgerPath = (instance) => path.join(instance.directory, ...(process.platform === 'win32' ? ['local-app-data', 'P9'] : ['.local', 'state', 'p9-foundation']), 'p9.db');
 export const userBus = () => Object.fromEntries(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].flatMap(k => process.env[k] ? [[k, process.env[k]]] : []));
-// Ends a child process with SIGTERM, escalating to SIGKILL after ms so a stuck process never holds teardown forever.
-export async function stopChild(child, ms = 10000) {
+// Ends a child process with SIGTERM, escalating to SIGKILL after ms, and fails with the PID if exit still never arrives.
+export async function stopChild(child, ms = 10000, killMs = 5000) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  let termTimer, killTimer;
   const exited = once(child, 'exit');
-  try { child.kill('SIGTERM'); } catch {}
-  const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, ms);
-  try { await exited; } finally { clearTimeout(timer); }
+  try {
+    try { child.kill('SIGTERM'); } catch {}
+    await Promise.race([
+      exited,
+      new Promise((_, reject) => {
+        termTimer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch {}
+          killTimer = setTimeout(() => reject(new Error(`stopChild: child ${child.pid} did not exit after SIGKILL (${killMs} ms)`)), killMs);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(termTimer);
+    clearTimeout(killTimer);
+    exited.catch(() => {});
+  }
 }
 export async function daemon(t, entry = 'apps/server/main.mjs', nested = false, setup) {
   const fixturePaths = await fixture();
