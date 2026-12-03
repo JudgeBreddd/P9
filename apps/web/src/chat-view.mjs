@@ -1144,15 +1144,10 @@ function history(s, until = outer.liveChat.cursor) {
         if (outer.lifetime.signal.aborted || gen !== jumps) return false;
         // ponytail: refused (an ID that is not a UUID, which only a seeded test ledger has) leaves the chat empty, not stuck.
         if (r?.status === 400) break;
-        if (r?.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
-          const msg = r.body?.error === 'daemon-outdated'
-            ? `P9 on ${r.body.host || 'this computer'} is out of date. Update or restart it to open this chat.`
-            : `Could not load this chat (${r.body?.error || 'HTTP ' + r.status}).`;
-          if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
-          return false;
-        }
         if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
-          const msg = r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…` : 'Cannot reach P9. Retrying…';
+          // Every refusal is retried: a 401 or 404 can come from a daemon restarting under a live tunnel, and clears on its own.
+          const msg = r?.body?.error === 'daemon-outdated' ? `P9 on ${r.body.host || 'this computer'} is out of date. Update or restart it to open this chat. Retrying…`
+            : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…` : 'Cannot reach P9. Retrying…';
           if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
           await waitRetry(2000);
           continue;

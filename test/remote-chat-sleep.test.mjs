@@ -99,7 +99,7 @@ function makeChatFixture(t, chatHandler, overrides = {}) {
   return { ac, outer, chat, startLoop };
 }
 
-test('chat-view main loop recovers on its retry timer after a bridge rejection and throwing event, and history surfaces transient vs terminal failures', { timeout: 30000 }, async (t) => {
+test('chat-view main loop recovers on its retry timer after a bridge rejection and throwing event, and history keeps retrying every refusal until it loads', { timeout: 30000 }, async (t) => {
   const chatId = '11111111-1111-4111-8111-111111111111';
   const stubId = '22222222-2222-4222-8222-222222222222';
   const outdatedId = '33333333-3333-4333-8333-333333333333';
@@ -138,7 +138,9 @@ test('chat-view main loop recovers on its retry timer after a bridge rejection a
     }
     if (action === 'events' && payload.only?.[0] === outdatedId) {
       outdatedCalls += 1;
-      return { status: 404, body: { error: 'daemon-outdated', host: 'test-host' } };
+      if (outdatedCalls === 1) return { status: 404, body: { error: 'daemon-outdated', host: 'test-host' } };
+      if (outdatedCalls === 2) return { status: 401, body: { error: 'unauthorized' } };
+      return { status: 200, body: { cursor: 3, events: [{ cursor: 3, conversation: outdatedId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'outdated loaded' } } }] } };
     }
     if (action === 'events') {
       eventStep += 1;
@@ -181,14 +183,16 @@ test('chat-view main loop recovers on its retry timer after a bridge rejection a
   assert.equal(stub.stub, false, 'stub finished loading after retry');
   assert.equal(stub.loadError ?? null, null, 'loadError cleared after load');
 
-  // Terminal 404 daemon-outdated surfaces version mismatch and does not retry.
+  // A 404 daemon-outdated says so, and it and a 401 (a daemon restarting under a live tunnel) are retried until history loads.
   const outdated = outer.S.sessions.find((s) => s.id === outdatedId);
+  observedLoadErrors.length = 0;
+  outer.renderSideChat = () => { if (outdated.loadError) observedLoadErrors.push(outdated.loadError); };
   const ok = await chat.history(outdated);
-  assert.equal(ok, false, 'terminal 404 does not report completed history');
-  assert.equal(outdated.stub, true, 'terminal 404 keeps chat as stub');
-  assert.match(outdated.loadError ?? '', /out of date/i, 'terminal 404 reports version mismatch');
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.equal(outdatedCalls, 1, 'terminal 404 schedules no retry');
+  assert.ok(observedLoadErrors.some((m) => /out of date/i.test(m)), 'the 404 named the version mismatch');
+  assert.equal(outdatedCalls, 3, 'the 404 and the 401 were both retried');
+  assert.equal(ok, true, 'history completed after the refusals');
+  assert.equal(outdated.stub, false, 'the chat loaded');
+  assert.equal(outdated.loadError ?? null, null, 'loadError cleared after load');
 });
 
 test('history isolates draw errors from buffered live events and ignores stale responses across a jump', { timeout: 30000 }, async (t) => {
@@ -199,7 +203,8 @@ test('history isolates draw errors from buffered live events and ignores stale r
   let threwOnDraw = false;
   let releaseStale;
   const staleReady = new Promise((resolve) => { releaseStale = resolve; });
-  let staleSent = false;
+  let staleStarted;
+  const staleIn = new Promise((resolve) => { staleStarted = resolve; });
 
   const { outer, chat, startLoop } = makeChatFixture(t, async (action, payload = {}) => {
     if (action === 'agents') return { status: 200, body: { agents: [] } };
@@ -227,7 +232,7 @@ test('history isolates draw errors from buffered live events and ignores stale r
       };
     }
     if (action === 'events' && payload.only?.[0] === jumpId) {
-      staleSent = true;
+      staleStarted();
       await staleReady;
       return { status: 503, body: { error: 'daemon-unavailable', host: 'stale-host' } };
     }
@@ -248,7 +253,7 @@ test('history isolates draw errors from buffered live events and ignores stale r
       }
       if (eventStep === 3) {
         // Wait until the test starts the stale history call on jumpId, then return a 500-event page to trigger jumpNow().
-        for (let i = 0; i < 40 && !staleSent; i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+        await staleIn;
         const bulk = Array.from({ length: 500 }, (_, i) => ({ cursor: 10 + i, conversation: stubId, type: 'noop', data: {} }));
         return { status: 200, body: { cursor: 510, events: bulk } };
       }
@@ -263,6 +268,7 @@ test('history isolates draw errors from buffered live events and ignores stale r
     },
   });
 
+  t.after(() => releaseStale());
   startLoop();
 
   // Wait for behind() to finish after the first 503 + draw throw + second 200 retry.
