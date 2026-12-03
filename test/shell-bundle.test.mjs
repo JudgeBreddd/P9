@@ -35,8 +35,10 @@ const dist = path.join(root, 'apps/web/dist');
 // 474910: the jump guard waits only on a drawn chat's history request in flight (O335 r2, +110 on 474800).
 // 474917: the jump guard is checked again when a jump lands (O335 r1b, +7 on 474910).
 // 475014: the live-chat transport moved into its own module, live-call.mjs (migration 3.2 PR 1, +97 on 474917).
-// 475286: the chat event rebuild moved into chat-events.mjs, shared with /next; the window's hooks object costs +272.
-const BUDGET = 475286;
+// 475201: O313, each drawn chat block keyed by its event so a redraw keeps its node, a tool call's screenshots and plan
+// button too (+187 on 475014; the lead's ask).
+// 475482: the chat event rebuild moved into chat-events.mjs, shared with /next; the window's hooks object costs +281.
+const BUDGET = 475482;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

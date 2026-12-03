@@ -53,8 +53,9 @@ const sameReply = (events, mid) => { if (mid == null) return null; for (let i = 
 // Only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
 const BACK = ['removed', 'cancelled', 'stopped'];
 export const toBox = (d) => BACK.includes(d?.why) && !d.from;
-// Applies one daemon event to the chat s (into: s holds Show earlier's older blocks, so nothing beyond the chat changes);
-// returns s when a turn ended (so queued messages can go).
+// Applies one daemon event to the chat s; returns s when a turn ended (so queued messages can go). on: what the window
+// does beyond the chat. into: s holds Show earlier's older blocks; those count no turn, set no shared model list and
+// remove no chat (on.turn, on.lists, on.deleted), while the macro, mode, command, usage and queue hooks still run.
 // The user's own message: not one an agent or P9 sent (from), a note (info) or a command (the goal buttons). As chat.mjs list's said.
 const mine = d => !d.from && !d.info && !d.command;
 export function applyEvent(s, ev, into, on = {}) {

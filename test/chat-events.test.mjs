@@ -30,7 +30,7 @@ test('chat-events: a call sent again after a compaction keeps its one row; an up
 
 test('chat-events: reply pieces join; a turn end settles the chat, returns it and calls the window hooks', () => {
   const s = chat(), calls = [];
-  const on = { turn: () => calls.push('turn'), usage: () => calls.push('usage'), queue: () => calls.push('queue'), deleted: () => calls.push('deleted') };
+  const on = Object.fromEntries(['turn', 'usage', 'queue', 'deleted', 'lists', 'modes', 'commands', 'macroList'].map((k) => [k, () => calls.push(k)]));
   applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 }, undefined, on);
   applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hel' } }), undefined, on);
   applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'lo' } }), undefined, on);
@@ -38,11 +38,16 @@ test('chat-events: reply pieces join; a turn end settles the chat, returns it an
   assert.deepEqual(s.events.map((e) => [e.t, e.text]), [['user', 'hi'], ['agent', 'Hello']]);
   assert.equal(s.working, false);
   assert.deepEqual(calls, ['turn', 'usage', 'queue']);
-  // Older blocks (into) never reach the window: no turn counted, nothing removed.
+  // Older blocks (into) count no turn, set no shared model list and remove nothing; the other hooks still run.
   const old = chat(); calls.length = 0;
-  applyEvent(old, { conversation: 'c1', type: 'user', data: { text: 'before' }, at: 0 }, old, on);
-  applyEvent(old, { conversation: 'c1', type: 'deleted', data: {}, at: 0 }, old, on);
-  assert.deepEqual(calls, []);
+  const ev = (type, data) => applyEvent(old, { conversation: 'c1', type, data, at: 0 }, old, on);
+  ev('user', { text: 'before', macro: 'm1' });
+  ev('config', { modes: [{ id: 'default' }], model: { options: [{ value: 'a' }] } });
+  ev('update', { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'x' }] });
+  ev('turn-end', { stopReason: 'end_turn' });
+  ev('deleted', {});
+  assert.deepEqual(calls, ['macroList', 'modes', 'commands', 'usage', 'queue']);
+  calls.length = 0;
   applyEvent(s, { conversation: 'c1', type: 'deleted', data: {}, at: 3 }, undefined, on);
   assert.deepEqual(calls, ['deleted']);
 });
