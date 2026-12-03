@@ -1,10 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "O50: dependency updates arrive as PRs by themselves. Bot PRs merge by the same rule as any PR: CI green and a non-author verdict that read the changelog.",
+    "O50: dependency updates arrive as PRs by themselves. Since 2026-12-03 (owner: one PR per package, patch and minor merge on green CI with no reviewer) each npm package is its own PR, so a red one names the one package that broke and the rest still merge. Patch and minor PRs get the 'automerge' label and Renovate merges them once every required check is green; .github/workflows/bot-review.yaml posts the required 'review' status for them (only for Renovate's own commits that touch dependency files). Majors, the agent engines and the Node runtime keep the normal rule: CI green and a non-author verdict that read the changelog.",
     "One rule for every package Renovate offers: a version under 3 days old is held back. No branch and no PR is made for it; it is listed by name under 'Pending Status Checks' on the Dependency Dashboard issue until it is old enough.",
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
-    "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): patch and minor updates stay one PR per group and merge by the usual rule; each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major comes in one 'everything else (major)' PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
+    "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
     "Not covered: the age of packages pulled in underneath (the lockfile's transitive entries); Renovate does not pass the wait to pnpm. Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
   ],
   "extends": ["config:recommended"],
@@ -12,9 +12,10 @@
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "enabledManagers": ["npm", "github-actions"],
+  "platformAutomerge": false,
   "packageRules": [
     {
-      "description": "The agent engines (Claude and Codex adapters, the ACP SDK) come as one PR, checked at any time.",
+      "description": "The agent engines (Claude and Codex adapters, the ACP SDK) come as one PR, checked at any time, and never merge themselves: an upgrade re-records test/fixtures/acp/ and updates contracts.md.",
       "matchManagers": ["npm"],
       "matchPackageNames": [
         "@agentclientprotocol/claude-agent-acp",
@@ -24,14 +25,16 @@
       "groupName": "agent engines"
     },
     {
-      "description": "Every other npm package, the packageManager pnpm pin included, comes as a second PR.",
-      "matchManagers": ["npm"],
+      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). platformAutomerge is off so the repository's auto-merge setting stays as it is: Renovate merges on its next run.",
+      "matchUpdateTypes": ["minor", "patch"],
       "matchPackageNames": [
         "!@agentclientprotocol/claude-agent-acp",
         "!@agentclientprotocol/codex-acp",
-        "!@agentclientprotocol/sdk"
+        "!@agentclientprotocol/sdk",
+        "!node"
       ],
-      "groupName": "everything else"
+      "automerge": true,
+      "addLabels": ["automerge"]
     },
     {
       "description": "GitHub Actions come as one PR, weekly (Monday before 04:00).",

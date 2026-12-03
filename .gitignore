@@ -15,3 +15,4 @@ CONTEXT.md
 # (2026-11-03; the owner decides whether it ever ships).
 /apps/desktop/pets/cortana/
 eh-data/
+dependency-licenses.json

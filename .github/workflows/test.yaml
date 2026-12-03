@@ -108,8 +108,8 @@ jobs:
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
-      # Each check runs even when one before it failed, so one red names every problem. O232: dependency-licenses.json
-      # matches what is installed (Linux only: elsewhere optional platform packages read installed: false).
+      # Each check runs even when one before it failed, so one red names every problem. Licences: every installed package
+      # states a licence on scripts/licenses.mjs's allowed list (no frozen inventory, so dependency updates pass).
       - name: Type check
         run: pnpm check
       - name: Licence inventory

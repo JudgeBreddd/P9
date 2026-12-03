@@ -5,8 +5,28 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-// A package whose package.json has no license field: the licence its own file states, checked by hand.
-const overrides = { 'khroma@2.1.0': { license: 'MIT', file: 'license' } };
+// Dependency updates merge by themselves when CI is green (owner, 2026-12-03), so this checks rules, not a frozen list:
+// every installed package must state a licence and every licence must be on this list. A version bump never fails here;
+// a package that brings a licence not listed does, and adding it below is the owner's call (LICENSES.md says what ships).
+export const ALLOWED = new Set([
+  'MIT', 'MIT-0', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'BlueOak-1.0.0', 'Unlicense', 'CC0-1.0',
+  'CC-BY-4.0', 'Zlib', 'Python-2.0', 'OFL-1.1', 'MPL-2.0', 'EPL-2.0', 'LGPL-2.1+', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later',
+]);
+// A package whose package.json states no SPDX licence: the licence its own file states, checked by hand. Keyed by name, not
+// version, so a version bump keeps the decision. Anthropic's agent SDK (and its per-platform binaries) is under Anthropic's
+// own terms, run locally with the user's login and not redistributed (LICENSES.md).
+const overrides = { khroma: 'MIT' };
+const custom = name => name === '@anthropic-ai/claude-agent-sdk' || name.startsWith('@anthropic-ai/claude-agent-sdk-');
+
+// An SPDX expression passes when every AND term passes, or any OR term does; "(MPL-2.0 OR Apache-2.0)" passes on either.
+export function licenseAllowed(name, license) {
+  if (typeof license !== 'string' || !license.trim()) return false;
+  if (custom(name) && /^SEE LICENSE IN /.test(license)) return true;
+  const text = license.replace(/[()]/g, ' ').trim();
+  if (/\sAND\s/.test(text)) return text.split(/\s+(?:AND|OR)\s+/).every(term => ALLOWED.has(term.trim()));
+  return text.split(/\s+OR\s+/).some(term => ALLOWED.has(term.trim()));
+}
+
 export async function licenseInventory() {
   const listing = spawnSync('pnpm', ['list', '--depth', 'Infinity', '--json'], { cwd: root, encoding: 'utf8' });
   if (listing.status !== 0) throw new Error('dependency-list-failed');
@@ -19,7 +39,7 @@ export async function licenseInventory() {
         const key = name + '@' + dependency.version;
         const optional = field === 'optionalDependencies' || Object.hasOwn(manifest.optionalDependencies ?? {}, name);
         const prior = dependencies.get(key);
-        if (!prior) dependencies.set(key, { ...dependency, optional });
+        if (!prior) dependencies.set(key, { ...dependency, name, optional });
         else if (!optional) prior.optional = false;
         // pnpm lists a repeat as a childless deduped stub, which can come before the full entry: walk the full one.
         if (!walked.has(key) && !dependency.deduped) {
@@ -31,27 +51,27 @@ export async function licenseInventory() {
   }
   for (const item of JSON.parse(listing.stdout)) await collect(item);
   const records = [];
-  for (const [name, dependency] of [...dependencies].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [key, dependency] of [...dependencies].sort(([a], [b]) => a.localeCompare(b))) {
     let manifest;
     try { manifest = JSON.parse(await readFile(path.join(dependency.path, 'package.json'), 'utf8')); }
-    catch (error) { if (error.code === 'ENOENT' && dependency.optional) { records.push({ name, installed: false }); continue; } throw error; }
+    catch (error) { if (error.code === 'ENOENT' && dependency.optional) { records.push({ name: key, installed: false }); continue; } throw error; }
     const files = {};
     for (const file of (await readdir(dependency.path)).filter(f => /^(license|licence|copying|notice|ofl)(\.|$)/i.test(f)).sort()) {
       const data = await readFile(path.join(dependency.path, file));
       files[file] = createHash('sha256').update(data).digest('hex');
     }
-    const override = overrides[name];
-    if (override && typeof manifest.license === 'string') throw new Error('override-not-needed: ' + name);
-    if (override && !files[override.file]) throw new Error('override-file-missing: ' + name);
-    const license = override?.license ?? manifest.license;
-    if (typeof license !== 'string') throw new Error('missing-license: ' + name);
-    records.push({ name, license, files });
+    const license = typeof manifest.license === 'string' ? manifest.license : overrides[dependency.name];
+    records.push({ name: key, license, files });
   }
   return records;
 }
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const text = JSON.stringify(await licenseInventory(), null, 2) + '\n';
-  if (process.argv.includes('--write')) await writeFile(path.join(root, 'dependency-licenses.json'), text);
-  else if (text !== await readFile(path.join(root, 'dependency-licenses.json'), 'utf8')) throw new Error('license-inventory-changed');
-  console.log('PASS dependency license inventory: complete recursive installed graph and notice hashes');
+  const records = await licenseInventory();
+  const bad = records.filter(record => record.installed !== false && !licenseAllowed(record.name.replace(/@[^@]+$/, ''), record.license));
+  for (const record of bad) console.error('licence not allowed: ' + record.name + ' (' + (record.license ?? 'none stated') + ')');
+  // --write keeps a full inventory (installed graph, SPDX and notice hashes) for a release audit; it is not committed.
+  if (process.argv.includes('--write')) await writeFile(path.join(root, 'dependency-licenses.json'), JSON.stringify(records, null, 2) + '\n');
+  if (bad.length) process.exit(1);
+  console.log('PASS dependency licences: ' + records.length + ' installed packages, every licence allowed');
 }
