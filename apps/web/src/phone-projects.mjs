@@ -4,8 +4,8 @@
 // not listed. phone.ts keeps its rows and section look; this only decides the sections.
 let projects = [];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-// GET /projects on the phone's own listener. An older daemon without the route leaves the list flat, as before.
-export const loadPhoneProjects = (request) => request('/projects').then((r) => { projects = (r.projects ?? []).filter((p) => !p.archived); }, () => { projects = []; });
+// GET /projects on the phone's own listener. A failed read keeps the last good list rather than wiping it.
+export const loadPhoneProjects = (request) => request('/projects').then((r) => { projects = (r.projects ?? []).filter((p) => !p.archived); }, () => {});
 // listed: which chats the list shows at all; section(label, items, project): phone.ts's heading and rows. A project's
 // section is drawn with no chats too (O210: its heading opens its sprints, and a prepared sprint may have no chat yet);
 // Chats is '' when it has none.
@@ -15,6 +15,8 @@ export function phoneSections(conversations, listed, section) {
     + section('Chats', shown.filter((c) => !ids.has(c.project)));
 }
 export const projectName = (id) => projects.find((p) => p.id === id)?.name ?? '';
+// Active only when confirmed in the last good non-archived /projects list.
+export const projectActive = (id) => projects.some((p) => p.id === id);
 // O210 (plan A): a sprint's state on the phone's project sheet, and what its one button asks for. Start and Close stay
 // presses on the desktop (SECURITY.md § Start sprint, § Close sprint): the phone asks an agent of the project, which asks
 // the user in the chat (start_sprint, close_sprint). A closed sprint asks for nothing.
