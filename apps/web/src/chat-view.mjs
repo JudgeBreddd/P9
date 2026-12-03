@@ -4,7 +4,7 @@ import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent,
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
-import { applyEvent, toolUpdate, putLoose, toBox, mergeRun } from './chat-events.mjs';
+import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
 import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
@@ -307,7 +307,7 @@ const watchShots = (s, p) => { const h = p.querySelector('.hist'); if (!h) retur
   if (h.querySelector('img[data-shot]')) shots ??= import('./shots.mjs').then(m => { shots = m.installShots(renderChats); renderChats(); }, () => noLoad(s.id)); };
 // O73: a message another chat's agent sent names that chat: its title when it sent (fromTitle), else its title now, else
 // "a deleted chat"; P9's own notes say P9. Drawn apart from the user's own (data-from).
-const sentBy = (id, title) => esc(title || (id === 'p9' ? 'P9' : sess(id)?.title) || (typeof id === 'string' ? 'a deleted chat' : 'another chat'));
+const sentBy = (id, title) => esc(senderName(id, title, x => sess(x)?.title));
 function event(e, s) {
   switch (e.t) {
     // O109-repeat-visible: a message P9 resent after a restart (repeat: true) says so on its row, as the agent was told.
@@ -372,7 +372,6 @@ setInterval(() => {
 const busy = s => s.live ? s.state === 'running' && !s.pending && !!s.working : s.state === 'running' && !s.pending && (!!s.streaming || s.events.some(e => e.t === 'tool' && e.status === 'in_progress'));
 // Only a chat's latest TAIL steps are drawn (the window lagged and froze; one redraw of a 25,000-event
 // chat built 31 MB of HTML in about 170 ms, and live chats redraw on every batch). "Show earlier" adds TAIL more.
-const TAIL = 200;
 // Each drawn block carries its event's own key, so paint()'s morph pairs old and new blocks by event, not by place.
 // Paired by place, a window sliding by one step (or a block added or removed above) rewrites every block with its
 // neighbour's content, which drops the reader's selection or moves it to another paragraph. Not the index: it shifts
@@ -1203,39 +1202,15 @@ function history(s, until = outer.liveChat.cursor) {
   return (s.loading = job);
 }
 // P20 on the desktop: a chat loads with its newest TAIL blocks (the daemon's ledger.tail), not its whole history, which
-// over a remote's ssh link took minutes. s.more is the first cursor loaded when older events were left out; s.early, the
-// older events that came along anyway (cards, the latest mode, plan and commands), so Show earlier does not add them twice.
-// A daemon without tail sends no more, and the chat loads whole, as before.
-// ponytail: those early events show above the loaded blocks, not in their place, as on the phone.
-function tailed(s, body) {
-  const from = body.more?.[s.id];
-  s.more = from;
-  s.early = new Set([...(s.early ?? []), ...(from === undefined ? [] : body.events.filter(e => e.conversation === s.id && e.cursor < from).map(e => e.cursor))]);
-}
+// over a remote's ssh link took minutes; Show earlier reads the page before (chat-events.mjs: tailed, prependPage).
+// ponytail: the early events show above the loaded blocks, not in their place, as on the phone.
 async function earlier(s) {
-  const from = s.more, r = await window.p9.chat('events', { after: 0, only: [s.id], until: from - 1, tail: TAIL });
+  const from = s.more, r = await window.p9.chat('events', earlierAsk(s));
   // O251: a jump meanwhile made the chat a stub and read it again from its newest blocks; this page would skip what lies between.
   if (r.status !== 200 || s.more !== from) return;
   const old = { ...liveSession(s.id, s.agent, s.title, s.folder, 0), queue: [] };
-  for (const ev of r.body.events) if (!s.early?.has(ev.cursor)) try { applyChat(ev, old); } catch {}
-  // O267b: updates whose call was not loaded yet (s.loose, oldest first: this page's, then the newer ones) go on the
-  // call's row here, before the repeat's below, so they apply in the order they came; the rest wait for an older page.
-  const loose = new Map(old.loose ?? []);
-  for (const [id, l] of s.loose ?? []) loose.set(id, [...(loose.get(id) ?? []), ...l]);
-  for (const e of old.events) { const l = e.t === 'tool' && loose.get(e.id); if (!l) continue; loose.delete(e.id); putLoose(e, l); }
-  s.loose = loose;
-  // O266: a call sent again after a compaction can have its first on this page and its second below: one row, where it
-  // first ran. The newer row came from the repeated call, which the live rules skip, so only its own updates (ups) go on
-  // the older row, by the live rule (toolUpdate); what the repeated call alone carried is not added.
-  const below = new Map(s.events.filter(e => e.t === 'tool' && e.id != null).map(e => [e.id, e]));
-  old.events = old.events.map(e => {
-    const n = e.t === 'tool' && below.get(e.id); if (!n) return e;
-    s.events.splice(s.events.indexOf(n), 1);
-    const row = { ...e, ups: [...(e.ups ?? []), ...(n.ups ?? [])] };
-    for (const d of n.ups ?? []) toolUpdate(row, d);
-    return row;
-  });
-  s.events = [...old.events, ...s.events];
+  for (const ev of earlierEvents(s, r.body)) try { applyChat(ev, old); } catch {}
+  prependPage(s, old);
   tailed(s, r.body);
 }
 // A2 step 3: the open edit (s.hedit) against one live event, in stream order. Its own save's held-text (its op) closes it (saved);

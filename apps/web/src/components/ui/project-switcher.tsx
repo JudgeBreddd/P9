@@ -39,7 +39,8 @@ export function ProjectSwitcher({
   value: string
   projects: SwitcherProject[]
   onValueChange: (projectId: string) => void
-  onAddProject: () => void
+  // No Add project row without it (the live chats, until it is wired to the daemon).
+  onAddProject?: () => void
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -87,17 +88,19 @@ export function ProjectSwitcher({
               No projects found.
             </CommandEmpty>
             <CommandGroup>
-              <CommandItem
-                value="Add project"
-                onSelect={() => {
-                  onAddProject()
-                  setOpen(false)
-                }}
-                className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px] text-ring"
-              >
-                <PlusIcon className="size-3.5 shrink-0" />
-                <span>Add project</span>
-              </CommandItem>
+              {onAddProject && (
+                <CommandItem
+                  value="Add project"
+                  onSelect={() => {
+                    onAddProject()
+                    setOpen(false)
+                  }}
+                  className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px] text-ring"
+                >
+                  <PlusIcon className="size-3.5 shrink-0" />
+                  <span>Add project</span>
+                </CommandItem>
+              )}
             </CommandGroup>
             <CommandSeparator />
             <CommandGroup>

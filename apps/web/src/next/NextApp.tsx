@@ -44,6 +44,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
 import { createSeededFakeStore } from "./fake-store.mjs"
+import { createLiveStore } from "./live-store.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -91,6 +92,11 @@ type ChatThread = {
   archived: boolean
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   messages: ChatMessage[]
+  loading?: boolean
+  loadError?: string | null
+  more?: boolean
+  earlierError?: string | null
+  pages?: number
 }
 
 function readSavedSidebarWidth(): number {
@@ -130,14 +136,22 @@ const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = 
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
 
+// In the app (the window's bridge is there) the chats are live; in a plain browser and the layout tests, the fake store.
+function makeStore(): ReturnType<typeof createSeededFakeStore> {
+  const fake = createSeededFakeStore()
+  return (window as { p9?: { chat?: unknown } }).p9?.chat ? createLiveStore(fake).start() : fake
+}
+
 export default function NextApp() {
   const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
-  if (!storeRef.current) storeRef.current = createSeededFakeStore()
+  if (!storeRef.current) storeRef.current = makeStore()
   const store = storeRef.current
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
     const unsub = store.subscribe(setSnap)
+    // What the store took before this effect ran (a live daemon can answer before the first paint) is read once here.
+    setSnap(store.getState())
     return () => { unsub() }
   }, [store])
 
@@ -209,6 +223,10 @@ export default function NextApp() {
   const colAnimTimer = React.useRef<number | null>(null)
 
   const chats = snap.chats as ChatThread[]
+  // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
+  const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
+  // Live: chats come from the daemon, and what is not wired to it yet (New chat, Add project) is not offered.
+  const isLive = "live" in snap
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
@@ -231,10 +249,23 @@ export default function NextApp() {
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
 
+  // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
+  // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
+  const followRef = React.useRef(true)
+  // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
+  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  React.useLayoutEffect(() => {
+    followRef.current = true
+    earlierRef.current = null // a page still loading for the chat left behind does not move this one
+  }, [activeChat?.id, snap.focus])
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [activeChat?.id, messageCount, snap.focus])
+    // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
+    // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
+    const pressed = earlierRef.current
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
+    else if (el && followRef.current) el.scrollTop = el.scrollHeight
+  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -323,8 +354,10 @@ export default function NextApp() {
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
   const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
-  const workingThreads = visibleChats.filter((c) => !c.archived && c.state === "running")
-  const settledThreads = visibleChats.filter((c) => !c.archived && c.state !== "running")
+  // Working: a run going, or an ask waiting for you.
+  const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
+  const workingThreads = visibleChats.filter((c) => !c.archived && busy(c))
+  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c))
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
   const replyAuthor = () => {
@@ -337,7 +370,8 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
-    store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    // A live chat takes no message from /next yet (PR 3): the draft stays in the box.
+    if (!store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })) return
     patchDraft(() => ({ text: "", chips: [] }))
     store.sendMessage(
       activeChat.id,
@@ -363,37 +397,43 @@ export default function NextApp() {
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
-      <Button
-        type="button"
-        variant="default"
-        size="sm"
-        onClick={() => {
-          const targetProject =
-            snap.selectedProjectId === "all"
-              ? snap.projects[0]
-              : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
-          store.addChat({
-            title: "New chat",
-            projectId: targetProject?.id ?? "proj-p9",
-            projectName: targetProject?.name ?? "P9 · Event Horizon",
-          })
-          setPage(null)
-          setMobileDrawer(null)
-        }}
-        className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-      >
-        <PlusIcon className="size-4" />
-        New chat
-      </Button>
+      {!isLive && (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          onClick={() => {
+            const targetProject =
+              snap.selectedProjectId === "all"
+                ? snap.projects[0]
+                : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+            store.addChat({
+              title: "New chat",
+              projectId: targetProject?.id ?? "proj-p9",
+              projectName: targetProject?.name ?? "P9 · Event Horizon",
+            })
+            setPage(null)
+            setMobileDrawer(null)
+          }}
+          className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          <PlusIcon className="size-4" />
+          New chat
+        </Button>
+      )}
 
       <ProjectSwitcher
         value={snap.selectedProjectId}
         projects={snap.projects}
         onValueChange={(id) => store.setSelectedProject(id)}
-        onAddProject={() => {
-          const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
-          store.setSelectedProject(created.id)
-        }}
+        onAddProject={
+          isLive
+            ? undefined
+            : () => {
+                const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
+                store.setSelectedProject(created.id)
+              }
+        }
       />
 
       <SidebarNav
@@ -660,6 +700,10 @@ export default function NextApp() {
           <div
             ref={threadScrollRef}
             data-slot="thread-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget
+              followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+            }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
           >
           <div
@@ -696,7 +740,24 @@ export default function NextApp() {
                 </Button>
               </div>
             ) : (
-              (activeChat?.messages ?? []).map((msg) => {
+              <>
+              {activeChat?.more && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-slot="show-earlier"
+                  onClick={() => {
+                    const el = threadScrollRef.current
+                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, pages: activeChat.pages }
+                    ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
+                  }}
+                  className="self-center text-muted-foreground"
+                >
+                  Show earlier
+                </Button>
+              )}
+              {(activeChat?.messages ?? []).map((msg) => {
                 if (msg.role === "steps") {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
@@ -715,7 +776,7 @@ export default function NextApp() {
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
-                          You{msg.time ? ` · ${msg.time}` : ""}
+                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                         {msg.attached && msg.attached.length > 0 && (
@@ -763,7 +824,8 @@ export default function NextApp() {
                     )}
                   </div>
                 )
-              })
+              })}
+            </>
             )}
             </div>
           </div>
@@ -785,6 +847,13 @@ export default function NextApp() {
               data-slot="dock-column"
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
+              {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
+                  drawn stays), this chat still loading, or Show earlier's read failed. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError) && (
+                <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
+                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? "Loading this chat…"}
+                </div>
+              )}
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}
