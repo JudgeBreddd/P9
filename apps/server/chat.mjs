@@ -620,7 +620,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // Streamed text arrives a few tokens per update; storing each one flooded the ledger (thousands of events a minute) and
   // every window fell behind. A run of text chunks of one chat (same kind and shape) is held up to CHUNK_MS and stored as
   // one event; any other event of that chat writes the held run first, so nothing is lost or reordered.
-  const heldChunks = new Map(); // conversation -> { data, shape, text, timer }
+  const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the run's text as JSON, as trim() measures
   const chunkShape = (type, data) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk')
     && data.content?.type === 'text' && typeof data.content.text === 'string' && !data.content.text.startsWith('Warning: ') && !data.truncated
     ? JSON.stringify({ ...data, content: { ...data.content, text: '' } }) : null; // a warning stays its own event: the window draws it apart
@@ -631,13 +631,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   const emit = (conversation, type, data = {}, also) => {
-    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation);
-    if (shape && held?.shape === shape && held.text.length + data.content.text.length <= MAX_EVENT / 2) { held.text += data.content.text; return; }
+    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), size = shape ? JSON.stringify(data.content.text).length : 0;
+    // A run stays under half of MAX_EVENT as stored JSON, so the merged event never needs trim().
+    if (shape && held?.shape === shape && held.size + size <= MAX_EVENT / 2) { held.text += data.content.text; held.size += size; return; }
     flushChunks(conversation);
     if (!shape) return write(conversation, type, data, also);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
     timer.unref?.();
-    heldChunks.set(conversation, { data, shape, text: data.content.text, timer });
+    heldChunks.set(conversation, { data, shape, text: data.content.text, size, timer });
   };
   const write = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
@@ -1998,6 +1999,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+      flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
