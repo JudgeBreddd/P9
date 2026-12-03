@@ -141,7 +141,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
     btn.parentElement.appendChild(probe);
     const want = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    return getComputedStyle(btn).backgroundColor === want;
+    return want !== 'rgba(0, 0, 0, 0)' && getComputedStyle(btn).backgroundColor === want; // a missing token is no red
   };
   await page.waitForFunction(red, null, { timeout: 2000 }).catch(async () => {
     const got = await page.evaluate(() => { const b = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]'); return b ? getComputedStyle(b).backgroundColor : 'no Stop button'; });
