@@ -36,6 +36,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     } });
   }
   if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') {
+    if (msg.method === 'session/new' && existsSync('fail-new')) return send({ id: msg.id, error: { code: -32000, message: 'new session failed' } });
     if (msg.params?.sessionId) sessionId = msg.params.sessionId;
     return send({ id: msg.id, result: { sessionId, configOptions: configOptions() } });
   }
@@ -50,7 +51,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   }
   if (msg.method === 'session/prompt') {
     const said = text(msg.params?.prompt ?? []);
-    const reply = `${v2 ? 'v2' : 'v1'}:mode=${mode}:model=${model}:effort=${effort}:${said}`;
+    const reply = `${v2 ? 'v2' : 'v1'}:mode=${process.argv.includes('--dangerously-skip-permissions') ? 'skip:' : ''}${mode}:model=${model}:effort=${effort}:${said}`;
     if (v2) {
       update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
       send({ id: msg.id, result: { messageId: 'u1' } });

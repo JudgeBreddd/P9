@@ -102,8 +102,8 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   const ctx = all.find((e) => e.type === 'update' && e.data.sessionUpdate === 'usage_update')?.data;
   assert.deepEqual({ used: ctx?.used, size: ctx?.size }, { used: 18667, size: 1048576 });
 
-  // Review 670 #6: the window is offered only the modes agy's session listed (this fake, like agy 1.5.22 here, lists no auto).
-  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits']);
+  // The window is offered only the modes agy's session listed, plus its start-only Bypass permissions mode.
+  assert.deepEqual((await call(instance, '/agents')).body.agents.find((a) => a.id === 'agy').modes.map((m) => m.name), ['Plan', 'Default', 'Accept edits', 'Bypass permissions']);
 
   // Change effort (thought_level) and mode via P9's prompt body, then verify both took effect on the second turn.
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'second-v2', mode: 'Plan', config: { thought_level: 'high' } })).status, 202);
@@ -116,6 +116,86 @@ test('agy: ACP v2 runs models, effort (thought_level), modes, usage_update and c
   assert.equal(usage.status, 200);
   assert.ok(usage.body.contexts.some((c) => c.conversation === id && c.provider === 'agy' && c.used === 18667 && c.size === 1048576), JSON.stringify(usage.body.contexts));
   assert.ok(usage.body.totals.cachedTokens >= 900, JSON.stringify(usage.body.totals));
+});
+
+test('agy: Bypass permissions launches with flag in Unrestricted mode, retires on protection or lock, rechecks before spawn, and survives a failed first start', async (t) => {
+  const instance = await start(t);
+  const chat = async () => (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  const errorOf = async (id, after = 0) => (await until(instance, (e) => e.conversation === id && e.type === 'error' && e.cursor > after, after)).hit.data.message;
+
+  // File protection is on (not Unrestricted): refused before anything starts.
+  const guarded = await chat();
+  const no = await call(instance, `/chat/${guarded}/prompt`, 'POST', { text: 'x', mode: 'Bypass permissions' });
+  assert.deepEqual([no.status, no.body.error], [409, 'bypass-refused']);
+  assert.match(await errorOf(guarded), /needs Unrestricted mode/);
+
+  await call(instance, '/file-protection', 'POST', { on: false });
+
+  // First message: agy gets --dangerously-skip-permissions, keeps it, and refuses switching away.
+  const id = await chat();
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'go', mode: 'Bypass permissions' })).status, 202);
+  const first = await until(instance, (e) => e.conversation === id && e.type === 'turn-end');
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'again', mode: 'Bypass permissions' })).status, 202);
+  const second = await until(instance, (e) => e.conversation === id && e.type === 'turn-end', first.cursor);
+  const left = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'leave', mode: 'Default' });
+  assert.deepEqual([left.status, left.body.error], [409, 'bypass-refused']);
+  const all = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
+  assert.ok(says(all).some((s) => s.includes('mode=skip:default:') && s.endsWith(':go')), JSON.stringify(says(all)));
+  assert.ok(says(all).some((s) => s.includes('mode=skip:') && s.endsWith(':again')), JSON.stringify(says(all)));
+  assert.equal(all.findLast((e) => e.type === 'mode')?.data.mode, 'bypass');
+
+  // Turning File protection back on stops the running bypass chat and refuses new prompts.
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
+  const stoppedProtect = await until(instance, (e) => e.conversation === id && e.type === 'stopped', second.cursor);
+  assert.equal((await call(instance, '/chat')).body.conversations.find((c) => c.id === id)?.state, 'stopped');
+  const blockedProtect = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'after protect' });
+  assert.deepEqual([blockedProtect.status, blockedProtect.body.error], [409, 'bypass-refused']);
+
+  // Turning File protection off again lets the bypass chat resume with its flag; turning Agent lock on stops it too.
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'resumed' })).status, 202);
+  const resumed = await until(instance, (e) => e.conversation === id && e.type === 'turn-end', stoppedProtect.cursor);
+  const afterResume = (await call(instance, '/chat/events?after=' + stoppedProtect.cursor)).body.events.filter((e) => e.conversation === id);
+  assert.ok(says(afterResume).some((s) => s.includes('mode=skip:') && s.endsWith(':resumed')), JSON.stringify(says(afterResume)));
+
+  assert.equal((await call(instance, '/agent-lock', 'POST', { on: true })).status, 200);
+  await until(instance, (e) => e.conversation === id && e.type === 'stopped', resumed.cursor);
+  assert.equal((await call(instance, '/chat')).body.conversations.find((c) => c.id === id)?.state, 'stopped');
+  const blockedLock = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'after lock' });
+  assert.deepEqual([blockedLock.status, blockedLock.body.error], [409, 'bypass-refused']);
+  assert.equal((await call(instance, '/agent-lock', 'POST', { on: false })).status, 200);
+
+  // A chat that already started normally cannot switch to Bypass permissions.
+  const later = await chat();
+  assert.equal((await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'plain', mode: 'Default' })).status, 202);
+  await until(instance, (e) => e.conversation === later && e.type === 'turn-end');
+  const late = await call(instance, `/chat/${later}/prompt`, 'POST', { text: 'now bypass', mode: 'Bypass permissions' });
+  assert.deepEqual([late.status, late.body.error], [409, 'bypass-refused']);
+  assert.match(await errorOf(later), /only before a chat's first message/);
+
+  // A failed first start does not use up the one chance to pick Bypass permissions.
+  await writeFile(path.join(instance.workspace, 'fail-new'), '');
+  const retried = await chat();
+  const failed = await call(instance, `/chat/${retried}/prompt`, 'POST', { text: 'first fail', mode: 'Default' });
+  assert.equal(failed.status, 502, failed.text);
+  await rm(path.join(instance.workspace, 'fail-new'));
+  assert.equal((await call(instance, `/chat/${retried}/prompt`, 'POST', { text: 'now bypass works', mode: 'Bypass permissions' })).status, 202);
+  await until(instance, (e) => e.conversation === retried && e.type === 'turn-end');
+  const retriedEvents = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === retried);
+  assert.ok(says(retriedEvents).some((s) => s.includes('mode=skip:') && s.endsWith(':now bypass works')), JSON.stringify(says(retriedEvents)));
+});
+
+test('agy: Bypass permissions rechecks Unrestricted right before spawn after async awaits', async (t) => {
+  const instance = await start(t, { P9_NOTE_MS: '400' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  const sending = call(instance, `/chat/${id}/prompt`, 'POST', { text: 'race', mode: 'Bypass permissions' });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
+  const res = await sending;
+  assert.deepEqual([res.status, res.body.error], [409, 'bypass-refused']);
+  const events = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
+  assert.equal(events.some((e) => e.type === 'connected' || e.type === 'turn-end'), false, 'never spawned or ran with bypass flag');
 });
 
 test('agy: automatic fallback to ACP v1 when server answers protocolVersion 1 or refuses v2', async (t) => {

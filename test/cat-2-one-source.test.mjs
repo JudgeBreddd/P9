@@ -32,21 +32,26 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   try {
     assert.equal(typeof security.fillAgents, 'function', 'security.mjs fills the modes from GET /agents');
     // The catalog renames Claude's Auto and Bypass permissions: the window has no copy of the old names left to refuse them by.
-    const renamed = publicAgents().agents.map((a) => a.id !== 'claude' ? a : { ...a, auto: 'Auto pilot', first: 'Auto pilot',
-      modes: a.modes.map((m) => ({ ...m, name: { Auto: 'Auto pilot', 'Bypass permissions': 'Skip asking' }[m.name] ?? m.name })) });
+    const renamed = publicAgents().agents.map((a) => ({ ...a, ...(a.id === 'claude' && { auto: 'Auto pilot', first: 'Auto pilot' }),
+      modes: a.modes.map((m) => ({ ...m, name: (a.id === 'claude' ? { Auto: 'Auto pilot', 'Bypass permissions': 'Skip asking' } : { 'Bypass permissions': 'Skip asking' })[m.name] ?? m.name })) }));
     security.fillAgents(renamed);
     assert.ok(helpers.modes.claude.includes('Skip asking') && helpers.modes.claude.includes('Auto pilot'), 'the renamed modes are offered and pass the mode check');
     assert.ok(!helpers.modes.claude.includes('Bypass permissions'), 'the old name is gone');
     assert.equal(helpers.AUTO.claude, 'Auto pilot', 'a new chat starts in the catalog\'s auto mode');
     assert.equal(security.LOOSEST.claude, 'Skip asking', 'Unrestricted mode starts in the renamed tier-4 mode');
+    assert.equal(security.LOOSEST.agy, undefined, 'an eligible-only tier-4 mode is never auto-picked as loosest');
     assert.ok(helpers.LOOSE['Skip asking'] && !('Bypass permissions' in helpers.LOOSE), 'the renamed mode warns; the old name does not linger');
     // The real catalog: every table equals it, the built-in warnings keep their words.
     security.fillAgents(publicAgents().agents);
     for (const a of publicAgents().agents) {
       assert.deepEqual(helpers.modes[a.id], a.modes.map((m) => m.name));
       assert.equal(helpers.AUTO[a.id], a.first); // r4 1: the window's first mode (AGY: Default, not its workers' auto)
-      assert.equal(security.LOOSEST[a.id], a.modes.find((m) => m.tier === 4)?.name);
+      assert.equal(security.LOOSEST[a.id], a.modes.find((m) => m.tier === 4 && !m.only)?.name);
     }
+    assert.equal(security.modeAllowed('agy', 'Bypass permissions', { unrestricted: true, started: false }), true);
+    assert.equal(security.modeAllowed('agy', 'Bypass permissions', { unrestricted: false, started: false }), false);
+    assert.equal(security.modeAllowed('agy', 'Bypass permissions', { unrestricted: true, started: true }), false);
+    assert.equal(security.modeAllowed('agy', 'Default', { unrestricted: false, started: true }), true);
     assert.equal(helpers.LOOSE['Bypass permissions'], helpers.LOOSE_SAID['Bypass permissions']);
     // An older server's answer names no modes: none offered, and the page does not stop there.
     security.fillAgents([{ id: 'claude', name: 'Claude' }]);

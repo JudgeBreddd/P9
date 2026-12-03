@@ -979,6 +979,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (rev !== undefined && rev !== protectRev) return c.json({ on: protection(), rev: protectRev });
     ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
     setProtection(on); protectRev = randomUUID();
+    if (on) await chat.retireBypass();
     return c.json({ on: protection(), rev: protectRev });
   });
   // The Mission edit form (mission-editor.mjs), desktop only: names and icons of buttons, apps, links and sections, through the

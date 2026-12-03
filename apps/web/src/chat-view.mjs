@@ -4,7 +4,7 @@ import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent,
 import { pinned, applyCard, isReport, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey, diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
+import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE, MODE_ONLY, modeAllowed } from './security.mjs'; import { NOT_USE, partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
@@ -412,7 +412,7 @@ const planOn = s => { const p = pickerOf(s, 'collab'); return !!p && pickVal(s, 
 // The modes are the catalog's (helpers modes, CAT-2); MENU_FIRST only puts the ones it names first, so a mode it does not
 // know is still offered, after them. Codex's Plan is not a catalog mode (MENU_LAST), so it is added last.
 const MENU_FIRST = { claude: ['Manual', 'Auto', 'Accept edits', 'Plan'] }, MENU_LAST = { codex: ['Plan'] };
-const modeMenu = a => [...partOrder(MENU_FIRST[a], modes[a] ?? []), ...(MENU_LAST[a] ?? [])];
+const modeMenu = s => [...partOrder(MENU_FIRST[s.agent], (modes[s.agent] ?? []).filter(m => modeAllowed(s.agent, m, { unrestricted: outer.agentLock === false && outer.fileProtect === false, started: started(s) }))), ...(MENU_LAST[s.agent] ?? [])];
 const modeNow = s => planOn(s) ? 'Plan' : s.mode;
 const modeShown = s => s.modeNext || modeNow(s);
 function setMode(s, m) {
@@ -448,7 +448,7 @@ const agentMenu = s => '<div class="hd eyebrow">Agent</div>' + Object.keys(modes
   + (started(s) ? `<p class="pm-note muted">${STAYS}</p>` : '');
 function pillMenuHtml(s, kind) {
   if (kind === 'Agent') return agentMenu(s);
-  if (kind === 'Mode') { const now = modeShown(s), noPlan = s.live && s.agent === 'codex' && !pickerOf(s, 'collab') && 'Codex has not offered its plan mode in this chat yet'; return '<div class="hd eyebrow">Mode</div>' + modeMenu(s.agent).map(m => mi(m, m === now, `data-mode="${esc(m)}"`, m === 'Plan' && noPlan)).join(''); }
+  if (kind === 'Mode') { const now = modeShown(s), noPlan = s.live && s.agent === 'codex' && !pickerOf(s, 'collab') && 'Codex has not offered its plan mode in this chat yet'; return '<div class="hd eyebrow">Mode</div>' + modeMenu(s).map(m => mi(m, m === now, `data-mode="${esc(m)}"`, m === 'Plan' && noPlan)).join(''); }
   if (kind === 'Effort') { const p = pickerOf(s, 'effort'); return '<div class="hd eyebrow">Effort</div>' + radio(effortList(s), p ? pickVal(s, p) : s.effort, `data-pick="${esc(p?.id ?? '')}"`, p && s, p?.id); }
   const m = modelList(s);
   if (s.profile) return `<div class="hd eyebrow">${esc(s.profile.name)}</div>` + radio(m.options, m.current, 'data-model') + `<p class="pm-note muted" data-list-note>${s.profile.gone ? 'This profile was removed in Settings, so this chat can be read but not continued.' : started(s) ? 'This chat runs on this model only. Start a new chat for another one.' : 'Choose a model before the first message.'}</p>`;
@@ -508,7 +508,7 @@ function refreshPill() {
 // (looseOk, red); the last pick is kept per agent for new chats (startMode), Codex's Plan is not a sandbox mode so it is not.
 async function pickMode(s, m) {
   if (LOOSE[m] && !localStorage.getItem('p9-mode-ok:' + m) && !await outer.looseOk(s.agent, m)) return;
-  if (modes[s.agent]?.includes(m)) localStorage.setItem('p9-mode:' + s.agent, m);
+  if (modes[s.agent]?.includes(m) && !MODE_ONLY[s.agent]?.[m]) localStorage.setItem('p9-mode:' + s.agent, m);
   applyMode(s, m); renderChats();
 }
 // A mode for one chat, from its pill or from Unrestricted (MC-4): mid-turn it is queued for the turn's end; Codex's Plan goes off.

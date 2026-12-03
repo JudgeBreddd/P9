@@ -33,7 +33,7 @@ import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, LAUNCH, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1247,7 +1247,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // O273: the no-write mode (the lock's, a solo turn's) is taken as set only when the answer names it; one the answer does
   // not name is a set that failed, so every path that waits on it (start, toggle, prompt) treats it so. Any other mode the
   // answer leaves out is taken as the one asked for. So session.mode is NARROW only once the agent has confirmed it.
-  const setMode = (session, provider, value = modeFor(provider), tell = true, ms) => setOption(session, 'mode', value, (result) => {
+  const launchOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('launch:' + id)?.value ?? null;
+  // Launch-flag mode (Bypass permissions) is fixed for the chat's life: setMode only reports it and refuses switching away.
+  const setMode = (session, provider, value = session.launch && loose() ? session.launch : modeFor(provider), tell = true, ms) =>
+    session.launch || value === LAUNCH[provider]?.value
+      ? value === session.launch && loose() ? Promise.resolve((session.mode = value, tell && tellMode(session, provider)))
+        : Promise.reject(new Error('Bypass permissions is set only when the chat starts in Unrestricted mode.'))
+      : setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
     if (value === NARROW[provider] && named !== value) { session.mode = named; throw new Error('The agent did not confirm its no-write mode.'); }
     session.mode = named ?? value;
@@ -1333,9 +1339,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
-  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]
+  const command = (provider, launch) => [...(adapterOverride ? [process.execPath, adapterOverride, provider]
     : ADAPTER[provider] ? [process.execPath, adapterEntry(provider)]
-    : [BINARY[provider], ...ACP_ARGS[provider]];
+    : [BINARY[provider], ...ACP_ARGS[provider]]), ...(launch ? [LAUNCH[provider].flag] : [])];
   // O47 (option B): the lists are read fresh once per daemon run, the first time a window or phone
   // asks for them, with no chat: start the agent, open a session, read its lists, end it. No prompt is ever sent, so no
   // model is called. Not while the agent lock is on. A failure (signed out, offline, slow) is quiet: the kept list stays
@@ -1485,7 +1491,17 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return result;
   }
 
-  async function connect(conversation) {
+  // Shared retire path for both File protection and Agent lock: stop every live bypass chat when Unrestricted turns off.
+  async function retireBypass() {
+    if (loose()) return;
+    await Promise.all([...live].map(async ([id, session]) => {
+      if (!session.launch || session.stopping) return;
+      emit(id, 'error', { message: 'Stopped: Bypass permissions needs Unrestricted mode (agent lock and File protection off).' });
+      await stopConversation(id);
+    }));
+  }
+
+  async function connect(conversation, launch = false) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
@@ -1502,7 +1518,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const env = { ...ENV[conversation.provider], ...(tmp && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
-    const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    // Recheck Unrestricted synchronously right before spawning (zero awaits between here and launchTree).
+    if (launch && !loose()) {
+      emit(conversation.id, 'error', { message: 'Bypass permissions needs Unrestricted mode (agent lock and File protection off).' });
+      setState(conversation.id, 'stopped');
+      emit(conversation.id, 'stopped', { result: 'stopped' });
+      throw Object.assign(new Error('bypass-refused'), { status: 409, reason: 'bypass-refused' });
+    }
+    const proc = launchTree(command(conversation.provider, launch), workspace, { instance, scope: true, env });
     // #653: on Linux a chat without its scope runs in the daemon's own cgroup, with no 4 GB cap, so a runaway tool can freeze
     // P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && !proc.unit && !uncapped.has(conversation.id)) {
@@ -1512,7 +1535,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
+    const session = { id: conversation.id, provider: conversation.provider, ...(launch && { launch: LAUNCH[conversation.provider].value }), account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
     const mcpServers = () => (!socketPath ? []
@@ -1675,8 +1698,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (session.models) emit(conversation.id, 'config', configOf(session));
       } else {
         const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
+        if (launch && !loose()) throw Object.assign(new Error('bypass-refused'), { status: 409, reason: 'bypass-refused' });
         session.sessionId = created.sessionId;
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
+        if (launch) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('launch:' + conversation.id, LAUNCH[conversation.provider].value);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
         // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
         await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
@@ -1685,6 +1710,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         models(session, conversation.id, created.configOptions);
         session.fresh = false;
       }
+      if (launch && !loose()) throw Object.assign(new Error('bypass-refused'), { status: 409, reason: 'bypass-refused' });
       if (!session.stopping) setState(conversation.id, 'running');
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
       return session;
@@ -1696,6 +1722,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       proc.child.stdin.end();
       await Promise.race([session.exited, wait(1000)]);
       const result = await endTree(proc);
+      if (error?.reason === 'bypass-refused') {
+        emit(conversation.id, 'error', { message: 'Bypass permissions needs Unrestricted mode (agent lock and File protection off).' });
+        settle(conversation.id, proc, result);
+        emit(conversation.id, 'stopped', { result });
+        throw error;
+      }
       // Review 670 #2, r3 2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary. A start that failed
       // because it is missing says so plainly, on the failed start's own path (no lookup before the start, so nothing waits there).
       // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).
@@ -2082,6 +2114,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // while this write is still the last one; a newer write meanwhile makes it rev: null (changed after, not to put back).
       const mine = lockRev = randomUUID(); locked = on;
       db.prepare("INSERT INTO prefs (key, value) VALUES ('agent-lock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(locked ? 'on' : 'off');
+      if (locked) await retireBypass();
       await Promise.all([...live].map(async ([id, session]) => {
         if (!session.sessionId || session.stopping) return; // still starting: connect reads the new value itself
         if (locked) for (const [request, pending] of session.pending) if (pending.kind === 'approval') {
@@ -2099,6 +2132,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       }));
       return { status: 200, on: locked, rev: lockRev === mine ? mine : null };
     },
+    retireBypass,
     // Most recently used first, for the desktop's History and the phone. used: the chat's newest event,
     // not counting NOT_USE (protocol): the stops a close, an exit or a restart write, a move, rename or archive, nor the created event (its time is a later Date.now()
     // than the row's, so an unsent chat's used is exactly created); sent: a message was ever sent (History leaves out
@@ -2114,6 +2148,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // How many chats have a turn running: the idle watch and the update's turn wait ask only this (finding 12).
     turning: () => db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE state = 'turn'").get().n,
     list: (plans = new Map()) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
+        session IS NOT NULL AS started,
         COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1), created) AS used,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
@@ -2128,7 +2163,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
       // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule, digest() in
       // phone.ts), so the phone's list says Needs you for a chat whose events it has not read.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, started: c.started === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
@@ -2261,6 +2296,17 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };
       }
+      if (!notes.has(body)) {
+        // Launch-flag mode (Bypass permissions): allowed only before a chat's first successful start in Unrestricted mode, and fixed for life.
+        const bypass = LAUNCH[conversation.provider], liveSession = live.get(id), wantsBypass = Boolean(bypass) && MODES[conversation.provider][body.mode] === bypass?.value;
+        const isBypass = Boolean(bypass) && (liveSession ? liveSession.launch === bypass.value : launchOf(id) === bypass.value);
+        const hasStarted = Boolean(liveSession || conversation.session);
+        const noBypass = wantsBypass && !isBypass ? (!loose() ? 'Bypass permissions needs Unrestricted mode (agent lock and File protection off).'
+            : hasStarted ? 'Bypass permissions is set only before a chat\'s first message. Start a new chat for it.' : null)
+          : isBypass && !loose() ? 'This chat runs with Bypass permissions, which needs Unrestricted mode (agent lock and File protection off).'
+          : isBypass && body.mode !== undefined && !wantsBypass ? 'This chat runs with Bypass permissions for its whole life. Start a new chat for another mode.' : null;
+        if (noBypass) { release(); emit(id, 'error', { message: noBypass }); return refused(409, 'bypass-refused'); }
+      }
       if (idle && conversation.state === 'turn') { release(); return refused(409, 'turn-running'); }
       if (conversation.state === 'turn') {
         const session = live.get(id);
@@ -2300,6 +2346,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       }
       // No turn running: a note starts none. A chat that moved to another machine reads nothing here again, so its note is refused.
       if (notes.has(body)) { release(); return ['moving', 'moved'].includes(conversation.state) ? refused(409, conversation.state) : park(id, body); }
+      const bypass = LAUNCH[conversation.provider], liveSession = live.get(id), wantsBypass = Boolean(bypass) && MODES[conversation.provider][body.mode] === bypass?.value;
+      const isBypass = Boolean(bypass) && (liveSession ? liveSession.launch === bypass.value : launchOf(id) === bypass.value);
       // A prompt during Stop, or after a cleanup P9 could not confirm, would launch a second adapter beside old work.
       if (!['idle', 'running', 'stopped'].includes(conversation.state)) { release(); return refused(409, conversation.state); }
       if (closing) { release(); return refused(503, 'shutting-down'); }
@@ -2339,7 +2387,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
       let session;
-      try { session = await connect(conversation); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
+      try { session = await connect(conversation, wantsBypass || isBypass); } catch (error) { release(); return refused(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt

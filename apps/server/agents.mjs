@@ -45,7 +45,9 @@ export const CATALOG = Object.freeze([
     login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
-      'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
+      'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 },
+      // Launch flag only (ACP set_mode refuses it): set before the first message in Unrestricted mode.
+      'Bypass permissions': { value: 'bypass', tier: 4, launch: '--dangerously-skip-permissions', only: 'unrestricted-before-first' } },
     // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
     modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
@@ -63,6 +65,8 @@ export const AGENT_IDS = Object.freeze(CATALOG.map((a) => a.id));
 export const MODES = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).map(([name, m]) => [name, m.value]))));
 export const TIER = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).sort((x, y) => x[1].tier - y[1].tier).map(([name, m]) => [name, m.tier]))));
 export const NARROW = each((a) => a.narrow);
+// Launch-only mode (passed as a CLI flag when the agent starts, not an ACP mode): { value, flag } or null.
+export const LAUNCH = each((a) => { const m = Object.values(a.modes).find((x) => x.launch); return m ? Object.freeze({ value: m.value, flag: m.launch }) : null; });
 export const START = each((a) => a.start);
 export const AUTO = each((a) => a.auto);
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
@@ -93,6 +97,6 @@ export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
 // offered: { agent: [mode value] } from the agent's last session (chat.mjs offeredModes). r3 3: unknown offers only its start mode.
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
-  modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
+  modes: Object.entries(a.modes).filter(([, m]) => m.launch || a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier, ...(m.only && { only: m.only }) })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
   auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
   moves: a.adapter !== null })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

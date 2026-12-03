@@ -8,7 +8,7 @@ import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs'
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
-import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode } from './security.mjs';
+import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode, MODE_ONLY, modeAllowed } from './security.mjs';
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
 import { tileHtml, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
@@ -243,6 +243,7 @@ async function readChat() {
     // with the agents' names and modes. The Mode list is drawn again too (picksFor changed), as the same chat's, so the pick
     // on it (a new chat's start pick, already drawn) stays (#547 review).
     let drawn = false; void loadAgents().then((applied) => { if (drawn && applied) { if (picksFor) picksFor += ':agents'; fillPicker(); render(); } });
+    void loadSec();
     const [list] = await Promise.all([request('/chat?lists=fresh'), loadPhoneProjects(request)]); state.conversations = list.conversations ?? []; agentLists = list.lists ?? agentLists;
     await fetchEvents(); // the first read relists (PH3), so the picker is filled after it
     fillPicker();
@@ -1085,14 +1086,17 @@ function renderPicks(id: string) {
   const { configs, set } = picksOf(id);
   // The agent is in the key: a chat made here can draw before its row is read, with no modes yet.
   // MC-16: the default mark is in the key too: a Settings change reaches the phone at a relist, with no event on this chat.
-  const mark = !state.conversations.find((entry) => entry.id === id)?.profile && (agentLists[provider(id)] as { mark?: { model: string | null; pickers?: Record<string, string> } } | null)?.mark;
-  const key = id + ':' + provider(id) + ':' + configs.length + ':' + (set?.name ?? '') + ':' + JSON.stringify(mark || null);
+  const entry = state.conversations.find((item) => item.id === id);
+  const mark = !entry?.profile && (agentLists[provider(id)] as { mark?: { model: string | null; pickers?: Record<string, string> } } | null)?.mark;
+  const isFree = sec.lock === false && sec.protect === false, hasStarted = entry?.started === true || set !== undefined;
+  const key = id + ':' + provider(id) + ':' + configs.length + ':' + (set?.name ?? '') + ':' + (isFree ? '1' : '0') + ':' + (hasStarted ? '1' : '0') + ':' + JSON.stringify(mark || null);
   if (key === picksFor) return;
   // The confirmed pick is kept: a redraw while the red warning is open (Codex reports its mode as it starts) must not
   // turn the pick waiting on that warning into the one Cancel goes back to.
   const mode = one<HTMLSelectElement>('#mode'), keep = picksFor.startsWith(id + ':') ? mode.dataset.was ?? '' : startPick.get(id) ?? '';
   picksFor = key;
-  mode.innerHTML = `<option value="">Mode: ${escape(set?.name ?? 'as set')}</option>` + ((modes as Record<string, string[]>)[provider(id)] ?? []).map((name) => `<option value="${escape(name)}">Mode: ${escape(name)}</option>`).join('');
+  const allowed = ((modes as Record<string, string[]>)[provider(id)] ?? []).filter((name) => modeAllowed(provider(id), name, { unrestricted: isFree, started: hasStarted }));
+  mode.innerHTML = `<option value="">Mode: ${escape(set?.name ?? 'as set')}</option>` + allowed.map((name) => `<option value="${escape(name)}">Mode: ${escape(name)}</option>`).join('');
   // O246 round 4: the mode "As set" shows, for the send to read (submitFromBox): the events can say another before this redraws.
   mode.dataset.shown = set?.name ?? ''; mode.dataset.for = id;
   mode.value = keep || (chosen.get(id)?.get('mode')?.value ?? ''); mode.dataset.was = mode.value; startPick.delete(id); pill();
@@ -1950,7 +1954,7 @@ one<HTMLSelectElement>('#mode').onchange = async (event) => {
   }
   choose(id, 'mode', pick, mode.dataset.was ?? ''); // accepted: after the warning was confirmed, never on Cancel
   mode.value = mode.dataset.was = pick; pill();
-  if (pick && agent) localStorage.setItem('p9-mode:' + agent, pick);
+  if (pick && agent && !(MODE_ONLY as Record<string, Record<string, string>>)[agent]?.[pick]) localStorage.setItem('p9-mode:' + agent, pick);
 };
 // Phase 17 rows 4-5: the phone's terminal; terminal.mjs holds the part the desktop dock shares (leases, size, output).
 const KEYS: Record<string, string> = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C' };
@@ -2955,6 +2959,13 @@ const REBUILD = MAINTENANCE.find((item) => item.id === 'mtRebuild')!;
 const START = 'p9-mode:'; // a new chat on the phone starts in its last pick for the agent (row 25)
 type Build = { available: boolean; running: boolean } | null;
 const sec: { lock: boolean | null; protect: boolean | null; settings: Record<string, unknown> | null; build: Build } = { lock: null, protect: null, settings: null, build: null };
+async function loadSec() {
+  const [lock, protect] = await Promise.all(['/agent-lock', '/file-protection'].map((path) => request(path).catch(() => null)));
+  const was = `${sec.lock}:${sec.protect}`;
+  if (lock && typeof lock.on === 'boolean') sec.lock = lock.on;
+  if (protect && typeof protect.on === 'boolean') sec.protect = protect.on;
+  if (`${sec.lock}:${sec.protect}` !== was && openId) { picksFor = ''; render(); }
+}
 async function openSettings() {
   openSheet('Settings', '<div id="phoneSettings" class="stack"><p class="muted">Loading…</p></div>');
   // Review 12: the agents' modes are read again too, so a failed first read does not leave Unrestricted waiting for good.
@@ -3001,7 +3012,7 @@ async function setSecurity(change: { lock?: boolean; protect?: boolean }) {
   if (change.protect === false && !confirm('Turn off file protection?\n\n' + FILE_PROTECTION_RISK)) return drawSettings();
   const [path, key, on] = change.lock === undefined ? ['/file-protection', 'protect', change.protect!] as const : ['/agent-lock', 'lock', change.lock] as const;
   const result = await sent(path, { on });
-  if (result.status === 200) sec[key] = result.body.on as boolean;
+  if (result.status === 200) { sec[key] = result.body.on as boolean; picksFor = ''; }
   drawSettings(result.status === 200 ? '' : 'Not changed: ' + said(result));
 }
 // Unrestricted mode: one confirm, then every restriction off; off puts the defaults back (the lock stays off).
@@ -3015,7 +3026,7 @@ async function setFree(on: boolean) {
     .then((result) => result.status === 200 ? result.body : { error: said(result) });
   const read = (key: string) => request(where(key)).catch(() => null);
   const { ok, state: now, note } = await changeFree(on, { lock: sec.lock, protect: sec.protect }, write, read);
-  Object.assign(sec, { lock: now.lock, protect: now.protect });
+  Object.assign(sec, { lock: now.lock, protect: now.protect }); picksFor = '';
   if (!ok) return drawSettings(note);
   setWarnsLoose(!on); setStarts(on, START);
   drawSettings();

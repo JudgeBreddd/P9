@@ -22,8 +22,16 @@ export const SECURITY = {
   noModes: 'Waiting for the agents\' modes from P9; open Settings again in a moment.',
   noLoose: 'Unavailable: no agent P9 lists has a mode that acts without asking.', // review 14: the catalog answered with none
 };
-// The mode Unrestricted mode starts new chats in, per agent: its tier-4 mode (fillAgents).
+// The mode Unrestricted mode starts new chats in, per agent: its tier-4 mode (excluding eligible-only modes).
 export const LOOSEST = {};
+// Per-agent mode eligibility constraints from the catalog (e.g. unrestricted-before-first).
+export const MODE_ONLY = {};
+export const modeAllowed = (agent, name, { unrestricted: free = false, started = false } = {}) => {
+  const only = MODE_ONLY[agent]?.[name];
+  if (!only) return true;
+  if (only === 'unrestricted-before-first') return free === true && !started;
+  return false;
+};
 // CAT-2: GET /agents (the catalog, apps/server/agents.mjs publicAgents) is the only list of each agent's modes: its answer
 // replaces helpers' modes, AUTO and LOOSE and this LOOSEST, so a renamed or new mode is offered, warns and starts as the
 // catalog says. Desktop (chat-view.mjs) and phone (phone.ts). ponytail: LOOSE is keyed by mode name, so a name two agents
@@ -36,15 +44,20 @@ export const CATALOG = { ours: false };
 export const NO_MOVE = new Set();
 export const fillAgents = (agents, ours = true) => {
   CATALOG.ours = ours;
-  for (const t of [modes, AUTO, LOOSE, LOOSEST]) for (const k in t) delete t[k];
+  for (const t of [modes, AUTO, LOOSE, LOOSEST, MODE_ONLY]) for (const k in t) delete t[k];
   NO_MOVE.clear();
   for (const a of agents) {
     const all = a.modes ?? []; // an older server's GET /agents names none: no modes offered, nothing thrown
     modes[a.id] = all.map((m) => m.name);
     if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
     if (a.moves === false) NO_MOVE.add(a.id);
-    for (const m of all) if (m.tier === 4) { LOOSEST[a.id] = m.name;
-      LOOSE[m.name] ??= LOOSE_SAID[m.name] ?? (a.short || a.name) + ' acts without asking first: it can run any command and change any file it can reach.'; }
+    for (const m of all) {
+      if (m.only) (MODE_ONLY[a.id] ??= {})[m.name] = m.only;
+      if (m.tier === 4) {
+        if (!m.only) LOOSEST[a.id] = m.name;
+        LOOSE[m.name] ??= LOOSE_SAID[m.name] ?? (a.short || a.name) + ' acts without asking first: it can run any command and change any file it can reach.';
+      }
+    }
   }
 };
 // The warnings are on while any loosened mode still asks ("Don't show again" not set for it).
