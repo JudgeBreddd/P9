@@ -21,10 +21,14 @@ test('live-call: reads carry no operation ID and are not retried', async () => {
   assert.deepEqual(seen, [{}], 'list is asked once, with no op');
 });
 
-test('live-call: an unsure write past its cap comes back outcome-unknown, never a fresh send', async () => {
-  const ops = new Set();
-  const chat = async (action, body) => { ops.add(body.op); return { status: 409, body: { error: 'outcome-unknown' } }; };
-  const { r } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' }, 2500);
+test('live-call: a write the daemon never answers is settled by its deadline as outcome-unknown, with its one ID', async () => {
+  let calls = 0;
+  const chat = () => { calls += 1; return new Promise(() => {}); }; // the reply never comes
+  const start = Date.now();
+  const { r, body } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' }, 1500);
+  assert.ok(Date.now() - start >= 1400, 'the deadline, not the bridge, settled it');
+  assert.equal(r.status, 409);
   assert.equal(r.body.error, 'outcome-unknown');
-  assert.equal(ops.size, 1, 'every try reused one ID');
+  assert.equal(r.body.operation, body.op, 'reported under the original operation ID');
+  assert.equal(calls, 1, 'nothing was sent again');
 });
