@@ -63,6 +63,7 @@ export function parseOllamaBalance(data) {
 export function classifyOpenRouterKey(body, now = Date.now()) {
   const d = body?.data;
   if (!d || typeof d !== 'object' || Array.isArray(d)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
+  const spend = Number.isFinite(d.usage_weekly) && d.usage_weekly >= 0 && Number.isFinite(d.usage_monthly) && d.usage_monthly >= 0 ? { week: d.usage_weekly, month: d.usage_monthly } : null;
   const budget = d.effective_budget;
   const hasBudgetCap = Boolean(budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0);
   if (hasBudgetCap) {
@@ -71,19 +72,19 @@ export function classifyOpenRouterKey(body, now = Date.now()) {
     if (Number.isFinite(spent)) {
       const interval = String(budget.reset_interval ?? '').toLowerCase();
       const key = INTERVAL_KEY[interval] ?? 'budget';
-      return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+      return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } }, ...(spend && { spentUsd: spend }) };
     }
   }
   if (Number.isFinite(d.limit) && d.limit > 0) {
     if (Number.isFinite(d.limit_remaining)) {
       const interval = String(d.limit_reset ?? '').toLowerCase();
       const key = INTERVAL_KEY[interval] ?? 'budget';
-      return { windows: { [key]: { usedPercent: clampPct(((d.limit - d.limit_remaining) / d.limit) * 100), resetsAt: nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+      return { windows: { [key]: { usedPercent: clampPct(((d.limit - d.limit_remaining) / d.limit) * 100), resetsAt: nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } }, ...(spend && { spentUsd: spend }) };
     }
-    return { notReported: true, reason: "OpenRouter's reply was not understood" };
+    return { notReported: true, reason: "OpenRouter's reply was not understood", ...(spend && { spentUsd: spend }) };
   }
-  if (!hasBudgetCap && d.limit === null) return { notReported: true, reason: 'no spending limit set' };
-  return { notReported: true, reason: "OpenRouter's reply was not understood" };
+  if (!hasBudgetCap && d.limit === null) return { notReported: true, reason: 'no spending limit set', ...(spend && { spentUsd: spend }) };
+  return { notReported: true, reason: "OpenRouter's reply was not understood", ...(spend && { spentUsd: spend }) };
 }
 
 export const parseOpenRouterKey = (body, now = Date.now()) => classifyOpenRouterKey(body, now).windows ?? null;
@@ -227,7 +228,7 @@ export function groupProfilesByAccount(profiles) {
   });
 }
 
-export function notReportedRow(account, { reason = 'not reported', lastLimitHit = null, profiles = [], now = Date.now() } = {}) {
+export function notReportedRow(account, { reason = 'not reported', lastLimitHit = null, profiles = [], spentUsd = null, now = Date.now() } = {}) {
   return {
     name: account.name,
     notReported: true,
@@ -237,6 +238,7 @@ export function notReportedRow(account, { reason = 'not reported', lastLimitHit 
     stale: false,
     pool: account.pool,
     sharedWith: [],
+    ...(spentUsd && { spentUsd }),
     profiles,
   };
 }
@@ -301,8 +303,8 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           const result = await pending;
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
           known.set(account.id, result.windows
-            ? { kind: 'ok', windows: result.windows, at: now(), keyHash: credentialHash(key) }
-            : { kind: 'notReported', reason: result.reason ?? 'not reported', at: now(), keyHash: credentialHash(key) });
+            ? { kind: 'ok', windows: result.windows, ...(result.spentUsd && { spentUsd: result.spentUsd }), at: now(), keyHash: credentialHash(key) }
+            : { kind: 'notReported', reason: result.reason ?? 'not reported', ...(result.spentUsd && { spentUsd: result.spentUsd }), at: now(), keyHash: credentialHash(key) });
           return result;
         } catch (err) {
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
@@ -349,6 +351,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           out[account.id] = {
             name: account.name,
             ...latest.windows,
+            ...(latest.spentUsd && { spentUsd: latest.spentUsd }),
             asOf: latest.at,
             stale: !(t - latest.at <= account.staleMs),
             pool: account.pool,
@@ -364,7 +367,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
               ? 'key comes from a command; read at chat start only'
               : account.noKeyReason;
           const reason = latest?.reason ?? defaultReason;
-          out[account.id] = notReportedRow(account, { reason, lastLimitHit: hit, profiles: names, now: latest?.at ?? t });
+          out[account.id] = notReportedRow(account, { reason, lastLimitHit: hit, profiles: names, spentUsd: latest?.spentUsd, now: latest?.at ?? t });
         }
       }
       // Keep a hit-only row for any pool still spent by a live session after its profile was edited away; start no poll.

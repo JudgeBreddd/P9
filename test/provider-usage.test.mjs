@@ -99,6 +99,27 @@ test('OpenRouter parser: reads effective_budget or key limit, and returns null w
   assert.equal(parseOpenRouterKey({ data: { limit: null, limit_remaining: null, effective_budget: null } }, NOW), null);
 });
 
+test('OpenRouter parser: usage_weekly and usage_monthly become spentUsd on every result; missing or non-number stays off', async () => {
+  const { classifyOpenRouterKey } = await load();
+  const noLimit = classifyOpenRouterKey({ data: { limit: null, limit_remaining: null, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.equal(noLimit.notReported, true);
+  assert.equal(noLimit.reason, 'no spending limit set');
+  assert.deepEqual(noLimit.spentUsd, { week: 1.234, month: 9.5 });
+
+  const capped = classifyOpenRouterKey({ data: { effective_budget: { limit_usd: 100, spend_usd: 25.5, reset_interval: 'monthly', resets_at: new Date(NOW + 240 * HOUR).toISOString() }, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.ok(capped.windows?.monthly, 'a capped reply still reports its windows');
+  assert.deepEqual(capped.spentUsd, { week: 1.234, month: 9.5 });
+
+  const odd = classifyOpenRouterKey({ data: { limit: 0, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.equal(odd.notReported, true);
+  assert.equal(odd.reason, "OpenRouter's reply was not understood");
+  assert.deepEqual(odd.spentUsd, { week: 1.234, month: 9.5 }, 'spentUsd rides every result, including a not-understood one');
+
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_weekly: 'abc', usage_monthly: 9.5 } }, NOW), false, 'a non-number week leaves spentUsd off');
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_monthly: 9.5 } }, NOW), false, 'a missing week leaves spentUsd off');
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_weekly: -1, usage_monthly: 9.5 } }, NOW), false, 'a negative spend is not a number >= 0');
+});
+
 test('not-reported fallback with lastLimitHit', async () => {
   const { notReportedRow } = await load();
   const hit = NOW - 30 * 60000;
@@ -160,6 +181,15 @@ test('UI helpers: render Ollama, OpenRouter monthly/credits, and not-reported + 
 
   const html = limitItems({ openrouter_nr: { ...lims.openrouter_nr, reason: '<b>bad</b>' } }, {});
   assert.doesNotMatch(html, /<b>bad<\/b>/);
+});
+
+test('limitLine: spentUsd appends $ this week and this month; without it the text is byte-for-byte the old one', () => {
+  const row = { name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
+  assert.equal(limitLine('openrouter', row, NOW).text, 'monthly 35% · just now', 'no spentUsd: the exact old text');
+  assert.equal(limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW).text, 'monthly 35% · just now · $1.23 this week · $9.50 this month');
+  const nr = { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
+  assert.equal(limitLine('openrouter', nr, NOW).text, 'not reported (no spending limit set) · no limit hit recorded', 'no spentUsd: the exact old not-reported text');
+  assert.equal(limitLine('openrouter', { ...nr, spentUsd: { week: 1.234, month: 9.5 } }, NOW).text, 'not reported (no spending limit set) · no limit hit recorded · $1.23 this week · $9.50 this month');
 });
 
 test('daemon: /usage and /usage/plan roll up Ollama Cloud + Ollama into one ollama row and include openrouter', { timeout: 90000 }, async (t) => {
@@ -268,6 +298,42 @@ test('daemon: OpenRouter with no spending limit reports notReported with reason'
   assert.equal(plan.providers.openrouter.reason, 'no spending limit set');
   assert.equal(plan.providers.openrouter.lastLimitHit, null);
   assert.equal(seen.includes('/api/v1/credits'), false, 'OpenRouter never calls /api/v1/credits');
+});
+
+test('daemon: a notReported OpenRouter row carries spentUsd into /usage', { timeout: 90000 }, async (t) => {
+  const api = httpNode.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/v1/key') return res.end(JSON.stringify({ data: { limit: null, limit_remaining: null, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }));
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const base = `http://127.0.0.1:${api.address().port}`;
+
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({
+    args: ['--acp-override', fake],
+    env: { P9_OPENROUTER_USAGE_API: base },
+  }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  assert.equal((await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], key: 'tok-or-spent' })).status, 200);
+  let page;
+  for (let i = 0; i < 40; i += 1) {
+    page = (await call('/usage')).body;
+    if (page.limits?.openrouter?.reason === 'no spending limit set') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(page.limits.openrouter.notReported, true);
+  assert.equal(page.limits.openrouter.reason, 'no spending limit set');
+  assert.deepEqual(page.limits.openrouter.spentUsd, { week: 1.234, month: 9.5 }, 'spentUsd survives the row path into /usage');
 });
 
 test('security (F1, F3, F11): exact https origin only for keys; local/subdomain/http/port and command profiles never poll with a key', async (t) => {
