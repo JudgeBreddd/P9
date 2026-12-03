@@ -6,12 +6,15 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { openLedger, SCHEMA } from '../apps/server/ledger.mjs';
 import { startMemory, MEMORY_CONVERSATION as MEM } from '../apps/server/memory.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
+// The archived-project refusals drive the daemon's routes and the agent's own MCP tools (delegate-helpers' stand-in).
+import { start as dstart, call as dcall, agent as dagent, rows as drows, until as duntil, pause as dpause } from './delegate-helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const start = (t) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
@@ -425,4 +428,76 @@ test('ledger schema 3: every chat from before is a general chat, not archived; t
     console.log('P9_REAL_STATE memory ' + JSON.stringify(stats));
   }
   console.log(`PASS ledger schema 3 on ${source ? 'the real ledger copy' : 'a schema 2 ledger'}: ${after.length} chats, all general, none archived; .v2.bak kept`);
+});
+
+// O308 (r2): a project put away takes no new chats from any caller, and the user is asked nothing first. The daemon's
+// create refuses its id; a Start sprint press and an agent's start_sprint are refused before the user is asked, any
+// script runs or the start is recorded; an agent in one of its chats cannot start a worker, a worktree one too, before
+// an ask, a worker folder or any chat is made. A start that passed its first check is refused at its lead's create
+// too, leaving no record behind. Brought back, all of it works again.
+test('an archived project takes no new chats', { timeout: 180000 }, async (t) => {
+  const instance = await dstart(t);
+  const away = (await dcall(instance, '/projects', 'POST', { name: 'Away', work: { kind: 'p9' } })).body.project.id;
+  const me = await dagent(t, instance, { project: away }); // a chat in the project, with its MCP tools
+  // A tool call that may ask the user first: the ask is answered, never waited on, and counted. A refusal that asked
+  // first made the user allow something P9 then refused — r2's finding.
+  let asked = 0;
+  const mayAsk = async (name, args) => {
+    const pending = me.tool(name, args);
+    const raced = await Promise.race([pending.then((reply) => ({ reply })), duntil(instance, (e) => e.conversation === me.conversation && e.type === 'approval', me.cursor).then(({ hit, cursor }) => ({ hit, cursor }), () => ({}))]);
+    if (raced.hit) { asked += 1; me.cursor = raced.cursor; await dcall(instance, '/chat/' + me.conversation + '/answer', 'POST', { request: raced.hit.data.request, answer: { optionId: 'allow' } }); }
+    return pending;
+  };
+  const made = await me.tool('new_sprint', { title: 'Away sprint' });
+  await writeFile(path.join(made.folder, 'roles.json'), JSON.stringify({ roles: [{ key: 'lead', provider: 'claude', model: CATALOG.find((a) => a.id === 'claude').ladder[0], effort: 'high' }] }));
+  await writeFile(path.join(made.folder, 'roles/lead.work.md'), 'config');
+  // A before-start script that leaves a mark when it runs (the sprint hook tests' shape): a refusal that let it run
+  // leaves the mark behind, and its hold file parks a start inside the script so a case can put the project away under it.
+  const ws = instance.workspace, mark = path.join(ws, 'before-start-ran'), hold = path.join(ws, 'hold-before-start');
+  writeFileSync(path.join(ws, 'mark.mjs'), `import fs from 'node:fs'; import path from 'node:path';
+let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => { const here = import.meta.dirname;
+  fs.writeFileSync(path.join(here, 'before-start-ran'), '1');
+  while (fs.existsSync(path.join(here, 'hold-before-start'))) await new Promise((r) => setTimeout(r, 50)); });`);
+  await writeFile(path.join(made.folder, 'hooks.json'), JSON.stringify({ scripts: [{ name: 'mark', command: process.execPath + ' ' + path.join(ws, 'mark.mjs'), point: 'before-start', blocking: true }] }));
+  const shown = (await dcall(instance, '/projects/' + away)).body.project.sprints.find((s) => s.lead === made.sprint).files.find((f) => f.name === 'hooks.json');
+  const base = (await drows(instance)).length;
+
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: true })).status, 200);
+  const refused = await dcall(instance, '/chat', 'POST', { provider: 'claude', project: away });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error, 'project-archived');
+  const press = await dcall(instance, '/sprints/' + made.sprint + '/start', 'POST', { hooks: shown.hash });
+  assert.equal(press.status, 409, JSON.stringify(press.body));
+  assert.equal(press.body.error, 'project-archived', 'a Start sprint press in an archived project was not refused');
+  assert.equal((await mayAsk('start_sprint', { sprint: made.sprint })).error, 'project-archived', 'an agent\'s start_sprint in an archived project was not refused');
+  assert.equal((await mayAsk('open_chat', { text: 'work', key: 'w-1' })).error, 'project-archived');
+  assert.equal((await mayAsk('open_chat', { text: 'work', key: 'w-2', worktree: true })).error, 'project-archived', 'a worktree worker was not refused');
+  assert.equal(asked, 0, 'an archived project asked the user before refusing a start or a worker');
+  assert.equal(existsSync(mark), false, 'a refused press or start_sprint ran its before-start script');
+  assert.equal(existsSync(path.join(path.dirname(made.folder), me.conversation, 'workers')), false, 'a refused open_chat made a worker folder');
+  assert.equal((await drows(instance)).length, base, 'the refusals made a chat');
+  assert.equal((await dcall(instance, '/projects/' + away)).body.project.sprints.find((s) => s.lead === made.sprint).started, undefined, 'the start was recorded');
+
+  // A start that passed its first check can still be refused at the lead's create — the project put away while its
+  // before-start script runs — and it leaves nothing behind: no start record, no lead.
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: false })).status, 200);
+  writeFileSync(hold, '');
+  const mid = dcall(instance, '/sprints/' + made.sprint + '/start', 'POST', { hooks: shown.hash });
+  for (let i = 0; !existsSync(mark) && i < 400; i += 1) await dpause(50); // the mark says the script is running
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: true })).status, 200);
+  rmSync(hold);
+  const refusedLate = await mid;
+  assert.equal(refusedLate.status, 409, JSON.stringify(refusedLate.body));
+  assert.equal(refusedLate.body.error, 'project-archived', JSON.stringify(refusedLate.body));
+  assert.equal((await dcall(instance, '/projects/' + away)).body.project.sprints.find((s) => s.lead === made.sprint).started, undefined, 'a start refused at its lead left the start recorded');
+  assert.equal((await drows(instance)).length, base, 'a start refused at its lead made a chat');
+
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: false })).status, 200);
+  assert.equal((await dcall(instance, '/chat', 'POST', { provider: 'claude', project: away })).status, 201, 'the same create works once the project is back');
+  const worker = await mayAsk('open_chat', { text: 'work', key: 'w-3' }); // allowed through: its ask is answered, not dodged
+  assert.equal(worker.error, undefined, JSON.stringify(worker));
+  const start = await dcall(instance, '/sprints/' + made.sprint + '/start', 'POST', { hooks: shown.hash });
+  assert.equal(start.body.error, undefined, JSON.stringify(start.body));
+  assert.equal(start.body.started.by, 'owner');
+  console.log('PASS archived project: create, Start sprint and open_chat are refused while it is away, a start refused at its lead leaves no record, and all work once it is back');
 });

@@ -13,6 +13,8 @@ test('chatFailed: a send nobody answered, in words', () => {
   assert.equal(chatFailed('prompt', { error: 'request-refused' }, 10), null);
   assert.equal(chatFailed('prompt', undefined, 10), null);
   assert.match(chatFailed('create', { error: 'request-refused' }, 10), /^Could not start the chat in that folder\. .*Unrestricted mode/);
+  // O308 (r1): an archived project's create refusal says what to do, not a bare error code.
+  assert.equal(chatFailed('create', { error: 'project-archived' }, 10), 'This project is archived. Unarchive it before starting a chat.');
 });
 
 test('#645 r6 4: an unsure prompt macro send does not say its text is back in the box (the box was never used)', () => {

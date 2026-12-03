@@ -323,7 +323,7 @@ export function setupRoutes(outer) {
     // hooks: the SHA-256 of the hooks.json the page showed (SECURITY.md § Sprint scripts); nothing else is taken.
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hooks') || (body.hooks !== undefined && !/^[0-9a-f]{64}$/.test(body.hooks))) return c.json({ error: 'request-refused' }, 400);
     const result = await outer.mcp.ownerStart(c.req.param('id'), undefined, body.hooks);
-    const status = !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-starting', 'scripts-changed'].includes(result.error) ? 409
+    const status = !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-starting', 'scripts-changed', 'project-archived'].includes(result.error) ? 409
       : ['role-refused', 'too-many-roles', 'request-refused', 'delegate-off', 'scripts-refused', 'script-refused'].includes(result.error) ? 400 : 500;
     return c.json(result, status);
   });

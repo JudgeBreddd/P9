@@ -2149,6 +2149,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
           || (body.project !== undefined && !project))
         return refused(400, 'request-refused');
+      // An archived project takes no new chats from any client, Delegate and sprint starts included: their
+      // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
+      if (project?.archived === true) return refused(409, 'project-archived');
       // O48: profile + model, Claude chats only; the model is one the profile lists and is fixed for the chat.
       const chosen = body.profile === undefined ? null : profiles.get(body.profile);
       if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return refused(400, 'request-refused');
