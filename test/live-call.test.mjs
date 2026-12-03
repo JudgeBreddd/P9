@@ -1,0 +1,30 @@
+// The live-chat transport moved out of controller.mjs (migration phase 3 part 2, PR 1): its idempotency rules, alone.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { liveCall } from '../apps/web/src/live-call.mjs';
+
+test('live-call: a write retries under its one operation ID until the daemon answers, and is sent once per try', async () => {
+  const seen = [];
+  const answers = [{ status: 409, body: { error: 'outcome-unknown' } }, { status: 200, body: { ok: true } }];
+  const chat = async (action, body) => { seen.push([action, body.op]); return answers.shift(); };
+  const { r, body } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' });
+  assert.equal(r.status, 200, 'the second try gets the daemon answer');
+  assert.equal(seen.length, 2, 'one retry, not more');
+  assert.ok(body.op && seen.every(([, op]) => op === body.op), 'both tries carry the same operation ID');
+});
+
+test('live-call: reads carry no operation ID and are not retried', async () => {
+  const seen = [];
+  const chat = async (action, body) => { seen.push(body); return { status: 503, body: {} }; };
+  const { r } = await liveCall(chat, 'list', {});
+  assert.equal(r.status, 503);
+  assert.deepEqual(seen, [{}], 'list is asked once, with no op');
+});
+
+test('live-call: an unsure write past its cap comes back outcome-unknown, never a fresh send', async () => {
+  const ops = new Set();
+  const chat = async (action, body) => { ops.add(body.op); return { status: 409, body: { error: 'outcome-unknown' } }; };
+  const { r } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' }, 2500);
+  assert.equal(r.body.error, 'outcome-unknown');
+  assert.equal(ops.size, 1, 'every try reused one ID');
+});
