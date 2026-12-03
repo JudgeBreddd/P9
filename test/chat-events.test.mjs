@@ -1,0 +1,48 @@
+// chat-events.mjs alone: one daemon event applied to one chat's state, with no window around it, the way /next uses it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyEvent } from '../apps/web/src/chat-events.mjs';
+
+const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
+const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
+
+test('chat-events: a tool call, its streamed pieces and its end make one row', () => {
+  const s = chat();
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', kind: 'execute', status: 'in_progress' }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't1', content: [{ type: 'content', content: { type: 'text', text: 'a\n' } }], _meta: { 'p9/append': true } }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't1', content: [{ type: 'content', content: { type: 'text', text: 'b\n' } }], _meta: { 'p9/append': true } }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }));
+  const rows = s.events.filter((e) => e.t === 'tool');
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].title, rows[0].status, rows[0].output], ['Run ls', 'completed', 'a\nb\n']);
+});
+
+test('chat-events: a call sent again after a compaction keeps its one row; an update before its call waits for it', () => {
+  const s = chat();
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' }));
+  assert.equal(s.events.length, 0, 'nothing drawn for a call not loaded yet');
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Read a.md', status: 'pending' }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Read a.md', status: 'pending' }));
+  const rows = s.events.filter((e) => e.t === 'tool');
+  assert.equal(rows.length, 1, 'the repeat is not drawn twice');
+  assert.equal(rows[0].status, 'completed', 'the early update went on the row when it was drawn');
+});
+
+test('chat-events: reply pieces join; a turn end settles the chat, returns it and calls the window hooks', () => {
+  const s = chat(), calls = [];
+  const on = { turn: () => calls.push('turn'), usage: () => calls.push('usage'), queue: () => calls.push('queue'), deleted: () => calls.push('deleted') };
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 }, undefined, on);
+  applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hel' } }), undefined, on);
+  applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'lo' } }), undefined, on);
+  assert.equal(applyEvent(s, { conversation: 'c1', type: 'turn-end', data: { stopReason: 'end_turn' }, at: 2 }, undefined, on), s);
+  assert.deepEqual(s.events.map((e) => [e.t, e.text]), [['user', 'hi'], ['agent', 'Hello']]);
+  assert.equal(s.working, false);
+  assert.deepEqual(calls, ['turn', 'usage', 'queue']);
+  // Older blocks (into) never reach the window: no turn counted, nothing removed.
+  const old = chat(); calls.length = 0;
+  applyEvent(old, { conversation: 'c1', type: 'user', data: { text: 'before' }, at: 0 }, old, on);
+  applyEvent(old, { conversation: 'c1', type: 'deleted', data: {}, at: 0 }, old, on);
+  assert.deepEqual(calls, []);
+  applyEvent(s, { conversation: 'c1', type: 'deleted', data: {}, at: 3 }, undefined, on);
+  assert.deepEqual(calls, ['deleted']);
+});
