@@ -23,15 +23,16 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   // File protection is on in a new install, so P9 asks in the parent's chat. Reject: nothing is made.
   let pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
   let asked = await approval(a.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode Plan\. Its task: mode$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode "Plan"\. Its task: "mode"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected open_chat made no chat');
   // Review 670 #1: the approval names the agent the worker runs on, AGY too (it said Codex for every agent but Claude).
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five({ agent: 'agy', model: '', effort: '' }) })).status, 200);
-  pending = a.tool('open_chat', { text: 'mode', title: 'Kid', provider: 'agy', mode: 'Plan' });
+  // The worker's name and task are quoted like every P9 approval: nothing outside printable ASCII reaches the user raw.
+  pending = a.tool('open_chat', { text: 'mode\n\u2066x', title: 'K\u202eid', provider: 'agy', mode: 'Plan' });
   asked = await approval(asked.cursor);
-  assert.match(asked.hit.data.toolCall.title, /P9 Delegate: start a AGY worker "Kid" in mode Plan\./);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' P9 Delegate: start a AGY worker "K\\u{202e}id" in mode "Plan". Its task: "mode\\n\\u{2066}x"'), asked.hit.data.toolCall.title);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
@@ -100,7 +101,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   console.log('PASS Delegate daemon-9');
   pending = a.tool('answer_chat', { chat: made.chat, request: waits.request, answer: { optionId: 'allow' } });
   asked = await approval(asked.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: Write marker$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: "Write marker"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   await pause(300);
@@ -110,6 +111,28 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   await answer(asked.hit.data.request, 'allow');
   assert.deepEqual(await pending, { chat: made.chat, action: 'answered' });
   assert.equal((await a.done(made.chat)).last, 'permission:allow');
+  // Review 695 r3 #1: a relayed approval shows the worker's whole request, past 400 characters too; one longer than P9 can
+  // show in full is refused before the user is asked, and the user answers it in the worker.
+  const relay = async (title) => {
+    const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+    await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ title, kind: 'execute' }) });
+    await until(instance, (e) => e.conversation === made.chat && e.type === 'approval', at);
+    return (await a.tool('wait_chat', { chat: made.chat, timeoutMs: 0 })).waiting.request;
+  };
+  let request = await relay('echo ' + 'x'.repeat(500) + '; touch TAIL-MID');
+  pending = a.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow-once' } });
+  asked = await approval(asked.cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith('; touch TAIL-MID"'), 'the relayed approval was cut: ' + asked.hit.data.toolCall.title.slice(-80));
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
+  await call(instance, `/chat/${made.chat}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  await a.done(made.chat);
+  request = await relay('echo ' + 'y'.repeat(2100) + '; touch TAIL-FAR');
+  const far = await Promise.race([a.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow-once' } }), pause(3000).then(() => ({ error: 'the user was asked' }))]);
+  assert.equal(far.error, 'request-refused', JSON.stringify(far));
+  assert.match(far.detail, /in the worker/);
+  await call(instance, `/chat/${made.chat}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  assert.equal((await a.done(made.chat)).last, 'permission:reject', 'the refused relay answered the worker');
   // O84: a question gets the same line, naming the form's fields. O197: switched to note in Settings > Notices, it starts no turn.
   assert.deepEqual((await call(instance, '/notices')).body, { ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' }, 'the defaults');
   for (const bad of [{}, { set: {} }, { set: { question: 'loud' } }, { set: { nope: 'note' } }, { set: { question: 'note' }, extra: 1 }, { set: [] }]) {
@@ -630,7 +653,7 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   const KEY = 'sk-profile-test-0f3a9c71d2e84b56'; // the made-up key profiles.test.mjs uses; no service knows it
   const hash = createHash('sha256').update(KEY).digest('hex');
   const seen = () => fs.readFileSync(path.join(instance.workspace, 'profile.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
+  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far \u05e2\u05e0\u05df', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
   const a = await agent(t, instance, { profile: profile.id, model: 'glm-5.3' });
   const started = async (args) => {
     const before = seen().length, made = await a.tool('open_chat', { text: 'hello', ...args });
@@ -653,7 +676,7 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   // list_providers: what an agent may name as provider. Of a profile its id, name and models, never its address or key.
   const listed = await a.tool('list_providers');
   assert.deepEqual(listed.providers.map((p) => p.provider), ['claude', 'codex', 'agy', 'profile:' + profile.id], JSON.stringify(listed));
-  assert.deepEqual(listed.providers[3], { provider: 'profile:' + profile.id, name: 'Far Cloud', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
+  assert.deepEqual(listed.providers[3], { provider: 'profile:' + profile.id, name: 'Far \u05e2\u05e0\u05df', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
   assert.doesNotMatch(JSON.stringify(listed), /example\.test|sk-profile|baseUrl|secret/, 'list_providers told an agent a profile\'s address or key');
   // O141 review 9: a profile chat spends its service, not the Claude plan, so list_chats gives its workers no plan.
   const plans = (await a.tool('list_chats')).chats.map((c) => c.plan);
@@ -665,6 +688,14 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   assert.match(none.detail, new RegExp('Allowed provider: profile:' + profile.id + '\\.'), none.detail);
   assert.equal((await a.tool('open_chat', { text: 'hello', provider: 'profile:' })).error, 'request-refused');
   assert.equal((await rows(instance)).length, 4);
+  // Review 695 r3 #2: the approval quotes the profile's name (right-to-left letters here) and the mode, each on its own.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  const asking = a.tool('open_chat', { text: 'hello', title: 'Rtl' });
+  const q = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', at);
+  assert.match(q.hit.data.toolCall.title, /^P9 Delegate: start a "Far \\u\{5e2\}\\u\{5e0\}\\u\{5df\}" worker "Rtl" in mode "[\x20-\x7e]+"\. Its task: "hello"$/, q.hit.data.toolCall.title);
+  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: q.hit.data.request, answer: { optionId: 'reject' } });
+  assert.equal((await asking).error, 'not-allowed');
   console.log('PASS Delegate list_providers: claude, codex and the profile by id, name and models with no address or key; open_chat took profile:<id>, refused an unknown profile by field and made nothing');
   console.log('PASS Delegate profile: the worker got the profile\'s address, key and the parent\'s model, named or not; another listed model and one outside the profile were refused');
 });

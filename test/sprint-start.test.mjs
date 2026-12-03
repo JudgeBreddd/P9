@@ -276,8 +276,8 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   fs.writeFileSync(path.join(made.folder, 'hooks.json'), JSON.stringify({ scripts: [tidy, keep] }));
   let pending = a.tool('start_sprint', { sprint: made.sprint });
   let asked = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', a.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9: start the sprint "S3": lead \(claude opus high\), review \(claude haiku low\)\. This is your approval of its plan/);
-  assert.match(asked.hit.data.toolCall.title, /It also approves these 2 scripts, which P9 will run as you, outside every agent's mode, one per line:\ntidy \(after-close\): node tidy\.mjs\nkeep \(after-close\): node keep\.mjs$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9: start the sprint "S3": "lead" \(claude "opus" "high"\), "review" \(claude "haiku" "low"\)\. This is your approval of its plan/);
+  assert.match(asked.hit.data.toolCall.title, /It also approves these 2 scripts, which P9 will run as you, outside every agent's mode, one per line:\n"tidy" \(after-close\): "node tidy\.mjs"\n"keep" \(after-close\): "node keep\.mjs"$/);
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, n3, 'a rejected start made a chat');
@@ -705,9 +705,9 @@ test('Sprint O207: Start (the press, or the lead\'s own start_sprint on the user
   // the lead as it runs; the yes adopts it.
   const pending = a.tool('start_sprint', { sprint: a.conversation });
   const q = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', a.cursor);
-  assert.match(q.hit.data.toolCall.title, /: lead \(claude [^,)]+(?: \S+)?, kept as it runs\), w2 \(claude [^,)]+(?: \S+)?, kept as it runs\), w1 \(claude [^,)]+(?: \S+)?, kept as it runs\)\. This is your approval/, q.hit.data.toolCall.title);
-  assert.doesNotMatch(q.hit.data.toolCall.title, /lead \(claude haiku low/, 'the question named the row\'s model for the kept lead');
-  assert.doesNotMatch(q.hit.data.toolCall.title, /w1 \(claude (?:haiku|unknown)|w1 \(claude \S+ low/, 'the question named the stopped worker on its row');
+  assert.match(q.hit.data.toolCall.title, /: "lead" \(claude [^,)]+(?: \S+)?, kept as it runs\), "w2" \(claude [^,)]+(?: \S+)?, kept as it runs\), "w1" \(claude [^,)]+(?: \S+)?, kept as it runs\)\. This is your approval/, q.hit.data.toolCall.title);
+  assert.doesNotMatch(q.hit.data.toolCall.title, /"lead" \(claude "haiku" "low"/, 'the question named the row\'s model for the kept lead');
+  assert.doesNotMatch(q.hit.data.toolCall.title, /"w1" \(claude "(?:haiku|unknown)"|"w1" \(claude \S+ "low"/, 'the question named the stopped worker on its row');
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: q.hit.data.request, answer: { optionId: 'allow' } });
   const byLead = await pending;
   assert.equal(byLead.error, undefined, JSON.stringify(byLead));
@@ -763,7 +763,7 @@ test('Sprint O207 FIX1: the question names a role whose first message never arri
   const kid = (await rows(instance)).find((r) => r.parent === a.conversation && r.title === 'review');
   assert.ok(kid, 'the role\'s chat was made before its agent failed to start');
   const retry = await start();
-  assert.match(retry.title, /, review \(claude haiku low\)\. This is your approval/, 'the question named a role sent on its row as kept: ' + retry.title);
+  assert.match(retry.title, /, "review" \(claude "haiku" "low"\)\. This is your approval/, 'the question named a role sent on its row as kept: ' + retry.title);
   assert.equal(retry.got.error, undefined, JSON.stringify(retry.got));
   assert.deepEqual(retry.got.chats.map((c) => [c.key, c.sent ?? false, c.model, c.effort]).at(-1), ['review', true, 'haiku', 'low']);
 });
@@ -794,7 +794,7 @@ test('Sprint O213: the retry question names a lead whose first message never arr
   assert.equal(stuck.got.role, 'lead', JSON.stringify(stuck.got));
   assert.ok((await rows(instance)).some((r) => r.id === made.sprint), 'the lead\'s chat was made before its agent failed to start');
   const retry = await start();
-  assert.match(retry.title, /: lead \(claude haiku low\)\. This is your approval/, 'the question named a lead sent on its row as kept: ' + retry.title);
+  assert.match(retry.title, /: "lead" \(claude "haiku" "low"\)\. This is your approval/, 'the question named a lead sent on its row as kept: ' + retry.title);
   assert.equal(retry.got.error, undefined, JSON.stringify(retry.got));
   assert.deepEqual(retry.got.chats.map((c) => [c.key, c.model, c.effort, c.existing]), [['lead', 'haiku', 'low', true]]);
   assert.match(await config(instance, made.sprint), /haiku/, 'the retried lead did not run on its row');

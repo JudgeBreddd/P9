@@ -2666,8 +2666,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const c = ID.test(id ?? '') && row(id);
       if (!c) return null;
       const session = live.get(id), effort = session?.pickers?.find((o) => o.category === 'thought_level');
-      const asks = session && !session.stopping ? [...session.pending].map(([request, p]) => ({ kind: p.kind, request,
-        text: String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '').slice(0, 2000), ...(p.form && { form: p.form }),
+      const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
+        text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
       return { id: c.id, provider: c.provider, title: c.title, state: c.state, folder: c.folder, project: c.project, parent: c.parent, key: c.key,
