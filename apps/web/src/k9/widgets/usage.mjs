@@ -8,10 +8,11 @@ const NAMES = { claude: 'Claude', codex: 'Codex' };
 const WINDOWS = [['fiveHour', '5 h'], ['sevenDay', '7 days'], ['daily', 'Daily'], ['monthly', 'Monthly'], ['budget', 'Budget'], ['credits', 'Credits']];
 
 function collectStates(u, now = Date.now()) {
-  const rings = [], resets = [], stale = [], notReported = [];
+  const rings = [], resets = [], stale = [], notReported = [], spent = [];
   for (const l of limitLines(u.limits ?? {}, NAMES, now)) {
     const v = u.limits?.[l.id];
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    if (l.spent) spent.push(l);
     if (v.notReported) { notReported.push(l); continue; }
     if (l.stale) { stale.push(l); continue; }
     for (const [w, label] of WINDOWS) {
@@ -22,7 +23,7 @@ function collectStates(u, now = Date.now()) {
       else rings.push({ label: fullLabel, percent: st.used });
     }
   }
-  return { rings, resets, stale, notReported };
+  return { rings, resets, stale, notReported, spent };
 }
 const off = (u) => !u || typeof u !== 'object' || u.error || (u.state === 'unavailable' && !u.limits);
 // Minimal: the fullest active plan window, else a reset window, stale reading, or not-reported account.
@@ -38,10 +39,11 @@ export const usageLine = (u, now = Date.now()) => {
 };
 export const usageHtml = (u, now = Date.now()) => {
   if (off(u)) return '<p class="k9-note">Usage is not available right now.</p>';
-  const { rings, resets, stale, notReported } = collectStates(u, now), t = u.totals ?? {};
+  const { rings, resets, stale, notReported, spent } = collectStates(u, now), t = u.totals ?? {};
   const ringsHtml = rings.length ? shapeHtml({ shape: { type: 'rings', rings } }) : '';
   const notes = [
     ...resets.map((r) => `<p class="k9-note"><b>${esc(r.label)}</b>: ${esc(r.word)}</p>`),
+    ...spent.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.spent.slice(3))}</p>`),
     ...stale.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b> (stale): ${esc(l.text)}</p>`),
     ...notReported.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.text)}</p>`),
   ].join('');

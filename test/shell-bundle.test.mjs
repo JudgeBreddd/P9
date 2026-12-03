@@ -41,7 +41,9 @@ const dist = path.join(root, 'apps/web/dist');
 // 475600: the chat event rebuild moved into chat-events.mjs, shared with /next; the window's hooks object costs +281.
 // 476181: Show earlier's paging and the sender name moved into chat-events.mjs, shared with /next, with the protocol's
 // TAIL_MAX (+581 on 475600, measured on this branch merged with main).
-const BUDGET = 476181;
+// 474405: the icon table shares one stroke frame, paying for the spent dollars on the usage rows; locked to the measured
+// size on this branch merged with main.
+const BUDGET = 474405;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

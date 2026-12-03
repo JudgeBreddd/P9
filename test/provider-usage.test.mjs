@@ -99,6 +99,27 @@ test('OpenRouter parser: reads effective_budget or key limit, and returns null w
   assert.equal(parseOpenRouterKey({ data: { limit: null, limit_remaining: null, effective_budget: null } }, NOW), null);
 });
 
+test('OpenRouter parser: usage_weekly and usage_monthly become spentUsd on every result; missing or non-number stays off', async () => {
+  const { classifyOpenRouterKey } = await load();
+  const noLimit = classifyOpenRouterKey({ data: { limit: null, limit_remaining: null, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.equal(noLimit.notReported, true);
+  assert.equal(noLimit.reason, 'no spending limit set');
+  assert.deepEqual(noLimit.spentUsd, { week: 1.234, month: 9.5 });
+
+  const capped = classifyOpenRouterKey({ data: { effective_budget: { limit_usd: 100, spend_usd: 25.5, reset_interval: 'monthly', resets_at: new Date(NOW + 240 * HOUR).toISOString() }, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.ok(capped.windows?.monthly, 'a capped reply still reports its windows');
+  assert.deepEqual(capped.spentUsd, { week: 1.234, month: 9.5 });
+
+  const odd = classifyOpenRouterKey({ data: { limit: 0, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }, NOW);
+  assert.equal(odd.notReported, true);
+  assert.equal(odd.reason, "OpenRouter's reply was not understood");
+  assert.deepEqual(odd.spentUsd, { week: 1.234, month: 9.5 }, 'spentUsd rides every result, including a not-understood one');
+
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_weekly: 'abc', usage_monthly: 9.5 } }, NOW), false, 'a non-number week leaves spentUsd off');
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_monthly: 9.5 } }, NOW), false, 'a missing week leaves spentUsd off');
+  assert.equal('spentUsd' in classifyOpenRouterKey({ data: { limit: null, effective_budget: null, usage_weekly: -1, usage_monthly: 9.5 } }, NOW), false, 'a negative spend is not a number >= 0');
+});
+
 test('not-reported fallback with lastLimitHit', async () => {
   const { notReportedRow } = await load();
   const hit = NOW - 30 * 60000;
@@ -160,6 +181,63 @@ test('UI helpers: render Ollama, OpenRouter monthly/credits, and not-reported + 
 
   const html = limitItems({ openrouter_nr: { ...lims.openrouter_nr, reason: '<b>bad</b>' } }, {});
   assert.doesNotMatch(html, /<b>bad<\/b>/);
+});
+
+test('limitLine: the reading\'s own spent string rides its own field; text stays byte-for-byte the old one', async () => {
+  const { spentLabel } = await load();
+  const row = { name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
+  const plain = limitLine('openrouter', row, NOW);
+  assert.equal(plain.text, 'monthly 35% · just now', 'no dollars: the exact old text');
+  assert.equal(plain.spent, '');
+  const spent = spentLabel({ week: 1.234, month: 9.5 }, NOW);
+  assert.equal(spent, '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'each amount names the period the reading reported, never "this" one');
+  const withSpent = limitLine('openrouter', { ...row, spent }, NOW);
+  assert.equal(withSpent.text, 'monthly 35% · just now', 'the dollars never ride in text: the age stays last, which the phone reads as Last read');
+  assert.equal(withSpent.spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'the daemon\'s label passes through untouched, with the row separator in front');
+  assert.equal(limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW).spent, '', 'raw spentUsd alone draws nothing: no client clock ever relabels a reading');
+  const nr = { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
+  assert.equal(limitLine('openrouter', nr, NOW).text, 'not reported (no spending limit set) · no limit hit recorded', 'no dollars: the exact old not-reported text');
+  const nrSpent = limitLine('openrouter', { ...nr, spent }, NOW);
+  assert.equal(nrSpent.text, 'not reported (no spending limit set) · no limit hit recorded', 'the not-reported text is unchanged too');
+  assert.equal(nrSpent.spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)');
+  assert.equal(limitLine('openrouter', { ...row, spent }, NOW, true).spent, ' · $1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'a signed-out line has the field too');
+  assert.equal(limitLine('openrouter', null, NOW).spent, '', 'a line with no reading has an empty field, never undefined, so callers print it as is');
+});
+
+test('an open Usage panel keeps its amounts labeled for their own periods across a UTC reset, with no new reading', async () => {
+  const { spentLabel } = await load();
+  const at = Date.UTC(2026, 10, 29, 23, 50, 0); // Sun 2026-11-29 23:50 UTC: its week began Mon Nov 23, its month began Nov 1
+  const spent = spentLabel({ week: 1.234, month: 9.5 }, at);
+  assert.equal(spent, '$1.23 week of Nov 23 (UTC) · $9.50 month of Nov 1 (UTC)', 'a Sunday-night reading names its own week and month, not "this" one');
+  const reading = { name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf: at, stale: false, pool: 'openrouter', sharedWith: [], spentUsd: { week: 1.234, month: 9.5 }, spent };
+  const mounted = limitLine('openrouter', reading, at).spent;
+  assert.equal(limitLine('openrouter', reading, Date.UTC(2026, 10, 30, 0, 10, 0)).spent, mounted, 'after the Monday 00:00 UTC reset, with no redraw and no new reading, the open panel shows the same labeled amounts');
+  assert.equal(spentLabel({ week: 1.234, month: 9.5 }, Date.UTC(2026, 11, 7, 0, 0, 0)), '$1.23 week of Dec 7 (UTC) · $9.50 month of Dec 1 (UTC)', 'a reading taken exactly at the Monday reset belongs to the new week');
+  assert.equal(spentLabel({ week: 1.234, month: 9.5 }, Date.UTC(2026, 11, 1, 12, 0, 0)), '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)', 'a Dec 1 reading belongs to the week of Nov 30 and the month of Dec 1');
+});
+
+test('rendered usage rows show the dollars for a capped row and a notReported row', async () => {
+  const { spentLabel } = await load();
+  const fresh = Date.now(), spent = spentLabel({ week: 1.234, month: 9.5 }, fresh); // limitItems takes no clock: the rows ride the real one, so both stay relative to it
+  const capped = { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: fresh + 240 * HOUR, windowMins: 43200 }, asOf: fresh, stale: false, pool: 'openrouter', sharedWith: [], spent };
+  const nr = { name: 'OpenRouter Free', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: fresh, stale: false, pool: 'openrouter', sharedWith: [], spent };
+  const bento = usageHtml({ limits: { openrouter: capped, openrouter_nr: nr } }, fresh);
+  assert.ok(bento.includes(`<p class="k9-note"><b>OpenRouter</b>: ${spent}</p>`), 'Bento: the fresh capped row shows its dollars');
+  assert.ok(bento.includes(`<p class="k9-note"><b>OpenRouter Free</b>: ${spent}</p>`), 'Bento: the notReported row shows its dollars on their own line');
+  assert.ok(bento.includes('<p class="k9-note"><b>OpenRouter Free</b>: not reported (no spending limit set) · no limit hit recorded</p>'), 'the not-reported text note keeps the old shape');
+  const modal = limitItems({ openrouter: capped, openrouter_nr: nr }, {});
+  assert.ok(modal.includes('<li class="sm"><b>OpenRouter</b> monthly 35%'), 'desktop modal: the capped row');
+  assert.ok(modal.includes(`· just now · ${spent}</li>`), 'desktop modal: the capped row shows its dollars');
+  assert.ok(modal.includes(`<li class="sm muted"><b>OpenRouter Free</b> not reported (no spending limit set) · no limit hit recorded · ${spent}</li>`), 'desktop modal: the notReported row shows its dollars');
+});
+
+test('a stale capped row keeps its dollars in the expanded Bento tile', async () => {
+  const { spentLabel } = await load();
+  const fresh = Date.now(), at = fresh - 2 * HOUR, spent = spentLabel({ week: 1.234, month: 9.5 }, at);
+  const stale = { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: fresh + 240 * HOUR, windowMins: 43200 }, asOf: at, stale: true, pool: 'openrouter', sharedWith: [], spent };
+  const html = usageHtml({ limits: { openrouter: stale } }, fresh);
+  assert.ok(html.includes(`<p class="k9-note"><b>OpenRouter</b>: ${spent}</p>`), 'the stale row\'s dollars render on their own line in the expanded tile');
+  assert.ok(html.includes('(stale)'), 'the stale note still renders');
 });
 
 test('daemon: /usage and /usage/plan roll up Ollama Cloud + Ollama into one ollama row and include openrouter', { timeout: 90000 }, async (t) => {
@@ -268,6 +346,43 @@ test('daemon: OpenRouter with no spending limit reports notReported with reason'
   assert.equal(plan.providers.openrouter.reason, 'no spending limit set');
   assert.equal(plan.providers.openrouter.lastLimitHit, null);
   assert.equal(seen.includes('/api/v1/credits'), false, 'OpenRouter never calls /api/v1/credits');
+});
+
+test('daemon: a notReported OpenRouter row carries spentUsd and its baked label into /usage', { timeout: 90000 }, async (t) => {
+  const api = httpNode.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/v1/key') return res.end(JSON.stringify({ data: { limit: null, limit_remaining: null, effective_budget: null, usage_weekly: 1.234, usage_monthly: 9.5 } }));
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const base = `http://127.0.0.1:${api.address().port}`;
+
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({
+    args: ['--acp-override', fake],
+    env: { P9_OPENROUTER_USAGE_API: base },
+  }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  assert.equal((await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], key: 'tok-or-spent' })).status, 200);
+  let page;
+  for (let i = 0; i < 40; i += 1) {
+    page = (await call('/usage')).body;
+    if (page.limits?.openrouter?.reason === 'no spending limit set') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(page.limits.openrouter.notReported, true);
+  assert.equal(page.limits.openrouter.reason, 'no spending limit set');
+  assert.deepEqual(page.limits.openrouter.spentUsd, { week: 1.234, month: 9.5 }, 'spentUsd survives the row path into /usage');
+  assert.match(page.limits.openrouter.spent, /\$1\.23 week of [A-Z][a-z]+ \d+ \(UTC\) · \$9\.50 month of [A-Z][a-z]+ \d+ \(UTC\)/, 'the daemon bakes the formatted label at read time, so no client clock can relabel it later');
 });
 
 test('security (F1, F3, F11): exact https origin only for keys; local/subdomain/http/port and command profiles never poll with a key', async (t) => {
@@ -458,6 +573,74 @@ test('redesign (F6, F9, F10): OpenRouter uses /key only, records 429, and close(
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(urls.length, countBefore, 'read() after close() starts no new fetch');
   assert.equal(afterClose.openrouter.notReported, true, 'read() after close() returns known state');
+});
+
+// Poll tests wait for the row they expect (bounded), not a fixed sleep, so a slow runner cannot sample the previous row.
+async function untilRow(usage, ok, ms = 2000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 5))) {
+    const row = usage.read(true).openrouter;
+    if (row && ok(row)) return row;
+  }
+  return usage.read(true).openrouter;
+}
+
+test('O337: a success with spentUsd followed by a failed reading of the same key leaves no spentUsd on the row', async () => {
+  const { createAccountUsage } = await load();
+  let mode = 'ok';
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }],
+    savedKey: () => 'tok-or',
+    log: () => {},
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))), // the poll entry survives and re-reads on every tick, so the failure lands on the entry that already holds the good reading — the good entry is never deleted first
+    fetchFn: async () => (mode === 'ok'
+      ? { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly', usage_weekly: 1.234, usage_monthly: 9.5 } }) }
+      : { ok: false, status: 500, json: async () => ({}) }),
+  });
+  try {
+    const good = await untilRow(usage, (r) => r.spentUsd);
+    assert.deepEqual(good.spentUsd, { week: 1.234, month: 9.5 }, 'the successful reading carries spentUsd');
+    mode = 'fail'; // the profile stays in place: the same entry is polled again
+    const row = await untilRow(usage, (r) => r.notReported);
+    assert.equal(row.notReported, true);
+    assert.equal(row.reason, 'http 500');
+    assert.equal('spentUsd' in row, false, 'the failed reading leaves no spentUsd on the row');
+    assert.equal('spent' in row, false, 'and no formatted spent label either');
+  } finally {
+    await usage.close();
+  }
+});
+
+for (const [what, start, label] of [
+  ['the Monday 00:00 UTC week reset', Date.UTC(2026, 11, 6, 23, 59, 59), '$1.23 week of Dec 7 (UTC) · $9.50 month of Dec 1 (UTC)'],
+  ['a month reset on a Tuesday (Dec 1)', Date.UTC(2026, 10, 30, 23, 59, 59), '$1.23 week of Nov 30 (UTC) · $9.50 month of Dec 1 (UTC)'],
+]) test(`O337: a reading whose request crosses ${what} drops its spend; the next reading fills it in`, async () => {
+  const { createAccountUsage } = await load();
+  let clock = start;
+  let straddle = true, release;
+  const gate = new Promise((resolve) => { release = resolve; }); // later polls wait here, so the crossed reading holds still while it is checked
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }],
+    savedKey: () => 'tok-or',
+    log: () => {},
+    now: () => clock,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
+    fetchFn: async () => {
+      if (straddle) { clock += 2000; straddle = false; } // the body lands 1 s after the reset
+      else await gate;
+      return { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly', usage_weekly: 1.234, usage_monthly: 9.5 } }) };
+    },
+  });
+  try {
+    const crossed = await untilRow(usage, (r) => r.monthly);
+    assert.equal(crossed.monthly.usedPercent, 60, 'the limit itself still shows');
+    assert.equal('spent' in crossed, false, 'the old period\'s total is never labeled with the new period');
+    release();
+    const next = await untilRow(usage, (r) => r.spent);
+    assert.equal(next.spent, label, 'a reading wholly inside the new period shows it again');
+  } finally {
+    release();
+    await usage.close();
+  }
 });
 
 test('Bento Usage widget (F8): renders valid rings and not-reported rows even when chat telemetry is unavailable', () => {

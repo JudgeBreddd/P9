@@ -1375,6 +1375,29 @@ test('USE-1 web on the phone: Usage draws one plan card per agent in the usage l
     ['<i>Kes</i> plan', 'Last read 20 min ago · shared plan with Claude', true]]);
   assert.equal(await page.locator('#usage i:text-is("Kes")').count(), 0, 'the name is text, not markup');
 });
+// O337: the phone's plan card shows the spent dollars for a capped row and a notReported row, after the age
+// the card already reads — the label the daemon baked at read time, verbatim, never one the client recomputed.
+test('O337 web on the phone: a capped and a notReported plan card both show the spent dollars', { timeout: 90000 }, async (t) => {
+  const { page } = await phoneOn(t);
+  const { spentLabel } = await import('../apps/server/provider-usage.mjs'); // the daemon bakes the label; the card only shows it
+  const [agents, usage] = await page.evaluate(() => Promise.all(['/agents', '/usage'].map((p) => fetch(p).then((r) => r.json()))));
+  const now = Date.now(), spentUsd = { week: 1.234, month: 9.5 }, spent = spentLabel(spentUsd, now);
+  usage.limits = {
+    openrouter: { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: now + 3600000, windowMins: 43200 }, asOf: now, stale: false, pool: 'openrouter', sharedWith: [], spentUsd, spent },
+    openrouter_free: { name: 'OpenRouter Free', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: now, stale: false, pool: 'openrouter', sharedWith: [], spentUsd, spent },
+    signedOut: [],
+  };
+  await page.route('**/agents', (route) => route.fulfill({ json: agents }));
+  await page.route('**/usage', (route) => route.fulfill({ json: usage }));
+  await page.reload(); await page.locator('#newChat').waitFor();
+  await page.click('[data-nav="usage"]');
+  const read = () => page.locator('#usage [data-limits] article.plan').evaluateAll((all) => all.map((a) => [a.querySelector('h2').textContent, a.querySelector('small').textContent, a.classList.contains('muted')]));
+  await page.waitForFunction(() => [...document.querySelectorAll('#usage [data-limits] h2')].some((h) => h.textContent === 'OpenRouter plan'), null, { timeout: 7000 });
+  assert.deepEqual(await read(), [
+    ['OpenRouter plan', 'Last read just now · ' + spent, false],
+    ['OpenRouter Free plan', 'not reported (no spending limit set) · no limit hit recorded · ' + spent, true],
+  ]);
+});
 // #547 review 3: the agents' names arriving drew the plan cards again from the last read even after a newer read failed,
 // so the cards came back over its "Usage unavailable".
 test('USE-1 web on the phone: names arriving after a failed Usage read leave "Usage unavailable" up', { timeout: 90000 }, async (t) => {
