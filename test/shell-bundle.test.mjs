@@ -31,7 +31,8 @@ const dist = path.join(root, 'apps/web/dist');
 // 472934: single redraw owner for the Usage modal (+23 on 472911).
 // 474659: per-message timestamps (O333) and chat event-loop recovery after a sleep (O332) on 472934 (+1725).
 // 474726: no new jump while a shown chat still loads from the last one (O335, +67 on 474659).
-const BUDGET = 474726;
+// 474800: the jump guard also counts the side pane's chat and skips a retrying load (O335 r1, +74 on 474726).
+const BUDGET = 474800;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

@@ -675,7 +675,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   // No project: the parent, its worker and a chat that is neither.
   const a = await agent(t, instance), other = await agent(t, instance);
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
   const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
   const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
@@ -736,7 +736,7 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const a = await agent(t, instance, { project }), u = await agent(t, instance, { project });
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const sentTo = async (id) => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text);
   // The sender is in Plan; the other chat of its project is mid-turn in Auto.
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
@@ -949,8 +949,10 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   const mark = (await call(instance, '/chat/events?after=0')).body.cursor;
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'hello again' });
   const got = await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', mark);
-  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).filter((x) => x.startsWith('note:'));
-  assert.deepEqual(said, [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x), 'the waiting notes after a restart were not the newest 20 in order');
+  // O335: the replies to the notes are stored as one run, so the check reads their joined text.
+  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).join('');
+  const want = [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x);
+  assert.ok(said.includes(want.join('')) && said.match(/note:/g).length === want.length, 'the waiting notes after a restart were not the newest 20 in order: ' + said);
   assert.equal((await events(instance, made.chat)).filter((e) => e.cursor > mark && e.type === 'user').length, 1);
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'and again' });
   await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', got.cursor);
