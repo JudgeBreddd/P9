@@ -1,0 +1,140 @@
+import * as React from "react"
+import {
+  CheckIcon,
+  ChevronsUpDownIcon,
+  FolderIcon,
+  LayersIcon,
+  PlusIcon,
+} from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+
+export type SwitcherProject = {
+  id: string
+  name: string
+}
+
+export function ProjectSwitcher({
+  value,
+  projects,
+  onValueChange,
+  onAddProject,
+  className,
+}: {
+  value: string
+  projects: SwitcherProject[]
+  onValueChange: (projectId: string) => void
+  onAddProject: () => void
+  className?: string
+}) {
+  const [open, setOpen] = React.useState(false)
+  const current = value === "all" ? null : projects.find((p) => p.id === value) ?? null
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-slot="project-switcher-trigger"
+            aria-label="Switch project"
+            className={cn(
+              "h-8 w-full justify-between gap-2 rounded-xl border border-border bg-card px-2.5 text-left text-[12.5px] font-medium text-foreground hover:bg-accent/70",
+              className
+            )}
+          />
+        }
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {current ? (
+            <FolderIcon className="size-3.5 shrink-0 text-ring" />
+          ) : (
+            <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate">{current ? current.name : "All projects"}</span>
+        </span>
+        <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      </PopoverTrigger>
+
+      <PopoverContent
+        data-slot="project-switcher-popover"
+        side="bottom"
+        align="start"
+        sideOffset={6}
+        className="w-[var(--anchor-width)] min-w-[228px] gap-0 overflow-hidden rounded-xl border border-glass-rim bg-popover p-0 shadow-[0_14px_40px_rgba(0,0,0,0.8)]"
+      >
+        <Command className="rounded-none! bg-transparent p-1">
+          <CommandInput placeholder="Search projects..." aria-label="Search projects" />
+          <CommandList className="next-scroll max-h-[260px]">
+            <CommandEmpty className="py-4 text-xs text-muted-foreground">
+              No projects found.
+            </CommandEmpty>
+            <CommandGroup>
+              <CommandItem
+                value="Add project"
+                onSelect={() => {
+                  onAddProject()
+                  setOpen(false)
+                }}
+                className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px] text-ring"
+              >
+                <PlusIcon className="size-3.5 shrink-0" />
+                <span>Add project</span>
+              </CommandItem>
+            </CommandGroup>
+            <CommandSeparator />
+            <CommandGroup>
+              <CommandItem
+                value="All projects"
+                onSelect={() => {
+                  onValueChange("all")
+                  setOpen(false)
+                }}
+                className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
+              >
+                <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">All projects</span>
+                {value === "all" && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
+              </CommandItem>
+              {projects.map((p) => {
+                const selected = value === p.id
+                return (
+                  <CommandItem
+                    key={p.id}
+                    value={p.name}
+                    onSelect={() => {
+                      onValueChange(p.id)
+                      setOpen(false)
+                    }}
+                    className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
+                  >
+                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    {selected && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  )
+}

@@ -1,61 +1,119 @@
 import * as React from "react"
-import { ActivityIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import {
+  ActivityIcon,
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  Loader2Icon,
+  SettingsIcon,
+  ShieldIcon,
+  ZapIcon,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 
 export type SidebarThread = {
   id: string
   title: string
-  project?: string
-  branch?: string
+  agent?: string
+  projectName?: string
   updated?: string
+  elapsed?: string
   state?: "running" | "idle" | "stopped" | "needs-review"
-  pinned?: boolean
   archived?: boolean
 }
 
-export type SidebarProject = {
-  id: string
-  name: string
-  threads: SidebarThread[]
+function AgentIcon({ agent }: { agent?: string }) {
+  const lower = (agent ?? "").toLowerCase()
+  if (lower.includes("review")) {
+    return <ShieldIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+  }
+  if (lower.includes("fast")) {
+    return <ZapIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+  }
+  return <BotIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
 }
 
-function StateDot({ state }: { state?: SidebarThread["state"] }) {
-  if (state === "running") {
-    return <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
-  }
-  if (state === "needs-review") {
-    return <span className="size-1.5 shrink-0 rounded-full bg-status-interrupted" aria-hidden="true" />
-  }
-  return <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+function ThreadCard({
+  thread,
+  active,
+  onSelect,
+}: {
+  thread: SidebarThread
+  active: boolean
+  onSelect: (id: string) => void
+}) {
+  const running = thread.state === "running"
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-slot="sidebar-thread-card"
+      data-active={active ? "true" : "false"}
+      onClick={() => onSelect(thread.id)}
+      className={cn(
+        "h-auto w-full flex-col items-stretch gap-1 rounded-xl border px-2.5 py-2 text-left transition-colors",
+        active
+          ? "border-ring/45 bg-accent/85 text-foreground hover:bg-accent"
+          : "border-border/60 bg-card/45 text-foreground hover:border-border hover:bg-accent/45"
+      )}
+    >
+      {/* Line 1: muted project name + age on right */}
+      <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground">
+        <span className="min-w-0 truncate">{thread.projectName ?? "Workspace"}</span>
+        {thread.updated && (
+          <span className="shrink-0 tabular-nums text-muted-foreground/80">{thread.updated}</span>
+        )}
+      </div>
+
+      {/* Line 2: normal-weight chat title + agent icon or running status */}
+      <div className="flex w-full items-center justify-between gap-2">
+        <span className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
+          {thread.title}
+        </span>
+        {running ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ring tabular-nums">
+            <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
+            <span>Working {thread.elapsed ?? "12s"}</span>
+          </span>
+        ) : (
+          <AgentIcon agent={thread.agent} />
+        )}
+      </div>
+    </Button>
+  )
 }
 
 export function SidebarNav({
   activeId,
-  activeRunningCount = 0,
-  projects,
-  recentThreads,
-  archivedCount,
+  workingThreads,
+  settledThreads,
   archivedThreads,
   onSelect,
-  onNewProject,
   className,
 }: {
   activeId: string
-  activeRunningCount?: number
-  projects: SidebarProject[]
-  recentThreads: SidebarThread[]
-  archivedCount: number
+  workingThreads: SidebarThread[]
+  settledThreads: SidebarThread[]
   archivedThreads: SidebarThread[]
   onSelect: (id: string) => void
-  onNewProject?: () => void
   className?: string
 }) {
-  const [openProjects, setOpenProjects] = React.useState<Record<string, boolean>>(() =>
-    Object.fromEntries(projects.map((p, idx) => [p.id, idx === 0]))
-  )
-  const [showArchived, setShowArchived] = React.useState(false)
+  const [settledOpen, setSettledOpen] = React.useState(true)
+  const [showAllSettled, setShowAllSettled] = React.useState(false)
+  const [archivedOpen, setArchivedOpen] = React.useState(false)
   const [scrolling, setScrolling] = React.useState(false)
   const scrollTimer = React.useRef<number | null>(null)
 
@@ -71,8 +129,8 @@ export function SidebarNav({
     scrollTimer.current = window.setTimeout(() => setScrolling(false), 600)
   }
 
-  const toggleProject = (id: string) =>
-    setOpenProjects((prev) => ({ ...prev, [id]: !prev[id] }))
+  const visibleSettled = showAllSettled ? settledThreads : settledThreads.slice(0, 10)
+  const hiddenSettledCount = Math.max(0, settledThreads.length - visibleSettled.length)
 
   return (
     <div
@@ -80,173 +138,141 @@ export function SidebarNav({
       data-scrolling={scrolling ? "true" : "false"}
       onScroll={handleScroll}
       className={cn(
-        "next-scroll next-scroll-hover next-fade-b flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 pb-4",
+        "next-scroll next-scroll-hover next-fade-b flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5 pb-4",
         className
       )}
     >
-      <section className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2">
-            <span className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
-              Projects
-            </span>
-            {activeRunningCount > 0 && (
-              <span
-                data-slot="sidebar-active-count"
-                className="inline-flex items-center gap-1 rounded-full bg-card px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground tabular-nums"
-              >
-                <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                {activeRunningCount} active
-              </span>
-            )}
+      {/* Working group */}
+      <section data-slot="sidebar-working-group" className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
+            Working
+          </span>
+          <span
+            data-slot="sidebar-working-count"
+            className="text-[11px] text-muted-foreground tabular-nums"
+          >
+            {workingThreads.length}
+          </span>
+        </div>
+        {workingThreads.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            {workingThreads.map((t) => (
+              <ThreadCard
+                key={t.id}
+                thread={t}
+                active={t.id === activeId}
+                onSelect={onSelect}
+              />
+            ))}
           </div>
-          {onNewProject && (
+        ) : (
+          <div className="px-1 text-[11.5px] text-muted-foreground/70">Nothing running</div>
+        )}
+      </section>
+
+      {/* Settled group (collapsible, first 10 + Show N more) */}
+      <Collapsible
+        open={settledOpen}
+        onOpenChange={setSettledOpen}
+        data-slot="sidebar-settled-group"
+        className="flex flex-col gap-1.5"
+      >
+        <CollapsibleTrigger
+          render={
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
-              aria-label="New project"
-              onClick={onNewProject}
-              className="size-5 text-muted-foreground hover:text-foreground"
+              size="xs"
+              className="h-6 w-full justify-between rounded-md px-1 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            />
+          }
+        >
+          <span className="flex items-center gap-1 text-[10.5px] font-medium uppercase tracking-[0.07em]">
+            {settledOpen ? (
+              <ChevronDownIcon className="size-3" />
+            ) : (
+              <ChevronRightIcon className="size-3" />
+            )}
+            Settled
+          </span>
+          <span
+            data-slot="sidebar-settled-count"
+            className="text-[11px] tabular-nums"
+          >
+            {settledThreads.length}
+          </span>
+        </CollapsibleTrigger>
+
+        <CollapsibleContent className="flex flex-col gap-1.5">
+          {visibleSettled.map((t) => (
+            <ThreadCard
+              key={t.id}
+              thread={t}
+              active={t.id === activeId}
+              onSelect={onSelect}
+            />
+          ))}
+          {hiddenSettledCount > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-slot="sidebar-show-more"
+              onClick={() => setShowAllSettled(true)}
+              className="h-7 w-full justify-center rounded-lg text-[11.5px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
             >
-              <PlusIcon className="size-3.5" />
+              Show {hiddenSettledCount} more
             </Button>
           )}
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {projects.map((project) => {
-            const expanded = Boolean(openProjects[project.id])
-            return (
-              <div key={project.id} className="flex flex-col">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={expanded}
-                  onClick={() => toggleProject(project.id)}
-                  className="h-7 w-full justify-start gap-1.5 rounded-lg px-1.5 text-left text-[12.5px] font-medium text-foreground hover:bg-accent/60"
-                >
-                  {expanded ? (
-                    <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-left">{project.name}</span>
-                </Button>
-                {expanded && project.threads.length > 0 && (
-                  <div className="flex flex-col gap-0.5 pl-4">
-                    {project.threads.map((t) => {
-                      const isActive = t.id === activeId
-                      return (
-                        <Button
-                          key={t.id}
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          data-slot="sidebar-menu-sub-button"
-                          data-active={isActive ? "true" : "false"}
-                          onClick={() => onSelect(t.id)}
-                          className={cn(
-                            "h-7 w-full justify-start gap-2 rounded-lg border px-2 text-left text-[12.5px]",
-                            isActive
-                              ? "border-ring/50 bg-accent font-medium text-foreground"
-                              : "border-transparent font-normal text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                          )}
-                        >
-                          <StateDot state={t.state} />
-                          <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
-                          {t.updated && (
-                            <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
-                              {t.updated}
-                            </span>
-                          )}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
+        </CollapsibleContent>
+      </Collapsible>
 
-      <section className="flex flex-col gap-1">
-        <div className="px-1 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
-          Recent
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {recentThreads.map((t) => {
-            const isActive = t.id === activeId
-            return (
-              <Button
-                key={t.id}
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-slot="sidebar-menu-button"
-                data-active={isActive ? "true" : "false"}
-                onClick={() => onSelect(t.id)}
-                className={cn(
-                  "h-7 w-full justify-start gap-2 rounded-lg border px-2 text-left text-[12.5px]",
-                  isActive
-                    ? "border-ring/50 bg-accent font-medium text-foreground"
-                    : "border-transparent font-normal text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
-                {t.updated && (
-                  <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
-                    {t.updated}
-                  </span>
-                )}
-              </Button>
-            )
-          })}
-        </div>
-      </section>
-
-      <section className="mt-auto border-t border-border pt-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={showArchived}
-          onClick={() => setShowArchived((v) => !v)}
-          className="h-7 w-full justify-between rounded-lg px-1.5 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+      {/* Archived group (collapsible, last) */}
+      <Collapsible
+        open={archivedOpen}
+        onOpenChange={setArchivedOpen}
+        data-slot="sidebar-archived-group"
+        className="mt-auto border-t border-border pt-2"
+      >
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 w-full justify-between rounded-lg px-1.5 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            />
+          }
         >
           <span className="flex items-center gap-1.5">
-            {showArchived ? (
+            {archivedOpen ? (
               <ChevronDownIcon className="size-3.5" />
             ) : (
               <ChevronRightIcon className="size-3.5" />
             )}
             Archived
           </span>
-          <span className="tabular-nums">{archivedCount}</span>
-        </Button>
-        {showArchived && (
-          <div className="mt-1 flex flex-col gap-0.5 pl-4">
-            {archivedThreads.map((t) => (
-              <Button
-                key={t.id}
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onSelect(t.id)}
-                className="h-7 w-full justify-start truncate rounded-lg px-2 text-left text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-              >
-                <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
-              </Button>
-            ))}
-          </div>
-        )}
-      </section>
+          <span data-slot="sidebar-archived-count" className="tabular-nums">
+            {archivedThreads.length}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-1.5 flex flex-col gap-1.5">
+          {archivedThreads.map((t) => (
+            <ThreadCard
+              key={t.id}
+              thread={t}
+              active={t.id === activeId}
+              onSelect={onSelect}
+            />
+          ))}
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }
 
-/* Solid Glass sidebar footer menu pattern (data-slot="sidebar-footer" + "sidebar-menu-button"). */
+/* Quiet single-row icon footer with tooltips and room for future actions. */
 export function SidebarFooter({
   usageActive,
   onOpenUsage,
@@ -261,38 +287,51 @@ export function SidebarFooter({
   return (
     <div
       data-slot="sidebar-footer"
-      className={cn("flex shrink-0 flex-col gap-1 border-t border-border pt-2.5", className)}
+      className={cn("flex shrink-0 items-center gap-1 border-t border-border pt-2.5", className)}
     >
-      <div data-slot="sidebar-menu" className="grid grid-cols-2 gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-slot="sidebar-menu-button"
-          data-active={usageActive ? "true" : "false"}
-          onClick={onOpenUsage}
-          className={cn(
-            "h-8 justify-start gap-2 rounded-lg px-2.5 text-left text-[12.5px] font-medium",
-            usageActive
-              ? "bg-accent text-foreground"
-              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          )}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-slot="sidebar-footer-usage"
+              aria-label="Usage"
+              aria-pressed={Boolean(usageActive)}
+              onClick={onOpenUsage}
+              className={cn(
+                "size-8 rounded-lg",
+                usageActive
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+              )}
+            />
+          }
         >
-          <ActivityIcon className="size-3.5 shrink-0" />
-          <span className="truncate">Usage</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-slot="sidebar-menu-button"
-          onClick={onOpenSettings}
-          className="h-8 justify-start gap-2 rounded-lg px-2.5 text-left text-[12.5px] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          <ActivityIcon className="size-4" />
+        </TooltipTrigger>
+        <TooltipContent side="top">Usage &amp; Macros</TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-slot="sidebar-footer-settings"
+              aria-label="Settings"
+              onClick={onOpenSettings}
+              className="size-8 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            />
+          }
         >
-          <SettingsIcon className="size-3.5 shrink-0" />
-          <span className="truncate">Settings</span>
-        </Button>
-      </div>
+          <SettingsIcon className="size-4" />
+        </TooltipTrigger>
+        <TooltipContent side="top">Settings</TooltipContent>
+      </Tooltip>
     </div>
   )
 }

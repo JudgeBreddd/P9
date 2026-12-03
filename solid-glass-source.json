@@ -111,12 +111,62 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "0782aa6961b40b6298592efac293e1a2085e05a50ebdab65345acbcf20dca662"
+      "sha256": "42c48070da61210d5b34f9769266ef7fed9c3a616c19c889388f652e7ef44bc3"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
       "source": "p9/composed/usage-pace",
       "sha256": "fc9d0f611524339033e8eb12e9427c2de3970fab08dea8f45707d9e8336a7b96"
+    },
+    {
+      "path": "apps/web/src/components/ui/collapsible.tsx",
+      "source": "shadcn/base-nova/collapsible",
+      "sha256": "3de60b605e64c835588cecc189fbcf907eb602b0158f970d614b067e868b491e"
+    },
+    {
+      "path": "apps/web/src/components/ui/command.tsx",
+      "source": "shadcn/base-nova/command",
+      "sha256": "35de96d755a49978e2e8bc2282d968eddbf4bdb8e9a54d39ede8c57910f921c1"
+    },
+    {
+      "path": "apps/web/src/components/ui/dialog.tsx",
+      "source": "shadcn/base-nova/dialog",
+      "sha256": "8081cc14ab4d744b75925706523192f60cc75863e05cb986aaf6a08677c83304"
+    },
+    {
+      "path": "apps/web/src/components/ui/input-group.tsx",
+      "source": "shadcn/base-nova/input-group",
+      "sha256": "7e768d41f247b1a4a3b0d214453dbeb1c2150aba500f5c0037b0285dfbe6a899"
+    },
+    {
+      "path": "apps/web/src/components/ui/textarea.tsx",
+      "source": "shadcn/base-nova/textarea",
+      "sha256": "82601c91ffc6c727d924162c78d7cb853114bcced4e2eb922a68ca12d4239c0f"
+    },
+    {
+      "path": "apps/web/src/components/ui/toggle.tsx",
+      "source": "shadcn/base-nova/toggle",
+      "sha256": "039be815aed401e7e652271040fad53286ffa734743381a65f84ac61cb2ea4db"
+    },
+    {
+      "path": "apps/web/src/components/ui/toggle-group.tsx",
+      "source": "shadcn/base-nova/toggle-group",
+      "sha256": "ea72fb41374a94a1585e282cc77b4c90de0c50715f912286646ec24f4c092c2d"
+    },
+    {
+      "path": "apps/web/src/components/ui/tooltip.tsx",
+      "source": "shadcn/base-nova/tooltip",
+      "sha256": "f83d5f511812573f4ac98b866d397a46fda0f27eeb0af0ea89af01969eefbc5a"
+    },
+    {
+      "path": "apps/web/src/components/ui/model-menu.tsx",
+      "source": "p9/composed/model-menu",
+      "sha256": "866f9ea0293c8d5e056dd9cfbd7b3dad1874775bdca506a1a01bea747be68b6b"
+    },
+    {
+      "path": "apps/web/src/components/ui/project-switcher.tsx",
+      "source": "p9/composed/project-switcher",
+      "sha256": "c92785ec520b29506a68373541f05d5a18178751ada863320ae79cd776b42f72"
     }
   ]
 }

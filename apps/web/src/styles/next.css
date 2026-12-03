@@ -178,13 +178,13 @@ body {
   position: absolute;
   top: -8px;
   bottom: -8px;
-  left: -48px;
-  width: 48px;
+  left: -32px;
+  width: 32px;
   pointer-events: none;
   background: linear-gradient(
     to left,
     var(--background) 0%,
-    rgba(0, 0, 0, 0.72) 40%,
+    rgba(0, 0, 0, 0.7) 40%,
     transparent 100%
   );
 }
@@ -220,4 +220,16 @@ body {
 
 .next-composer-tall [data-slot="composer"] textarea {
   min-height: 3.25rem;
+}
+
+/* While running, the composer's stop button becomes a round red stop button. */
+[data-slot="composer"] button[aria-label="Stop"] {
+  border-radius: 9999px;
+  background-color: var(--destructive);
+  color: var(--ink-pure);
+}
+
+[data-slot="composer"] button[aria-label="Stop"]:hover {
+  background-color: color-mix(in srgb, var(--destructive) 85%, white);
+  color: var(--ink-pure);
 }

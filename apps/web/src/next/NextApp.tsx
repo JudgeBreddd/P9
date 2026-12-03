@@ -21,16 +21,20 @@ import { Button } from "@/components/ui/button"
 import {
   Composer,
   ComposerFooter,
-  ComposerFooterEnd,
-  ComposerPick,
 } from "@/components/ui/composer"
-import { ContextRing } from "@/components/ui/context-ring"
 import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
 import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { MacroCard } from "@/components/ui/macro-card"
+import {
+  ModelMenu,
+  type ModelAgent,
+  type ModelConfig,
+  type ModelOption,
+} from "@/components/ui/model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
+import { ProjectSwitcher } from "@/components/ui/project-switcher"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -41,6 +45,7 @@ import { SidebarFooter, SidebarNav } from "@/components/ui/sidebar-nav"
 import { StatusGlyph } from "@/components/ui/status-glyph"
 import { Tag } from "@/components/ui/tag"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { createSeededFakeStore } from "./fake-store.mjs"
 
@@ -84,6 +89,7 @@ type ChatThread = {
   projectName: string
   branch: string
   updated: string
+  elapsed?: string
   state: "running" | "idle" | "stopped" | "needs-review"
   pinned: boolean
   archived: boolean
@@ -150,10 +156,6 @@ export default function NextApp() {
   // Composer state
   const [draft, setDraft] = React.useState("")
   const [chips, setChips] = React.useState<string[]>(["plan.md · L14-19", "#655 · beta.21"])
-  const [agent, setAgent] = React.useState("primary")
-  const [model, setModel] = React.useState("large")
-  const [effort, setEffort] = React.useState("high")
-  const [mode, setMode] = React.useState("ask")
 
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
@@ -162,15 +164,15 @@ export default function NextApp() {
 
   const chats = snap.chats as ChatThread[]
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
-  const activeRunningCount = chats.filter((c) => c.state === "running").length
   const messageCount = activeChat?.messages.length ?? 0
+  const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks
 
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [activeChat?.id, messageCount, snap.focus])
 
-  // Keep the 760px reading column viewport-centered while the sidebar drags; only move it when free space cannot fit it.
+  // Keep the 760px reading column's left edge steady; when a floating right panel overlaps it, pull ONLY the right edge in.
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
@@ -182,18 +184,29 @@ export default function NextApp() {
     }
     const pad = 32
     const avail = Math.max(0, rect.width - pad * 2)
-    const width = Math.min(READING_MAX_WIDTH, avail)
-    const idealViewportLeft = (vw - width) / 2
+    const baseWidth = Math.min(READING_MAX_WIDTH, avail)
+    const idealViewportLeft = (vw - baseWidth) / 2
     const minViewportLeft = rect.left + pad
-    const maxViewportLeft = rect.left + rect.width - pad - width
+    const maxViewportLeft = rect.left + rect.width - pad - baseWidth
     const clampedViewportLeft = Math.max(minViewportLeft, Math.min(maxViewportLeft, idealViewportLeft))
     const marginLeft = Math.max(0, Math.round(clampedViewportLeft - rect.left - pad))
+
+    let width = baseWidth
+    if (hasRightPanel) {
+      const panelLeft = rect.right - 300
+      const maxRight = panelLeft - 20
+      if (clampedViewportLeft + width > maxRight) {
+        width = Math.max(300, Math.floor(maxRight - clampedViewportLeft))
+      }
+    }
+
+    const roundedWidth = Math.round(width)
     setColumnBox((prev) =>
-      prev && prev.width === Math.round(width) && prev.marginLeft === marginLeft
+      prev && prev.width === roundedWidth && prev.marginLeft === marginLeft
         ? prev
-        : { width: Math.round(width), marginLeft }
+        : { width: roundedWidth, marginLeft }
     )
-  }, [])
+  }, [hasRightPanel])
 
   React.useLayoutEffect(() => {
     computeSteadyColumn()
@@ -210,14 +223,13 @@ export default function NextApp() {
 
   const q = searchQuery.trim().toLowerCase()
   const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
+  const matchesProject = (c: ChatThread) =>
+    snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
-  const projectGroups = snap.projects.map((p: { id: string; name: string }) => ({
-    id: p.id,
-    name: p.name,
-    threads: chats.filter((c) => !c.archived && c.projectId === p.id && matchesQuery(c)),
-  }))
-  const recentThreads = chats.filter((c) => !c.archived && c.projectId === null && matchesQuery(c))
-  const archivedThreads = chats.filter((c) => c.archived && matchesQuery(c))
+  const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
+  const workingThreads = visibleChats.filter((c) => !c.archived && c.state === "running")
+  const settledThreads = visibleChats.filter((c) => !c.archived && c.state !== "running")
+  const archivedThreads = visibleChats.filter((c) => c.archived)
 
   const handleSend = (text: string) => {
     const trimmed = text.trim()
@@ -252,7 +264,15 @@ export default function NextApp() {
         variant="default"
         size="sm"
         onClick={() => {
-          store.addChat({ title: "New chat", projectId: "proj-p9", projectName: "P9 · Event Horizon" })
+          const targetProject =
+            snap.selectedProjectId === "all"
+              ? snap.projects[0]
+              : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+          store.addChat({
+            title: "New chat",
+            projectId: targetProject?.id ?? "proj-p9",
+            projectName: targetProject?.name ?? "P9 · Event Horizon",
+          })
           setMobileDrawer(null)
         }}
         className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
@@ -261,15 +281,22 @@ export default function NextApp() {
         New chat
       </Button>
 
+      <ProjectSwitcher
+        value={snap.selectedProjectId}
+        projects={snap.projects}
+        onValueChange={(id) => store.setSelectedProject(id)}
+        onAddProject={() => {
+          const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
+          store.setSelectedProject(created.id)
+        }}
+      />
+
       <SidebarNav
         activeId={activeChat?.id ?? ""}
-        activeRunningCount={activeRunningCount}
-        projects={projectGroups}
-        recentThreads={recentThreads}
-        archivedCount={Math.max(14, archivedThreads.length)}
+        workingThreads={workingThreads}
+        settledThreads={settledThreads}
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
-        onNewProject={() => store.addProject({ name: `Project ${snap.projects.length + 1}` })}
       />
 
       <SidebarFooter
@@ -480,7 +507,6 @@ export default function NextApp() {
     )
   }
 
-  const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks
   const steadyStyle: React.CSSProperties | undefined =
     isDesktop && columnBox
       ? { width: `${columnBox.width}px`, marginLeft: `${columnBox.marginLeft}px` }
@@ -564,7 +590,7 @@ export default function NextApp() {
             data-slot="thread-column"
             style={steadyStyle}
             className={cn(
-              "flex flex-col gap-5",
+              "flex flex-col gap-5 transition-[width] duration-200 ease-out",
               !steadyStyle && "mx-auto w-full max-w-[760px]"
             )}
           >
@@ -679,12 +705,15 @@ export default function NextApp() {
 
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {snap.focus === "chat" && (
-          <div className="pointer-events-none relative z-30 shrink-0 px-4 pt-2 pb-4 md:px-8">
+          <div
+            data-slot="chat-dock"
+            className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
+          >
             <div
-              data-slot="chat-dock"
+              data-slot="dock-column"
               style={steadyStyle}
               className={cn(
-                "next-composer-tall pointer-events-auto flex flex-col gap-2 rounded-2xl bg-background",
+                "next-composer-tall flex flex-col gap-2 transition-[width] duration-200 ease-out",
                 !steadyStyle && "mx-auto w-full max-w-[760px]"
               )}
             >
@@ -734,68 +763,27 @@ export default function NextApp() {
               />
 
               <ComposerFooter className="flex-wrap gap-x-1 gap-y-1 px-1">
-                <ComposerPick
-                  label="Agent"
-                  value={agent}
-                  onValueChange={setAgent}
-                  options={[
-                    { value: "primary", label: isDesktop ? "Primary Agent" : "Primary" },
-                    { value: "review", label: isDesktop ? "Review Agent" : "Review" },
-                  ]}
+                <ModelMenu
+                  agents={snap.agents as ModelAgent[]}
+                  models={snap.models as ModelOption[]}
+                  config={snap.modelConfig as ModelConfig}
+                  onChange={(patch) => store.setModelConfig(patch)}
+                  onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
                 />
-                <ComposerPick
-                  label="Model"
-                  value={model}
-                  onValueChange={setModel}
-                  options={[
-                    { value: "large", label: isDesktop ? "Model Large" : "Large" },
-                    { value: "balanced", label: isDesktop ? "Model Balanced" : "Balanced" },
-                  ]}
-                />
-                <ComposerPick
-                  label="Effort"
-                  value={effort}
-                  onValueChange={setEffort}
-                  options={[
-                    { value: "low", label: "Low" },
-                    { value: "medium", label: "Medium" },
-                    { value: "high", label: "High" },
-                  ]}
-                />
-                <ComposerPick
-                  label="Mode"
-                  value={mode}
-                  onValueChange={setMode}
-                  options={[
-                    { value: "ask", label: isDesktop ? "Ask before edits" : "Ask edits" },
-                    { value: "auto", label: isDesktop ? "Auto-approve edits" : "Auto edits" },
-                  ]}
-                />
-                <ComposerFooterEnd>
-                  <ContextRing
-                    used={110000}
-                    window={200000}
-                    parts={[
-                      { key: "sys", label: "System & rules", tokens: 24000, tint: "bg-ring" },
-                      { key: "chat", label: "Conversation", tokens: 56000, tint: "bg-success" },
-                      { key: "tools", label: "Tool outputs", tokens: 30000, tint: "bg-status-interrupted" },
-                    ]}
-                  />
-                </ComposerFooterEnd>
               </ComposerFooter>
             </div>
           </div>
         )}
       </main>
 
-      {/* Desktop right-side floating glass overlay: chat stays put, panels float above with a soft left-edge fade */}
+      {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {isDesktop && hasRightPanel && (
         <aside
           data-slot="right-panel-column"
           aria-label="Workspace panels"
-          className="pointer-events-none absolute top-0 right-0 bottom-0 z-20 flex w-[348px] flex-col overflow-hidden"
+          className="pointer-events-none absolute top-0 right-0 bottom-0 z-30 flex w-[332px] flex-col overflow-hidden"
         >
-          <div className="next-scroll next-scroll-hover flex h-full w-full flex-col overflow-y-auto py-3 pr-3 pl-12">
+          <div className="next-scroll next-scroll-hover flex h-full w-full flex-col overflow-y-auto py-3 pr-3 pl-8">
             {renderRightStack(true)}
           </div>
         </aside>
@@ -804,6 +792,7 @@ export default function NextApp() {
   )
 
   return (
+    <TooltipProvider>
     <div
       data-slot="next-app-shell"
       className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
@@ -969,5 +958,6 @@ export default function NextApp() {
         )}
       </div>
     </div>
+    </TooltipProvider>
   )
 }

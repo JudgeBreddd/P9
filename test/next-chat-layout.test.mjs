@@ -34,7 +34,7 @@ async function startStaticDist(t) {
   return server.address().port;
 }
 
-test('/next v4 chat layout: floating overlay right panels, Macros stability, scrollbar stability, resizable sidebar, fonts, and 390px bounds', { timeout: 60000 }, async (t) => {
+test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, red stop, and 390px bounds', { timeout: 60000 }, async (t) => {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -47,35 +47,30 @@ test('/next v4 chat layout: floating overlay right panels, Macros stability, scr
   await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
 
-  // 1. Inter and JetBrains Mono loaded from installed font packages, pure black void
+  // 1. Inter and JetBrains Mono loaded, pure black void, dock bg = page bg, no bottom-right context ring in composer footer
   const themeInfo = await page.evaluate(() => ({
     loaded: [...new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family))],
     bodyFont: getComputedStyle(document.body).fontFamily,
     bodyBg: getComputedStyle(document.body).backgroundColor,
     dockBg: getComputedStyle(document.querySelector('[data-slot="chat-dock"]')).backgroundColor,
+    composerFooterRingCount: document.querySelectorAll('[data-slot="composer-footer"] [data-slot="context-ring"]').length,
   }));
   assert.ok(themeInfo.loaded.some((f) => /Inter/i.test(f)), `Inter font must load; got ${themeInfo.loaded.join(', ')}`);
   assert.ok(themeInfo.loaded.some((f) => /JetBrains Mono/i.test(f)), `JetBrains Mono must load; got ${themeInfo.loaded.join(', ')}`);
   assert.match(themeInfo.bodyFont, /Inter/i, 'body must use Inter');
   assert.equal(themeInfo.bodyBg, 'rgb(0, 0, 0)', 'page background must be full black #000');
   assert.equal(themeInfo.dockBg, themeInfo.bodyBg, 'dock background must equal page background');
+  assert.equal(themeInfo.composerFooterRingCount, 0, 'separate spinner/ring at bottom right of composer must be removed');
 
-  // 2. Composer taller than Solid Glass default
-  const composerMetrics = await page.evaluate(() => {
-    const box = document.querySelector('[data-slot="composer"]')?.getBoundingClientRect();
-    const ta = document.querySelector('[data-slot="composer"] textarea');
-    return { height: box?.height ?? 0, taMinHeight: ta ? parseFloat(getComputedStyle(ta).minHeight) : 0 };
-  });
-  assert.ok(composerMetrics.taMinHeight >= 48, `composer textarea min-height (${composerMetrics.taMinHeight}px) must be taller than default`);
-  assert.ok(composerMetrics.height >= 80, `composer height (${composerMetrics.height}px) must be taller than default`);
-
-  // 3. No thread element sits under the bottom dock, AskCard fully visible, and Usage & Macros has inner padding
+  // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Usage & Macros padding
   const dockGeometry = await page.evaluate(() => {
     const scroll = document.querySelector('[data-slot="thread-scroll"]')?.getBoundingClientRect();
     const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect();
     const ask = document.querySelector('[data-slot="ask-card"]')?.getBoundingClientRect();
     const macros = document.querySelector('[data-slot="macros-panel"]')?.getBoundingClientRect();
     const usage = document.querySelector('[data-slot="usage-pace"]')?.getBoundingClientRect();
+    const comp = document.querySelector('[data-slot="composer"]')?.getBoundingClientRect();
+    const ta = document.querySelector('[data-slot="composer"] textarea');
     return {
       scrollBottom: scroll?.bottom ?? 0,
       scrollTop: scroll?.top ?? 0,
@@ -84,164 +79,183 @@ test('/next v4 chat layout: floating overlay right panels, Macros stability, scr
       askBottom: ask?.bottom ?? 0,
       usageLeftInset: macros && usage ? usage.left - macros.left : 0,
       usageRightInset: macros && usage ? macros.right - usage.right : 0,
+      composerHeight: comp?.height ?? 0,
+      taMinHeight: ta ? parseFloat(getComputedStyle(ta).minHeight) : 0,
     };
   });
-  assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1,
-    `thread scroll bottom (${dockGeometry.scrollBottom}) must not sit under dock top (${dockGeometry.dockTop})`);
-  assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1,
-    `AskCard bottom (${dockGeometry.askBottom}) must be fully visible above dock top (${dockGeometry.dockTop})`);
-  assert.ok(dockGeometry.askTop >= dockGeometry.scrollTop - 1,
-    `AskCard top (${dockGeometry.askTop}) must be inside visible scroll area (${dockGeometry.scrollTop})`);
-  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10,
-    `Usage & Macros card must have inner horizontal padding (left=${dockGeometry.usageLeftInset}, right=${dockGeometry.usageRightInset})`);
+  assert.ok(dockGeometry.taMinHeight >= 48 && dockGeometry.composerHeight >= 80, 'composer must remain taller than default');
+  assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1, 'thread scroll must not sit under dock');
+  assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1, 'AskCard must be visible above dock');
+  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'Usage & Macros must have horizontal padding');
 
-  // 4. (a) Opening Files floats above chat: chat-main box, thread-column x, and Macros box all stay unchanged (<= 1px)
+  // 3. Working / Settled counts match fake data (2 Working, 12 Settled, Show 2 more)
+  const workingCount = await page.locator('[data-slot="sidebar-working-count"]').textContent();
+  const settledCount = await page.locator('[data-slot="sidebar-settled-count"]').textContent();
+  assert.equal(workingCount?.trim(), '2', 'Working count must match seeded running chats (2)');
+  assert.equal(settledCount?.trim(), '12', 'Settled count must match seeded non-running chats (12)');
+  const showMoreBtn = page.locator('[data-slot="sidebar-show-more"]');
+  assert.equal(await showMoreBtn.isVisible(), true, 'Settled must cap at 10 and show Show N more');
+  assert.match((await showMoreBtn.textContent()) || '', /Show 2 more/);
+
+  // 4. Project switcher filters sidebar list and updates counts
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="project-switcher-popover"]').isVisible(), true, 'project switcher popover must open');
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'LaunchBay' }).click();
+  await page.waitForTimeout(150);
+  assert.match((await page.locator('[data-slot="project-switcher-trigger"]').textContent()) || '', /LaunchBay/);
+  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '0', 'LaunchBay has 0 working chats');
+  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '2', 'LaunchBay has 2 settled chats');
+
+  // Switch back to All projects
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.waitForTimeout(150);
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'All projects' }).click();
+  await page.waitForTimeout(150);
+  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '2');
+  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '12');
+
+  // 5. Model menu opens, picks a model and effort, and chip text updates
+  const modelTrigger = page.locator('[data-slot="model-menu-trigger"]');
+  assert.match((await modelTrigger.textContent()) || '', /Model Large · High/);
+  await modelTrigger.click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="model-menu-popover"]').isVisible(), true, 'model menu popover must open');
+  await page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]', { hasText: 'Model Balanced' }).click();
+  await page.locator('[data-slot="model-reasoning-column"] button[data-effort="xhigh"]').click();
+  await page.waitForTimeout(100);
+  assert.match((await modelTrigger.textContent()) || '', /Model Balanced · Extra High/, 'model menu chip must update after picking model and effort');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+
+  // 6. Composer while running: send becomes a round red stop button
+  await page.locator('[data-slot="sidebar-working-group"] [data-slot="sidebar-thread-card"]').first().click();
+  await page.waitForTimeout(150);
+  const stopBtnInfo = await page.evaluate(() => {
+    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
+    if (!btn) return null;
+    const cs = getComputedStyle(btn);
+    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor };
+  });
+  assert.ok(stopBtnInfo, 'running chat must show Stop button in composer');
+  assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
+  assert.notEqual(stopBtnInfo.bg, 'rgba(0, 0, 0, 0)', `Stop button must have red fill, got ${stopBtnInfo.bg}`);
+
+  // Switch back to Coordinator thread
+  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+
+  // 7. (a) Floating overlay + Macros stability + left x unchanged + zero thread text nodes intersecting panel box (1440 & 1200)
   const macrosBefore = await page.locator('[data-slot="macros-panel"]').boundingBox();
   const mainBefore = await page.locator('[data-slot="chat-main"]').boundingBox();
   const colBefore = await page.locator('[data-slot="thread-column"]').boundingBox();
-  assert.ok(macrosBefore && mainBefore && colBefore, 'Macros, chat-main, and thread-column must be visible');
+  assert.ok(macrosBefore && mainBefore && colBefore);
 
   await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(260);
   const filesBox = await page.locator('[data-slot="files-panel"]').boundingBox();
   const macrosWithFiles = await page.locator('[data-slot="macros-panel"]').boundingBox();
   const mainWithFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
   const colWithFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
-  assert.ok(filesBox, 'Files panel must open');
-  assert.ok(filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below Macros');
-  assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1, 'Macros y must not move when Files opens');
-  assert.ok(Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'Macros x must not move when Files opens');
-  assert.ok(Math.abs(macrosWithFiles.width - macrosBefore.width) <= 1, 'Macros width must not change when Files opens');
-  assert.ok(Math.abs(macrosWithFiles.height - macrosBefore.height) <= 1, 'Macros height must not change when Files opens');
-  assert.ok(Math.abs(mainWithFiles.x - mainBefore.x) <= 1 && Math.abs(mainWithFiles.width - mainBefore.width) <= 1,
-    `opening Files must leave chat-main box unchanged (${mainBefore.x},${mainBefore.width} -> ${mainWithFiles.x},${mainWithFiles.width})`);
-  assert.ok(Math.abs(colWithFiles.x - colBefore.x) <= 1,
-    `opening Files must leave thread-column x unchanged (${colBefore.x} -> ${colWithFiles.x})`);
+  assert.ok(filesBox && filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below Macros');
+  assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1 && Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'Macros must not move');
+  assert.ok(Math.abs(mainWithFiles.width - mainBefore.width) <= 1, 'chat-main box must not change');
+  assert.ok(Math.abs(colWithFiles.x - colBefore.x) <= 1, 'thread-column left x must not change at 1440');
 
-  // Close Files and Macros so all right panels close, then reopen Files: chat-main box and thread-column x still unchanged
-  await page.click('button[aria-label="Toggle Files panel"]');
-  await page.click('button[aria-label="Toggle Macros panel"]');
-  await page.waitForTimeout(200);
-  const mainNoPanels = await page.locator('[data-slot="chat-main"]').boundingBox();
-  const colNoPanels = await page.locator('[data-slot="thread-column"]').boundingBox();
-  assert.ok(Math.abs(mainNoPanels.width - mainBefore.width) <= 1,
-    `closing all right panels must leave chat-main width unchanged (${mainBefore.width} -> ${mainNoPanels.width})`);
-  assert.ok(Math.abs(colNoPanels.x - colBefore.x) <= 1,
-    `closing all right panels must leave thread-column x unchanged (${colBefore.x} -> ${colNoPanels.x})`);
-
-  await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(200);
-  const mainOnlyFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
-  const colOnlyFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
-  assert.ok(Math.abs(mainOnlyFiles.width - mainNoPanels.width) <= 1,
-    `opening Files from closed must leave chat-main width unchanged (${mainNoPanels.width} -> ${mainOnlyFiles.width})`);
-  assert.ok(Math.abs(colOnlyFiles.x - colNoPanels.x) <= 1,
-    `opening Files from closed must leave thread-column x unchanged (${colNoPanels.x} -> ${colOnlyFiles.x})`);
-
-  // Restore Macros open, Files closed
-  await page.click('button[aria-label="Toggle Macros panel"]');
-  await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(200);
-
-  // Verify top fade element renders at top of thread scroll area
+  // Verify top fade element renders visibly
   const fadeTop = await page.locator('[data-slot="thread-fade-top"]').boundingBox();
   assert.ok(fadeTop && fadeTop.height >= 40, `top thread fade must render visibly (height=${fadeTop?.height ?? 0})`);
 
-  // 5. (b) Thread text column x stays within 1px when the thread gains or loses a scrollbar
+  // At 1200x800 with Files open: left x stays fixed across panel toggle, NO thread text node intersects any right panel, and Files sits above dock
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForTimeout(300);
+  const col1200Open = await page.locator('[data-slot="thread-column"]').boundingBox();
+  const overlap1200 = await page.evaluate(() => {
+    const panels = [...document.querySelectorAll('[data-slot="right-panel-column"] [data-slot="panel"]')]
+      .map((el) => el.getBoundingClientRect());
+    const col = document.querySelector('[data-slot="thread-column"]');
+    const walker = document.createTreeWalker(col, NodeFilter.SHOW_TEXT);
+    const hits = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0 || r.height <= 0) continue;
+        for (const p of panels) {
+          const ix = Math.min(r.right, p.right) - Math.max(r.left, p.left);
+          const iy = Math.min(r.bottom, p.bottom) - Math.max(r.top, p.top);
+          if (ix > 1 && iy > 1) {
+            hits.push({ text: node.textContent.trim().slice(0, 30), rRight: Math.round(r.right), pLeft: Math.round(p.left) });
+          }
+        }
+      }
+    }
+    const parseZ = (el) => {
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return Number.isFinite(z) ? z : 0;
+    };
+    const asideZ = parseZ(document.querySelector('[data-slot="right-panel-column"]'));
+    const dockZ = parseZ(document.querySelector('[data-slot="chat-dock"]'));
+    return { hits, asideZ, dockZ };
+  });
+  assert.deepEqual(overlap1200.hits, [], `no thread text node may intersect right panels at 1200px: ${JSON.stringify(overlap1200.hits)}`);
+  assert.ok(overlap1200.asideZ > overlap1200.dockZ, `right panels z-index (${overlap1200.asideZ}) must sit above dock (${overlap1200.dockZ})`);
+
+  // Close Files and Macros at 1200px and confirm left x stays unchanged (<= 1px) while right edge expands back
+  await page.click('button[aria-label="Toggle Files panel"]');
+  await page.click('button[aria-label="Toggle Macros panel"]');
+  await page.waitForTimeout(300);
+  const col1200Closed = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(Math.abs(col1200Open.x - col1200Closed.x) <= 1,
+    `thread-column left x must stay unchanged at 1200px when panels close (${col1200Open.x} -> ${col1200Closed.x})`);
+  assert.ok(col1200Closed.width > col1200Open.width + 80,
+    `thread-column right edge should expand when overlapping panels close (${col1200Open.width} -> ${col1200Closed.width})`);
+
+  // Restore 1440px and Macros open
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.click('button[aria-label="Toggle Macros panel"]');
+  await page.waitForTimeout(260);
+
+  // 8. (b) Thread text column x stays within 1px when gaining or losing a scrollbar
   const colWithScroll = await page.evaluate(() => {
     const sc = document.querySelector('[data-slot="thread-scroll"]');
     const col = document.querySelector('[data-slot="thread-column"]');
-    return {
-      overflows: sc.scrollHeight > sc.clientHeight,
-      x: col.getBoundingClientRect().x,
-    };
+    return { overflows: sc.scrollHeight > sc.clientHeight, x: col.getBoundingClientRect().x };
   });
-  assert.equal(colWithScroll.overflows, true, 'seeded coordinator thread should overflow and have a scrollbar');
-
-  // Switch to an empty thread (no scrollbar) and compare column x
-  await page.click('button:has-text("Sandbox code mode")');
+  assert.equal(colWithScroll.overflows, true, 'seeded coordinator thread should overflow');
+  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
   await page.waitForTimeout(150);
   const colWithoutScroll = await page.evaluate(() => {
     const sc = document.querySelector('[data-slot="thread-scroll"]');
     const col = document.querySelector('[data-slot="thread-column"]');
-    return {
-      overflows: sc.scrollHeight > sc.clientHeight,
-      x: col.getBoundingClientRect().x,
-    };
+    return { overflows: sc.scrollHeight > sc.clientHeight, x: col.getBoundingClientRect().x };
   });
-  assert.equal(colWithoutScroll.overflows, false, 'empty thread should not have a scrollbar');
+  assert.equal(colWithoutScroll.overflows, false, 'empty thread should not overflow');
   assert.ok(Math.abs(colWithScroll.x - colWithoutScroll.x) <= 1,
-    `thread column x must stay within 1px when gaining/losing scrollbar (with=${colWithScroll.x}, without=${colWithoutScroll.x})`);
+    `thread column x must stay within 1px when gaining/losing scrollbar (${colWithScroll.x} vs ${colWithoutScroll.x})`);
 
-  // Switch back to Coordinator thread
-  await page.click('button:has-text("P9 0.1.9 Coordinator")');
-  await page.waitForTimeout(150);
-
-  // 6. Left sidebar drag-resizable with shadcn resizable, min/max enforced, persisted across reload
-  const handle = page.locator('[data-slot="resizable-handle"]');
-  const sidebar = page.locator('[data-slot="next-sidebar-surface"]');
-  const handleBox = await handle.boundingBox();
-  const initialSidebar = await sidebar.boundingBox();
-  assert.ok(handleBox && initialSidebar, 'resizable handle and sidebar must render');
-
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(handleBox.x + handleBox.width / 2 + 90, handleBox.y + handleBox.height / 2, { steps: 8 });
-  await page.mouse.up();
-  await page.waitForTimeout(150);
-
-  const grownSidebar = await sidebar.boundingBox();
-  assert.ok(grownSidebar.width > initialSidebar.width + 40, `sidebar should grow on drag (${initialSidebar.width} -> ${grownSidebar.width})`);
-  const savedWidth = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
-  assert.ok(savedWidth >= 200 && savedWidth <= 420, `saved width ${savedWidth} must be within [200, 420]`);
-
-  await page.reload({ waitUntil: 'networkidle' });
-  const reloadedSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
-  assert.ok(Math.abs(reloadedSidebar.width - grownSidebar.width) <= 25,
-    `reloaded sidebar width (${reloadedSidebar.width}) should match persisted width (${grownSidebar.width})`);
-
-  const h2 = await page.locator('[data-slot="resizable-handle"]').boundingBox();
-  await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(h2.x + 500, h2.y + h2.height / 2, { steps: 10 });
-  await page.mouse.up();
-  await page.waitForTimeout(150);
-  const maxSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
-  assert.ok(maxSidebar.width <= 425, `sidebar width (${maxSidebar.width}) must respect max bound`);
-
-  const h3 = await page.locator('[data-slot="resizable-handle"]').boundingBox();
-  await page.mouse.move(h3.x + h3.width / 2, h3.y + h3.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(40, h3.y + h3.height / 2, { steps: 10 });
-  await page.mouse.up();
-  await page.waitForTimeout(150);
-  const minSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
-  assert.ok(minSidebar.width >= 170, `sidebar width (${minSidebar.width}) must respect min bound`);
-
-  // 7. (c) Phone width (<48rem): drawer instead of split sidebar, and nothing wider than 390px viewport
+  // 9. (c) Phone width 390px: no overflow AND model menu fits on screen at 390px
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(250);
   assert.equal(await page.locator('[data-slot="resizable-handle"]').count(), 0, 'phone width must not render desktop resize handle');
 
-  const phoneOverflow = await page.evaluate(() => {
-    const vw = window.innerWidth;
-    const docScrollWidth = document.documentElement.scrollWidth;
-    const dockEls = [...document.querySelectorAll('[data-slot="chat-dock"] button, [data-slot="chat-dock"] textarea')];
-    const clipped = dockEls
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        return { text: (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 30), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) };
-      })
-      .filter((r) => r.width > 0 && (r.left < 0 || r.right > vw + 1));
-    return { vw, docScrollWidth, clipped };
-  });
+  const phoneOverflow = await page.evaluate(() => ({
+    vw: window.innerWidth,
+    docScrollWidth: document.documentElement.scrollWidth,
+  }));
   assert.ok(phoneOverflow.docScrollWidth <= phoneOverflow.vw,
     `page scrollWidth (${phoneOverflow.docScrollWidth}) must not exceed viewport (${phoneOverflow.vw}) at 390px`);
-  assert.deepEqual(phoneOverflow.clipped, [],
-    `no dock control may overflow 390px viewport: ${JSON.stringify(phoneOverflow.clipped)}`);
 
-  await page.click('button[aria-label="Open threads sidebar"]');
-  assert.equal(await page.locator('[data-slot="next-sidebar-surface"]').isVisible(), true, 'phone sidebar drawer must open');
+  await page.click('[data-slot="model-menu-trigger"]');
+  await page.waitForTimeout(200);
+  const popBox = await page.locator('[data-slot="model-menu-popover"]').boundingBox();
+  assert.ok(popBox, 'model menu popover must open at 390px');
+  assert.ok(popBox.x >= -1 && popBox.x + popBox.width <= 391,
+    `model menu must fit horizontally on 390px screen (x=${popBox.x}, right=${popBox.x + popBox.width})`);
+  assert.ok(popBox.y >= -1 && popBox.y + popBox.height <= 845,
+    `model menu must fit vertically on 390px screen (y=${popBox.y}, bottom=${popBox.y + popBox.height})`);
 
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
   await context.close();

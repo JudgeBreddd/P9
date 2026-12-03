@@ -1,6 +1,6 @@
 # `/next` Chat Component Map
 
-Maps every visual element of the v4 Chat design (`docs/redesign-v4/01-chat-focus.png`, `DESIGN-SPEC.md`), owner Round 2 adjustments, and every Chat Focus feature in `apps/web/src/pages/index.astro`, `apps/web/src/shell.html`, and `apps/web/src/chat-view.mjs` to its library part.
+Maps every visual element of the v4 Chat design (`docs/redesign-v4/01-chat-focus.png`, `DESIGN-SPEC.md`), owner Round 2–4 adjustments, and every Chat Focus feature in `apps/web/src/pages/index.astro`, `apps/web/src/shell.html`, and `apps/web/src/chat-view.mjs` to its library part.
 
 All UI controls live in `apps/web/src/components/ui/` and are pinned by sha256 in `solid-glass-source.json`. No raw `<button>`, `<dialog>`, `<input>`, `<select>`, `<textarea>`, or hand-rolled menu/popover/tooltip appears in `apps/web/src/next/` or `apps/web/src/pages/next.astro`.
 
@@ -17,8 +17,8 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Universal search input (`Ctrl K`) | `#rCmd`, `#stripSearch`, `#navQ` (`shell.html`) | `Input` + `Kbd` (replaces redundant sidebar filter input) | `components/ui/input.tsx`, `components/ui/kbd.tsx` |
 | Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | `ServerPicker` (composed from `DropdownMenu`, `Button`) | `components/ui/server-picker.tsx` (P9 composed, pinned) |
 | Quiet right-panel toggle icon group (Files, Artifacts, Tasks, Macros) | `#files`, `openChatFiles`, `openArtifact` (`chat-view.mjs`) | Grouped `Button` (`ghost`/`secondary`, `icon-xs`) | `components/ui/button.tsx` |
-| Active sessions count (`2 active`) | `#agentInd`, `#rBots` (`shell.html`) | **Moved** from top bar into sidebar Projects header | `components/ui/sidebar-nav.tsx` |
-| Settings button | `#setBtn` (`shell.html`) | **Moved** from top bar into sidebar footer | `components/ui/sidebar-nav.tsx` (`SidebarFooter`) |
+| Active sessions count (`2 active` pill) | `#agentInd`, `#rBots` (`shell.html`) | **Replaced** by the **Working** group count at the top of the sidebar | `components/ui/sidebar-nav.tsx` |
+| Settings button | `#setBtn` (`shell.html`) | **Moved** from top bar into compact sidebar icon footer | `components/ui/sidebar-nav.tsx` (`SidebarFooter`) |
 
 ## 2. Left sidebar (drag-resizable on desktop, slide-over drawer `< 48rem`)
 
@@ -26,34 +26,34 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 |---|---|---|---|
 | Resizable sidebar container + drag handle | `#nav`, `#collapse` (`shell.html`) | `ResizablePanelGroup`, `ResizablePanel`, `ResizableHandle` | `components/ui/resizable.tsx` (shadcn `base-nova` via CLI, pinned) |
 | Primary `+ New chat` CTA | `#newBtn`, `newSession` (`chat-view.mjs`) | `Button` (`default`) | `components/ui/button.tsx` |
+| Project switcher (`Add project`, `All projects`, each project) | Expandable project tree (`#navList`) | `ProjectSwitcher` (composed from `Popover`, `Command`, `Button`) — **replaces** the expand/collapse project tree | `components/ui/project-switcher.tsx` (P9 composed, pinned) |
 | Thread filter input (`Filter threads...`) | `#navQ` (`shell.html`) | **Removed** (covered by top-center search input) | — |
-| Active pinned thread card (`ACTIVE`) | `renderTabs`, `focus` (`chat-view.mjs`) | **Removed** (repeated the selected chat; current chat is highlighted directly in the project tree) | `components/ui/sidebar-nav.tsx` |
-| Collapsible Projects tree + running count badge + `+` new project | `#navList` (`shell.html`) | `SidebarNav` (composed from `Button`, hover-reveal pill scrollbar, bottom gradient fade) | `components/ui/sidebar-nav.tsx` (P9 composed, pinned) |
-| Recent threads list | `#navList` (`shell.html`) | `SidebarNav` | `components/ui/sidebar-nav.tsx` |
-| Collapsible Archived section (`Archived (N)`) | `#navArch` (`shell.html`) | `SidebarNav` | `components/ui/sidebar-nav.tsx` |
-| Sidebar footer (`Usage` + `Settings` button row) | `#rUsage`, `#setBtn` (`shell.html`) | `SidebarFooter` (Solid Glass `data-slot="sidebar-footer"` + `sidebar-menu-button` pattern) | `components/ui/sidebar-nav.tsx` |
+| Active pinned thread card (`ACTIVE`) | `renderTabs`, `focus` (`chat-view.mjs`) | **Removed** (current chat gets soft selected fill directly in its card) | `components/ui/sidebar-nav.tsx` |
+| State-grouped two-line chat cards (**Working** count, collapsible **Settled** count with first 10 + `Show N more`, collapsible **Archived**) | `#navList`, `#navArch`, `Recent` (`shell.html`) | `SidebarNav` (composed from `Collapsible`, `Button`, hover-reveal pill scrollbar, bottom gradient fade) — **replaces** Projects tree, Recent section, and `2 active` pill | `components/ui/sidebar-nav.tsx` (P9 composed, pinned) |
+| Compact single-row icon footer (`Usage`, `Settings` with tooltips) | `#rUsage`, `#setBtn` (`shell.html`) | `SidebarFooter` (composed from `Tooltip`, `Button`) — replaces two-column text footer | `components/ui/sidebar-nav.tsx` |
 | `Anymouse · Guard on` status/action | `#amBtn` (`shell.html`) | **Moved to Settings** (wired in Part 2) | Deferred to Settings |
 
 ## 3. Center reading column (Chat Focus, pure `#000` void)
 
 | Element | Source (`chat-view.mjs`) | Library part | Location / Status |
 |---|---|---|---|
-| Breadcrumb (`Project / Thread`) | `pane`, `chatFolder` | Layout header + mobile drawer `Button` | `next/NextApp.tsx` |
-| `Resume` action (shown only when chat is stopped) | `stopChat`, `busy` | `Button` (`default`, `xs`) | `components/ui/button.tsx` |
+| Breadcrumb (`Project / Thread`) + `Resume` (only when stopped) | `pane`, `chatFolder`, `stopChat` | Layout header + `Button` (`default`, `xs`) aligned with reading column | `next/NextApp.tsx`, `components/ui/button.tsx` |
 | `Stopped` status chip | `stopChat`, `busy` | **Removed** from breadcrumb row | — |
 | `Hide steps` toggle | `hideSteps` (`chat-view.mjs`) | **Moved to Settings** (wired in Part 2) | Deferred to Settings |
-| Steady viewport-centered 760px reading column with `scrollbar-gutter: stable both-edges`, translucent pill scrollbar, and top/bottom gradient fade | `pane`, `reply`, `mdReply` | Shared CSS utilities (`.next-scroll`, `.next-gutter-stable`, `.next-fade-edge-t`, `.next-fade-edge-b`) + `ResizeObserver` viewport centering | `styles/next.css`, `next/NextApp.tsx` |
+| Steady 760px reading column (left edge fixed; right edge pulls in smoothly only while a floating right panel overlaps it) | `pane`, `reply`, `mdReply` | Shared CSS utilities (`.next-scroll`, `.next-gutter-stable`, `.next-fade-edge-t`, `.next-fade-edge-b`) + `ResizeObserver` steady-left / overlap-clear width | `styles/next.css`, `next/NextApp.tsx` |
 | User message bubble with timestamp + attachment tags | `pane`, `sentImgs`, `quoteSent` | Surface container + `Tag` | `components/ui/tag.tsx` (Solid Glass) |
 | Borderless inline tool steps + expandable diff/output | `event` tool calls, `lineDiff` | `StepGroup`, `DiffView` | `components/ui/tool-steps.tsx`, `components/ui/diff-view.tsx` (Solid Glass) |
 | Pending approval / decision card | `ask`, `answered` | `AskCard` | `components/ui/ask-card.tsx` (Solid Glass) |
 | Collapsible Goal / Plan bar above composer | `openPlan`, goal line | `GoalBar` (composed from `Button`) | `components/ui/goal-bar.tsx` (P9 composed, pinned) |
-| Taller floating Composer dock with quote/PR context chips, attach, Agent/Model/Effort/Mode pickers, ContextRing | `composer.mjs`, `pillMenuHtml`, `pickImages`, `sendText`, `interrupt`, `putAside` | `Composer`, `ComposerFooter`, `ComposerFooterEnd`, `ComposerPick`, `Tag`, `ContextRing` | `components/ui/composer.tsx`, `components/ui/tag.tsx`, `components/ui/context-ring.tsx` (Solid Glass) |
+| Taller floating Composer dock; while running, send becomes a round red stop button | `composer.mjs`, `pickImages`, `sendText`, `interrupt` | `Composer`, `ComposerFooter`, `Tag` + `.next-composer-tall` / running red stop rule | `components/ui/composer.tsx`, `styles/next.css` |
+| Single Model & Reasoning chip + popover (agent icon rail, searchable models with stars & `Ctrl+1..9` + `Show more`, 5-level reasoning column, `Standard`/`Fast` speed toggle, 4-icon permissions segmented control + description) | Four footer pickers (`Agent`, `Model`, `Effort`, `Mode` via `ComposerPick`) | `ModelMenu` (composed from `Popover`, `Command`, `ToggleGroup`, `Collapsible`, `Button`) — **replaces** all four footer pickers | `components/ui/model-menu.tsx` (P9 composed, pinned) |
+| Composer bottom-right context ring / spinner | `ContextRing` in `ComposerFooterEnd` | **Removed** from composer footer (context % remains in Usage & Macros card) | — |
 
-## 4. Right side (floating glass overlay; chat stays put, Macros anchored in top slot)
+## 4. Right side (floating glass overlay above everything in main area; Macros anchored in top slot)
 
 | Element | Source (`index.astro` / `chat-view.mjs` / `macro-card.mjs`) | Library part | Location / Status |
 |---|---|---|---|
-| Floating glass overlay column (`bg-panel/90 backdrop-blur-md`) + left-edge fade (`.next-fade-edge-l`) | Owner Round 2 correction | Absolute overlay `<aside>` over chat (no reflow; thread content fades softly under the panel edge) | `styles/next.css`, `next/NextApp.tsx` |
+| Floating glass overlay column (`z-30`, `bg-panel/90 backdrop-blur-md`) + left-edge fade (`.next-fade-edge-l`) | Owner Round 3–4 call | Absolute overlay `<aside>` above main area; reading column right edge pulls in while overlapping so zero text intersects the panel | `styles/next.css`, `next/NextApp.tsx` |
 | Top slot (fixed position): `Usage & Macros` (`Context %`, `5h`/`7d` bars with even-pace tick, `Macros` rows with `Alt 1-4` key hints, `Session` / `Artifacts` triggers) | `meters`, `macro-card.mjs`, `#rUsage` | `Panel`, `UsagePace`, `MacroCard`, `Kbd`, `Button` | `components/ui/panel.tsx`, `components/ui/usage-pace.tsx`, `components/ui/macro-card.tsx`, `components/ui/kbd.tsx`, `components/ui/button.tsx` |
 | Stacked under Macros: `Files` panel (search + expandable workspace tree + shared bottom gradient fade) | `#files`, `#tree`, `#fileSearch`, `openChatFiles` | `Panel`, `PanelRow`, `Input`, `Button`, `.next-fade-b` | `components/ui/panel.tsx`, `components/ui/input.tsx`, `components/ui/button.tsx` |
 | Stacked under Macros: `Artifacts` panel | `openArtifact`, `autoArtifact`, `chatItems` | `Panel`, `PanelRow`, `Tag`, `Button` | `components/ui/panel.tsx`, `components/ui/tag.tsx`, `components/ui/button.tsx` |
