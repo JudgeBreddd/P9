@@ -287,6 +287,22 @@ const connection = acp.connectAgent(stream, {
       await say('edited:' + links.map((link) => link.name + '=' + link.uri).join(','));
       return { stopReason: 'end_turn' };
     }
+    // A model that streams its thinking a token at a time: n one-token thought chunks over a few seconds, then a short reply.
+    const flood = /^flood (\d+)$/.exec(text);
+    if (flood) {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      for (let i = 0; i < Number(flood[1]); i++) { await think('t' + i + ' '); if (i % 10 === 9) await new Promise((resolve) => setTimeout(resolve, 5)); }
+      await say('flood done');
+      return { stopReason: 'end_turn' };
+    }
+    // Text chunks with a tool call between them, all at once: each run must stay on its own side of the call.
+    if (text === 'chunks around tool') {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      await think('a'); await think('b');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'between', title: 'Between', kind: 'execute', status: 'completed' } });
+      await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
+      return { stopReason: 'end_turn' };
+    }
     // codex-acp 2.1.1 to a client that takes no notices: its warnings arrive as whole reply chunks, then the reply.
     if (text === 'codex warning') {
       await say('Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed\n\n');

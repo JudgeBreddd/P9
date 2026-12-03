@@ -1563,7 +1563,10 @@ async function loadChat() {
       if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); outer.readArchived?.(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
       // O251: a full page while live means this window fell behind (a sleep, a dropped link), and drawing every update since,
       // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
-      if (!replaying && r.body.events.length >= 500 && await jump(r.body.events)) continue;
+      // Not while a shown chat still loads from the last jump: a new jump would cancel that load, and a chat streaming fast
+      // enough to fill a page meanwhile kept every window on "Loading this chat…". Its events wait for the load (behind).
+      const reloading = outer.S.open.some(id => { const s = sess(id); return s?.stub && s.loading; });
+      if (!replaying && !reloading && r.body.events.length >= 500 && await jump(r.body.events)) continue;
       const ended = [], answered_ = [], held = new Map();
       for (const ev of r.body.events) {
         // Review round 7: and while its buffer waits (a jump in flight), so nothing newer applies before it.
