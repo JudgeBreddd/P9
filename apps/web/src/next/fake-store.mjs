@@ -23,6 +23,7 @@ export function createFakeStore(initial = {}) {
     files: structuredClone(initial.files ?? []),
     artifacts: structuredClone(initial.artifacts ?? []),
     tasks: structuredClone(initial.tasks ?? []),
+    workspaces: structuredClone(initial.workspaces ?? {}),
     waiting: structuredClone(initial.waiting ?? []),
   };
   const listeners = new Set();
@@ -169,6 +170,39 @@ export function createFakeStore(initial = {}) {
       const task = state.tasks.find((t) => t.id === taskId);
       if (!task) return false;
       task.status = 'stopped';
+      emit();
+      return true;
+    },
+    toggleWorkspaceScript(projectId, scriptId) {
+      const ws = state.workspaces[projectId];
+      if (!ws) return false;
+      const sc = ws.scripts.find((s) => s.id === scriptId);
+      if (!sc) return false;
+      sc.running = !sc.running;
+      emit();
+      return true;
+    },
+    addWorkspaceScript(projectId, { name = 'Custom script', command = 'pnpm check' } = {}) {
+      if (!state.workspaces[projectId]) {
+        state.workspaces[projectId] = {
+          folder: 'project',
+          hasGit: false,
+          branch: null,
+          status: 'No git repository',
+          scripts: [],
+        };
+      }
+      const sc = { id: `ws-sc-${seq++}`, name, command, running: false };
+      state.workspaces[projectId].scripts.push(sc);
+      emit();
+      return structuredClone(sc);
+    },
+    initWorkspaceGit(projectId) {
+      const ws = state.workspaces[projectId];
+      if (!ws) return false;
+      ws.hasGit = true;
+      ws.branch = 'main';
+      ws.status = 'Clean working tree';
       emit();
       return true;
     },
@@ -621,5 +655,45 @@ export function createSeededFakeStore() {
       { id: 't-1', title: 'Nightly test shard 2', kind: 'Command', status: 'running', elapsed: '1m 14s', detail: 'node scripts/with-tmp.mjs' },
       { id: 't-2', title: 'Build static web bundle', kind: 'Build', status: 'done', elapsed: '2.1s', detail: 'astro build --root apps/web' },
     ],
+    workspaces: {
+      'proj-p9': {
+        folder: 'event-horizon',
+        hasGit: true,
+        branch: 'next/chat-layout',
+        status: '3 modified · clean index',
+        scripts: [
+          { id: 'ws-p9-1', name: 'Quick checks', command: 'pnpm quick', running: false },
+          { id: 'ws-p9-2', name: 'Build web bundle', command: 'pnpm build', running: false },
+          { id: 'ws-p9-3', name: 'Dev preview', command: 'pnpm dev', running: true },
+        ],
+      },
+      'proj-lb': {
+        folder: 'launchbay',
+        hasGit: true,
+        branch: 'main',
+        status: 'Clean working tree',
+        scripts: [
+          { id: 'ws-lb-1', name: 'Build launcher', command: 'pnpm build', running: false },
+        ],
+      },
+      'proj-srv': {
+        folder: 'server-stack',
+        hasGit: false,
+        branch: null,
+        status: 'No git repository',
+        scripts: [
+          { id: 'ws-srv-1', name: 'Check services', command: 'docker compose ps', running: false },
+        ],
+      },
+      'proj-tools': {
+        folder: 'tools',
+        hasGit: true,
+        branch: 'main',
+        status: '1 untracked',
+        scripts: [
+          { id: 'ws-tools-1', name: 'Doctor check', command: 'bash doctor.sh', running: false },
+        ],
+      },
+    },
   });
 }

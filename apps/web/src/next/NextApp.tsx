@@ -6,6 +6,7 @@ import {
   FolderIcon,
   LayersIcon,
   ListChecksIcon,
+  MonitorIcon,
   PanelLeftIcon,
   PaperclipIcon,
   PlusIcon,
@@ -47,6 +48,7 @@ import { Tag } from "@/components/ui/tag"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
+import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
 import { createSeededFakeStore } from "./fake-store.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -147,11 +149,12 @@ export default function NextApp() {
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   const [settingsOpen, setSettingsOpen] = React.useState(false)
 
-  // Right-side floating overlay panels: Macros anchored in top slot; Files, Artifacts, Tasks stack below it.
+  // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   const [showTasks, setShowTasks] = React.useState(false)
   const [showMacros, setShowMacros] = React.useState(true)
+  const [showWorkspace, setShowWorkspace] = React.useState(false)
 
   // Composer state
   const [draft, setDraft] = React.useState("")
@@ -160,26 +163,39 @@ export default function NextApp() {
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
-  const [columnBox, setColumnBox] = React.useState<{ width: number; marginLeft: number } | null>(null)
+  // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
+  const breadcrumbColRef = React.useRef<HTMLDivElement>(null)
+  const threadColRef = React.useRef<HTMLDivElement>(null)
+  const dockColRef = React.useRef<HTMLDivElement>(null)
+  const colAnimTimer = React.useRef<number | null>(null)
 
   const chats = snap.chats as ChatThread[]
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
-  const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks
+  const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks || showWorkspace
 
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [activeChat?.id, messageCount, snap.focus])
 
-  // Keep the 760px reading column's left edge steady; when a floating right panel overlaps it, pull ONLY the right edge in.
+  // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
+  // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
+  const hasRightPanelRef = React.useRef(hasRightPanel)
+  hasRightPanelRef.current = hasRightPanel
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
+    const cols = [breadcrumbColRef.current, threadColRef.current, dockColRef.current].filter(
+      (c): c is HTMLDivElement => Boolean(c)
+    )
     const rect = el.getBoundingClientRect()
     const vw = window.innerWidth
     if (vw < 768) {
-      setColumnBox(null)
+      for (const c of cols) {
+        c.style.width = ""
+        c.style.marginLeft = ""
+      }
       return
     }
     const pad = 32
@@ -192,7 +208,7 @@ export default function NextApp() {
     const marginLeft = Math.max(0, Math.round(clampedViewportLeft - rect.left - pad))
 
     let width = baseWidth
-    if (hasRightPanel) {
+    if (hasRightPanelRef.current) {
       const panelLeft = rect.right - 300
       const maxRight = panelLeft - 20
       if (clampedViewportLeft + width > maxRight) {
@@ -200,26 +216,46 @@ export default function NextApp() {
       }
     }
 
-    const roundedWidth = Math.round(width)
-    setColumnBox((prev) =>
-      prev && prev.width === roundedWidth && prev.marginLeft === marginLeft
-        ? prev
-        : { width: roundedWidth, marginLeft }
-    )
-  }, [hasRightPanel])
+    const w = `${Math.round(width)}px`
+    const ml = `${marginLeft}px`
+    for (const c of cols) {
+      if (c.style.width !== w) c.style.width = w
+      if (c.style.marginLeft !== ml) c.style.marginLeft = ml
+    }
+  }, [])
 
+  // Resize observer + window resize: no transition, written in the same frame as the layout change.
   React.useLayoutEffect(() => {
     computeSteadyColumn()
     const el = chatMainRef.current
     if (!el || typeof ResizeObserver === "undefined") return
-    const ro = new ResizeObserver(computeSteadyColumn)
+    const ro = new ResizeObserver(() => computeSteadyColumn())
     ro.observe(el)
     window.addEventListener("resize", computeSteadyColumn)
     return () => {
       ro.disconnect()
       window.removeEventListener("resize", computeSteadyColumn)
     }
-  }, [computeSteadyColumn, showMacros, showFiles, showArtifacts, showTasks, isDesktop])
+  }, [computeSteadyColumn, isDesktop, snap.focus, settingsOpen])
+
+  // Panel open/close: the only time the column width animates.
+  const firstPanelRun = React.useRef(true)
+  React.useLayoutEffect(() => {
+    const cols = [threadColRef.current, dockColRef.current, breadcrumbColRef.current].filter(
+      (c): c is HTMLDivElement => Boolean(c)
+    )
+    if (firstPanelRun.current) {
+      firstPanelRun.current = false
+      computeSteadyColumn()
+      return
+    }
+    for (const c of cols) c.dataset.colAnim = "on"
+    computeSteadyColumn()
+    if (colAnimTimer.current !== null) window.clearTimeout(colAnimTimer.current)
+    colAnimTimer.current = window.setTimeout(() => {
+      for (const c of cols) delete c.dataset.colAnim
+    }, 240)
+  }, [hasRightPanel, computeSteadyColumn])
 
   const q = searchQuery.trim().toLowerCase()
   const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
@@ -357,6 +393,16 @@ export default function NextApp() {
     })
 
   const renderRightStack = (floating = false) => {
+    const workspaceProjectId: string =
+      activeChat?.projectId ?? (snap.selectedProjectId !== "all" ? snap.selectedProjectId : "proj-p9")
+    const workspaceInfo: WorkspaceInfo =
+      (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
+        folder: "~/workspace",
+        hasGit: false,
+        branch: null,
+        status: "No git repository",
+        scripts: [],
+      }
     const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
@@ -398,6 +444,28 @@ export default function NextApp() {
                 </div>
               </div>
             </Panel>
+          </div>
+        )}
+
+        {showWorkspace && (
+          <div className={wrapClass}>
+            <WorkspacePanel
+              serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
+              serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
+              workspace={workspaceInfo}
+              onClose={() => setShowWorkspace(false)}
+              onOpenFolder={() => setShowFiles(true)}
+              onOpenDev={() => store.setFocus("dev")}
+              onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
+              onAddScript={() =>
+                store.addWorkspaceScript(workspaceProjectId, {
+                  name: `Script ${workspaceInfo.scripts.length + 1}`,
+                  command: "pnpm check",
+                })
+              }
+              onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+              className={panelClass}
+            />
           </div>
         )}
 
@@ -507,11 +575,6 @@ export default function NextApp() {
     )
   }
 
-  const steadyStyle: React.CSSProperties | undefined =
-    isDesktop && columnBox
-      ? { width: `${columnBox.width}px`, marginLeft: `${columnBox.marginLeft}px` }
-      : undefined
-
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <main
@@ -522,11 +585,9 @@ export default function NextApp() {
         {/* Breadcrumb row: clean title + Resume only when stopped */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
           <div
-            style={steadyStyle}
-            className={cn(
-              "flex min-w-0 items-center justify-between gap-3",
-              !steadyStyle && "w-full"
-            )}
+            ref={breadcrumbColRef}
+            data-slot="breadcrumb-column"
+            className="next-col flex w-full min-w-0 items-center justify-between gap-3"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               {!isDesktop && (
@@ -587,12 +648,9 @@ export default function NextApp() {
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
           >
           <div
+            ref={threadColRef}
             data-slot="thread-column"
-            style={steadyStyle}
-            className={cn(
-              "flex flex-col gap-5 transition-[width] duration-200 ease-out",
-              !steadyStyle && "mx-auto w-full max-w-[760px]"
-            )}
+            className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
             {settingsOpen ? (
               <div className="mt-6 rounded-2xl border border-border bg-panel p-5">
@@ -710,12 +768,9 @@ export default function NextApp() {
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
           >
             <div
+              ref={dockColRef}
               data-slot="dock-column"
-              style={steadyStyle}
-              className={cn(
-                "next-composer-tall flex flex-col gap-2 transition-[width] duration-200 ease-out",
-                !steadyStyle && "mx-auto w-full max-w-[760px]"
-              )}
+              className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
@@ -783,7 +838,7 @@ export default function NextApp() {
           aria-label="Workspace panels"
           className="pointer-events-none absolute top-0 right-0 bottom-0 z-30 flex w-[332px] flex-col overflow-hidden"
         >
-          <div className="next-scroll next-scroll-hover flex h-full w-full flex-col overflow-y-auto py-3 pr-3 pl-8">
+          <div className="next-scroll next-scroll-hover next-fade-b flex h-full w-full flex-col overflow-y-auto pt-3 pr-3 pb-8 pl-8">
             {renderRightStack(true)}
           </div>
         </aside>
@@ -875,6 +930,17 @@ export default function NextApp() {
               className="size-6 rounded-md text-muted-foreground hover:text-foreground"
             >
               <ListChecksIcon className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant={showWorkspace ? "secondary" : "ghost"}
+              size="icon-xs"
+              aria-label="Toggle Workspace panel"
+              aria-pressed={showWorkspace}
+              onClick={() => setShowWorkspace((v) => !v)}
+              className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+            >
+              <MonitorIcon className="size-3.5" />
             </Button>
             <Button
               type="button"

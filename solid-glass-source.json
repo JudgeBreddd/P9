@@ -167,6 +167,11 @@
       "path": "apps/web/src/components/ui/project-switcher.tsx",
       "source": "p9/composed/project-switcher",
       "sha256": "c92785ec520b29506a68373541f05d5a18178751ada863320ae79cd776b42f72"
+    },
+    {
+      "path": "apps/web/src/components/ui/workspace-panel.tsx",
+      "source": "p9/composed/workspace-panel",
+      "sha256": "05a14bda17dd5f113ebab96fccfcc5b7a8e522685f1b86b4d981e94dbfe48d61"
     }
   ]
 }

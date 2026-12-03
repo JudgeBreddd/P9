@@ -218,6 +218,40 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('button[aria-label="Toggle Macros panel"]');
   await page.waitForTimeout(260);
 
+  // 7b. Workspace panel: stacks under Macros, Macros box unchanged, scripts + git, Initialize Git, Open in Dev
+  const macrosPreWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  await page.click('button[aria-label="Toggle Workspace panel"]');
+  await page.waitForTimeout(260);
+  const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
+  const macrosWithWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  assert.ok(wsBox, 'Workspace panel must open');
+  assert.ok(wsBox.y >= macrosWithWs.y + macrosWithWs.height - 2, 'Workspace must stack below Macros');
+  assert.ok(Math.abs(macrosWithWs.y - macrosPreWs.y) <= 1 && Math.abs(macrosWithWs.height - macrosPreWs.height) <= 1,
+    'Macros box must not change when Workspace opens');
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 3, 'P9 project shows its 3 scripts');
+  assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /next\/chat-layout/);
+  await page.click('[data-slot="workspace-add-script"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 4, 'Add project script adds a row');
+
+  // A project without git shows Initialize Git, which then shows a branch
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Server radar health check' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="workspace-init-git"]').isVisible(), true, 'folder without a repo shows Initialize Git');
+  await page.click('[data-slot="workspace-init-git"]');
+  await page.waitForTimeout(100);
+  assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /main/);
+
+  // Open in Dev switches focus, then back to Chat
+  await page.click('[data-slot="workspace-open-dev"]');
+  await page.waitForTimeout(150);
+  assert.match((await page.locator('[data-slot="thread-column"]').textContent()) || '', /Dev Focus/);
+  await page.click('button:has-text("Back to Chat")');
+  await page.waitForTimeout(150);
+  await page.click('button[aria-label="Toggle Workspace panel"]');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(260);
+
   // 8. (b) Thread text column x stays within 1px when gaining or losing a scrollbar
   const colWithScroll = await page.evaluate(() => {
     const sc = document.querySelector('[data-slot="thread-scroll"]');
@@ -235,6 +269,68 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(colWithoutScroll.overflows, false, 'empty thread should not overflow');
   assert.ok(Math.abs(colWithScroll.x - colWithoutScroll.x) <= 1,
     `thread column x must stay within 1px when gaining/losing scrollbar (${colWithScroll.x} vs ${colWithoutScroll.x})`);
+
+  // 8b. Sidebar drag: sample text column x on every step of a scripted 300px drag and after release (max 1px drift, no snap)
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+  const colX = () => page.evaluate(() => document.querySelector('[data-slot="thread-column"]').getBoundingClientRect().x);
+  const scriptedDrag = async (dx, steps) => {
+    const hb = await page.locator('[data-slot="resizable-handle"]').boundingBox();
+    const sx = hb.x + hb.width / 2;
+    const sy = hb.y + hb.height / 2;
+    const xs = [await colX()];
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(sx + (dx * i) / steps, sy);
+      // sample in the very next frame, before anything could settle
+      xs.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() =>
+        r(document.querySelector('[data-slot="thread-column"]').getBoundingClientRect().x)))));
+    }
+    await page.mouse.up();
+    xs.push(await colX());
+    await page.waitForTimeout(400);
+    xs.push(await colX());
+    return xs;
+  };
+
+  // At 1920 the free space always fits the 760px column, so it must not move at all: +300px drag (sidebar clamps at max), then back
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.waitForTimeout(250);
+  const dragOut = await scriptedDrag(300, 30);
+  const dragBack = await scriptedDrag(-300, 30);
+  const all1920 = [...dragOut, ...dragBack];
+  const spread1920 = Math.max(...all1920) - Math.min(...all1920);
+  assert.ok(spread1920 <= 1, `text column x must vary <= 1px during a 300px sidebar drag at 1920 (spread=${spread1920.toFixed(2)}, xs=${all1920.map((x) => x.toFixed(1)).join(',')})`);
+
+  // At 1440 a wide sidebar leaves too little free space, so the column may shift, but it must never snap after release
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(250);
+  const drag1440 = await scriptedDrag(300, 30);
+  const lastStep = drag1440[drag1440.length - 3];
+  const settled = drag1440[drag1440.length - 1];
+  assert.ok(Math.abs(settled - lastStep) <= 1, `no snap after release at 1440 (last step ${lastStep}, settled ${settled})`);
+  for (let i = 1; i < drag1440.length - 2; i++) {
+    assert.ok(drag1440[i] >= drag1440[i - 1] - 1, `column must not move back during a one-way drag (step ${i}: ${drag1440[i - 1]} -> ${drag1440[i]})`);
+  }
+
+  // 8c. Sidebar resize persistence and min/max bounds
+  const savedWidth = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
+  assert.ok(savedWidth >= 200 && savedWidth <= 420, `saved width ${savedWidth} must be within [200, 420]`);
+  const grownSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(grownSidebar.width <= 425, `sidebar width (${grownSidebar.width}) must respect max bound`);
+  await page.reload({ waitUntil: 'networkidle' });
+  const reloadedSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(Math.abs(reloadedSidebar.width - grownSidebar.width) <= 25,
+    `reloaded sidebar width (${reloadedSidebar.width}) should match persisted width (${grownSidebar.width})`);
+  const h3 = await page.locator('[data-slot="resizable-handle"]').boundingBox();
+  await page.mouse.move(h3.x + h3.width / 2, h3.y + h3.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(40, h3.y + h3.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const minSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(minSidebar.width >= 170, `sidebar width (${minSidebar.width}) must respect min bound`);
 
   // 9. (c) Phone width 390px: no overflow AND model menu fits on screen at 390px
   await page.setViewportSize({ width: 390, height: 844 });

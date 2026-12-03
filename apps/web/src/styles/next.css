@@ -204,6 +204,16 @@ body {
   );
 }
 
+/* Reading column: no transition by default (sidebar drags write geometry every frame);
+   width animates only while a right panel opens or closes. */
+.next-col {
+  transition: none;
+}
+
+.next-col[data-col-anim="on"] {
+  transition: width 200ms ease-out;
+}
+
 /* Align Usage & Macros panel title with the padded card content below it. */
 [data-slot="macros-panel"] [data-slot="panel-header"] h2 {
   padding-top: 4px;
