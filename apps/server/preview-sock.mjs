@@ -2,12 +2,15 @@
 // `host port`; the daemon answers one line, `ok` (joined to that host and port on its machine), `down` (nothing listens
 // there) or `refused` (no saved macro's preview address is that host and port), and after `ok` the bytes flow untouched.
 //   previewSock(file, allowed, connect): the daemon's end, pv.sock (0600) in its state folder; the tunnel's third forward
-//     carries it. connect is net.connect (a test points it elsewhere, as here the page and the relay share one machine).
-//   previewRelay(socket, host, port): the desktop's end, a listener on that same host and port here, so the page keeps its
-//     own origin, Host header and certificate name. close() ends the listener and every connection it carried.
-//   askPreview(socket, host, port): one connection that only asks: 'ok', 'down', 'refused', or null when nothing answered.
+//     carries it. connect is net.connect (a test points it elsewhere, as here the page and the proxy share one machine).
+//   previewProxy(socket, host, port): the desktop's end, a SOCKS5 listener on 127.0.0.1 at a random port, set as the proxy
+//     of the preview's own session only (preview-ipc.mjs). It carries a connection to exactly that host and port, and only
+//     from this OS user (Linux). close() ends the listener and every connection it carried.
+//   askPreview(socket, host, port, signal): one connection that only asks: 'ok', 'down', 'refused', or null when nothing
+//     answered or signal was aborted.
 import net from 'node:net';
 import { chmodSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 
 // The first line from a socket, then the socket paused with what came after it. null: it closed, sent junk, or took 10 s.
 function firstLine(socket) {
@@ -24,24 +27,32 @@ function firstLine(socket) {
     socket.on('data', data).on('close', closed).setTimeout(10000, () => { socket.destroy(); done(null); });
   });
 }
-// Either end gone, the other goes too: a relay's close (#649 r1 2) reaches the page here, not only the tunnel.
+// Either end gone, the other goes too: a proxy's close reaches the page here, not only the tunnel.
 const join = (a, b) => { a.pipe(b).pipe(a); for (const [x, y] of [[a, b], [b, a]]) x.on('error', () => y.destroy()).on('close', () => y.destroy()); };
 const LINE = /^(localhost|127\.0\.0\.1|::1) ([1-9]\d{0,4})$/;
 
 // allowed(host, port): a saved macro's preview address is exactly that host and port (macros.mjs previewAllowed).
+// The connection stays read while the check and the connect run: a paused socket never sees its peer leave,
+// so what comes is held (1 MiB at most) and a close meanwhile stops both.
 export function previewSock(file, allowed, connect = net.connect) {
   rmSync(file, { force: true }); // a daemon that died left it
   const listener = net.createServer(async (client) => {
     client.on('error', () => {});
     const first = await firstLine(client), m = LINE.exec(first?.line ?? ''), port = m && Number(m[2]);
     if (!first) return client.destroy();
-    if (!m || port > 65535 || !await allowed(m[1], port).catch(() => false)) return client.end('refused\n');
+    let gone = false, size = first.rest.length;
+    const held = [first.rest], hold = (chunk) => { held.push(chunk); if ((size += chunk.length) > 1 << 20) client.destroy(); };
+    client.on('data', hold).once('close', () => { gone = true; }).resume();
+    if (!m || port > 65535 || !await allowed(m[1], port).catch(() => false)) return gone || client.end('refused\n');
+    if (gone) return;
     const far = connect(port, m[1]);
+    client.once('close', () => far.destroy());
     far.once('error', () => client.end('down\n'));
     far.once('connect', () => {
       far.removeAllListeners('error');
+      client.off('data', hold).pause();
       client.write('ok\n');
-      if (first.rest.length) far.write(first.rest);
+      far.write(Buffer.concat(held));
       join(client, far);
       client.resume();
     });
@@ -51,42 +62,81 @@ export function previewSock(file, allowed, connect = net.connect) {
   return listener;
 }
 
-export async function askPreview(socket, host, port) {
-  const far = net.connect(socket);
+export async function askPreview(socket, host, port, signal) {
+  const far = net.connect(socket), stop = () => far.destroy();
   far.on('error', () => {});
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
   far.write(host + ' ' + port + '\n');
   const first = await firstLine(far);
+  signal?.removeEventListener('abort', stop);
   far.destroy();
-  return ['ok', 'down', 'refused'].includes(first?.line) ? first.line : null;
+  return !signal?.aborted && ['ok', 'down', 'refused'].includes(first?.line) ? first.line : null;
 }
 
-// Throws preview-port-in-use when this computer already uses that port (no other port: the page would lose its origin).
-// localhost is both loopbacks, as the view may reach either; ::1 is skipped where this computer has no IPv6.
-export async function previewRelay(socket, host, port) {
-  const open = new Set(), listeners = [];
-  const hold = (s) => { open.add(s); s.on('close', () => open.delete(s)); };
-  const carry = (client) => {
-    hold(client); client.on('error', () => {});
-    const far = net.connect(socket);
-    hold(far); far.on('error', () => client.destroy());
-    far.write(host + ' ' + port + '\n');
-    client.pipe(far); // what the page sends waits at the daemon until it answers
-    firstLine(far).then((first) => {
-      if (first?.line !== 'ok') { client.destroy(); far.destroy(); return; }
-      if (first.rest.length) client.write(first.rest);
-      far.pipe(client);
-      client.on('close', () => far.destroy());
-      far.on('close', () => client.destroy());
-    });
-  };
-  const close = () => { for (const l of listeners) l.close(); for (const s of open) s.destroy(); };
-  const bind = (at) => new Promise((resolve, reject) => {
-    const l = net.createServer(carry);
-    l.once('error', reject).listen({ port, host: at, ipv6Only: at === '::1' }, () => { l.off('error', reject); listeners.push(l); resolve(); });
+// The connecting socket's owner, from /proc/net/tcp (Linux): the row whose local end is the peer's and whose remote end is
+// this listener's. Chromium cannot sign in to a SOCKS proxy, so this stands in for a password.
+const hex = (port) => port.toString(16).toUpperCase().padStart(4, '0');
+async function ownerOf(socket) {
+  if (!socket.remotePort) return null; // gone before it was looked at
+  const peer = '0100007F:' + hex(socket.remotePort), mine = '0100007F:' + hex(socket.localPort);
+  const row = (await readFile('/proc/net/tcp', 'latin1').catch(() => '')).split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f[1] === peer && f[2] === mine);
+  return row ? Number(row[7]) : null;
+}
+
+// SOCKS5 (RFC 1928), the part Chromium uses: no-auth, CONNECT, an IPv4, name or IPv6 address. Replies: 0 ok, 2 not
+// allowed (not this preview's address, or the server refused it), 5 refused (nothing listens there), 7 not CONNECT.
+const LOOP6 = Buffer.from('00000000000000000000000000000001', 'hex');
+const reply = (code) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
+function socksRequest(client) {
+  return new Promise((resolve) => {
+    let head = Buffer.alloc(0), greeted = false;
+    const done = (value) => { client.off('data', data); client.off('close', closed); client.setTimeout(0); client.pause(); resolve(value); };
+    const data = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      if (!greeted) {
+        if (head.length < 2 || head.length < 2 + head[1]) return;
+        if (head[0] !== 5 || !head.subarray(2, 2 + head[1]).includes(0)) { client.end(Buffer.from([5, 0xff])); return done(null); }
+        client.write(Buffer.from([5, 0])); head = head.subarray(2 + head[1]); greeted = true;
+      }
+      if (head.length < 5) return;
+      const type = head[3], end = type === 1 ? 8 : type === 3 ? 5 + head[4] : type === 4 ? 20 : -1;
+      if (head[0] !== 5 || end < 0) { client.destroy(); return done(null); }
+      if (head.length < end + 2) return;
+      // An IPv6 address matters only as ::1 (a preview address is a loopback); any other is no preview's.
+      const host = type === 1 ? [...head.subarray(4, 8)].join('.') : type === 3 ? head.subarray(5, end).toString('latin1')
+        : head.subarray(4, 20).equals(LOOP6) ? '::1' : '';
+      done({ connect: head[1] === 1, host, port: head.readUInt16BE(end), rest: head.subarray(end + 2) });
+    };
+    const closed = () => done(null);
+    client.on('data', data).on('close', closed).setTimeout(10000, () => { client.destroy(); done(null); });
   });
-  try {
-    await bind(host === 'localhost' ? '127.0.0.1' : host);
-    if (host === 'localhost') await bind('::1').catch((error) => { if (!['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) throw error; });
-  } catch (error) { close(); throw { EADDRINUSE: new Error('preview-port-in-use'), EACCES: new Error('preview-port-low') }[error.code] ?? error; }
-  return { close };
+}
+
+export function previewProxy(socket, host, port, uid = process.getuid?.()) {
+  const open = new Set();
+  const hold = (s) => { open.add(s); s.on('close', () => open.delete(s)); return s; };
+  const listener = net.createServer(async (client) => {
+    hold(client).on('error', () => {});
+    if (await ownerOf(client) !== uid || client.destroyed) return client.destroy(); // destroyed: close() came meanwhile
+    const ask = await socksRequest(client);
+    if (!ask) return client.destroy();
+    if (!ask.connect) return client.end(reply(7));
+    if (ask.host !== host || ask.port !== port) return client.end(reply(2));
+    const far = hold(net.connect(socket));
+    far.on('error', () => client.destroy());
+    far.write(host + ' ' + port + '\n');
+    if (ask.rest.length) far.write(ask.rest);
+    // Read on while the daemon answers, so a page that gives up meanwhile ends the ask; what it sends waits at the daemon.
+    client.pipe(far); client.once('close', () => far.destroy());
+    const first = await firstLine(far);
+    if (first?.line !== 'ok') { client.end(reply(first?.line === 'down' ? 5 : 2)); return far.destroy(); }
+    client.write(reply(0));
+    if (first.rest.length) client.write(first.rest);
+    far.pipe(client); far.once('close', () => client.destroy());
+  });
+  const close = () => { listener.close(); for (const s of open) s.destroy(); };
+  return new Promise((resolve, reject) => {
+    listener.once('error', reject).listen(0, '127.0.0.1', () => { listener.off('error', reject); resolve({ port: listener.address().port, close }); });
+  });
 }

@@ -1761,12 +1761,18 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
   folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
   line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
-  host and port, and answers `refused` otherwise. The desktop relay binds that same address here (localhost: 127.0.0.1
-  and ::1), so the view loads the saved address unchanged; a port in use here, or under 1024, is said in the panel, never
-  swapped for another. Same trust as the Dev Focus relay (row 50): any local process can use the relay while the panel is
-  open. Closing the preview ends the relay and every connection it carried, at both ends. Windows has no remote preview
-  yet: its tunnel forwards over loopback ports any local process could reach for the whole connection, so it carries no
-  `pv.sock` and the panel says so. A server from before the preview has no `pv.sock`; the panel says so.
+  host and port, and answers `refused` otherwise. It keeps reading the connection while it checks and connects, so one that
+  closes meanwhile never reaches the service. The desktop listens on no saved address: each open's own session gets a
+  SOCKS5 proxy on 127.0.0.1 at a random port, with bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`, so only that
+  view's loopback connections go to it and every other host goes direct. The proxy carries a connection only to that open's
+  exact host and port, and only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
+  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the saved
+  address and is refused by the proxy unless it runs as this user. The view loads the saved address unchanged, a port under
+  1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
+  fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
+  both ends. Only Linux has remote preview: elsewhere the connecting socket's owner is not checked, so the panel says it is
+  Linux only (Windows also carries no `pv.sock`: its tunnel forwards over loopback ports). A server from before the preview
+  has no `pv.sock`; the panel says so.
 - **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only (a project id passed as an argument is
   ignored): its macros, whether each changed outside P9, and that chat's latest runs. Both come back through explicit field
   lists, so a field the store gains later is not handed out unlisted. A macro keeps its command or prompt text, so the
@@ -1793,8 +1799,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
   role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet
   (that comes with the card's redesign), and trusted like any P9 save, so its settle hook runs (owner's choice,
-  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; P9 does not open a preview on a run
-  yet, and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
+  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; an agent's run opens no preview (only
+  a run from the card does), and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
   end of its output. Its run is stored with trigger `agent`.
 - **Where the checks run.** Every macro save and delete, the user's too, publishes in one synchronous step once its
   file is staged: the request is still allowed (a revoked phone, a cancelled agent call), the add's checks, the file is

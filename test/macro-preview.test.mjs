@@ -142,7 +142,7 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
   });
 
   const at = { visible: true, url: origin + '/', x: 0, y: 0, width: 300, height: 300 }, ask = p => page.evaluate(p => window.p9.preview(p), p);
-  await t.test('#649 r1 4: each open has its own storage; nothing of the last one is left', async () => {
+  await t.test('each open has its own storage; nothing of the last one is left', async () => {
     await ask(at); await until(view, 'no view');
     await inView('localStorage.setItem("k", "1"); 1');
     await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
@@ -150,12 +150,12 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
     assert.equal(await inView('localStorage.getItem("k")'), null, 'the last open\'s storage was kept');
   });
 
-  await t.test('#649 r1 3: a reload of the window ends the view', async () => {
+  await t.test('a reload of the window ends the view', async () => {
     await page.reload(); await shellReady(page, { timeout: 15000 });
     await until(async () => !(await view()), 'the view outlived a reload of the window');
   });
 
-  await t.test('#649 r1 3: a crash of the window\'s page ends the view', async () => {
+  await t.test('a crash of the window\'s page ends the view', async () => {
     await ask(at); await until(view, 'no view');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
     await until(async () => !(await view()), 'the view outlived the window\'s page');

@@ -8,10 +8,7 @@ const WHY = {
   'server-old': 'The P9 on the remote is older than the preview. Update P9 there, then Reload.',
   'daemon-unavailable': 'The remote P9 is not answering. Reload once it is back.',
   'preview-url-refused': 'The preview opens only http or https pages on localhost, 127.0.0.1 or [::1].',
-  // A remote page is carried to the same port here, so it keeps its own address (preview-sock.mjs).
-  'preview-port-in-use': 'Port {port} is in use on this computer. Close what uses it, then Reload.',
-  'preview-port-low': 'Port {port} needs admin rights on this computer. Use a port above 1023 in the macro\'s preview URL.',
-  'preview-remote-windows': 'The preview of a remote P9 is not on Windows yet. A macro on this computer still opens here.',
+  'preview-remote-os': 'The preview of a remote P9 works on Linux only for now. A macro on this computer still opens here.',
 };
 let at = null, watch = null, frame = 0, sent = ''; // at: { url, name, error } while the panel is open; sent: the last ask
 
@@ -49,9 +46,9 @@ function place(side, reload = false) {
   const p = visible ? { visible, url: at.url, x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), ...(reload && { reload }) } : { visible: false };
   if (JSON.stringify(p) === sent) return; // a redraw that moved nothing asks nothing
   sent = reload ? '' : JSON.stringify(p);
-  window.p9.preview(p).then((answer) => answer, () => ({ error: 'preview-url-refused' })).then(({ error, port } = {}) => {
+  window.p9.preview(p).then((answer) => answer, () => ({ error: 'preview-url-refused' })).then(({ error } = {}) => {
     if (mine !== at || !error) return;
-    at.error = error; note.textContent = (WHY[error] ?? WHY['daemon-unavailable']).replace('{port}', port); note.hidden = false;
+    at.error = error; note.textContent = WHY[error] ?? WHY['daemon-unavailable']; note.hidden = false;
   });
   if (visible) note.hidden = true;
 }

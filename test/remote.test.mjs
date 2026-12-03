@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } from '../apps/desktop/remote.mjs';
-import { askPreview, previewRelay, previewSock } from '../apps/server/preview-sock.mjs';
+import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
@@ -64,7 +64,7 @@ test('Server mode: the forward, its files and the ssh it runs', { skip }, async 
   const tunnel = calls.find(c => c.argv.includes('-L'));
   assert.equal(tunnel.argv[tunnel.argv.indexOf('-L') + 1], saved.socketPath + ':' + path.join(s.server, 'p9-foundation', 'daemon.sock'));
   assert.ok(tunnel.argv.includes('StreamLocalBindMask=0177') && tunnel.argv.includes('ExitOnForwardFailure=yes'));
-  // #649 r1 9: no socket name, here or on the server, is longer than editor.sock's: a state folder that fit the Unix socket
+  // No socket name, here or on the server, is longer than editor.sock's: a state folder that fit the Unix socket
   // path limit before the preview still fits, and ExitOnForwardFailure does not take the whole tunnel down.
   const names = [...tunnel.argv.flatMap((arg, i) => arg === '-L' ? tunnel.argv[i + 1].split(':') : []), ...await readdir(instance.state)].map(n => path.basename(n)).filter(n => n.endsWith('.sock'));
   assert.ok(names.length >= 4 && names.every(n => n.length <= 'editor.sock'.length), JSON.stringify(names));
@@ -91,7 +91,7 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
   const tunnel = (await s.calls()).find(c => c.argv.includes('-L'));
   const ls = tunnel.argv.flatMap((arg, i) => arg === '-L' ? [tunnel.argv[i + 1]] : []);
   assert.deepEqual(ls.map(l => l.replace(/:\d+:/, ':P:')), ['127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'daemon.sock'),
-    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock')], '#649 r1 1: no preview forward on the Windows loopback port');
+    '127.0.0.1:P:' + path.join(s.server, 'p9-foundation', 'editor.sock')], 'no preview forward on the Windows loopback port');
   assert.equal(forwardPath('C:\\Users\\a\\p9-server\\h', 'daemon', true), forwardPath('c:\\users\\a\\p9-server\\h', 'daemon', true));
   assert.match(forwardPath('C:\\x', 'editor', true), /^\\\\\.\\pipe\\p9-remote-[0-9a-f]{20}-editor$/);
   await server.close();
@@ -100,11 +100,24 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
 });
 
 // U11 macro preview (SECURITY.md § Macros S9): the tunnel's third forward carries the server daemon's pv.sock, which joins a
-// connection only to a saved macro's exact preview host and port; the desktop relay binds that same host and port here.
+// connection only to a saved macro's exact preview host and port; the desktop's SOCKS5 proxy (set on the preview's own
+// session) carries that one address there and listens on nothing saved.
+// socks(proxy, host, port): a SOCKS5 CONNECT the way Chromium sends it (the host as a name); the reply code, and the socket.
+const socks = (proxy, host, port) => new Promise(resolve => {
+  const c = net.connect(proxy, '127.0.0.1'), name = Buffer.from(host);
+  let got = Buffer.alloc(0);
+  c.on('error', () => {}).on('close', () => resolve({ code: null, c }));
+  c.write(Buffer.from([5, 1, 0]));
+  c.on('data', function data(d) {
+    got = Buffer.concat([got, d]);
+    if (got.length === 2) c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([port >> 8, port & 255])]));
+    if (got.length >= 12) { c.off('data', data); c.removeAllListeners('close'); resolve({ code: got[3], c, rest: got.subarray(12) }); }
+  });
+});
 const freePort = () => new Promise(resolve => { const l = net.createServer().listen(0, '127.0.0.1', () => { const p = l.address().port; l.close(() => resolve(p)); }); });
 const macroCall = instance => (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method, body: body && JSON.stringify(body),
   headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() } }).then(r => ({ status: r.status, body: JSON.parse(r.text) }));
-test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and port; the relay keeps the address and its close cuts every connection', { skip, timeout: 60000 }, async (t) => {
+test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and port; the proxy carries only its address, only for this user, and its close cuts every connection', { skip, timeout: 60000 }, async (t) => {
   const instance = await daemon(t), s = await stage(instance);
   let pageCut;
   const cut = new Promise(resolve => { pageCut = resolve; });
@@ -121,48 +134,86 @@ test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and
   const put = await call(`/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url: `http://127.0.0.1:${port}/app` });
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(await askPreview(sock, '127.0.0.1', port), 'ok');
-  // #649 r1 5: the exact pair. The same port on the other loopback or under localhost is not that macro's; nor is port 0.
+  // The exact pair. The same port on the other loopback or under localhost is not that macro's; nor is port 0.
   for (const [host, p] of [['::1', port], ['localhost', port], ['127.0.0.1', port === 65535 ? 1 : port + 1], ['127.0.0.1', 0]])
     assert.equal(await askPreview(sock, host, p), 'refused', host + ' ' + p);
-  // The relay, through a pv.sock (the real previewSock) whose connect reaches the page: here the page and the relay share
-  // one machine, so a free port stands for the saved one.
-  const saved = await freePort(), file = path.join(s.directory, 'pv.sock');
-  const stand = previewSock(file, async (h, p) => h === '127.0.0.1' && p === saved, () => net.connect(port, '127.0.0.1'));
+  // The proxy, through a pv.sock (the real previewSock) whose connect reaches the page: here the page and the proxy share
+  // one machine, so port 80, which nothing here listens on, stands for the saved one.
+  const saved = 80, file = path.join(s.directory, 'pv.sock');
+  const stand = previewSock(file, async (h, p) => h === 'localhost' && p === saved, () => net.connect(port, '127.0.0.1'));
   t.after(() => stand.close());
   await once(stand, 'listening');
-  const relay = await previewRelay(file, '127.0.0.1', saved);
-  t.after(() => relay.close());
-  // #649 r1 7: the page sees its own address in Host.
-  assert.equal(await fetch(`http://127.0.0.1:${saved}/app?x=1`).then(r => r.text()), `page /app?x=1 127.0.0.1:${saved}`);
-  await assert.rejects(previewRelay(file, '127.0.0.1', saved), /preview-port-in-use/, 'a taken port got another one');
-  // #649 r1 2: close cuts a connection already carried, here and at the page, not only new ones.
-  const held = net.connect(saved, '127.0.0.1');
+  const proxy = await previewProxy(file, 'localhost', saved);
+  t.after(() => proxy.close());
+  const ask = async (host, p, route) => {
+    const { code, c, rest } = await socks(proxy.port, host, p);
+    if (code !== 0) { c.destroy(); return code; }
+    let text = String(rest);
+    c.on('data', d => { text += d; }).write(`GET ${route} HTTP/1.0\r\nHost: localhost\r\n\r\n`);
+    await once(c, 'close');
+    return text;
+  };
+  assert.match(await ask('localhost', saved, '/app'), /^HTTP\/1\.1 200 [\s\S]*page \/app localhost$/);
+  // Only its own address: another port or the other loopback name is not allowed (2), even one the server would join.
+  assert.equal(await ask('localhost', port, '/'), 2);
+  assert.equal(await ask('127.0.0.1', saved, '/'), 2);
+  // Only this OS user. A proxy that expects another user's socket drops this one before any reply.
+  const theirs = await previewProxy(file, 'localhost', saved, process.getuid() + 1);
+  assert.equal((await socks(theirs.port, 'localhost', saved)).code, null, 'a socket of another user was answered');
+  theirs.close();
+  // No pv.sock behind it (the tunnel gone): refused, nothing carried.
+  const lost = await previewProxy(path.join(s.directory, 'none.sock'), 'localhost', saved);
+  assert.notEqual((await socks(lost.port, 'localhost', saved)).code, 0, 'a proxy with no tunnel said ok');
+  lost.close();
+  // Close cuts a connection already carried, here and at the page, not only new ones.
+  const { code, c: held } = await socks(proxy.port, 'localhost', saved);
+  assert.equal(code, 0);
   held.write('GET /hold HTTP/1.1\r\nHost: x\r\n\r\n');
   await once(held, 'data');
   const ended = once(held, 'close');
-  relay.close();
+  proxy.close();
   const late = ms => new Promise((_, reject) => setTimeout(reject, ms, new Error('a carried connection outlived the close')));
   await Promise.race([Promise.all([ended, cut]), late(3000)]);
-  // #649 r1 10: the handshake. A peer that leaves mid-line costs nothing; a first line split across writes, the page's bytes
+  // The handshake. A peer that leaves mid-line costs nothing; a first line split across writes, the page's bytes
   // in its last chunk, still joins.
   const quit = net.connect(file);
   quit.write('127.0.'); quit.destroy();
   const raw = net.connect(file);
-  raw.write('127.0.0.1 ');
+  raw.write('localhost ');
   await new Promise(resolve => setTimeout(resolve, 100));
-  raw.write(saved + '\nGET /split HTTP/1.0\r\n\r\n');
+  raw.write('80\nGET /split HTTP/1.0\r\n\r\n');
   let text = '';
   raw.on('data', d => { text += d; });
   await once(raw, 'close');
   assert.match(text, /^ok\nHTTP\/1\.1 200 [\s\S]*page \/split/);
-  console.log('PASS remote preview: 0600, the exact pair, Host kept, in use refused, close cuts carried connections, split handshake');
+  console.log('PASS remote preview: 0600, the exact pair, the proxy\'s own address and user, close cuts carried connections, split handshake');
 });
 
-// #649 r1 3, 7 and the in-use line, in the window: the view loads the saved address itself, so the page's Host and an absolute
-// redirect back to it work; a port in use here is said, with no other port; a machine switch landing while an open still
-// waits on the tunnel leaves no view and no relay. The page and the relay share this machine, so the server's pv.sock is
-// swapped for one (the real previewSock) whose connect reaches the page's own port.
-test('Server mode macro preview in the window: the saved address, a port in use, a reload while it opens, a switch', { skip, timeout: 120000 }, async (t) => {
+// The daemon keeps watching the connection while it checks the address and connects: one that closes meanwhile
+// never reaches the page, not even the bytes it sent with its first line.
+test('Server mode macro preview: a connection that closes while pv.sock checks its address never reaches the page', { skip, timeout: 30000 }, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-pv-')), file = path.join(directory, 'pv.sock');
+  let joins = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const stand = previewSock(file, async () => { await gate; return true; }, (port, host) => { joins++; return net.connect(port, host); });
+  t.after(() => stand.close());
+  await once(stand, 'listening');
+  const quit = net.connect(file);
+  quit.write('127.0.0.1 9\nGET / HTTP/1.0\r\n\r\n');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  quit.destroy();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  release();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(joins, 0, 'a connection closed during the check still reached the page');
+});
+
+// In the window: the view loads the saved address itself through its session's proxy, so the
+// page's Host and an absolute redirect back to it work, a port this computer uses does not matter, nothing listens on the
+// saved address here, and a port-less address opens; a close, a reload or a machine switch landing while an open still
+// waits on the tunnel leaves no view. The page and the desktop share this machine, so the server's pv.sock is swapped for
+// one (the real previewSock) whose connect reaches the page's own port.
+test('Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens', { skip, timeout: 120000 }, async (t) => {
   const markers = async ({ workspace }) => {
     for (const marker of ['uuid-sessions', 'claude-home']) await writeFile(path.join(workspace, marker), '');
     return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
@@ -176,9 +227,9 @@ test('Server mode macro preview in the window: the saved address, a port in use,
   });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   t.after(() => { site.closeAllConnections(); site.close(); });
-  let wait = 0;
-  const stand = previewSock(path.join(remote.state, 'pv.sock'), async (h, p) => { await new Promise(r => setTimeout(r, wait)); return h === 'localhost' && p === saved; },
-    () => net.connect(site.address().port, '127.0.0.1'));
+  let wait = 0, joins = 0, target = 0; // target: where the server's page is, 0 for the page's own port
+  const stand = previewSock(path.join(remote.state, 'pv.sock'), async (h, p) => { await new Promise(r => setTimeout(r, wait)); return h === 'localhost' && (p === saved || p === 80); },
+    () => { joins++; return net.connect(target || site.address().port, '127.0.0.1'); });
   t.after(() => stand.close());
   const project = (await call('/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id, macro = randomUUID();
   assert.equal((await call(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url })).status, 200);
@@ -197,30 +248,48 @@ test('Server mode macro preview in the window: the saved address, a port in use,
   await size(1400, 900);
   const view = () => app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith(o))?.webContents.getURL() ?? null, url);
   const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
-  const bindable = () => new Promise(resolve => { const l = net.createServer().once('error', () => resolve(false)).listen(saved, '127.0.0.1', () => l.close(() => resolve(true))); });
-  // A port this computer already uses: one plain line, no view, no other port.
-  const taken = net.createServer();
+  // A close while an open still waits on the server lands at once, and the server never joins the page.
+  wait = 1500;
+  const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  await page.waitForTimeout(300);
+  const asked = Date.now();
+  await page.evaluate(() => window.p9.preview({ url: null }));
+  assert.ok(Date.now() - asked < 800, 'the close waited behind the open (' + (Date.now() - asked) + ' ms)');
+  await opening;
+  await page.waitForTimeout(1500);
+  assert.equal(await view(), null, 'a view opened after the close');
+  assert.equal(joins, before, 'the server joined the page after the close');
+  wait = 0;
+  // A program here on the saved port is not the page, and does not stop the preview (the "in use" line is gone).
+  const taken = createServer((req, res) => res.end('this computer'));
   await new Promise(resolve => taken.listen(saved, '127.0.0.1', resolve));
   const card = page.locator('.pane[data-id="' + id + '"] > .pcard');
   await card.locator('[data-pc-menu]').click({ timeout: 30000 });
   await page.locator(`.lp-menu.pc-menu [data-pc-preview="${macro}"]`).click();
-  const note = page.locator('#side .pv-note');
-  await until(() => note.isVisible(), 'no line for a port in use');
-  assert.equal(await note.innerText(), `Port ${saved} is in use on this computer. Close what uses it, then Reload.`);
-  assert.equal(await view(), null, 'a view opened on another port');
+  await until(async () => (await view()) === url, 'the saved address did not load as itself');
+  const inView = (u, js) => app.evaluate(({ webContents }, [u, js]) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript(js, true), [u, js]);
+  await until(async () => (await inView(url, 'document.body.innerText')).includes('Shop /'), 'the view showed this computer\'s port, not the server\'s page');
+  assert.ok(hosts.length && hosts.every(h => h === 'localhost:' + saved), JSON.stringify(hosts));
+  await new Promise(resolve => taken.close(resolve));
+  // Nothing listens on the saved address here while the preview is open, so a browser there reaches nothing.
+  await assert.rejects(fetch(url), 'the saved address answered on this computer while the preview was open');
+  assert.equal(await page.locator('#side .pv-note').isVisible(), false);
   await size(390, 844);
   await page.waitForFunction(() => innerWidth === 390, null, { timeout: 10000 });
   await page.waitForTimeout(400);
-  if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-in-use-phone ' + (await page.screenshot()).toString('base64'));
+  if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-remote-phone ' + (await page.screenshot()).toString('base64'));
   await size(1400, 900);
   await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
-  // Freed, Reload opens the saved address itself: its own Host, and an absolute redirect back to it is the same origin.
-  await new Promise(resolve => taken.close(resolve));
-  await page.locator('#side [data-pv-reload]').click();
-  await until(async () => (await view()) === url, 'the saved address did not load as itself');
-  assert.ok(hosts.length && hosts.every(h => h === 'localhost:' + saved), JSON.stringify(hosts));
   await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript('location.href = "/go"; 1'), url);
   await until(async () => (await view()) === url + 'landed', 'an absolute redirect back to the saved address was blocked');
+  // A port-less address (port 80) opens as itself; nothing here listens on 80. Its server is not up yet (as with
+  // Open preview on run): the view asks again until it is.
+  target = await freePort();
+  await page.evaluate(() => window.p9.preview({ visible: true, url: 'http://localhost/', x: 0, y: 0, width: 300, height: 300 }));
+  await page.waitForTimeout(1500);
+  target = 0;
+  await until(async () => (await inView('http://localhost/', 'document.body.innerText').catch(() => '')).includes('Shop /'), 'http://localhost/ did not open');
+  assert.equal(hosts.at(-1), 'localhost');
   // A reload of the window while a Reload still waits on the server's answer: nothing is left once it answers. (A switch
   // in that wait also ends the tunnel, so the ask itself fails; the reload keeps the tunnel up.)
   wait = 2000;
@@ -229,15 +298,13 @@ test('Server mode macro preview in the window: the saved address, a port in use,
   await page.reload();
   await page.waitForTimeout(3000);
   assert.equal(await view(), null, 'a view opened after the window reloaded');
-  assert.equal(await bindable(), true, 'a relay was left on the saved port after the reload');
-  // A machine switch with the page open ends the view and its relay.
+  // A machine switch with the page open ends the view.
   wait = 0;
   await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await until(async () => (await view()) === url, 'the page did not open again');
   await page.evaluate(() => window.p9.server(null));
   await until(async () => !(await view()), 'the view outlived the switch');
-  assert.equal(await bindable(), true, 'a relay was left on the saved port after the switch');
 });
 
 test('Server mode: host names ssh would read as options are refused before ssh runs', { skip }, async () => {

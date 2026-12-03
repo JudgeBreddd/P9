@@ -26,7 +26,7 @@ export const MACRO_TOOLS = (input) => {
       icon: { type: 'string', description: 'Optional: a-z 0-9 -, at most 40.' },
       url: { type: 'string', description: 'Optional preview address, http(s) on localhost, 127.0.0.1 or [::1]. Command macros only.' },
       settle: { type: 'boolean', description: SWITCHES.settle + ': when the chat is stopped, archived or deleted. One macro per project.' },
-      openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': stored with the macro; P9 does not open the preview on a run yet. Needs url.' } }, ['name', 'kind'])],
+      openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': the Preview panel opens when the user runs it from the card; an agent\'s run opens none. Needs url.' } }, ['name', 'kind'])],
     ['run_macro', 'Run a command macro of this chat\'s project in this chat\'s folder, after the user allows it in this chat. Waits up to 45 s for it to end and returns its state, exit code and the end of its output. '
       + 'A macro changed after the user allowed it does not run: call again to ask with what it holds now.', input({ id }, ['id'])],
   ];
@@ -41,7 +41,7 @@ export const quote = (value) => plain(JSON.stringify(value));
 const shown = (m) => [
   m.kind === 'command' ? 'Command: ' + quote(m.command) : 'Prompt: ' + quote(m.text),
   ...(m.url !== undefined ? ['Preview URL: ' + quote(m.url)] : []),
-  'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off') + (k === 'openPreview' && m[k] ? ' (stored only: P9 does not open the preview on a run yet)' : '')).join('; '),
+  'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off') + (k === 'openPreview' && m[k] ? ' (this run opens no preview: only a run from the card does)' : '')).join('; '),
 ].join('\n');
 // The approval is refused rather than cut (run_script's rule): over this the user could not read it all. Only an
 // approval that will be shown is held to it: in Unrestricted nothing is shown (answer_chat's relay too).
