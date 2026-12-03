@@ -12,7 +12,7 @@ const RULES = [
   { name: 'raw-select', re: /<select(?=[\s/>])/g },
   { name: 'raw-textarea', re: /<textarea(?=[\s/>])/g },
   { name: 'hand-rolled-overlay-role', re: /\brole\s*=\s*["'](?:menu|menuitem|listbox|tooltip|dialog|alertdialog)["']/g },
-  { name: 'hand-rolled-popover', re: /\bpopover(?:\s*=|(?=\s|\/?>))/g },
+  { name: 'hand-rolled-popover', re: /(?<![-\w])popover(?:\s*=|(?=\s|\/?>))/g },
   { name: 'hand-rolled-haspopup', re: /\baria-haspopup\s*=/g },
 ];
 

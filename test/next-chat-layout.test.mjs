@@ -1,0 +1,674 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const distDir = path.join(root, 'apps/web/dist');
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2', '.woff': 'font/woff',
+};
+
+async function startStaticDist(t) {
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    let filePath = path.join(distDir, pathname === '/' ? 'index.html' : pathname);
+    try {
+      const s = await stat(filePath);
+      if (s.isDirectory()) filePath = path.join(filePath, 'index.html');
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
+      res.end(await readFile(filePath));
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  return server.address().port;
+}
+
+test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, red stop, and 390px bounds', { timeout: 60000 }, async (t) => {
+  const port = await startStaticDist(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+
+  await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+
+  // 1. Inter and JetBrains Mono loaded, pure black void, dock bg = page bg, no bottom-right context ring in composer footer
+  const themeInfo = await page.evaluate(() => ({
+    loaded: [...new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family))],
+    bodyFont: getComputedStyle(document.body).fontFamily,
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    dockBg: getComputedStyle(document.querySelector('[data-slot="chat-dock"]')).backgroundColor,
+    composerFooterRingCount: document.querySelectorAll('[data-slot="composer-footer"] [data-slot="context-ring"]').length,
+  }));
+  assert.ok(themeInfo.loaded.some((f) => /Inter/i.test(f)), `Inter font must load; got ${themeInfo.loaded.join(', ')}`);
+  assert.ok(themeInfo.loaded.some((f) => /JetBrains Mono/i.test(f)), `JetBrains Mono must load; got ${themeInfo.loaded.join(', ')}`);
+  assert.match(themeInfo.bodyFont, /Inter/i, 'body must use Inter');
+  assert.equal(themeInfo.bodyBg, 'rgb(0, 0, 0)', 'page background must be full black #000');
+  assert.equal(themeInfo.dockBg, themeInfo.bodyBg, 'dock background must equal page background');
+  assert.equal(themeInfo.composerFooterRingCount, 0, 'separate spinner/ring at bottom right of composer must be removed');
+
+  // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Usage & Macros padding
+  const dockGeometry = await page.evaluate(() => {
+    const scroll = document.querySelector('[data-slot="thread-scroll"]')?.getBoundingClientRect();
+    const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect();
+    const ask = document.querySelector('[data-slot="ask-card"]')?.getBoundingClientRect();
+    const macros = document.querySelector('[data-slot="macros-panel"]')?.getBoundingClientRect();
+    const usage = document.querySelector('[data-slot="usage-pace"]')?.getBoundingClientRect();
+    const comp = document.querySelector('[data-slot="composer"]')?.getBoundingClientRect();
+    const ta = document.querySelector('[data-slot="composer"] textarea');
+    return {
+      scrollBottom: scroll?.bottom ?? 0,
+      scrollTop: scroll?.top ?? 0,
+      dockTop: dock?.top ?? 0,
+      askTop: ask?.top ?? 0,
+      askBottom: ask?.bottom ?? 0,
+      usageLeftInset: macros && usage ? usage.left - macros.left : 0,
+      usageRightInset: macros && usage ? macros.right - usage.right : 0,
+      composerHeight: comp?.height ?? 0,
+      taMinHeight: ta ? parseFloat(getComputedStyle(ta).minHeight) : 0,
+    };
+  });
+  assert.ok(dockGeometry.taMinHeight >= 48 && dockGeometry.composerHeight >= 80, 'composer must remain taller than default');
+  assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1, 'thread scroll must not sit under dock');
+  assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1, 'AskCard must be visible above dock');
+  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'Usage & Macros must have horizontal padding');
+
+  // 3. Working / Settled counts match fake data (2 Working, 12 Settled, Show 2 more)
+  const workingCount = await page.locator('[data-slot="sidebar-working-count"]').textContent();
+  const settledCount = await page.locator('[data-slot="sidebar-settled-count"]').textContent();
+  assert.equal(workingCount?.trim(), '2', 'Working count must match seeded running chats (2)');
+  assert.equal(settledCount?.trim(), '12', 'Settled count must match seeded non-running chats (12)');
+  const showMoreBtn = page.locator('[data-slot="sidebar-show-more"]');
+  assert.equal(await showMoreBtn.isVisible(), true, 'Settled must cap at 10 and show Show N more');
+  assert.match((await showMoreBtn.textContent()) || '', /Show 2 more/);
+
+  // 4. Project switcher filters sidebar list and updates counts
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="project-switcher-popover"]').isVisible(), true, 'project switcher popover must open');
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'Dockyard' }).click();
+  await page.waitForTimeout(150);
+  assert.match((await page.locator('[data-slot="project-switcher-trigger"]').textContent()) || '', /Dockyard/);
+  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '0', 'Dockyard has 0 working chats');
+  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '2', 'Dockyard has 2 settled chats');
+
+  // Switch back to All projects
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.waitForTimeout(150);
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'All projects' }).click();
+  await page.waitForTimeout(150);
+  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '2');
+  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '12');
+
+  // 5. Model menu opens, picks a model and effort, and chip text updates
+  const modelTrigger = page.locator('[data-slot="model-menu-trigger"]');
+  assert.match((await modelTrigger.textContent()) || '', /Model Large · High/);
+  await modelTrigger.click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="model-menu-popover"]').isVisible(), true, 'model menu popover must open');
+  await page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]', { hasText: 'Model Balanced' }).click();
+  await page.locator('[data-slot="model-reasoning-column"] button[data-effort="xhigh"]').click();
+  await page.waitForTimeout(100);
+  assert.match((await modelTrigger.textContent()) || '', /Model Balanced · Extra High/, 'model menu chip must update after picking model and effort');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+
+  // 6. Composer while running: send becomes a round red stop button
+  await page.locator('[data-slot="sidebar-working-group"] [data-slot="sidebar-thread-card"]').first().click();
+  await page.waitForTimeout(150);
+  const stopBtnInfo = await page.evaluate(() => {
+    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
+    if (!btn) return null;
+    const cs = getComputedStyle(btn);
+    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundColor };
+  });
+  assert.ok(stopBtnInfo, 'running chat must show Stop button in composer');
+  assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
+  assert.notEqual(stopBtnInfo.bg, 'rgba(0, 0, 0, 0)', `Stop button must have red fill, got ${stopBtnInfo.bg}`);
+
+  // Switch back to Coordinator thread
+  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+
+  // 7. (a) Floating overlay + Macros stability + left x unchanged + zero thread text nodes intersecting panel box (1440 & 1200)
+  const macrosBefore = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  const mainBefore = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colBefore = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(macrosBefore && mainBefore && colBefore);
+
+  await page.click('[data-slot="workspace-folder-btn"]');
+  await page.waitForTimeout(260);
+  const filesBox = await page.locator('[data-slot="files-panel"]').boundingBox();
+  const macrosWithFiles = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  const mainWithFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colWithFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(filesBox && filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below Macros');
+  assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1 && Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'Macros must not move');
+  assert.ok(Math.abs(mainWithFiles.width - mainBefore.width) <= 1, 'chat-main box must not change');
+  assert.ok(Math.abs(colWithFiles.x - colBefore.x) <= 1, 'thread-column left x must not change at 1440');
+
+  // Verify top fade element renders visibly
+  const fadeTop = await page.locator('[data-slot="thread-fade-top"]').boundingBox();
+  assert.ok(fadeTop && fadeTop.height >= 40, `top thread fade must render visibly (height=${fadeTop?.height ?? 0})`);
+
+  // At 1200x800 with Files open: left x stays fixed across panel toggle, NO thread text node intersects any right panel, and Files sits above dock
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForTimeout(300);
+  const col1200Open = await page.locator('[data-slot="thread-column"]').boundingBox();
+  const overlap1200 = await page.evaluate(() => {
+    const panels = [...document.querySelectorAll('[data-slot="right-panel-column"] [data-slot="panel"]')]
+      .map((el) => el.getBoundingClientRect());
+    const col = document.querySelector('[data-slot="thread-column"]');
+    const walker = document.createTreeWalker(col, NodeFilter.SHOW_TEXT);
+    const hits = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0 || r.height <= 0) continue;
+        for (const p of panels) {
+          const ix = Math.min(r.right, p.right) - Math.max(r.left, p.left);
+          const iy = Math.min(r.bottom, p.bottom) - Math.max(r.top, p.top);
+          if (ix > 1 && iy > 1) {
+            hits.push({ text: node.textContent.trim().slice(0, 30), rRight: Math.round(r.right), pLeft: Math.round(p.left) });
+          }
+        }
+      }
+    }
+    const parseZ = (el) => {
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return Number.isFinite(z) ? z : 0;
+    };
+    const asideZ = parseZ(document.querySelector('[data-slot="right-panel-column"]'));
+    const dockZ = parseZ(document.querySelector('[data-slot="chat-dock"]'));
+    return { hits, asideZ, dockZ };
+  });
+  assert.deepEqual(overlap1200.hits, [], `no thread text node may intersect right panels at 1200px: ${JSON.stringify(overlap1200.hits)}`);
+  assert.ok(overlap1200.asideZ > overlap1200.dockZ, `right panels z-index (${overlap1200.asideZ}) must sit above dock (${overlap1200.dockZ})`);
+
+  // Close Files and Macros at 1200px and confirm left x stays unchanged (<= 1px) while right edge expands back
+  await page.click('[data-slot="workspace-folder-btn"]');
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(300);
+  const col1200Closed = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(Math.abs(col1200Open.x - col1200Closed.x) <= 1,
+    `thread-column left x must stay unchanged at 1200px when panels close (${col1200Open.x} -> ${col1200Closed.x})`);
+  assert.ok(col1200Closed.width > col1200Open.width + 80,
+    `thread-column right edge should expand when overlapping panels close (${col1200Open.width} -> ${col1200Closed.width})`);
+
+  // Restore 1440px and Macros open
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(260);
+
+  // 7b. Workspace panel: stacks under Macros, Macros box unchanged, scripts + git, Initialize Git, Open in Dev
+  const macrosPreWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
+  const macrosWithWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  assert.ok(wsBox, 'Workspace panel must open');
+  assert.ok(wsBox.y >= macrosWithWs.y + macrosWithWs.height - 2, 'Workspace must stack below Macros');
+  assert.ok(Math.abs(macrosWithWs.y - macrosPreWs.y) <= 1 && Math.abs(macrosWithWs.height - macrosPreWs.height) <= 1,
+    'Macros box must not change when Workspace opens');
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 3, 'P9 project shows its 3 scripts');
+  assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /next\/chat-layout/);
+  await page.click('[data-slot="workspace-add-script"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 4, 'Add project script adds a row');
+  // Scripts list is an accordion
+  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 0, 'scripts accordion collapses');
+  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 4, 'scripts accordion reopens');
+
+  // Top bar is calm: no panel pills, no server picker; one side-card toggle
+  assert.equal(await page.locator('header [data-slot="panel-toggle-group"], header [data-slot="server-picker"]').count(), 0, 'top bar has no panel pills or server picker');
+  assert.equal(await page.locator('header button[aria-label="Toggle side cards"]').count(), 1);
+
+  // Background tasks: 2 running = accordion row on the Workspace card; 1 = plain row; 0 = hidden
+  const tasksRow = page.locator('[data-slot="workspace-tasks"]');
+  assert.match((await tasksRow.textContent()) || '', /2 background tasks/);
+  await tasksRow.locator('[data-slot="collapsible-trigger"]').click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
+  await page.click('button[aria-label="Stop Index workspace search"]');
+  await page.waitForTimeout(100);
+  assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]').count(), 1, 'one running task shows as a row');
+  await page.click('button[aria-label="Stop Nightly test shard 2"]');
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('[data-slot="workspace-task-row"]').count(), 0, 'no running tasks hides the row');
+
+  // Model chip sits inside the composer, before send; composer shows a border while in use
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="model-menu-trigger"]').count(), 1, 'model chip is inside the composer');
+  await page.locator('textarea[aria-label="Message composer"]').focus();
+  await page.waitForTimeout(200);
+  const composerBorder = await page.locator('[data-slot="composer"]').evaluate((el) => getComputedStyle(el).borderTopColor);
+  assert.notEqual(composerBorder, 'rgba(0, 0, 0, 0)', `composer border shows while focused (got ${composerBorder})`);
+  await page.locator('textarea[aria-label="Message composer"]').blur();
+
+  // Sidebar footer: Usage (bars), Terminal, Split view, Settings; each opens its page and toggles closed
+  for (const label of ['Usage', 'Terminal', 'Split view', 'Settings']) {
+    const btn = page.locator(`[data-slot="sidebar-footer"] button[aria-label="${label}"]`);
+    await btn.click();
+    await page.waitForTimeout(100);
+    assert.match((await page.locator('[data-slot="footer-page"]').textContent()) || '', new RegExp(label));
+    await btn.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, `${label} closes on second click`);
+  }
+
+  // Breadcrumb sits at the chat's left edge, not with the centred reading column
+  const crumb = await page.locator('[data-slot="breadcrumb-column"]').boundingBox();
+  const mainBox = await page.locator('[data-slot="chat-main"]').boundingBox();
+  assert.ok(Math.abs(crumb.x - (mainBox.x + 32)) <= 2, `breadcrumb starts at the chat edge (${crumb.x} vs ${mainBox.x + 32})`);
+
+  // A project without git shows Initialize Git, which then shows a branch
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Server radar health check' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="workspace-init-git"]').isVisible(), true, 'folder without a repo shows Initialize Git');
+  await page.click('[data-slot="workspace-init-git"]');
+  await page.waitForTimeout(100);
+  assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /main/);
+
+  // Open in Dev switches focus, then back to Chat
+  await page.click('[data-slot="workspace-open-dev"]');
+  await page.waitForTimeout(150);
+  assert.match((await page.locator('[data-slot="thread-column"]').textContent()) || '', /Dev Focus/);
+  await page.click('button:has-text("Back to Chat")');
+  await page.waitForTimeout(150);
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(260);
+
+  // 8. (b) Thread text column x stays within 1px when gaining or losing a scrollbar
+  const colWithScroll = await page.evaluate(() => {
+    const sc = document.querySelector('[data-slot="thread-scroll"]');
+    const col = document.querySelector('[data-slot="thread-column"]');
+    return { overflows: sc.scrollHeight > sc.clientHeight, x: col.getBoundingClientRect().x };
+  });
+  assert.equal(colWithScroll.overflows, true, 'seeded coordinator thread should overflow');
+  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.waitForTimeout(150);
+  const colWithoutScroll = await page.evaluate(() => {
+    const sc = document.querySelector('[data-slot="thread-scroll"]');
+    const col = document.querySelector('[data-slot="thread-column"]');
+    return { overflows: sc.scrollHeight > sc.clientHeight, x: col.getBoundingClientRect().x };
+  });
+  assert.equal(colWithoutScroll.overflows, false, 'empty thread should not overflow');
+  assert.ok(Math.abs(colWithScroll.x - colWithoutScroll.x) <= 1,
+    `thread column x must stay within 1px when gaining/losing scrollbar (${colWithScroll.x} vs ${colWithoutScroll.x})`);
+
+  // 8b. Sidebar drag: sample text column x on every step of a scripted 300px drag and after release (max 1px drift, no snap)
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+  const colX = () => page.evaluate(() => document.querySelector('[data-slot="thread-column"]').getBoundingClientRect().x);
+  const scriptedDrag = async (dx, steps) => {
+    const hb = await page.locator('[data-slot="resizable-handle"]').boundingBox();
+    const sx = hb.x + hb.width / 2;
+    const sy = hb.y + hb.height / 2;
+    const xs = [await colX()];
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(sx + (dx * i) / steps, sy);
+      // sample in the very next frame, before anything could settle
+      xs.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() =>
+        r(document.querySelector('[data-slot="thread-column"]').getBoundingClientRect().x)))));
+    }
+    await page.mouse.up();
+    xs.push(await colX());
+    await page.waitForTimeout(400);
+    xs.push(await colX());
+    return xs;
+  };
+
+  // At 1920 the free space always fits the 760px column, so it must not move at all: +300px drag (sidebar clamps at max), then back
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.waitForTimeout(250);
+  const dragOut = await scriptedDrag(300, 30);
+  const dragBack = await scriptedDrag(-300, 30);
+  const all1920 = [...dragOut, ...dragBack];
+  const spread1920 = Math.max(...all1920) - Math.min(...all1920);
+  assert.ok(spread1920 <= 1, `text column x must vary <= 1px during a 300px sidebar drag at 1920 (spread=${spread1920.toFixed(2)}, xs=${all1920.map((x) => x.toFixed(1)).join(',')})`);
+
+  // At 1440 a wide sidebar leaves too little free space, so the column may shift, but it must never snap after release
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(250);
+  const drag1440 = await scriptedDrag(300, 30);
+  const lastStep = drag1440[drag1440.length - 3];
+  const settled = drag1440[drag1440.length - 1];
+  assert.ok(Math.abs(settled - lastStep) <= 1, `no snap after release at 1440 (last step ${lastStep}, settled ${settled})`);
+  for (let i = 1; i < drag1440.length - 2; i++) {
+    assert.ok(drag1440[i] >= drag1440[i - 1] - 1, `column must not move back during a one-way drag (step ${i}: ${drag1440[i - 1]} -> ${drag1440[i]})`);
+  }
+
+  // 8c. Sidebar resize persistence and min/max bounds
+  const savedWidth = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
+  assert.ok(savedWidth >= 200 && savedWidth <= 420, `saved width ${savedWidth} must be within [200, 420]`);
+  const grownSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(grownSidebar.width <= 425, `sidebar width (${grownSidebar.width}) must respect max bound`);
+  await page.reload({ waitUntil: 'networkidle' });
+  const reloadedSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(Math.abs(reloadedSidebar.width - grownSidebar.width) <= 25,
+    `reloaded sidebar width (${reloadedSidebar.width}) should match persisted width (${grownSidebar.width})`);
+  const h3 = await page.locator('[data-slot="resizable-handle"]').boundingBox();
+  await page.mouse.move(h3.x + h3.width / 2, h3.y + h3.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(40, h3.y + h3.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const minSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
+  assert.ok(minSidebar.width >= 170, `sidebar width (${minSidebar.width}) must respect min bound`);
+
+  // 9. (c) Phone width 390px: no overflow AND model menu fits on screen at 390px
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[data-slot="resizable-handle"]').count(), 0, 'phone width must not render desktop resize handle');
+
+  const phoneOverflow = await page.evaluate(() => ({
+    vw: window.innerWidth,
+    docScrollWidth: document.documentElement.scrollWidth,
+  }));
+  assert.ok(phoneOverflow.docScrollWidth <= phoneOverflow.vw,
+    `page scrollWidth (${phoneOverflow.docScrollWidth}) must not exceed viewport (${phoneOverflow.vw}) at 390px`);
+
+  await page.click('[data-slot="model-menu-trigger"]');
+  await page.waitForTimeout(200);
+  const popBox = await page.locator('[data-slot="model-menu-popover"]').boundingBox();
+  assert.ok(popBox, 'model menu popover must open at 390px');
+  assert.ok(popBox.x >= -1 && popBox.x + popBox.width <= 391,
+    `model menu must fit horizontally on 390px screen (x=${popBox.x}, right=${popBox.x + popBox.width})`);
+  assert.ok(popBox.y >= -1 && popBox.y + popBox.height <= 845,
+    `model menu must fit vertically on 390px screen (y=${popBox.y}, bottom=${popBox.y + popBox.height})`);
+
+  assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
+  await context.close();
+});
+
+// Review round 1 on #683: one test per blocking finding (each failed before its fix).
+async function openNext(t, viewport) {
+  const port = await startStaticDist(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  return { page, context };
+}
+
+test('review #683 r1 #6: at 900px the side cards never cover the reading or composer column', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  const hit = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-slot="right-panel-column"] [data-slot="panel"]')].map((el) => el.getBoundingClientRect());
+    const cols = ['thread-column', 'dock-column'].map((s) => document.querySelector(`[data-slot="${s}"]`)?.getBoundingClientRect()).filter(Boolean);
+    return cards.some((p) => cols.some((c) => Math.min(c.right, p.right) - Math.max(c.left, p.left) > 1 && Math.min(c.bottom, p.bottom) - Math.max(c.top, p.top) > 1));
+  });
+  assert.equal(hit, false, 'floating cards overlap the chat at 900px');
+  // The cards are still reachable, as a drawer
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[role="dialog"] [data-slot="workspace-panel"]').isVisible(), true, 'side cards open as a drawer at 900px');
+});
+
+test('review #683 r1 #7: Attach file on a phone shows the file list', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Attach file"]');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[data-slot="files-panel"]').isVisible(), true, 'file list must show after Attach file at 390px');
+});
+
+test('review #683 r1 #8: an unsent draft and its chips stay with their own chat', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  await box.fill('draft for coordinator');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await box.inputValue(), '', 'draft must not follow into another chat');
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="tag"]').count(), 0, 'chips must not follow into another chat');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await box.inputValue(), 'draft for coordinator', 'draft comes back with its chat');
+});
+
+test('review #683 r1 #9: sidebar width holds across reloads', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const widths = [];
+  for (let i = 0; i < 3; i++) {
+    widths.push((await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(300);
+  }
+  widths.push((await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width);
+  assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `sidebar width drifts across reloads: ${widths.join(', ')}`);
+});
+
+test('review #683 r1 #10: phone drawer traps focus and closes on Escape', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open workspace panels"]');
+  await page.waitForTimeout(250);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), true, 'Tab must stay inside the drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+});
+
+test('review #683 r1 #11: a model can be favorited from the keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('[data-slot="model-menu-trigger"]');
+  await page.waitForTimeout(200);
+  const star = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"] button[aria-label^="Unfavorite "]').first();
+  const label = await star.getAttribute('aria-label');
+  const triggerBefore = await page.locator('[data-slot="model-menu-trigger"]').textContent();
+  await star.focus();
+  assert.equal(await star.evaluate((el) => el === document.activeElement), true, 'favorite star must take keyboard focus');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator(`[aria-label="${label}"]`).count(), 0, 'Enter toggles the favorite off');
+  assert.equal(await page.locator('[data-slot="model-menu-popover"]').count(), 1, 'Enter on the star must not also choose the model and close the menu');
+  assert.equal(await page.locator('[data-slot="model-menu-trigger"]').textContent(), triggerBefore, 'model choice unchanged');
+});
+
+test('review #683 r2 #16: a click on the resize handle never lets a window resize overwrite the saved width', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const handle = page.locator('[aria-label="Resize sidebar"]');
+  const hb = await handle.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 90, hb.y + hb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  const saved = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  await handle.click();
+  await handle.focus();
+  await page.setViewportSize({ width: 1030, height: 900 });
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  const after = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  assert.ok(Math.abs(after - saved) <= 1, `saved width ${saved} replaced by ${after} after a click and a window resize`);
+});
+
+test('review #683 r2 #17: Ctrl+K is not swallowed (the shortcut is cut until search is wired)', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  const prevented = await page.evaluate(() => {
+    const e = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  assert.equal(prevented, false, 'Ctrl+K must reach the browser');
+  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no shortcut hint without a shortcut');
+});
+
+test('review #683 r2 #18: widening the window closes the drawer its floating twin replaces', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer opens at 900px');
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer closes once the stack floats');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'narrowing again does not bring back a stale drawer');
+  const composer = page.locator('[data-slot="composer"] textarea, [data-slot="composer"] [contenteditable]').first();
+  await composer.click();
+  assert.equal(await composer.evaluate((el) => el === document.activeElement), true, 'composer is usable');
+});
+
+test('review #683 r2 #14: no old fixture name left in the fake data', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../apps/web/src/next/fake-store.mjs', import.meta.url), 'utf8');
+  assert.equal(/launchbay/i.test(src), false);
+});
+
+test('review #683 r1b #1: sending clears the chips with the text', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  assert.ok(await page.locator('[data-slot="composer"] [data-slot="tag"]').count() > 0, 'seeded chips present');
+  await box.fill('first message');
+  await box.press('Enter');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="tag"]').count(), 0, 'chips go with the sent message');
+});
+
+test('review #683 r1b #2: the side-card toggle hides and restores the whole stack', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('button[aria-label="Attach file"]');
+  await page.waitForTimeout(200);
+  const toggle = page.locator('button[aria-label="Toggle side cards"]');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'no card left on the right after toggling off');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the stack comes back');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+});
+
+test('review #683 r1b #3: a hidden search field never keeps filtering chats', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const all = await page.locator('[data-slot="sidebar-thread-card"]').count();
+  await page.fill('input[aria-label="Search chats"]', 'Sandbox');
+  await page.waitForTimeout(150);
+  assert.ok(await page.locator('[data-slot="sidebar-thread-card"]').count() < all, 'search filters at 1440');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="sidebar-thread-card"]').count(), all, 'every chat is back once the field is gone');
+});
+
+test('review #683 r1b #4: a dragged sidebar width survives a trip below phone width', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const handle = page.locator('[aria-label="Resize sidebar"]');
+  const hb = await handle.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 80, hb.y + hb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const dragged = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  const back = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
+});
+
+test('review #683 r1b #5 / r2b #11: Ctrl+N picks a model; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const trigger = page.locator('[data-slot="model-menu-trigger"]');
+  const before = await trigger.textContent();
+  await page.keyboard.press('Control+Digit2');
+  await page.waitForTimeout(150);
+  assert.notEqual(await trigger.textContent(), before, 'Ctrl+2 picks Model Balanced');
+  assert.match(await trigger.textContent(), /Balanced/);
+  await page.keyboard.press('Alt+Digit1');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 0, 'Alt+1 is not a macro key in the preview');
+  assert.equal(await page.getByText(/^Alt \d+$/).count(), 0, 'no Alt hint on any macro');
+});
+
+test('review #683 r2b #10: cards reopened in the drawer stay open after widening', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const toggle = page.locator('button[aria-label="Toggle side cards"]');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'stack off at 1440');
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.waitForTimeout(300);
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer open at 800');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer gives way');
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the floating stack carries the reopened cards');
+});
+
+test('review #683 r1c #1: every cards control shares one open state across widths', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open workspace panels"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'phone button opens the drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'cards closed in the drawer stay closed after widening');
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the header toggle reopens them');
+});
+
+test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('button[aria-label="Settings"]');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Settings page opens');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'the chosen chat replaces the page');
+});
+
+test('review #683 r1c #3: the reply names the model the composer shows', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.keyboard.press('Control+Digit2');
+  await page.waitForTimeout(150);
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  await box.fill('hello');
+  await box.press('Enter');
+  await page.waitForTimeout(300);
+  assert.ok((await page.getByText('Model Balanced').count()) >= 2, 'the composer and the reply both say Model Balanced');
+  const last = await page.getByText(/^(Primary|Review|Fast) Agent · Model /).last().textContent();
+  assert.match(last ?? '', /Model Balanced/, `last reply author was ${last}`);
+});
+
+test('review #683 r1c #4: no Workspace command that does nothing', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  assert.equal(await page.locator('button[aria-label="More ways to open workspace"]').count(), 0, 'the open-elsewhere menu waits for a handler');
+});
