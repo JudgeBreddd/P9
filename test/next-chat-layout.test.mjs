@@ -131,6 +131,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   // 6. Composer while running: send becomes a round red stop button
   await page.locator('[data-slot="sidebar-working-group"] [data-slot="sidebar-thread-card"]').first().click();
   await page.waitForTimeout(150);
+  // The button is the Send button restyled in place, so its fill fades in (transition-colors): wait for it, then read.
+  await page.waitForFunction(() => {
+    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
+    return !btn || getComputedStyle(btn).backgroundColor !== 'rgba(0, 0, 0, 0)';
+  }, null, { timeout: 2000 }).catch(() => {});
   const stopBtnInfo = await page.evaluate(() => {
     const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
     if (!btn) return null;
