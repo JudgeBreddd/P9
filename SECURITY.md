@@ -1757,8 +1757,24 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   times): its output tail is withheld, since command output can hold secrets, and so are its tmux session and pane. A
   chat moved to another project while the macros were read gets `project-changed` and no macros. It only reads, so it is
   allowed while the agent lock is on and during peer help.
-  Agents cannot add or run macros (that is PR6b's). An approval's text, on the desktop and the phone, is shown with its
+  An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
+- **Agent tools (S4, PR6b).** `add_macro` and `run_macro` act on the calling chat's project only and are refused while
+  the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: the user allows each run in the
+  chat first unless the chat is Unrestricted. The approval shows the name, the project, the whole command (JSON-quoted,
+  so a newline or a trailing space shows), the preview URL and every switch; one over 5000 characters is refused, never
+  cut. `add_macro` is also refused while File protection is on, so it only acts in Unrestricted mode and never asks. It
+  takes only the fields it lists, checks the macro with the store's own rules, and never takes the settle role from
+  another macro (409 `role-taken`): the user moves a role in the form. Its entry is saved `by: agent`, a label the card
+  shows ("Added by an agent") with no other effect, and trusted like any P9 save, so its settle hook runs (owner's
+  choice, 2026-11-30). Saving it in the form makes it the user's. `run_macro` runs command macros only, with the `rev`
+  the approval showed, and hands back its own run with the end of its output. The store checks again where it acts,
+  with nothing awaited after the check: an add once its file is staged, just before the rename that publishes it; a run
+  at its claim, after an async reread of `macros.json` (a hand edit leaves the trust hash alone, so the file itself is
+  read). The chat must still be in the project the user saw and the agent lock off; an add needs File protection still
+  off, and a run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it
+  and acts on nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with
+  what the entry holds then. Its run is stored with trigger `agent`.
 
 ## Repository checks
 

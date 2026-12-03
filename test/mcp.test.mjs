@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 65); // + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 67); // + add_macro, run_macro (U11 PR6b), + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -998,4 +998,37 @@ test('U11 PR6a list_macros unit: a chat moved during the read gets project-chang
   const result = await pending;
   assert.equal(result.error, 'project-changed', JSON.stringify(result));
   assert.ok(!JSON.stringify(result).includes('old-secret-deploy') && !result.macros, 'none of the old project\'s macros');
+});
+
+// U11 PR6 (SECURITY.md § Macros, S4): the macro tools over real MCP. File protection (on by default) refuses add_macro;
+// with it off and the lock off the chat is Unrestricted, so the add acts unasked. The lock refuses add_macro and
+// run_macro while list_macros reads; run_macro's approval in the chat holds the whole command, uncut.
+test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approval in the chat is the whole command, uncut', async (t) => {
+  const instance = await start(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const { conversation, tool, cursor } = await agent(t, instance, 'claude', project);
+  const answer = (request, optionId) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId } });
+  assert.deepEqual(await tool('list_macros'), { project: 'Site', macros: [], runs: [], refused: 'macros-need-tmux', isError: false });
+
+  const command = 'echo start && ' + Array.from({ length: 120 }, (_, i) => `test -f part-${i}.txt`).join(' && ') + ' && echo "the end"';
+  assert.equal((await tool('add_macro', { name: 'Check', kind: 'command', command })).error, 'file-protection-on');
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const added = await tool('add_macro', { name: 'Check', kind: 'command', command });
+  assert.deepEqual([added.action, added.macro.by, added.macro.command], ['added', 'agent', command], JSON.stringify(added));
+  await call(instance, '/file-protection', 'POST', { on: true });
+
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const locked = [await tool('add_macro', { name: 'More', kind: 'command', command: 'true' }), await tool('run_macro', { id: added.macro.id })];
+  assert.deepEqual(locked.map((r) => [r.error, r.isError]), [['agent-lock-on', true], ['agent-lock-on', true]]);
+  assert.deepEqual((await tool('list_macros')).macros.map((m) => [m.name, m.by]), [['Check', 'agent']], 'list reads under the lock; nothing added');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  const running = tool('run_macro', { id: added.macro.id });
+  const asked = await until(instance, (event) => event.conversation === conversation && event.type === 'approval', cursor);
+  const title = asked.hit.data.toolCall.title;
+  assert.match(title, /^P9 macros: run "Check" from the project "Site" in this chat's folder\.\nCommand: /);
+  assert.ok(command.length > 2500 && title.includes('\nCommand: ' + JSON.stringify(command) + '\n'), 'the whole command: ' + title.slice(-120));
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await running).error, 'not-allowed');
+  console.log('PASS U11 PR6 MCP: list read, protection refused the add, Unrestricted added it marked by agent, the lock refused add and run, run asked with the whole ' + command.length + '-character command');
 });
