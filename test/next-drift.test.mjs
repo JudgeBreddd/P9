@@ -63,7 +63,11 @@ test('installed app routes never link or navigate to /next', async () => {
       if (rel === 'apps/web/src/pages/next.astro' || rel.startsWith('apps/web/src/next/') || rel === 'apps/web/src/next') continue;
       if (entry.isDirectory()) await scan(full);
       else if (entry.isFile() && /\.(astro|html|mjs|js|cjs|ts|tsx)$/.test(entry.name)) {
-        const text = await readFile(full, 'utf8');
+        let text = await readFile(full, 'utf8');
+        // The desktop's one way in (#698): a source checkout started with P9_NEXT=1, never the installed app. Those lines only,
+        // and only while the gate is there.
+        if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;"))
+          text = text.replace("export const NEXT_URL = 'p9://app/next/index.html';", '');
         if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
       }
     }
