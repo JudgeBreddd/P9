@@ -611,8 +611,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
     const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
     const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
+    const hits = chat.limitHits();
+    const builtIn = Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id)).map(([id, row]) => {
+      if (signedOut.includes(id)) return [id, null];
+      const hit = Number.isFinite(hits[id]) ? hits[id] : null;
+      if (row) return [id, hit !== null ? { ...row, lastLimitHit: hit } : row];
+      if (hit !== null) {
+        const agent = CATALOG.find((a) => a.id === id);
+        return [id, { name: agent?.name ?? id, notReported: true, reason: 'no plan limits recorded yet', lastLimitHit: hit, asOf: hit, stale: true, pool: agent?.usage.pool ?? id, sharedWith: [] }];
+      }
+      return [id, null];
+    }));
     const accounts = accountUsage.read(look);
-    const all = { ...Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id))), ...Object.fromEntries(signedOut.map((id) => [id, null])), ...accounts, signedOut };
+    const all = { ...builtIn, ...accounts, signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).

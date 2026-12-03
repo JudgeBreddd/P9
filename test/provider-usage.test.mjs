@@ -8,9 +8,12 @@ import { limitLine, limitLines, limitItems, planWindows, paceRow } from '../apps
 import { usageHtml, usageLine } from '../apps/web/src/k9/widgets/usage.mjs';
 import { usageReport } from '../apps/server/limits.mjs';
 import { createProfiles } from '../apps/server/profiles.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
 const load = () => import('../apps/server/provider-usage.mjs');
 const HOUR = 3600000, NOW = Date.UTC(2026, 11, 2, 18, 0, 0);
@@ -638,4 +641,122 @@ test('r1c (F7): daemon poll HTTP 429 records lastLimitHit in ledger and surfaces
   assert.equal(plan.providers.openrouter.notReported, true);
   assert.equal(plan.providers.openrouter.reason, 'http 429');
   assert.equal(Number.isFinite(plan.providers.openrouter.lastLimitHit), true, 'poll 429 timestamp persisted to ledger and returned in /usage/plan');
+});
+
+test('worker-account: poolOfProfile excludes local/LAN Ollama while accountOfProfile still rolls them into Usage', async () => {
+  const { poolOfProfile, accountOfProfile } = await load();
+  assert.equal(typeof poolOfProfile, 'function', 'provider-usage exports poolOfProfile');
+  const cloud = { id: 'p1', name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm'], secret: 'key' };
+  const local = { id: 'p2', name: 'Local Ollama', baseUrl: 'http://127.0.0.1:11434', models: ['llama3'], secret: 'key' };
+  const localCloud = { id: 'p3', name: 'Local Cloud', baseUrl: 'http://127.0.0.1:11434', models: ['glm:cloud'], secret: 'key' };
+  const lan = { id: 'p4', name: 'Office', baseUrl: 'http://192.168.1.50:11434', models: ['llama3'], secret: 'key' };
+  const or = { id: 'p5', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' };
+
+  assert.equal(poolOfProfile(cloud), 'ollama');
+  assert.equal(poolOfProfile(or), 'openrouter');
+  assert.equal(poolOfProfile(local), null);
+  assert.equal(poolOfProfile(localCloud), null);
+  assert.equal(poolOfProfile(lan), null);
+  assert.equal(accountOfProfile(local)?.id, 'ollama');
+  assert.equal(accountOfProfile(lan)?.id, 'ollama');
+});
+
+test('worker-account: isRateLimitError checks known quota codes before non-429 status', async () => {
+  const { isRateLimitError } = await load();
+  assert.equal(typeof isRateLimitError, 'function', 'provider-usage exports isRateLimitError');
+  assert.equal(isRateLimitError({ status: 200, code: 'rate_limit_exceeded', message: 'ok' }), true, 'HTTP 200 with rate_limit_exceeded counts as a hit');
+  assert.equal(isRateLimitError({ status: 400, code: 'insufficient_quota' }), true, 'known quota code wins over non-429 status');
+  assert.equal(isRateLimitError({ status: 400, message: 'context limit reached (429 tokens)' }), false, 'non-429 status without quota code is not a hit');
+  assert.equal(isRateLimitError({ status: 429, message: 'Too Many Requests' }), true);
+  assert.equal(isRateLimitError(new Error('503 service overloaded')), false);
+});
+
+test('worker-account: OpenRouter effective_budget with cap but no spend/remaining reports not understood', async () => {
+  const { classifyOpenRouterKey } = await load();
+  const res = classifyOpenRouterKey({ data: { effective_budget: { limit_usd: 50 }, limit: null } }, NOW);
+  assert.equal(res.notReported, true);
+  assert.equal(res.reason, "OpenRouter's reply was not understood");
+});
+
+test('worker-account: mid-initialize profile edit binds list_chats and limit hit to adapter credentials; local Ollama worker gets plan null', { timeout: 90000 }, async (t) => {
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  const proj = (await call('/projects', 'POST', { name: 'Usage Test', work: { kind: 'new', parent: '', name: 'usage-test' } })).body.project;
+  assert.ok(proj?.id);
+  const profA = (await call('/profiles', 'POST', { name: 'Switched', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or' })).body.profile;
+  const profLocal = (await call('/profiles', 'POST', { name: 'Local Ollama', baseUrl: 'http://127.0.0.1:11434', models: ['llama3'], key: 'tok-local' })).body.profile;
+  const profCloud = (await call('/profiles', 'POST', { name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm'], key: 'tok-cloud' })).body.profile;
+  assert.ok(profA && profLocal && profCloud);
+
+  // Pause fake ACP adapter mid-initialize, edit profA from OpenRouter to Ollama, then resume.
+  const holdFile = path.join(instance.workspace, 'hold-init');
+  const inInitFile = path.join(instance.workspace, 'in-init');
+  await writeFile(holdFile, '1');
+  t.after(() => unlink(holdFile).catch(() => {}));
+
+  const chatA = (await call('/chat', 'POST', { provider: 'claude', profile: profA.id, model: 'm1', project: proj.id })).body.conversation;
+  const promptDone = call(`/chat/${chatA}/prompt`, 'POST', { text: 'hello' });
+  for (let i = 0; i < 80 && !existsSync(inInitFile); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(inInitFile), true, 'fake adapter paused inside initialize');
+
+  // Edit profile to Ollama while adapter is mid-initialize, then release.
+  assert.equal((await call('/profiles', 'POST', { id: profA.id, name: 'Switched', baseUrl: 'https://ollama.com', models: ['m1'], key: 'tok-ol-actual' })).status, 200);
+  await unlink(holdFile);
+  assert.equal((await promptDone).status, 202);
+  for (let i = 0; i < 60; i += 1) {
+    const conv = (await call('/chat')).body.conversations.find((c) => c.id === chatA);
+    if (conv?.state === 'running') break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  // Start a local Ollama worker beside the cloud Ollama profile.
+  const chatLocal = (await call('/chat', 'POST', { provider: 'claude', profile: profLocal.id, model: 'llama3', project: proj.id })).body.conversation;
+  assert.equal((await call(`/chat/${chatLocal}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  for (let i = 0; i < 60; i += 1) {
+    const conv = (await call('/chat')).body.conversations.find((c) => c.id === chatLocal);
+    if (conv?.state === 'running') break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  // Edit profA back to OpenRouter while chatA's adapter is still running with Ollama's key.
+  assert.equal((await call('/profiles', 'POST', { id: profA.id, name: 'Switched', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-later' })).status, 200);
+
+  // Connect MCP from a sibling chat in the same project to call list_chats.
+  const mcpChat = (await call('/chat', 'POST', { provider: 'claude', project: proj.id })).body.conversation;
+  let after = (await call('/chat/events?after=0&wait=0')).body.cursor, hit;
+  await call(`/chat/${mcpChat}/prompt`, 'POST', { text: 'mcp' });
+  for (let i = 0; i < 40 && !hit; i += 1) {
+    const body = (await call(`/chat/events?after=${after}&wait=2000`)).body;
+    after = body.cursor;
+    hit = body.events.find((e) => e.conversation === mcpChat && e.data?.content?.text?.startsWith('mcp:'));
+  }
+  const [entry] = JSON.parse(hit.data.content.text.slice(4));
+  const client = new Client({ name: 'p9-o329-test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
+  t.after(() => client.close());
+
+  const listed = JSON.parse((await client.callTool({ name: 'list_chats', arguments: {} })).content[0].text);
+  const rowA = listed.chats.find((c) => c.id === chatA);
+  const rowLocal = listed.chats.find((c) => c.id === chatLocal);
+  assert.equal(rowA?.plan, 'ollama', 'list_chats names the provider whose key the adapter actually got');
+  assert.equal(rowLocal?.plan, null, 'local Ollama worker beside a cloud profile gets plan null');
+
+  // Trigger a 429 on chatA: must record lastLimitHit on ollama, not openrouter.
+  assert.equal((await call(`/chat/${chatA}/prompt`, 'POST', { text: 'rate-limit' })).status, 202);
+  let plan;
+  for (let i = 0; i < 40; i += 1) {
+    plan = (await call('/usage/plan')).body;
+    if (Number.isFinite(plan.providers?.ollama?.lastLimitHit)) break;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  assert.equal(Number.isFinite(plan.providers?.ollama?.lastLimitHit), true, 'limit hit recorded on ollama (the adapter key account)');
+  assert.equal(plan.providers?.openrouter?.lastLimitHit ?? null, null, 'openrouter does not receive chatA limit hit');
 });

@@ -1322,7 +1322,7 @@ export function createDelegate({ chat, allowed, usage }) {
   }
   // O141 review 9: the plan a chat spends, as plan_usage's pool names it, so a usage watch holds only a worker on the window
   // running hot. A profile chat spends its profile's service, not its agent's plan (SECURITY.md § Provider profiles): null.
-  const planOf = (c) => chat.profileOf?.(c.id) ? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null;
+  const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
     const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller);
     const rows = chat.list().filter((c) => c.id !== caller && !c.archived && (mine.includes(c.id) || (me?.project && c.project === me.project)));

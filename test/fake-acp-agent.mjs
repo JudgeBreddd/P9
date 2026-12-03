@@ -164,6 +164,7 @@ const connection = acp.connectAgent(stream, {
     air = Boolean(declared && typeof declared === 'object' && !Array.isArray(declared));
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
+    if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
     return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
       ...(steering && { _meta: { steering: { supported: true } } }) };
@@ -623,6 +624,7 @@ const connection = acp.connectAgent(stream, {
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
+    if (text === 'rate-limit') throw new acp.RequestError(429, 'Too Many Requests');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
     if (text === 'slow') {
       cancelled.delete(sessionId);

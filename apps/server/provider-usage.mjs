@@ -66,11 +66,10 @@ export function classifyOpenRouterKey(body, now = Date.now()) {
   if (budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0) {
     const spent = Number.isFinite(budget.spend_usd) ? budget.spend_usd
       : Number.isFinite(budget.remaining_usd) ? budget.limit_usd - budget.remaining_usd : NaN;
-    if (Number.isFinite(spent)) {
-      const interval = String(budget.reset_interval ?? '').toLowerCase();
-      const key = INTERVAL_KEY[interval] ?? 'budget';
-      return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
-    }
+    if (!Number.isFinite(spent)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
+    const interval = String(budget.reset_interval ?? '').toLowerCase();
+    const key = INTERVAL_KEY[interval] ?? 'budget';
+    return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
   }
   if (Number.isFinite(d.limit) && d.limit > 0) {
     if (!Number.isFinite(d.limit_remaining)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
@@ -163,6 +162,23 @@ export const accountOfProfile = (profile) => {
   if (!profile) return null;
   return ACCOUNTS.find((a) => a.keyOrigin(profile)) ?? ACCOUNTS.find((a) => a.heuristicMatch?.(profile)) ?? null;
 };
+
+// Cloud pool a profile spends: exact HTTPS origin only, so local/LAN Ollama workers get null.
+export const poolOfProfile = (profile) => (profile ? ACCOUNTS.find((a) => a.keyOrigin(profile))?.pool ?? null : null);
+
+const QUOTA_CODES = /^(?:rate_limit_exceeded|rate_limited|too_many_requests|insufficient_quota|quota_exceeded|resource_exhausted)$/i;
+// Known quota codes win before a non-429 status can rule a hit out; narrow text fallback runs only without a structured status.
+export function isRateLimitError(error) {
+  if (!error) return false;
+  const code = error.code ?? error.data?.code ?? error.error?.code;
+  if (code === 429 || (typeof code === 'string' && QUOTA_CODES.test(code))) return true;
+  const status = Number.isInteger(error.status) ? error.status
+    : Number.isInteger(error.httpStatus) ? error.httpStatus
+    : Number.isInteger(error.data?.status) ? error.data.status : null;
+  if (status !== null) return status === 429;
+  const text = String(error.message ?? error);
+  return /rate[\s-]?limit|too many requests|quota exceeded|usage limit|http\s*429|\b429\b/i.test(text);
+}
 
 export function groupProfilesByAccount(profiles) {
   const list = Array.isArray(profiles) ? profiles : [];
