@@ -382,7 +382,8 @@ const keyOf = e => KEYS.get(e) ?? (KEYS.set(e, ++lastKey), lastKey);
 function shown(s) {
   const list = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'), from = Math.max(0, list.length - (s.tail || TAIL));
   return (from || s.more !== undefined ? `<button ${GH} class="earlier" data-earlier>Show earlier${from ? ` (${from.toLocaleString()} more)` : ''}</button>` : '')
-    + list.slice(from).map(e => event(e, s).replace(/^<([a-z]+)/, `<$1 data-at="${s.events.indexOf(e)}" data-key="ev${keyOf(e)}"`)).join(''); // O127: paint() keeps the reader's block by this
+    + list.slice(from).map(e => event(e, s).replace(/^<([a-z]+)/, `<$1 data-at="${s.events.indexOf(e)}" data-key="ev${keyOf(e)}"`) // O127: paint() keeps the reader's block by this
+      .replace(/^(<div [^>]*class="user-imgs">.*?<\/div>)<div /, `$1<div data-key="ev${keyOf(e)}m" `)).join(''); // a message sent with images is two blocks
 }
 /* ---------- the message bar's pills (0.1.8): Mode, Model and Effort, one menu kept outside the panes ----------
    Panes are rebuilt from S on every change (every 18 ms while a reply streams); morph keeps each pill button by position and
