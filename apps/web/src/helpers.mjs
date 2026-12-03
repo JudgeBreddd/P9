@@ -237,7 +237,7 @@ export const agentImgs = (list, who, got = () => '', attrs = '') => list?.length
 // Claude bill. Drawn whatever /usage's state: state counts Claude records only. Old daemon (no profiles): nothing.
 export const profileLines = (usage, cls = 'sm') => (usage.profiles ?? []).map(p => `<p class="${cls}" data-profile>${esc(p.name)} (profile): ${p.inputTokens.toLocaleString()} input · ${p.outputTokens.toLocaleString()} output tokens · ${p.turns} turn${p.turns === 1 ? '' : 's'} · $${p.costUsd.toFixed(2)} estimated at Claude prices, not billed by Claude</p>`).join('');
 // Mission Control's Usage list items; an agent's name and text are the daemon's, so both are escaped here.
-export const limitItems = (limits, names) => limitLines(limits, names).map((l) => `<li class="sm${l.stale ? ' muted' : ''}"><b>${esc(l.name)}</b> ${esc(l.text)}</li>`).join('');
+export const limitItems = (limits, names) => limitLines(limits, names).map((l) => `<li class="sm${l.stale ? ' muted' : ''}"><b>${esc(l.name)}</b> ${esc(l.text)}${l.spent ? ' · ' + esc(l.spent) : ''}</li>`).join('');
 // The Usage card's one line: the first agent with a reading, else the first agent's line.
 export const limitCard = (limits, names) => { const lines = limitLines(limits, names); return lines.find((l) => limits[l.id]) ?? lines[0]; };
 

@@ -183,15 +183,41 @@ test('UI helpers: render Ollama, OpenRouter monthly/credits, and not-reported + 
   assert.doesNotMatch(html, /<b>bad<\/b>/);
 });
 
-test('limitLine: spentUsd appends $ this week and this month; without it the text is byte-for-byte the old one', () => {
+test('limitLine: spentUsd becomes a spent field labeled (UTC); text stays byte-for-byte the old one', () => {
   const row = { name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
-  assert.equal(limitLine('openrouter', row, NOW).text, 'monthly 35% · just now', 'no spentUsd: the exact old text');
+  const plain = limitLine('openrouter', row, NOW);
+  assert.equal(plain.text, 'monthly 35% · just now', 'no spentUsd: the exact old text');
+  assert.equal(plain.spent, '');
   const withSpent = limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW);
-  assert.equal(withSpent.text, 'monthly 35% · $1.23 this week · $9.50 this month · just now');
-  assert.ok(withSpent.text.endsWith('just now'), 'the windows-row text ends with the age, which the phone reads as Last read');
+  assert.equal(withSpent.text, 'monthly 35% · just now', 'the dollars never ride in text: the age stays last, which the phone reads as Last read');
+  assert.equal(withSpent.spent, '$1.23 this week (UTC) · $9.50 this month (UTC)');
   const nr = { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
   assert.equal(limitLine('openrouter', nr, NOW).text, 'not reported (no spending limit set) · no limit hit recorded', 'no spentUsd: the exact old not-reported text');
-  assert.equal(limitLine('openrouter', { ...nr, spentUsd: { week: 1.234, month: 9.5 } }, NOW).text, 'not reported (no spending limit set) · no limit hit recorded · $1.23 this week · $9.50 this month');
+  const nrSpent = limitLine('openrouter', { ...nr, spentUsd: { week: 1.234, month: 9.5 } }, NOW);
+  assert.equal(nrSpent.text, 'not reported (no spending limit set) · no limit hit recorded', 'the not-reported text is unchanged too');
+  assert.equal(nrSpent.spent, '$1.23 this week (UTC) · $9.50 this month (UTC)');
+});
+
+test('limitLine: an amount whose UTC period has reset since the reading is dropped from spent', () => {
+  const midMonth = Date.UTC(2026, 11, 10, 18, 0, 0); // Thu 2026-12-10: the last Monday is 2026-12-07 00:00 UTC, the month began 2026-12-01
+  const row = (asOf) => ({ name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf, stale: false, pool: 'openrouter', sharedWith: [], spentUsd: { week: 1.234, month: 9.5 } });
+  assert.equal(limitLine('openrouter', row(Date.UTC(2026, 11, 3, 12, 0, 0)), midMonth).spent, '$9.50 this month (UTC)', 'a reading before the last Monday has no week amount but keeps the month amount');
+  assert.equal(limitLine('openrouter', row(Date.UTC(2026, 11, 8, 12, 0, 0)), midMonth).spent, '$1.23 this week (UTC) · $9.50 this month (UTC)', 'a reading after the last Monday keeps both');
+  assert.equal(limitLine('openrouter', row(Date.UTC(2026, 11, 7, 0, 0, 0)), midMonth).spent, '$1.23 this week (UTC) · $9.50 this month (UTC)', 'a reading taken exactly at the Monday reset belongs to the new week');
+  assert.equal(limitLine('openrouter', row(Date.UTC(2026, 10, 28, 12, 0, 0)), midMonth).spent, '', 'a reading before the 1st has neither amount');
+  assert.equal(limitLine('openrouter', row(NaN), midMonth).spent, '$1.23 this week (UTC) · $9.50 this month (UTC)', 'no asOf: the reading counts as fresh, so nothing has reset since it');
+});
+
+test('rendered usage rows show the dollars for a capped row and a notReported row', () => {
+  const fresh = Date.now(), spentUsd = { week: 1.234, month: 9.5 }; // limitItems takes no clock: the rows ride the real one, so both stay relative to it
+  const capped = { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: fresh + 240 * HOUR, windowMins: 43200 }, asOf: fresh, stale: false, pool: 'openrouter', sharedWith: [], spentUsd };
+  const nr = { name: 'OpenRouter Free', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: fresh, stale: false, pool: 'openrouter', sharedWith: [], spentUsd };
+  const bento = usageHtml({ limits: { openrouter: capped, openrouter_nr: nr } }, fresh);
+  assert.match(bento, /<p class="k9-note"><b>OpenRouter<\/b>: \$1\.23 this week \(UTC\) · \$9\.50 this month \(UTC\)<\/p>/, 'Bento: the fresh capped row shows its dollars');
+  assert.match(bento, /<p class="k9-note"><b>OpenRouter Free<\/b>: not reported \(no spending limit set\) · no limit hit recorded · \$1\.23 this week \(UTC\) · \$9\.50 this month \(UTC\)<\/p>/, 'Bento: the notReported row shows its dollars');
+  const modal = limitItems({ openrouter: capped, openrouter_nr: nr }, {});
+  assert.match(modal, /<li class="sm"><b>OpenRouter<\/b> monthly 35%[^<]*· just now · \$1\.23 this week \(UTC\) · \$9\.50 this month \(UTC\)<\/li>/, 'desktop modal: the capped row shows its dollars');
+  assert.match(modal, /<li class="sm muted"><b>OpenRouter Free<\/b> not reported \(no spending limit set\) · no limit hit recorded · \$1\.23 this week \(UTC\) · \$9\.50 this month \(UTC\)<\/li>/, 'desktop modal: the notReported row shows its dollars');
 });
 
 test('daemon: /usage and /usage/plan roll up Ollama Cloud + Ollama into one ollama row and include openrouter', { timeout: 90000 }, async (t) => {
@@ -526,6 +552,36 @@ test('redesign (F6, F9, F10): OpenRouter uses /key only, records 429, and close(
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(urls.length, countBefore, 'read() after close() starts no new fetch');
   assert.equal(afterClose.openrouter.notReported, true, 'read() after close() returns known state');
+});
+
+test('O337: a success with spentUsd followed by a failed reading leaves no spentUsd on the row', async () => {
+  const { createAccountUsage } = await load();
+  let mode = 'ok';
+  let profileOn = true;
+  const usage = createAccountUsage({
+    profiles: () => (profileOn ? [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }] : []),
+    savedKey: () => 'tok-or',
+    log: () => {},
+    fetchFn: async () => (mode === 'ok'
+      ? { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly', usage_weekly: 1.234, usage_monthly: 9.5 } }) }
+      : { ok: false, status: 500, json: async () => ({}) }),
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const good = usage.read(true).openrouter;
+    assert.deepEqual(good.spentUsd, { week: 1.234, month: 9.5 }, 'the successful reading carries spentUsd');
+    profileOn = false; usage.read(true); // the account's profiles went away: the poll entry stops, so the next read starts a fresh one
+    profileOn = true; mode = 'fail';
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const row = usage.read(true).openrouter;
+    assert.equal(row.notReported, true);
+    assert.equal(row.reason, 'http 500');
+    assert.equal('spentUsd' in row, false, 'the failed reading leaves no spentUsd on the row');
+  } finally {
+    await usage.close();
+  }
 });
 
 test('Bento Usage widget (F8): renders valid rings and not-reported rows even when chat telemetry is unavailable', () => {

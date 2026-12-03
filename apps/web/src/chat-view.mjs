@@ -270,8 +270,8 @@ const meterBar = (label, w, line, now = Date.now(), mins = 0) => { const p = !w 
 // Each agent's plan windows as rows (the Usage window, Mission's Usage card): helpers.mjs paceRow, the phone draws the same.
 // USE-1: one row per agent in /usage limits (helpers limitLines: an agent GET /agents has not named shows its id), muted by the daemon's stale mark.
 const usageRows = () => { const now = Date.now(), lims = outer.usage.limits; return limitLines(lims, outer.names).filter(l => lims[l.id]).map(l => lims[l.id].notReported
-  ? `<section class="uagent" data-agent="${esc(l.id)}" data-stale data-not-reported><h5>${esc(l.name)}</h5><p class="sm muted">${esc(l.text)}</p></section>`
-  : `<section class="uagent" data-agent="${esc(l.id)}"${l.stale ? ' data-stale' : ''}><h5>${esc(l.name)}<small>${esc((l.shared ? 'shared plan with ' + l.shared + ' · ' : '') + l.text.split(' · ').at(-1))}</small></h5>${planWindows(lims[l.id]).map(([label, w, mins]) => paceRow(label, w, mins, now)).join('')}</section>`).join(''); };
+  ? `<section class="uagent" data-agent="${esc(l.id)}" data-stale data-not-reported><h5>${esc(l.name)}</h5><p class="sm muted">${esc(l.text)}${l.spent ? ' · ' + esc(l.spent) : ''}</p></section>`
+  : `<section class="uagent" data-agent="${esc(l.id)}"${l.stale ? ' data-stale' : ''}><h5>${esc(l.name)}<small>${esc((l.shared ? 'shared plan with ' + l.shared + ' · ' : '') + l.text.split(' · ').at(-1))}${l.spent ? ' · ' + esc(l.spent) : ''}</small></h5>${planWindows(lims[l.id]).map(([label, w, mins]) => paceRow(label, w, mins, now)).join('')}</section>`).join(''); };
 // The cache clock: text and state, so the 15 s tick can move it without rebuilding the pane.
 const cacheOf = s => {
   const cacheMin = !s.live ? s.cacheMin : s.agent === 'claude' && s.lastEnd ? Math.floor((Date.now() - s.lastEnd) / 60000) : null;
