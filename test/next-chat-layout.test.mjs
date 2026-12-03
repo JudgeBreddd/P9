@@ -131,6 +131,22 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   // 6. Composer while running: send becomes a round red stop button
   await page.locator('[data-slot="sidebar-working-group"] [data-slot="sidebar-thread-card"]').first().click();
   await page.waitForTimeout(150);
+  // The button is the Send button restyled in place, so its fill fades in (transition-colors): wait until Stop exists and
+  // its fill is exactly the --destructive red (resolved through a probe beside it), and fail if it never gets there.
+  const red = () => {
+    const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
+    if (!btn) return false;
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = 'var(--destructive)';
+    btn.parentElement.appendChild(probe);
+    const want = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return want !== 'rgba(0, 0, 0, 0)' && getComputedStyle(btn).backgroundColor === want; // a missing token is no red
+  };
+  await page.waitForFunction(red, null, { timeout: 2000 }).catch(async () => {
+    const got = await page.evaluate(() => { const b = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]'); return b ? getComputedStyle(b).backgroundColor : 'no Stop button'; });
+    assert.fail(`Stop button must have the red --destructive fill, got ${got}`);
+  });
   const stopBtnInfo = await page.evaluate(() => {
     const btn = document.querySelector('[data-slot="composer"] button[aria-label="Stop"]');
     if (!btn) return null;
@@ -139,7 +155,6 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   });
   assert.ok(stopBtnInfo, 'running chat must show Stop button in composer');
   assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
-  assert.notEqual(stopBtnInfo.bg, 'rgba(0, 0, 0, 0)', `Stop button must have red fill, got ${stopBtnInfo.bg}`);
 
   // Switch back to Coordinator thread
   await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
