@@ -121,7 +121,7 @@ test('O313 phone: a selection keeps its words and a working Comment, and the com
     const box = document.querySelector('#prompt'), form = document.querySelector('#composer');
     window.__box = { box, form, off: 0, removed: 0 };
     new MutationObserver((list) => { for (const m of list) for (const gone of m.removedNodes) if (gone.contains?.(box)) window.__box.removed++; }).observe(document.body, { subtree: true, childList: true });
-    const look = () => { const r = form.getBoundingClientRect(); if (form.hidden || !r.height || r.bottom > innerHeight + 1 || r.top < 0) window.__box.off++; if (window.__box) requestAnimationFrame(look); };
+    const look = () => { const r = box.getBoundingClientRect(); if (box.closest('[hidden]') || !r.height || r.bottom > innerHeight + 1 || r.top < 0) { window.__box.off++; window.__box.seen ??= [performance.now(), form.hidden, r.top, r.bottom, r.height, innerHeight, document.querySelector('#composerSlot').hidden, document.querySelector('#nowStep').hidden]; } requestAnimationFrame(look); };
     requestAnimationFrame(look);
   });
   await go(); await tools(2);
