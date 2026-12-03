@@ -645,7 +645,7 @@ function renderMission() {
   $('#fMission').querySelectorAll('[data-medit]').forEach(b => b.onclick = () => openModal({ kind: 'medit', items: editItems(M) }));
   $('#fMission').querySelectorAll('[data-sprint]').forEach(b => b.onclick = () => openModal({ kind: 'sprint', sec: b.dataset.sprint || undefined }));
   missionLive();
-  if (mdl.open && S.modal?.kind === 'win') renderModal();
+  if (mdl.open && S.modal?.kind === 'win' && S.modal.id !== 'musage') renderModal();
 }
 // One note: the rendered preview, or the editor; Save sends the hash it was read with, so a change on disk is never overwritten.
 function noteModal(m, body) {
