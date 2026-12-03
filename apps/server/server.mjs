@@ -31,6 +31,7 @@ import { createMacros, attachLine } from './macros.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
+import { createAccountUsage } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
@@ -121,7 +122,7 @@ export const AGENTS_FETCH_MS = 1_300_000;
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENTS_FETCH_MS() { return AGENTS_FETCH_MS; }, get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
@@ -596,6 +597,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // One answer for the page and for a sprint script's input (sprint-hooks.mjs). look = false (the usage history's tick)
   // takes each poll's last answer and starts no read, and leaves the projection to the tick. O244: each window carries
   // its projected % at the reset.
+  const accountUsage = createAccountUsage({
+    profiles: () => chat.profiles.list().profiles,
+    savedKey: (id) => chat.profileSavedKey(id),
+    limitHits: () => chat.limitHits(),
+    onLimitHit: (account) => chat.recordAccountLimitHit(account),
+    apiOverrides: accountApi,
+  });
   const usageNow = async (look = true) => {
     const { claudeLive, ...usage } = ledger.usage(), window = await claudeWindow(agentDirs(os.homedir()).claudeDir);
     const contexts = usage.contexts?.map((item) => (window && item.provider === 'claude' && item.size > window ? { ...item, size: window } : item));
@@ -603,7 +611,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
     const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
     const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
-    const all = { ...Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id))), ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
+    const accounts = accountUsage.read(look);
+    const all = { ...Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id))), ...Object.fromEntries(signedOut.map((id) => [id, null])), ...accounts, signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).
@@ -1035,6 +1044,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   Object.assign(server, { chat, mission, terminals, lifecycle, auth });
   if (history) server.on('close', () => history.close());
+  server.closeAccountUsage = () => accountUsage.close();
+  server.on('close', () => { void accountUsage.close(); });
   // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
   const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];

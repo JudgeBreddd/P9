@@ -1,0 +1,641 @@
+// Account-based plan usage for profile-backed providers (Ollama, OpenRouter): rollup by account, live balance/budget
+// parsing, "not reported" + last limit hit fallback, UI helpers, and daemon /usage + /usage/plan integration.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import httpNode from 'node:http';
+import { daemon, http, authenticated, root } from './helpers.mjs';
+import { limitLine, limitLines, limitItems, planWindows, paceRow } from '../apps/web/src/helpers.mjs';
+import { usageHtml, usageLine } from '../apps/web/src/k9/widgets/usage.mjs';
+import { usageReport } from '../apps/server/limits.mjs';
+import { createProfiles } from '../apps/server/profiles.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const load = () => import('../apps/server/provider-usage.mjs');
+const HOUR = 3600000, NOW = Date.UTC(2026, 11, 2, 18, 0, 0);
+
+test('account rollup: Ollama Cloud, Ollama and local :cloud profiles roll up into one ollama row; OpenRouter into openrouter', async () => {
+  const { accountOfProfile, groupProfilesByAccount } = await load();
+  const profiles = [
+    { id: 'p1', name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm-5.3'], secret: 'command' },
+    { id: 'p2', name: 'Ollama', baseUrl: 'https://ollama.com', models: ['glm-5.3:cloud'], secret: 'key' },
+    { id: 'p3', name: 'Local Cloud', baseUrl: 'http://127.0.0.1:11434', models: ['deepseek-v4:cloud'], secret: 'none' },
+    { id: 'p4', name: 'Local Only', baseUrl: 'http://127.0.0.1:11434', models: ['llama3.2'], secret: 'none' },
+    { id: 'p5', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], secret: 'command' },
+  ];
+  assert.equal(accountOfProfile(profiles[0])?.id, 'ollama');
+  assert.equal(accountOfProfile(profiles[1])?.id, 'ollama');
+  assert.equal(accountOfProfile(profiles[2])?.id, 'ollama');
+  assert.equal(accountOfProfile(profiles[3])?.id, 'ollama', 'local Ollama rolls into the ollama row profiles list');
+  assert.equal(accountOfProfile(profiles[4])?.id, 'openrouter');
+
+  const grouped = groupProfilesByAccount(profiles);
+  assert.deepEqual(grouped.map((g) => g.account.id), ['ollama', 'openrouter']);
+  assert.deepEqual(grouped[0].profiles.map((p) => p.name), ['Ollama Cloud', 'Ollama', 'Local Cloud', 'Local Only']);
+  assert.deepEqual(grouped[1].profiles.map((p) => p.name), ['OpenRouter']);
+});
+
+test('Ollama balance parser: converts remaining_percent into usedPercent for session and weekly windows', async () => {
+  const { parseOllamaBalance } = await load();
+  const sessionReset = new Date(NOW + 2 * HOUR).toISOString();
+  const weekReset = new Date(NOW + 72 * HOUR).toISOString();
+  const parsed = parseOllamaBalance({
+    included: {
+      session: { remaining_percent: 82.5, resets_at: sessionReset },
+      weekly: { remaining_percent: 40, resets_at: weekReset },
+    },
+    purchased: { balance_usd: 12.5 },
+  });
+  assert.deepEqual(parsed.fiveHour, { usedPercent: 17.5, resetsAt: Date.parse(sessionReset), windowMins: 300 });
+  assert.deepEqual(parsed.sevenDay, { usedPercent: 60, resetsAt: Date.parse(weekReset), windowMins: 10080 });
+  assert.equal(parsed.balanceUsd, 12.5);
+  assert.equal(parseOllamaBalance({ purchased: { balance_usd: 5 } }), null, 'no included windows means no plan %');
+});
+
+test('OpenRouter parser: reads effective_budget or key limit, and returns null when none reported', async () => {
+  const { parseOpenRouterKey } = await load();
+  const reset = new Date(NOW + 240 * HOUR).toISOString();
+  const fromBudget = parseOpenRouterKey({
+    data: {
+      effective_budget: { limit_usd: 100, spend_usd: 25.5, remaining_usd: 74.5, reset_interval: 'monthly', resets_at: reset },
+    },
+  }, NOW);
+  assert.deepEqual(fromBudget.monthly, { usedPercent: 25.5, resetsAt: Date.parse(reset), windowMins: 44640 });
+
+  const fromWeeklyLimit = parseOpenRouterKey({
+    data: { limit: 50, limit_remaining: 10, limit_reset: 'weekly', effective_budget: null },
+  }, NOW);
+  // NOW = Wed 2026-12-02T18:00:00Z -> next Monday 00:00:00Z is 2026-12-07T00:00:00Z.
+  assert.deepEqual(fromWeeklyLimit.sevenDay, { usedPercent: 80, resetsAt: Date.UTC(2026, 11, 7, 0, 0, 0), windowMins: 10080 });
+
+  const fromDailyLimit = parseOpenRouterKey({
+    data: { limit: 20, limit_remaining: 10, limit_reset: 'daily', effective_budget: null },
+  }, NOW);
+  assert.deepEqual(fromDailyLimit.daily, { usedPercent: 50, resetsAt: Date.UTC(2026, 11, 3, 0, 0, 0), windowMins: 1440 });
+
+  const fromMonthlyLimit = parseOpenRouterKey({
+    data: { limit: 100, limit_remaining: 25, limit_reset: 'monthly', effective_budget: null },
+  }, NOW);
+  assert.deepEqual(fromMonthlyLimit.monthly, { usedPercent: 75, resetsAt: Date.UTC(2027, 0, 1, 0, 0, 0), windowMins: 44640 });
+
+  const decNoon = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const febNoon = Date.UTC(2026, 1, 1, 12, 0, 0);
+  assert.deepEqual(
+    parseOpenRouterKey({ data: { limit: 100, limit_remaining: 50, limit_reset: 'monthly', effective_budget: null } }, decNoon).monthly,
+    { usedPercent: 50, resetsAt: Date.UTC(2027, 0, 1, 0, 0, 0), windowMins: 31 * 1440 },
+    'December monthly window is 31 days (44640 min)',
+  );
+  assert.deepEqual(
+    parseOpenRouterKey({ data: { limit: 100, limit_remaining: 50, limit_reset: 'monthly', effective_budget: null } }, febNoon).monthly,
+    { usedPercent: 50, resetsAt: Date.UTC(2026, 2, 1, 0, 0, 0), windowMins: 28 * 1440 },
+    'February 2026 monthly window is 28 days (40320 min)',
+  );
+
+  assert.equal(parseOpenRouterKey({ data: { limit: null, limit_remaining: null, effective_budget: null } }, NOW), null);
+});
+
+test('not-reported fallback with lastLimitHit', async () => {
+  const { notReportedRow } = await load();
+  const hit = NOW - 30 * 60000;
+  const row = notReportedRow({ id: 'openrouter', name: 'OpenRouter', pool: 'openrouter' }, { reason: 'no spending limit set', lastLimitHit: hit, profiles: ['OpenRouter'], now: NOW });
+  assert.deepEqual([row.notReported, row.reason, row.lastLimitHit, row.pool], [true, 'no spending limit set', hit, 'openrouter']);
+  const reported = usageReport({ openrouter: row }, NOW);
+  assert.equal(reported.providers.openrouter.notReported, true);
+  assert.equal(reported.providers.openrouter.lastLimitHit, hit);
+  assert.equal(reported.providers.openrouter.reason, 'no spending limit set');
+});
+
+test('UI helpers: render Ollama, OpenRouter monthly/credits, and not-reported + lastLimitHit rows', () => {
+  const hit = NOW - 2 * HOUR;
+  const lims = {
+    ollama: {
+      name: 'Ollama',
+      fiveHour: { usedPercent: 20, resetsAt: NOW + HOUR, windowMins: 300 },
+      sevenDay: { usedPercent: 10, resetsAt: NOW + 72 * HOUR, windowMins: 10080 },
+      asOf: NOW - 60000,
+      stale: false,
+      pool: 'ollama',
+      sharedWith: [],
+    },
+    openrouter: {
+      name: 'OpenRouter',
+      monthly: { usedPercent: 35, resetsAt: NOW + 240 * HOUR, windowMins: 43200 },
+      asOf: NOW - 60000,
+      stale: false,
+      pool: 'openrouter',
+      sharedWith: [],
+    },
+    openrouter_nr: {
+      name: 'OpenRouter',
+      notReported: true,
+      reason: 'no spending limit set',
+      lastLimitHit: hit,
+      asOf: NOW - 60000,
+      stale: false,
+      pool: 'openrouter',
+      sharedWith: [],
+    },
+  };
+  const lines = limitLines(lims, {}, NOW);
+  assert.equal(lines[0].name, 'Ollama');
+  assert.match(lines[0].text, /5 h 20%/);
+  assert.equal(lines[1].name, 'OpenRouter');
+  assert.match(lines[1].text, /monthly 35%/i);
+  assert.doesNotMatch(lines[1].text, /5 h n\/a/);
+
+  const orWindows = planWindows(lims.openrouter);
+  assert.deepEqual(orWindows.map(([label]) => label), ['Monthly']);
+  assert.match(paceRow(...orWindows[0], NOW), /65% left/);
+
+  const nrLine = limitLine('openrouter_nr', lims.openrouter_nr, NOW);
+  assert.equal(nrLine.name, 'OpenRouter');
+  assert.match(nrLine.text, /not reported/i);
+  assert.match(nrLine.text, /no spending limit set/i);
+  assert.match(nrLine.text, /last limit hit/i);
+
+  const html = limitItems({ openrouter_nr: { ...lims.openrouter_nr, reason: '<b>bad</b>' } }, {});
+  assert.doesNotMatch(html, /<b>bad<\/b>/);
+});
+
+test('daemon: /usage and /usage/plan roll up Ollama Cloud + Ollama into one ollama row and include openrouter', { timeout: 90000 }, async (t) => {
+  const sessionReset = new Date(Date.now() + 2 * HOUR).toISOString();
+  const weekReset = new Date(Date.now() + 72 * HOUR).toISOString();
+  const monthReset = new Date(Date.now() + 240 * HOUR).toISOString();
+  let ollamaCalls = 0, openrouterCalls = 0;
+  const api = httpNode.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/balance') {
+      ollamaCalls += 1;
+      return res.end(JSON.stringify({
+        included: {
+          session: { remaining_percent: 75, resets_at: sessionReset },
+          weekly: { remaining_percent: 50, resets_at: weekReset },
+        },
+        purchased: { balance_usd: 0 },
+      }));
+    }
+    if (req.url === '/api/v1/key') {
+      openrouterCalls += 1;
+      return res.end(JSON.stringify({
+        data: {
+          effective_budget: { limit_usd: 20, spend_usd: 5, remaining_usd: 15, reset_interval: 'monthly', resets_at: monthReset },
+        },
+      }));
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const base = `http://127.0.0.1:${api.address().port}`;
+
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({
+    args: ['--acp-override', fake],
+    env: { P9_OLLAMA_USAGE_API: base, P9_OPENROUTER_USAGE_API: base },
+  }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  // Add two Ollama profiles and one OpenRouter profile.
+  assert.equal((await call('/profiles', 'POST', { name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm-5.3'], key: 'tok-ollama-1' })).status, 200);
+  assert.equal((await call('/profiles', 'POST', { name: 'Ollama', baseUrl: 'https://ollama.com', models: ['glm-5.3:cloud'], key: 'tok-ollama-2' })).status, 200);
+  assert.equal((await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], key: 'tok-or-1' })).status, 200);
+
+  let plan;
+  for (let i = 0; i < 40; i += 1) {
+    plan = (await call('/usage/plan')).body;
+    if (plan.providers?.ollama?.fiveHour && plan.providers?.openrouter?.monthly) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.ok(plan.providers.ollama, 'ollama row present in /usage/plan');
+  assert.equal(plan.providers.ollama.fiveHour.usedPercent, 25);
+  assert.equal(plan.providers.ollama.sevenDay.usedPercent, 50);
+  assert.deepEqual(plan.providers.ollama.profiles, ['Ollama Cloud', 'Ollama']);
+  assert.ok(plan.providers.openrouter, 'openrouter row present in /usage/plan');
+  assert.equal(plan.providers.openrouter.monthly.usedPercent, 25);
+  assert.ok(ollamaCalls >= 1 && openrouterCalls >= 1);
+
+  const page = (await call('/usage')).body;
+  assert.equal(page.limits.ollama.fiveHour.usedPercent, 25);
+  assert.equal(page.limits.openrouter.monthly.usedPercent, 25);
+});
+
+test('daemon: OpenRouter with no spending limit reports notReported with reason', { timeout: 90000 }, async (t) => {
+  const seen = [];
+  const api = httpNode.createServer((req, res) => {
+    seen.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/v1/key') return res.end(JSON.stringify({ data: { limit: null, limit_remaining: null, effective_budget: null } }));
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const base = `http://127.0.0.1:${api.address().port}`;
+
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({
+    args: ['--acp-override', fake],
+    env: { P9_OPENROUTER_USAGE_API: base },
+  }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  assert.equal((await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], key: 'tok-or-nr' })).status, 200);
+  let plan;
+  for (let i = 0; i < 40; i += 1) {
+    plan = (await call('/usage/plan')).body;
+    if (plan.providers?.openrouter?.reason === 'no spending limit set') break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(plan.providers.openrouter.notReported, true);
+  assert.equal(plan.providers.openrouter.reason, 'no spending limit set');
+  assert.equal(plan.providers.openrouter.lastLimitHit, null);
+  assert.equal(seen.includes('/api/v1/credits'), false, 'OpenRouter never calls /api/v1/credits');
+});
+
+test('security (F1, F3, F11): exact https origin only for keys; local/subdomain/http/port and command profiles never poll with a key', async (t) => {
+  const { createAccountUsage } = await load();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-sec-profiles-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = createProfiles(dir);
+  assert.equal(typeof store.savedKey, 'function', 'profiles.mjs exposes savedKey()');
+
+  const local = store.save({ name: 'Local Proxy', baseUrl: 'http://127.0.0.1:11434', models: ['glm:cloud'], key: 'LOCAL_SECRET_KEY' });
+  const sub = store.save({ name: 'Subdomain', baseUrl: 'https://evil.ollama.com', models: ['glm'], key: 'SUB_SECRET_KEY' });
+  const httpUrl = store.save({ name: 'Plain HTTP', baseUrl: 'http://ollama.com', models: ['glm'], key: 'HTTP_SECRET_KEY' });
+  const port = store.save({ name: 'Alt Port', baseUrl: 'https://ollama.com:8443', models: ['glm'], key: 'PORT_SECRET_KEY' });
+  const cmd = store.save({ name: 'OR Cmd', baseUrl: 'https://openrouter.ai/api', models: ['m1'], command: 'echo SHOULD_NOT_RUN' });
+  assert.equal(store.savedKey(local.id), 'LOCAL_SECRET_KEY');
+  assert.equal(store.savedKey(cmd.id), null, 'savedKey never runs or returns a command');
+
+  let fetchCalls = 0;
+  const usage = createAccountUsage({
+    profiles: () => store.list(),
+    savedKey: (id) => store.savedKey(id),
+    fetchFn: async () => { fetchCalls += 1; throw new Error('must not fetch'); },
+  });
+  try {
+    const out = usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const after = usage.read(true);
+    assert.equal(fetchCalls, 0, 'no fetch sent for local, subdomain, http, alternate-port, or command profiles');
+    assert.equal(after.ollama.notReported, true);
+    assert.equal(after.ollama.reason, 'no ollama.com key');
+    assert.deepEqual(after.ollama.profiles, ['Local Proxy'], 'only local Ollama rolls into profiles list; evil/http/port do not');
+    assert.equal(after.openrouter.notReported, true);
+    assert.equal(after.openrouter.reason, 'key comes from a command; read at chat start only');
+    assert.ok(sub && httpUrl && port && out);
+  } finally {
+    await usage.close();
+  }
+});
+
+test('security (F2): malformed JSON containing key text never leaks into log() or row; errors use fixed categories', async () => {
+  const { createAccountUsage } = await load();
+  const logs = [];
+  const SECRET = 'SECRET_MARKER_DO_NOT_LEAK_999';
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'p1', name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm'], secret: 'key' }],
+    savedKey: () => SECRET,
+    log: (line) => logs.push(String(line)),
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => { throw new SyntaxError('Unexpected token ' + SECRET); },
+    }),
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const row = usage.read(true).ollama;
+    assert.equal(row.notReported, true);
+    assert.equal(row.reason, 'bad response');
+    assert.equal(logs.some((l) => l.includes(SECRET)), false, 'secret marker must never appear in logs');
+    assert.equal(JSON.stringify(row).includes(SECRET), false, 'secret marker must never appear in row');
+  } finally {
+    await usage.close();
+  }
+});
+
+test('redesign (F1): one key, one request per poll; failing first profile never tries a second profile', async () => {
+  const { createAccountUsage } = await load();
+  const sent = [];
+  const usage = createAccountUsage({
+    profiles: () => [
+      { id: 'p1', name: 'Ollama 1', baseUrl: 'https://ollama.com', models: ['glm'], secret: 'key' },
+      { id: 'p2', name: 'Ollama 2', baseUrl: 'https://ollama.com', models: ['glm:cloud'], secret: 'key' },
+    ],
+    savedKey: (id) => (id === 'p1' ? 'KEY_ONE' : 'KEY_TWO'),
+    log: () => {},
+    fetchFn: async (_url, opts) => {
+      sent.push(opts.headers.Authorization);
+      return { ok: false, status: 500, json: async () => ({}) };
+    },
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const row = usage.read(true).ollama;
+    assert.deepEqual(sent, ['Bearer KEY_ONE'], 'only the first matching profile key is sent; second is never tried');
+    assert.equal(row.notReported, true);
+    assert.equal(row.reason, 'http 500');
+  } finally {
+    await usage.close();
+  }
+});
+
+test('redesign (F5): LAN-hosted Ollama profile rolls into ollama row with reason and sends no key', async () => {
+  const { createAccountUsage, accountOfProfile } = await load();
+  const lan = { id: 'lan1', name: 'Office Server', baseUrl: 'http://192.168.1.50:11434', models: ['llama3'], secret: 'key' };
+  assert.equal(accountOfProfile(lan)?.id, 'ollama', 'LAN port 11434 matches ollama account');
+  let fetchCalls = 0;
+  const usage = createAccountUsage({
+    profiles: () => [lan],
+    savedKey: () => 'LAN_SECRET',
+    fetchFn: async () => { fetchCalls += 1; throw new Error('must not fetch'); },
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const row = usage.read(true).ollama;
+    assert.equal(fetchCalls, 0);
+    assert.equal(row.notReported, true);
+    assert.equal(row.reason, 'no ollama.com key');
+    assert.deepEqual(row.profiles, ['Office Server']);
+  } finally {
+    await usage.close();
+  }
+});
+
+test('redesign (F6, F9, F10): OpenRouter uses /key only, records 429, and close() is terminal', async () => {
+  const { createAccountUsage } = await load();
+  let mode = 'ok';
+  const hits = {};
+  const urls = [];
+  let activeProfiles = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+  let aborted = false;
+  let releaseHold;
+  const usage = createAccountUsage({
+    profiles: () => activeProfiles,
+    savedKey: () => 'tok-or',
+    limitHits: () => hits,
+    onLimitHit: (account) => { hits[account] = NOW; },
+    log: () => {},
+    fetchFn: async (url, opts) => {
+      urls.push(url);
+      if (mode === 'hold') {
+        return new Promise((_, reject) => {
+          opts?.signal?.addEventListener('abort', () => { aborted = true; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); }, { once: true });
+          releaseHold = () => reject(new Error('not aborted'));
+        });
+      }
+      if (mode === 'ok') return { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly' } }) };
+      if (mode === 'uncapped') return { ok: true, status: 200, json: async () => ({ data: { limit: null, effective_budget: null } }) };
+      if (mode === 'key-429') return { ok: false, status: 429, json: async () => ({}) };
+      return { ok: false, status: 500, json: async () => ({}) };
+    },
+  });
+
+  // 1. Initial success
+  usage.read(true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(usage.read(true).openrouter.monthly.usedPercent, 60);
+
+  // 2. Uncapped key returns no spending limit set without calling /credits (F6)
+  activeProfiles = [];
+  usage.read(true);
+  mode = 'uncapped';
+  activeProfiles = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+  usage.read(true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(usage.read(true).openrouter.notReported, true);
+  assert.equal(usage.read(true).openrouter.reason, 'no spending limit set');
+  assert.equal(urls.some((u) => u.includes('/credits')), false, 'never requests /credits');
+
+  // 3. Key 429 records lastLimitHit (F9)
+  activeProfiles = [];
+  usage.read(true);
+  mode = 'key-429';
+  activeProfiles = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+  usage.read(true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const hitRow = usage.read(true).openrouter;
+  assert.equal(hitRow.notReported, true);
+  assert.equal(hitRow.reason, 'http 429');
+  assert.equal(hitRow.lastLimitHit, NOW);
+
+  // 4. Abort in-flight fetch on close, and close() is final (F10): read() after close starts no poll or fetch
+  activeProfiles = [];
+  usage.read(true);
+  mode = 'hold';
+  activeProfiles = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+  usage.read(true);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await usage.close();
+  releaseHold?.();
+  assert.equal(aborted, true, 'close() aborts in-flight fetch');
+
+  const countBefore = urls.length;
+  mode = 'ok';
+  const afterClose = usage.read(true);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(urls.length, countBefore, 'read() after close() starts no new fetch');
+  assert.equal(afterClose.openrouter.notReported, true, 'read() after close() returns known state');
+});
+
+test('Bento Usage widget (F8): renders valid rings and not-reported rows even when chat telemetry is unavailable', () => {
+  const hit = NOW - HOUR;
+  const data = {
+    state: 'unavailable',
+    totals: {},
+    limits: {
+      ollama: { name: 'Ollama', fiveHour: { usedPercent: 30, resetsAt: NOW + HOUR, windowMins: 300 }, asOf: NOW - 1000, stale: false, pool: 'ollama', sharedWith: [] },
+      openrouter: { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: hit, asOf: NOW - 1000, stale: false, pool: 'openrouter', sharedWith: [] },
+    },
+  };
+  const html = usageHtml(data, NOW);
+  assert.match(html, /Ollama 5 h/);
+  assert.match(html, /OpenRouter/);
+  assert.match(html, /not reported/i);
+  assert.match(html, /no spending limit set/i);
+  assert.doesNotMatch(html, /output tokens/, 'token summary stays hidden while chat telemetry is unavailable');
+  assert.match(usageLine(data, NOW), /Ollama 5 h 30%/);
+});
+
+test('r1b (F3): exact origin wins over name/port/:cloud heuristics — OpenRouter named "ollama fallback" belongs only to openrouter', async () => {
+  const { accountOfProfile, groupProfilesByAccount } = await load();
+  const orNamedOllama = { id: 'p-or', name: 'ollama fallback', baseUrl: 'https://openrouter.ai/api', models: ['deepseek:cloud'], secret: 'key' };
+  assert.equal(accountOfProfile(orNamedOllama)?.id, 'openrouter');
+  const grouped = groupProfilesByAccount([orNamedOllama]);
+  assert.deepEqual(grouped.map((g) => g.account.id), ['openrouter'], 'profile appears under openrouter only, never ollama');
+  assert.deepEqual(grouped[0].profiles.map((p) => p.name), ['ollama fallback']);
+});
+
+test('r1c (F3): Bento ring and minimized views show explicit new window and stale states', () => {
+  const expired = {
+    state: 'recorded',
+    totals: {},
+    limits: {
+      ollama: { name: 'Ollama', fiveHour: { usedPercent: 99, resetsAt: NOW - 60000, windowMins: 300 }, asOf: NOW - 120000, stale: false, pool: 'ollama', sharedWith: [] },
+    },
+  };
+  const expiredHtml = usageHtml(expired, NOW);
+  assert.doesNotMatch(expiredHtml, /99%/, 'expired reading must not display 99% as current');
+  assert.doesNotMatch(expiredHtml, /<b>0%<\/b>/, 'expired reading must not show bare 0% ring');
+  assert.match(expiredHtml, /new window/i, 'full Bento tile labels expired reading as new window');
+  assert.match(usageLine(expired, NOW), /new window/i, 'minimized Bento tile labels expired reading as new window');
+
+  const stale = {
+    state: 'recorded',
+    totals: {},
+    limits: {
+      ollama: { name: 'Ollama', fiveHour: { usedPercent: 88, resetsAt: NOW + HOUR, windowMins: 300 }, asOf: NOW - 2 * HOUR, stale: true, pool: 'ollama', sharedWith: [] },
+    },
+  };
+  const staleHtml = usageHtml(stale, NOW);
+  assert.doesNotMatch(staleHtml, /k9-rings/, 'stale reading must not render as a current ring');
+  assert.doesNotMatch(staleHtml, /No plan limits recorded yet/, 'stale reading must not claim no plan limits recorded yet');
+  assert.match(staleHtml, /\(stale\)/i, 'full Bento tile labels stale reading as stale');
+  assert.match(usageLine(stale, NOW), /stale/i, 'minimized Bento tile labels stale reading as stale');
+  assert.doesNotMatch(usageLine(stale, NOW), /88%/, 'minimized Bento tile must not display stale 88%');
+});
+
+test('r1b (F7): usage fetch passes redirect: "error" so bearer keys never follow redirects', async () => {
+  const { createAccountUsage } = await load();
+  let gotRedirect = null;
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'p1', name: 'Ollama Cloud', baseUrl: 'https://ollama.com', models: ['glm'], secret: 'key' }],
+    savedKey: () => 'tok-1',
+    log: () => {},
+    fetchFn: async (_url, opts) => {
+      gotRedirect = opts?.redirect ?? null;
+      return { ok: true, status: 200, json: async () => ({ included: { session: { remaining_percent: 50, resets_at: new Date(NOW + HOUR).toISOString() } } }) };
+    },
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(gotRedirect, 'error');
+  } finally {
+    await usage.close();
+  }
+});
+
+test('r1c (F1): loadUsage redraws an open Usage modal even when renderMission returns early on onboarding', async () => {
+  const { installMission } = await import('../apps/web/src/mission-view.mjs');
+  const prevWindow = globalThis.window;
+  let modalDraws = 0;
+  globalThis.window = {
+    p9: {
+      usage: async () => ({
+        status: 200,
+        body: {
+          state: 'recorded',
+          totals: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          limits: { ollama: { name: 'Ollama', fiveHour: { usedPercent: 25, resetsAt: NOW + HOUR, windowMins: 300 }, asOf: NOW, stale: false } },
+        },
+      }),
+    },
+  };
+  try {
+    const outer = {
+      S: { modal: { kind: 'win', id: 'musage' }, alerts: [] },
+      M: { space: [] },
+      CTP: ['#8CA6EC'],
+      names: {},
+      renderMission: () => {}, // onboarding early return: does not redraw the modal
+      renderModal: () => { modalDraws += 1; },
+      usageRows: () => '',
+      setTimeout,
+    };
+    const mission = installMission(outer);
+    await mission.loadUsage();
+    assert.equal(modalDraws, 1, 'loadUsage redraws the open musage modal directly');
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('r1c (F5): OpenRouter distinguishes explicitly uncapped (limit: null) from unrecognized response shapes', async () => {
+  const { createAccountUsage } = await load();
+  let payload = { data: { limit: null, effective_budget: null } };
+  let active = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+  const usage = createAccountUsage({
+    profiles: () => active,
+    savedKey: () => 'tok-or',
+    log: () => {},
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => payload }),
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(usage.read(true).openrouter.reason, 'no spending limit set');
+
+    // Missing data object -> unrecognized
+    active = [];
+    usage.read(true);
+    payload = { unexpected: true };
+    active = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(usage.read(true).openrouter.reason, "OpenRouter's reply was not understood");
+
+    // Capped key missing limit_remaining -> unrecognized
+    active = [];
+    usage.read(true);
+    payload = { data: { limit: 100 } };
+    active = [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }];
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(usage.read(true).openrouter.reason, "OpenRouter's reply was not understood");
+  } finally {
+    await usage.close();
+  }
+});
+
+test('r1c (F7): daemon poll HTTP 429 records lastLimitHit in ledger and surfaces it in /usage/plan', { timeout: 90000 }, async (t) => {
+  const api = httpNode.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.statusCode = 429;
+    res.end('{}');
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const base = `http://127.0.0.1:${api.address().port}`;
+  const fake = `${root}/test/fake-acp-agent.mjs`;
+  const instance = await daemon(t, undefined, false, async () => ({
+    args: ['--acp-override', fake],
+    env: { P9_OPENROUTER_USAGE_API: base },
+  }));
+  const call = (route, method = 'GET', body) => http({
+    socketPath: instance.credentials.socketPath,
+    route,
+    method,
+    headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': crypto.randomUUID() }) },
+    body: body && JSON.stringify(body),
+  }).then((r) => ({ status: r.status, body: JSON.parse(r.text) }));
+
+  assert.equal((await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['z-ai/glm-5.3'], key: 'tok-or-429' })).status, 200);
+  let plan;
+  for (let i = 0; i < 40; i += 1) {
+    plan = (await call('/usage/plan')).body;
+    if (plan.providers?.openrouter?.reason === 'http 429' && Number.isFinite(plan.providers?.openrouter?.lastLimitHit)) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(plan.providers.openrouter.notReported, true);
+  assert.equal(plan.providers.openrouter.reason, 'http 429');
+  assert.equal(Number.isFinite(plan.providers.openrouter.lastLimitHit), true, 'poll 429 timestamp persisted to ledger and returned in /usage/plan');
+});

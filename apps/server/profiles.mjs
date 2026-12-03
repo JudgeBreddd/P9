@@ -47,6 +47,8 @@ export function createProfiles(directory) {
       return shown(next);
     },
     remove(id) { const before = all.length; all = all.filter((x) => x.id !== id); if (all.length === before) return false; write(); return true; },
+    // Stored key only, for background usage polling: never runs a command.
+    savedKey(id) { const p = all.find((x) => x.id === id); return p?.key || null; },
     // The key for one chat start: the saved one, or the first line the command prints (no shell, the allow-list
     // environment, 10 s). Rejects with a message that never holds the key or the command's output.
     secret(id) {

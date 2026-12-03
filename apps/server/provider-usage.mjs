@@ -1,0 +1,313 @@
+// Plan usage for profile-backed accounts (Ollama, OpenRouter). Profiles on one account roll up into a single row; each
+// account polls its own exact HTTPS origin on the shared createPoll timer while someone looks at usage, using one
+// stored key per poll (never running a command). Errors become fixed categories before logging or storing, and a newer
+// failure replaces an older reading.
+import { createPoll } from './claude-usage.mjs';
+
+const STALE_MS = 15 * 60 * 1000;
+const TIMEOUT_MS = 10000;
+const INTERVAL_KEY = Object.freeze({ daily: 'daily', weekly: 'sevenDay', monthly: 'monthly' });
+
+const round1 = (n) => Math.round(n * 10) / 10;
+const clampPct = (n) => round1(Math.min(100, Math.max(0, n)));
+const parseReset = (v) => {
+  const ms = typeof v === 'string' ? Date.parse(v) : Number.isFinite(v) ? (v > 1e12 ? v : v * 1000) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : null;
+};
+// Documented UTC reset schedule for recurring OpenRouter key caps: midnight UTC (daily), Monday 00:00 UTC (weekly), 1st 00:00 UTC (monthly).
+function nextUtcReset(interval, now = Date.now()) {
+  const d = new Date(now);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
+  if (interval === 'daily') return Date.UTC(y, m, day + 1, 0, 0, 0);
+  if (interval === 'weekly') return Date.UTC(y, m, day + ((8 - d.getUTCDay()) % 7 || 7), 0, 0, 0);
+  if (interval === 'monthly') return Date.UTC(y, m + 1, 1, 0, 0, 0);
+  return null;
+}
+function windowMinsFor(interval, now = Date.now()) {
+  if (interval === 'daily') return 1440;
+  if (interval === 'weekly') return 10080;
+  if (interval === 'monthly') {
+    const d = new Date(now), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    return (Date.UTC(y, m + 1, 1, 0, 0, 0) - Date.UTC(y, m, 1, 0, 0, 0)) / 60000;
+  }
+  return null;
+}
+
+function parseUrl(raw) {
+  try { return new URL(raw); } catch { return null; }
+}
+// Exact HTTPS origin match (scheme + host + default port): rejects subdomains, plain HTTP, and alternate ports.
+const exactOrigin = (raw, origin) => parseUrl(raw)?.origin === origin;
+// Any Ollama host (loopback, LAN, or remote) rolls into the Ollama row; its key is still only sent if exactOrigin matches.
+const isOllamaProfile = (p) => {
+  const u = parseUrl(p?.baseUrl);
+  if (!u) return false;
+  const hasCloud = Array.isArray(p?.models) && p.models.some((m) => /:cloud$/i.test(String(m)));
+  return hasCloud || u.port === '11434' || /ollama/i.test(String(p?.name ?? ''));
+};
+
+export function parseOllamaBalance(data) {
+  const inc = data?.included;
+  if (!inc || typeof inc !== 'object') return null;
+  const win = (src, windowMins) => (src && typeof src === 'object' && Number.isFinite(src.remaining_percent)
+    ? { usedPercent: clampPct(100 - src.remaining_percent), resetsAt: parseReset(src.resets_at), windowMins }
+    : null);
+  const fiveHour = win(inc.session, 300);
+  const sevenDay = win(inc.weekly, 10080);
+  if (!fiveHour && !sevenDay) return null;
+  const balanceUsd = Number.isFinite(data?.purchased?.balance_usd) ? data.purchased.balance_usd : null;
+  return { fiveHour, sevenDay, ...(balanceUsd !== null && { balanceUsd }) };
+}
+
+export function classifyOpenRouterKey(body, now = Date.now()) {
+  const d = body?.data;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
+  const budget = d.effective_budget;
+  if (budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0) {
+    const spent = Number.isFinite(budget.spend_usd) ? budget.spend_usd
+      : Number.isFinite(budget.remaining_usd) ? budget.limit_usd - budget.remaining_usd : NaN;
+    if (Number.isFinite(spent)) {
+      const interval = String(budget.reset_interval ?? '').toLowerCase();
+      const key = INTERVAL_KEY[interval] ?? 'budget';
+      return { windows: { [key]: { usedPercent: clampPct((spent / budget.limit_usd) * 100), resetsAt: parseReset(budget.resets_at) ?? nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+    }
+  }
+  if (Number.isFinite(d.limit) && d.limit > 0) {
+    if (!Number.isFinite(d.limit_remaining)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
+    const interval = String(d.limit_reset ?? '').toLowerCase();
+    const key = INTERVAL_KEY[interval] ?? 'budget';
+    return { windows: { [key]: { usedPercent: clampPct(((d.limit - d.limit_remaining) / d.limit) * 100), resetsAt: nextUtcReset(interval, now), windowMins: windowMinsFor(interval, now) } } };
+  }
+  if (d.limit === null) return { notReported: true, reason: 'no spending limit set' };
+  return { notReported: true, reason: "OpenRouter's reply was not understood" };
+}
+
+export const parseOpenRouterKey = (body, now = Date.now()) => classifyOpenRouterKey(body, now).windows ?? null;
+
+// Translate every provider/network/parse error into a fixed category so raw bodies and credentials never reach logs or rows.
+function categorizeError(err) {
+  if (Number.isInteger(err?.httpStatus)) return 'http ' + err.httpStatus;
+  if (err?.category) return err.category;
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'timeout';
+  if (err instanceof SyntaxError) return 'bad response';
+  return 'network';
+}
+
+function makeError(category, httpStatus) {
+  const err = new Error(category);
+  err.category = category;
+  if (Number.isInteger(httpStatus)) err.httpStatus = httpStatus;
+  return err;
+}
+
+async function fetchJson(fetchFn, url, key, signal) {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let res;
+  try {
+    res = await fetchFn(url, {
+      headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+      signal: combined,
+      redirect: 'error',
+    });
+  } catch (err) {
+    if (signal?.aborted) throw makeError('aborted');
+    throw makeError(err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network');
+  }
+  if (!res.ok) throw makeError('http ' + res.status, res.status);
+  try {
+    return await res.json();
+  } catch {
+    throw makeError('bad response');
+  }
+}
+
+async function readOllama(key, { fetchFn, base, signal }) {
+  const data = await fetchJson(fetchFn, (base || 'https://ollama.com') + '/api/balance', key, signal);
+  const parsed = parseOllamaBalance(data);
+  return parsed ? { windows: parsed } : { notReported: true, reason: 'no included plan window reported' };
+}
+
+async function readOpenRouter(key, { fetchFn, base, signal, now }) {
+  const keyBody = await fetchJson(fetchFn, (base || 'https://openrouter.ai') + '/api/v1/key', key, signal);
+  return classifyOpenRouterKey(keyBody, now ? now() : Date.now());
+}
+
+// One list of profile-backed accounts; every rollup and poll reads from here.
+export const ACCOUNTS = Object.freeze([
+  Object.freeze({
+    id: 'ollama',
+    name: 'Ollama',
+    pool: 'ollama',
+    origin: 'https://ollama.com',
+    noKeyReason: 'no ollama.com key',
+    staleMs: STALE_MS,
+    keyOrigin: (p) => exactOrigin(p?.baseUrl, 'https://ollama.com'),
+    heuristicMatch: isOllamaProfile,
+    read: readOllama,
+  }),
+  Object.freeze({
+    id: 'openrouter',
+    name: 'OpenRouter',
+    pool: 'openrouter',
+    origin: 'https://openrouter.ai',
+    noKeyReason: 'no openrouter.ai key',
+    staleMs: STALE_MS,
+    keyOrigin: (p) => exactOrigin(p?.baseUrl, 'https://openrouter.ai'),
+    read: readOpenRouter,
+  }),
+]);
+
+// One profile belongs to one account: exact HTTPS origin wins first; name/port/:cloud heuristics run only when no origin matched.
+export const accountOfProfile = (profile) => {
+  if (!profile) return null;
+  return ACCOUNTS.find((a) => a.keyOrigin(profile)) ?? ACCOUNTS.find((a) => a.heuristicMatch?.(profile)) ?? null;
+};
+
+export function groupProfilesByAccount(profiles) {
+  const list = Array.isArray(profiles) ? profiles : [];
+  const buckets = new Map(ACCOUNTS.map((a) => [a.id, []]));
+  for (const p of list) {
+    const account = accountOfProfile(p);
+    if (account) buckets.get(account.id).push(p);
+  }
+  return ACCOUNTS.flatMap((account) => {
+    const matched = buckets.get(account.id);
+    return matched.length ? [{ account, profiles: matched }] : [];
+  });
+}
+
+export function notReportedRow(account, { reason = 'not reported', lastLimitHit = null, profiles = [], now = Date.now() } = {}) {
+  return {
+    name: account.name,
+    notReported: true,
+    reason,
+    lastLimitHit: Number.isFinite(lastLimitHit) ? lastLimitHit : null,
+    asOf: now,
+    stale: false,
+    pool: account.pool,
+    sharedWith: [],
+    profiles,
+  };
+}
+
+// One poll per active account, reusing createPoll (60 s while looking, 10 min idle stop).
+export function createAccountUsage({ profiles, savedKey, limitHits = () => ({}), onLimitHit = () => {}, apiOverrides = {}, fetchFn = globalThis.fetch, now = Date.now, log = (line) => console.error(line), wait }) {
+  const active = new Map(); // account id -> { poll, reqAc, stopped }
+  const known = new Map(); // account id -> { kind, windows?, reason?, at }
+  let closed = false;
+
+  function stopOne(id) {
+    const entry = active.get(id);
+    if (!entry) return Promise.resolve();
+    active.delete(id);
+    entry.stopped = true;
+    entry.reqAc?.abort();
+    return entry.poll.close();
+  }
+
+  function ensureEntry(account) {
+    if (closed) return null;
+    if (active.has(account.id)) return active.get(account.id);
+    const entry = { reqAc: null, stopped: false, poll: null };
+    entry.poll = createPoll({
+      name: account.id,
+      now,
+      log,
+      ...(wait && { wait }),
+      close: () => { entry.reqAc?.abort(); },
+      async read() {
+        if (closed || entry.stopped) throw makeError('aborted');
+        // Synchronous pick: check exact origin, read one stored key, and start the fetch with no await in between.
+        const group = groupProfilesByAccount(profiles()).find((g) => g.account.id === account.id);
+        if (!group) throw makeError('no configured profiles');
+        const originProfiles = group.profiles.filter((p) => account.keyOrigin(p));
+        let key = null;
+        for (const p of originProfiles) {
+          if (p.secret === 'key') {
+            const k = savedKey ? savedKey(p.id) : null;
+            if (k) { key = k; break; }
+          }
+        }
+        if (!key) {
+          const reason = originProfiles.some((p) => p.secret === 'command')
+            ? 'key comes from a command; read at chat start only'
+            : account.noKeyReason;
+          if (!closed && !entry.stopped) known.set(account.id, { kind: 'notReported', reason, at: now() });
+          return { notReported: true, reason };
+        }
+        const reqAc = new AbortController();
+        entry.reqAc = reqAc;
+        const pending = account.read(key, { fetchFn, base: apiOverrides[account.id], signal: reqAc.signal, now });
+        try {
+          const result = await pending;
+          if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
+          known.set(account.id, result.windows
+            ? { kind: 'ok', windows: result.windows, at: now() }
+            : { kind: 'notReported', reason: result.reason ?? 'not reported', at: now() });
+          return result;
+        } catch (err) {
+          if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
+          if (err?.httpStatus === 429) onLimitHit(account.id);
+          const cat = categorizeError(err);
+          known.set(account.id, { kind: 'notReported', reason: cat, at: now() });
+          throw makeError(cat);
+        } finally {
+          if (entry.reqAc === reqAc) entry.reqAc = null;
+        }
+      },
+    });
+    active.set(account.id, entry);
+    return entry;
+  }
+
+  return {
+    read(look = true) {
+      const groups = groupProfilesByAccount(profiles());
+      const activeIds = new Set(groups.map((g) => g.account.id));
+      if (!closed) {
+        for (const id of [...active.keys()]) {
+          if (!activeIds.has(id)) { known.delete(id); void stopOne(id); }
+        }
+      }
+      const hits = limitHits() ?? {};
+      const out = {};
+      const t = now();
+      for (const { account, profiles: groupProfiles } of groups) {
+        const names = groupProfiles.map((p) => p.name);
+        if (!closed) {
+          const entry = ensureEntry(account);
+          if (entry) { if (look) entry.poll.look(); else entry.poll.peek(); }
+        }
+        const latest = known.get(account.id);
+        const hit = Number.isFinite(hits[account.id]) ? hits[account.id] : null;
+        if (latest?.kind === 'ok') {
+          out[account.id] = {
+            name: account.name,
+            ...latest.windows,
+            asOf: latest.at,
+            stale: !(t - latest.at <= account.staleMs),
+            pool: account.pool,
+            sharedWith: [],
+            profiles: names,
+            lastLimitHit: hit,
+          };
+        } else {
+          const originProfiles = groupProfiles.filter((p) => account.keyOrigin(p));
+          const defaultReason = originProfiles.some((p) => p.secret === 'key')
+            ? 'not reported yet'
+            : originProfiles.some((p) => p.secret === 'command')
+              ? 'key comes from a command; read at chat start only'
+              : account.noKeyReason;
+          const reason = latest?.reason ?? defaultReason;
+          out[account.id] = notReportedRow(account, { reason, lastLimitHit: hit, profiles: names, now: latest?.at ?? t });
+        }
+      }
+      return out;
+    },
+    close() {
+      closed = true;
+      return Promise.all([...active.keys()].map((id) => stopOne(id)));
+    },
+  };
+}

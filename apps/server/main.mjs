@@ -175,8 +175,16 @@ if (values['remote-port'] !== undefined || values['remote-origin'] !== undefined
 const githubToken = process.env.P9_GITHUB_TOKEN || undefined;
 delete process.env.P9_GITHUB_TOKEN;
 // ponytail: P9_GITHUB_API points the API at a loopback stand-in for tests; nothing else is accepted, so the token cannot be sent elsewhere.
-const githubApi = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.P9_GITHUB_API ?? '') ? process.env.P9_GITHUB_API : undefined;
+const loopback = (v) => (/^http:\/\/127\.0\.0\.1:\d+$/.test(v ?? '') ? v : undefined);
+const githubApi = loopback(process.env.P9_GITHUB_API);
 delete process.env.P9_GITHUB_API;
+// ponytail: loopback-only overrides for account usage tests so profile keys never leave the test host.
+const accountApi = {
+  ...(loopback(process.env.P9_OLLAMA_USAGE_API) && { ollama: loopback(process.env.P9_OLLAMA_USAGE_API) }),
+  ...(loopback(process.env.P9_OPENROUTER_USAGE_API) && { openrouter: loopback(process.env.P9_OPENROUTER_USAGE_API) }),
+};
+delete process.env.P9_OLLAMA_USAGE_API;
+delete process.env.P9_OPENROUTER_USAGE_API;
 // W2: kept here so stop() ends the processes they hold open (the unit's KillMode=process signals only the daemon).
 // USE-1: one live usage poll per catalog agent whose usage names one, keyed by agent id. With --acp-override, a poll runs
 // only when its flag above gives a stand-in.
@@ -189,7 +197,7 @@ const polls = Object.fromEntries(CATALOG.flatMap((a) => {
   const made = poll && (adapterOverride === undefined ? poll.make() : poll.stub && poll.make(poll.stub));
   return made ? [[a.id, made]] : [];
 }));
-const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, polls, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }),
+const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }),
   ...(values['update-root'] ? { updateRoot: path.resolve(values['update-root']) } : {}), updateArchive: values['update-archive'],
   ...(values['update-turn-ms'] ? { updateTurnMs: Number(values['update-turn-ms']) } : {}) });
 try {
@@ -239,7 +247,7 @@ function stop() {
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
   if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
-  const usage = Promise.all(Object.values(polls).map((poll) => poll.close()));
+  const usage = Promise.all([...Object.values(polls).map((poll) => poll.close()), server.closeAccountUsage?.()].filter(Boolean));
   server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
   // Agents stop first, alongside the request drain: an open long poll would otherwise hold server.close for 8 s.
   // The woken polls answer, then sit idle on keep-alive; close them once the agents are down.

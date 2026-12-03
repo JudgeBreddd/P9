@@ -689,6 +689,19 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   environment). So **the agent and anything it runs in that chat can read the key**. The
   model name, which is not a secret, is in the adapter's environment. Every other chat's
   agent starts exactly as before, with nothing from any profile.
+- **Background plan-usage polling.** The daemon polls plan limits for configured Ollama and
+  OpenRouter accounts using **stored keys only** (`profiles.savedKey`) whenever usage is read:
+  at desktop startup and every minute while the window is visible (`pollUsage`, plus when the
+  window becomes visible again), at phone initialization (`loadUsage`, and every 20 s while
+  the Usage screen is open), when opening Usage, and when an agent calls `plan_usage`. A
+  profile whose key comes from a command is never executed for polling (it shows `key comes
+  from a command; read at chat start only`). Each poll makes at most one HTTPS request with
+  `redirect: 'error'` and sends the bearer key only to its account's exact fixed origin:
+  `https://ollama.com/api/balance` for a profile whose base URL origin is `https://ollama.com`,
+  and `https://openrouter.ai/api/v1/key` for a profile whose base URL origin is
+  `https://openrouter.ai`. Profiles on any other host, subdomain, scheme, or port never supply
+  a key to background polling. Errors are reduced to fixed categories (`http <status>`,
+  `timeout`, `bad response`, `network`) before logging or storing.
 - **Where P9 never puts the key.** The page, the phone, the ledger, a transcript event, the
   daemon's log, telemetry, the memory engine, Send to remote, an export. A profile chat
   cannot be sent to a remote: it is refused with the reason, because the key does not travel.
