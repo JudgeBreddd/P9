@@ -5,7 +5,7 @@
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
-import { MACRO_TOOLS, createMacroTools } from './macro-tools.mjs';
+import { MACRO_TOOLS, createMacroTools, quote } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -39,7 +39,7 @@ const words = (value) => typeof value === 'string';
 const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission before building the space (it also reads as p9://schema/space; the registry\'s is p9://schema/registry), '
   + 'and dry-run a whole file with validate_registry or validate_space. Every write tool says what changed and returns the file\'s new '
   + 'hash; pass it back as hash so a file changed meanwhile is reported instead of overwritten. Writes are refused while the agent lock '
-  + 'is on, and the registry and space are read-only while File protection is on. run_script, answer_needs_you and allow_folder ask the user in this '
+  + 'is on, and the registry and space are read-only while File protection is on. run_script, run_macro, answer_needs_you and allow_folder ask the user in this '
   + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
   + 'block whose info string is "<type> artifact [panel|pinned|full] [title]" (type: html, svg, mermaid, jsx, markdown, or any code '
   + 'language); it runs sandboxed with no network, React may import only react and react-dom, and the user\'s comments come back as one message.';
@@ -628,9 +628,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const refused = (args ?? []).map((arg, index) => argRefusal(item, arg, index)).find(Boolean);
     if (refused) return { error: 'request-refused', reason: refused };
     const argv = (entry) => argvFor(entry, args ?? [], settings.scripts_root ?? workspace);
-    const shown = argv(item).map((part) => JSON.stringify(part)).join(' ');
+    const shown = argv(item).map(quote).join(' ');
     // The user approves exactly what this shows, so it is never cut: a command too long to read is refused instead.
-    const title = 'P9 Mission Control: run ' + id + ' (' + item.title + '): ' + shown;
+    const title = 'P9 Mission Control: run ' + quote(id) + ' (' + quote(item.title) + '): ' + shown;
     if (title.length > 5000) return { error: 'request-refused', reason: 'the command is too long to show the user in full; run it from Mission Control' };
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The command the user allowed, not one the file holds now.
@@ -662,7 +662,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (Object.keys(roots).length >= 16) return { error: 'request-refused', reason: 'settings.notes_roots already has 16 folders' };
     // Threat model row M4-a: a checklist can write review and mark lines in a notes root, so the question says so.
     // Review #659 2: and the two writes Mission added since, so a yes covers what the user was told.
-    const title = 'P9 Mission Control: let Mission list the folder ' + real + ', named ' + name + '. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
+    const title = 'P9 Mission Control: let Mission list the folder ' + quote(real) + ', named ' + quote(name) + '. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
       + 'a Quick note can add new files of any type to it, and an Archive button can move a listed file into its archive subfolder and back. Nothing in it is replaced or deleted.';
     if (title.length > 5000) return { error: 'request-refused', reason: 'the folder is too long to show the user in full' };
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
@@ -676,7 +676,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(name, 120) || !string(hash, 64) || !string(answer)) return { error: 'request-refused' };
     need();
-    const title = 'P9 Mission Control: answer the needs-you item ' + name + ' with ' + JSON.stringify(answer); // never cut: the answer is at most 4,000 characters
+    const title = 'P9 Mission Control: answer the needs-you item ' + quote(name) + ' with ' + quote(answer); // never cut: the answer is at most 4,000 characters
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     const { status: code, diskContent, content, conflict, ...result } = await currentMission().answer({ name, hash, answer });
     return result.kind === 'saved' ? { action: 'answered', name, hash: result.hash } : result.kind === 'conflict' ? { error: result.reason, name, diskHash: result.diskHash }
@@ -686,7 +686,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
-    ...(macros && createMacroTools({ chat, macros })),
+    ...(macros && createMacroTools({ chat, macros, allowed, protection })),
     describe_mission: () => describeMission(),
     validate_registry: (args) => validate('registry', args.text),
     validate_space: (args) => validate('space', args.text),

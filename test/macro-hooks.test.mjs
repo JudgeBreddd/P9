@@ -218,6 +218,23 @@ test('test 8: an approval removed while a hook run is in preflight refuses it at
   await until('refused or run', () => log.length || s.rows('settle').length);
   await wait(300);
   assert.deepEqual(s.rows('settle'), [], 'it launched');
+  // The claim's reread of macros.json finds the entry gone before the trust check would.
+  assert.deepEqual(log.map((l) => l.why), ['macro-changed']);
+  assert.deepEqual(await s.lines(), []);
+});
+
+test('test 8b: a hook whose trust is dropped while it is in preflight, with the same entry still on disk, is refused untrusted', async (t) => {
+  const s = await daemon(t), log = refusals(t), id = await s.open();
+  await s.save({ command: `echo settle >> ${s.dir}/hook.log`, settle: true });
+  await turn(s, id, 'a');
+  const held = s.holdCwd();
+  await s.chat.stop(id);
+  await held.at;
+  s.db.prepare('UPDATE prefs SET value = ? WHERE key = ?').run('{}', 'macros-hash:' + s.project);
+  held.open();
+  await until('refused or run', () => log.length || s.rows('settle').length);
+  await wait(300);
+  assert.deepEqual(s.rows('settle'), [], 'it launched');
   assert.deepEqual(log.map((l) => l.why), ['untrusted']);
   assert.deepEqual(await s.lines(), []);
 });

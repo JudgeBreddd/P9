@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron, chromium } from '@playwright/test';
-import { daemon, http, authenticated, root, watchStartup, waitStartup, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { daemon, http, authenticated, root, stopChild, watchStartup, waitStartup, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const until = async (check, what, ms = 15000) => {
@@ -41,12 +41,10 @@ async function desktop(t, name) {
   t.after(async () => {
     const proc = app?.process();
     if (proc) {
-      const exited = proc.exitCode !== null || proc.signalCode !== null ? null : new Promise((resolve) => proc.once('exit', resolve));
       let timer;
       await Promise.race([app.close().catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, 15000); })]);
       clearTimeout(timer);
-      if (proc.exitCode === null && proc.signalCode === null) proc.kill();
-      await exited;
+      await stopChild(proc);
     }
     await rm(dir, { recursive: true, force: true });
   });
