@@ -649,13 +649,15 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   // 3. A delayed create does not close a newer sheet or navigate away.
   await page.goto(server.origin + '/phone/');
   await page.waitForSelector('h1:text("Chats")');
-  let releaseDelayed;
+  let releaseDelayed, delayedCaught = false;
   const delayedHold = new Promise((r) => { releaseDelayed = r; });
-  await page.route(/\/chat$/, async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
+  const holdDelayed = async (route) => {
+    if (route.request().method() !== 'POST' || delayedCaught) return route.continue();
+    delayedCaught = true;
     await delayedHold;
     return route.continue();
-  }, { times: 1 });
+  };
+  await page.route(/\/chat$/, holdDelayed);
   await page.click('[data-bar="chat"] #newChat');
   await page.click('#sheet[open] [data-new="claude"]');
   await page.click('[data-bar="chat"] #themeBtn');
@@ -663,6 +665,7 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   const refreshed = page.waitForResponse((r) => r.url().includes('/chat?lists=fresh'), { timeout: 10000 });
   releaseDelayed();
   await refreshed;
+  await page.unroute(/\/chat$/, holdDelayed);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
   assert.equal((await call(server, '/chat')).conversations.length, 4, 'delayed create finished on server');
   assert.equal(await page.locator('#sheet[open] #themeMenu').count(), 1, 'delayed create did not close Theme sheet');
@@ -719,13 +722,15 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   // 6. Ask to start writes the sprint prompt to the new chat's draft even if Theme opens while create is in flight.
   await page.goto(server.origin + '/phone/');
   await page.waitForSelector('h1:text("Chats")');
-  let releaseAsk;
+  let releaseAsk, askCaught = false;
   const askHold = new Promise((r) => { releaseAsk = r; });
-  await page.route(/\/chat$/, async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
+  const holdAsk = async (route) => {
+    if (route.request().method() !== 'POST' || askCaught) return route.continue();
+    askCaught = true;
     await askHold;
     return route.continue();
-  }, { times: 1 });
+  };
+  await page.route(/\/chat$/, holdAsk);
   await page.click(`#chatList [data-project="${broken}"]`);
   await page.locator('#sheet[open] [data-sprint-ask="start"]').waitFor({ timeout: 5000 });
   await page.click('#sheet[open] [data-sprint-ask="start"]');
@@ -734,6 +739,7 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   const askRefreshed = page.waitForResponse((r) => r.url().includes('/chat?lists=fresh'), { timeout: 10000 });
   releaseAsk();
   await askRefreshed;
+  await page.unroute(/\/chat$/, holdAsk);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
   assert.equal(await page.locator('#sheet[open] #themeMenu').count(), 1, 'delayed Ask to start did not close Theme');
   const askChat = (await call(server, '/chat')).conversations.find((c) => c.project === broken);
@@ -756,13 +762,15 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   assert.equal((await call(server, '/chat')).conversations.length, 5, 'no chat created on Ask to start refusal');
   await page.evaluate(() => document.querySelector('#sheet').close());
 
-  let releaseRefused;
+  let releaseRefused, refusedCaught = false;
   const refusedHold = new Promise((r) => { releaseRefused = r; });
-  await page.route(/\/chat$/, async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
+  const holdRefused = async (route) => {
+    if (route.request().method() !== 'POST' || refusedCaught) return route.continue();
+    refusedCaught = true;
     await refusedHold;
     return route.continue();
-  }, { times: 1 });
+  };
+  await page.route(/\/chat$/, holdRefused);
   await page.click(`#chatList [data-project="${broken}"]`);
   await page.locator(`#sheet[open] [data-project-new="${broken}"]`).waitFor({ timeout: 5000 });
   await page.click(`#sheet[open] [data-project-new="${broken}"]`);
@@ -771,5 +779,6 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   await page.waitForSelector('#sheet[open] #themeMenu');
   releaseRefused();
   await page.locator('#sheet[open] [data-create-error]').waitFor({ state: 'visible', timeout: 5000 });
+  await page.unroute(/\/chat$/, holdRefused);
   assert.match(await page.locator('#sheet[open] [data-create-error]').textContent(), /folder-unavailable/, 'refusal notice shows inside open Theme sheet');
 });
