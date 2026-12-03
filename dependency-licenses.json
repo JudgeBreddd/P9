@@ -4929,6 +4929,13 @@
     }
   },
   {
+    "name": "react-resizable-panels@4.27.0",
+    "license": "MIT",
+    "files": {
+      "LICENSE.md": "a8f1e0280bf14adcf5d017547db85eb5c3bac0feb1690ca98650874002eaa8ea"
+    }
+  },
+  {
     "name": "react@19.3.1",
     "license": "MIT",
     "files": {

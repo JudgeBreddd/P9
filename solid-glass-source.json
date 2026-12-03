@@ -69,6 +69,11 @@
       "sha256": "f88a55cce74538b4da818d754c7ceecbef2a3dcaf23385f41a0d97c69f8cae3e"
     },
     {
+      "path": "apps/web/src/components/ui/input.tsx",
+      "source": "shadcn/base-nova/input",
+      "sha256": "dab990dfefa0ba78854ab6602ad074270dba9d7d1262184d9bfbb62bd990903b"
+    },
+    {
       "path": "apps/web/src/components/ui/kbd.tsx",
       "source": "shadcn/base-nova/kbd",
       "sha256": "d17724eb15923ea4f0432cd1cf22538addb14a386f4f9326661efcce7f97e33b"
@@ -77,6 +82,41 @@
       "path": "apps/web/src/components/ui/popover.tsx",
       "source": "shadcn/base-nova/popover",
       "sha256": "b6bc5045e7b67414816f813788b5f699d0cc5e4a23debe76c89a6ddb68079c26"
+    },
+    {
+      "path": "apps/web/src/components/ui/resizable.tsx",
+      "source": "shadcn/base-nova/resizable",
+      "sha256": "565714189484affdabde40be5028fa7232c91a045ad7e955423703fd8ed8c73b"
+    },
+    {
+      "path": "apps/web/src/components/ui/focus-switcher.tsx",
+      "source": "p9/composed/focus-switcher",
+      "sha256": "0ae5f81463676d38f4ed7f1511d0fabb2f3555dc9d5956f0b69d40cfa354c695"
+    },
+    {
+      "path": "apps/web/src/components/ui/goal-bar.tsx",
+      "source": "p9/composed/goal-bar",
+      "sha256": "63baeee85ac6b950774e58bd3bc48ae73004fefc547219143e3203704fa43691"
+    },
+    {
+      "path": "apps/web/src/components/ui/macro-card.tsx",
+      "source": "p9/composed/macro-card",
+      "sha256": "db172a518e529122a714f9bcc65cae2c446f4cf194e5d6b11982ba83729c8816"
+    },
+    {
+      "path": "apps/web/src/components/ui/server-picker.tsx",
+      "source": "p9/composed/server-picker",
+      "sha256": "4bf0c0dd960fd9f26175ee2061db33bd995377ac6ca486c2399905938f82d0bd"
+    },
+    {
+      "path": "apps/web/src/components/ui/sidebar-nav.tsx",
+      "source": "p9/composed/sidebar-nav",
+      "sha256": "462ef5c788b557dd2a4662e2bfbd5840263dde16b53fad8727a6a099b271da02"
+    },
+    {
+      "path": "apps/web/src/components/ui/usage-pace.tsx",
+      "source": "p9/composed/usage-pace",
+      "sha256": "fc9d0f611524339033e8eb12e9427c2de3970fab08dea8f45707d9e8336a7b96"
     }
   ]
 }

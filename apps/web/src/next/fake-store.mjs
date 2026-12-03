@@ -3,13 +3,24 @@ export function createFakeStore(initial = {}) {
   let seq = 1;
   const state = {
     focus: initial.focus ?? 'chat',
+    activeChatId: initial.activeChatId ?? (initial.chats?.[0]?.id ?? null),
+    serverId: initial.serverId ?? 'server-primary',
+    servers: structuredClone(initial.servers ?? []),
     chats: structuredClone(initial.chats ?? []),
     projects: structuredClone(initial.projects ?? []),
+    macros: structuredClone(initial.macros ?? []),
+    usage: structuredClone(initial.usage ?? { contextPercent: 0, windows: [] }),
+    files: structuredClone(initial.files ?? []),
+    artifacts: structuredClone(initial.artifacts ?? []),
+    tasks: structuredClone(initial.tasks ?? []),
     waiting: structuredClone(initial.waiting ?? []),
   };
   const listeners = new Set();
-  const emit = () => { for (const fn of listeners) fn(snapshot()); };
   const snapshot = () => structuredClone(state);
+  const emit = () => {
+    const snap = snapshot();
+    for (const fn of listeners) fn(snap);
+  };
 
   return {
     subscribe(fn) {
@@ -23,34 +34,84 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    setServer(serverId) {
+      state.serverId = serverId;
+      emit();
+      return true;
+    },
+    selectChat(chatId) {
+      if (!state.chats.some((c) => c.id === chatId)) return false;
+      state.activeChatId = chatId;
+      emit();
+      return true;
+    },
     listChats() {
       return structuredClone(state.chats);
     },
-    addChat({ title = 'New chat', agent = 'default', projectId = null } = {}) {
-      const chat = { id: `fake-chat-${seq++}`, title, agent, projectId, messages: [] };
-      state.chats.push(chat);
+    addChat({ title = 'New chat', agent = 'default', projectId = /** @type {string | null} */ (null), projectName = 'P9 · Event Horizon', branch = 'main' } = {}) {
+      const chat = {
+        id: `fake-chat-${seq++}`,
+        title,
+        agent,
+        model: 'Large',
+        projectId,
+        projectName,
+        branch,
+        updated: 'now',
+        state: 'idle',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [],
+      };
+      state.chats.unshift(chat);
+      state.activeChatId = chat.id;
       emit();
       return structuredClone(chat);
     },
-    sendMessage(chatId, text, role = 'user') {
+    sendMessage(chatId, text, role = 'user', extra = {}) {
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat) return null;
-      const msg = { id: `fake-msg-${seq++}`, role, text };
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const msg = { id: `fake-msg-${seq++}`, role, text, time, ...extra };
       chat.messages.push(msg);
+      if (role === 'user' && chat.title === 'New chat' && text.trim()) {
+        chat.title = text.trim().slice(0, 42);
+      }
+      chat.updated = 'now';
       emit();
       return structuredClone(msg);
+    },
+    toggleThreadState(chatId) {
+      const chat = state.chats.find((c) => c.id === chatId);
+      if (!chat) return false;
+      chat.state = chat.state === 'stopped' ? 'running' : 'stopped';
+      emit();
+      return true;
+    },
+    answerApproval(chatId, messageId, choice) {
+      const chat = state.chats.find((c) => c.id === chatId);
+      if (!chat) return false;
+      const msg = chat.messages.find((m) => m.id === messageId);
+      if (!msg?.ask) return false;
+      msg.ask.chosen = choice;
+      chat.state = 'running';
+      emit();
+      return true;
     },
     deleteChat(chatId) {
       const before = state.chats.length;
       state.chats = state.chats.filter((c) => c.id !== chatId);
       if (state.chats.length === before) return false;
+      if (state.activeChatId === chatId) state.activeChatId = state.chats[0]?.id ?? null;
       emit();
       return true;
     },
     listProjects() {
       return structuredClone(state.projects);
     },
-    addProject({ name = 'Untitled project', folder = '/workspace' } = {}) {
+    addProject({ name = 'Untitled project', folder = 'workspace/project' } = {}) {
       const project = { id: `fake-proj-${seq++}`, name, folder };
       state.projects.push(project);
       emit();
@@ -63,5 +124,332 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    toggleMacro(macroId) {
+      const macro = state.macros.find((m) => m.id === macroId);
+      if (!macro) return false;
+      macro.running = !macro.running;
+      macro.elapsed = macro.running ? '1s' : undefined;
+      emit();
+      return true;
+    },
+    addMacro({ title = 'Custom check', shortcut = 'Alt 5' } = {}) {
+      const macro = { id: `macro-${seq++}`, title, shortcut, running: false };
+      state.macros.push(macro);
+      emit();
+      return structuredClone(macro);
+    },
+    stopTask(taskId) {
+      const task = state.tasks.find((t) => t.id === taskId);
+      if (!task) return false;
+      task.status = 'stopped';
+      emit();
+      return true;
+    },
   };
+}
+
+const SHELL_DIFF = `@@ -14,3 +14,6 @@
+ const focus = getFocus()
++if (focus === 'chat') {
++  restoreSidebarWidth()
++}`;
+
+export function createSeededFakeStore() {
+  return createFakeStore({
+    focus: 'chat',
+    activeChatId: 'coord-019',
+    serverId: 'server-primary',
+    servers: [
+      { id: 'server-primary', label: 'home-server', status: 'online', detail: '12 ms' },
+      { id: 'local-host', label: 'Local machine', status: 'online', detail: 'local' },
+      { id: 'desktop-rig', label: 'Desktop host', status: 'offline', detail: 'asleep' },
+    ],
+    projects: [
+      { id: 'proj-p9', name: 'P9 · Event Horizon', folder: 'event-horizon' },
+      { id: 'proj-lb', name: 'LaunchBay', folder: 'launchbay' },
+      { id: 'proj-srv', name: 'Server Management', folder: 'server-stack' },
+      { id: 'proj-tools', name: 'Workspace Tools', folder: 'tools' },
+    ],
+    chats: [
+      {
+        id: 'coord-019',
+        title: 'P9 0.1.9 Coordinator',
+        agent: 'Primary Agent',
+        model: 'Model Large',
+        projectId: 'proj-p9',
+        projectName: 'P9 · Event Horizon',
+        branch: 'event-horizon · main',
+        updated: 'now',
+        state: 'stopped',
+        pinned: true,
+        archived: false,
+        goal: {
+          title: 'Verify nightly 21 deploy and disable wake service',
+          steps: [
+            { id: 'g1', label: 'Read deploy log and confirm live commit', done: true },
+            { id: 'g2', label: 'Inspect blank screen after opening a remote', done: true },
+            { id: 'g3', label: 'Disable leftover wake service from closed sprint', done: true },
+            { id: 'g4', label: 'Confirm clean restart with zero wake alerts', done: true },
+          ],
+        },
+        messages: [
+          {
+            id: 'm1',
+            role: 'steps',
+            time: '14:46',
+            divider: 'Today · 14:46',
+            steps: [
+              {
+                id: 's1',
+                label: 'Shell edits · 3 files updated',
+                status: 'done',
+                patch: SHELL_DIFF,
+              },
+            ],
+          },
+          {
+            id: 'm2',
+            role: 'user',
+            time: '14:46',
+            text: 'P9 just restarted. The coordinator keep-alive went down with it.\nRead the deploy log, then carry on.',
+          },
+          {
+            id: 'm3',
+            role: 'assistant',
+            author: 'Primary Agent · Model Large',
+            time: '14:47',
+            text: 'The goal session deployed the latest build. P9 is back up, and the session is checking the blank screen after opening a remote.\n\nThe wake service is left over from the closed sprint. It wakes this chat every time P9 restarts.\n\nNext for you: reply "disable it" and I will turn off the wake service.',
+          },
+          {
+            id: 'm4',
+            role: 'user',
+            time: '15:39',
+            text: 'Disable it',
+          },
+          {
+            id: 'm5',
+            role: 'steps',
+            time: '15:40',
+            steps: [
+              {
+                id: 's2',
+                label: 'systemctl --user disable p9-wake-coordinator',
+                status: 'done',
+                detail: 'systemctl --user disable p9-wake-coordinator',
+                detailLabel: 'Command',
+                output: 'Removed ~/.config/systemd/user/timers.target.wants/p9-wake-coordinator.timer.',
+              },
+            ],
+          },
+          {
+            id: 'm6',
+            role: 'assistant',
+            author: 'Primary Agent · Model Large',
+            time: '15:40',
+            text: 'I turned off the wake service. The goal session can deploy without waking this chat.',
+            ask: {
+              question: 'Confirm running the post-deploy health check?',
+              detail: 'Runs the read-only health probe against the active daemon and writes the summary to the session log.',
+              options: ['Approve', 'Skip for now'],
+            },
+          },
+        ],
+      },
+      {
+        id: 'p9-goal',
+        title: 'Event Horizon 0.1.9 goal',
+        agent: 'Primary Agent',
+        model: 'Model Large',
+        projectId: 'proj-p9',
+        projectName: 'P9 · Event Horizon',
+        branch: 'event-horizon · main',
+        updated: '2m',
+        state: 'running',
+        pinned: false,
+        archived: false,
+        goal: {
+          title: 'Finish Phase 3 chat layout on /next',
+          steps: [
+            { id: 'p1', label: 'Map every v4 element to library parts', done: true },
+            { id: 'p2', label: 'Keep Macros fixed when Files opens', done: true },
+            { id: 'p3', label: 'Verify drag-resizable sidebar', done: false },
+          ],
+        },
+        messages: [
+          {
+            id: 'g-m1',
+            role: 'user',
+            time: '16:05',
+            text: 'Check that the sidebar width persists across reloads and respects min/max bounds.',
+          },
+          {
+            id: 'g-m2',
+            role: 'assistant',
+            author: 'Primary Agent · Model Large',
+            time: '16:06',
+            text: 'The resizable panel persists its layout in localStorage and enforces 200px to 420px bounds on desktop, switching to a slide-over drawer below 48rem.',
+          },
+        ],
+      },
+      {
+        id: 'p9-review',
+        title: 'Goal run reviewer',
+        agent: 'Review Agent',
+        model: 'Model Balanced',
+        projectId: 'proj-p9',
+        projectName: 'P9 · Event Horizon',
+        branch: 'event-horizon · next/chat-layout',
+        updated: '14m',
+        state: 'running',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [
+          {
+            id: 'r-m1',
+            role: 'assistant',
+            author: 'Review Agent · Model Balanced',
+            time: '15:52',
+            text: 'Drift checks 1 and 2 passed with zero raw controls outside components/ui and all registry hashes verified.',
+          },
+        ],
+      },
+      {
+        id: 'p9-macros',
+        title: 'Macros engine',
+        agent: 'Primary Agent',
+        model: 'Model Large',
+        projectId: 'proj-p9',
+        projectName: 'P9 · Event Horizon',
+        branch: 'event-horizon · main',
+        updated: '2h',
+        state: 'idle',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [
+          {
+            id: 'mc-m1',
+            role: 'assistant',
+            author: 'Primary Agent · Model Large',
+            time: '14:10',
+            text: 'One-click macros bind Alt 1 through Alt 4 and stream running status in the top right card.',
+          },
+        ],
+      },
+      {
+        id: 'rec-launcher',
+        title: 'Personal app launcher',
+        agent: 'Primary Agent',
+        model: 'Model Large',
+        projectId: 'proj-lb',
+        projectName: 'LaunchBay',
+        branch: 'launchbay · main',
+        updated: '1d',
+        state: 'idle',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [
+          {
+            id: 'lb-m1',
+            role: 'assistant',
+            author: 'Primary Agent · Model Large',
+            time: 'Yesterday',
+            text: 'App launcher cards and icon pack verified on desktop.',
+          },
+        ],
+      },
+      {
+        id: 'rec-sandbox',
+        title: 'Sandbox code mode',
+        agent: 'Primary Agent',
+        model: 'Model Balanced',
+        projectId: null,
+        projectName: 'Workspace',
+        branch: 'main',
+        updated: '4d',
+        state: 'idle',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [],
+      },
+      {
+        id: 'rec-routing',
+        title: 'Model routing notes',
+        agent: 'Primary Agent',
+        model: 'Model Balanced',
+        projectId: null,
+        projectName: 'Workspace',
+        branch: 'main',
+        updated: 'Nov 15',
+        state: 'idle',
+        pinned: false,
+        archived: false,
+        goal: null,
+        messages: [],
+      },
+      {
+        id: 'arch-1',
+        title: 'Release audit 0.1.7',
+        agent: 'Primary Agent',
+        model: 'Model Large',
+        projectId: 'proj-p9',
+        projectName: 'P9 · Event Horizon',
+        branch: 'main',
+        updated: 'Nov 03',
+        state: 'idle',
+        pinned: false,
+        archived: true,
+        goal: null,
+        messages: [],
+      },
+    ],
+    usage: {
+      contextPercent: 55,
+      windows: [
+        { id: '5h', label: '5h', usedPercent: 20, pacePercent: 45, status: 'under' },
+        { id: '7d', label: '7d', usedPercent: 70, pacePercent: 60, status: 'over' },
+      ],
+    },
+    macros: [
+      { id: 'm-tests', title: 'Run Test Suite', shortcut: 'Alt 1', running: false },
+      { id: 'm-preflight', title: 'Nightly Cut Preflight', shortcut: 'Alt 2', running: false },
+      { id: 'm-deploy', title: 'Deploy Server & Shot', shortcut: 'Alt 3', running: false },
+      { id: 'm-handoff', title: 'Morning Handoff Note', shortcut: 'Alt 4', running: false },
+    ],
+    files: [
+      {
+        id: 'apps',
+        name: 'apps',
+        kind: 'folder',
+        children: [
+          { id: 'apps/web/src/pages/next.astro', name: 'next.astro', kind: 'file', size: '1 KB' },
+          { id: 'apps/web/src/styles/next.css', name: 'next.css', kind: 'file', size: '3 KB' },
+          { id: 'apps/web/src/next/NextApp.tsx', name: 'NextApp.tsx', kind: 'file', size: '9 KB' },
+          { id: 'apps/server/main.mjs', name: 'main.mjs', kind: 'file', size: '14 KB' },
+        ],
+      },
+      {
+        id: 'scripts',
+        name: 'scripts',
+        kind: 'folder',
+        children: [
+          { id: 'scripts/check-next-drift.mjs', name: 'check-next-drift.mjs', kind: 'file', size: '2 KB' },
+          { id: 'scripts/check-component-pins.mjs', name: 'check-component-pins.mjs', kind: 'file', size: '1 KB' },
+        ],
+      },
+      { id: 'next-chat-map.md', name: 'next-chat-map.md', kind: 'file', size: '5 KB' },
+      { id: 'solid-glass-source.json', name: 'solid-glass-source.json', kind: 'file', size: '4 KB' },
+    ],
+    artifacts: [
+      { id: 'art-1', title: 'next-chat-map.md', kind: 'Markdown', detail: 'Component mapping' },
+      { id: 'art-2', title: 'v4-chat-layout.png', kind: 'Screenshot', detail: '1440 x 900' },
+    ],
+    tasks: [
+      { id: 't-1', title: 'Nightly test shard 2', kind: 'Command', status: 'running', elapsed: '1m 14s', detail: 'node scripts/with-tmp.mjs' },
+      { id: 't-2', title: 'Build static web bundle', kind: 'Build', status: 'done', elapsed: '2.1s', detail: 'astro build --root apps/web' },
+    ],
+  });
 }

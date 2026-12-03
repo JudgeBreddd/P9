@@ -3,6 +3,13 @@
 @import "shadcn/tailwind.css";
 @import "../solid-glass.css";
 
+/* Override Solid Glass's Geist font tokens with P9's installed Inter and JetBrains Mono packages. */
+@theme inline {
+  --font-heading: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
 /* P9 Monochrome + Starlight (v4) tokens mapped onto Solid Glass CSS variables. */
 .dark {
   --bg-void: #090a0c;
@@ -32,7 +39,7 @@
   --status-red-line: #5a242b;
 
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "Liberation Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --background: var(--bg-void);
   --foreground: var(--ink-1);
@@ -91,4 +98,21 @@
   --sidebar-accent-foreground: var(--ink-1);
   --sidebar-border: var(--line-subtle);
   --sidebar-ring: var(--accent-starlight);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+}
+
+/* Slightly taller composer than Solid Glass's default single-row height without editing components/ui/composer.tsx. */
+.next-composer-tall [data-slot="composer"] {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-color: var(--accent-starlight);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.next-composer-tall [data-slot="composer"] textarea {
+  min-height: 3.25rem;
 }
