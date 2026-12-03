@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { openLedger, SCHEMA } from '../apps/server/ledger.mjs';
 import { startMemory, MEMORY_CONVERSATION as MEM } from '../apps/server/memory.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
 // The archived-project refusals drive the daemon's routes and the agent's own MCP tools (delegate-helpers' stand-in).
 import { start as dstart, call as dcall, agent as dagent, rows as drows, until as duntil, pause as dpause } from './delegate-helpers.mjs';
 
@@ -448,7 +449,7 @@ test('an archived project takes no new chats', { timeout: 180000 }, async (t) =>
     return pending;
   };
   const made = await me.tool('new_sprint', { title: 'Away sprint' });
-  await writeFile(path.join(made.folder, 'roles.json'), JSON.stringify({ roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }] }));
+  await writeFile(path.join(made.folder, 'roles.json'), JSON.stringify({ roles: [{ key: 'lead', provider: 'claude', model: CATALOG.find((a) => a.id === 'claude').ladder[0], effort: 'high' }] }));
   await writeFile(path.join(made.folder, 'roles/lead.work.md'), 'config');
   // A before-start script that leaves a mark when it runs (the sprint hook tests' shape): a refusal that let it run
   // leaves the mark behind, and its hold file parks a start inside the script so a case can put the project away under it.
