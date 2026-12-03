@@ -472,6 +472,8 @@ test('phone: new chat inside a project from the project sheet and from the + she
   // 1. Project heading sheet: New chat button opens the shared agent + profile picker scoped to that project.
   await page.click(`#chatList [data-project="${site}"]`);
   await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
+  await page.locator('#sheet[open] .empty', { hasText: 'No sprints in this project' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-project-sheet-new-chat ' + (await page.screenshot()).toString('base64'));
   await page.click(`#sheet[open] [data-project-new="${site}"]`);
   await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });

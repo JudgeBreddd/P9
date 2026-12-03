@@ -783,7 +783,11 @@ function route(id: string) {
   if (changed) { one('#events').replaceChildren(); windowSize = 60; seenItems = 0; stuck = true; one<HTMLElement>('#jump').hidden = true; }
   render();
 }
-function openChat(id: string) { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; route(id); }
+function openChat(id: string) {
+  if (openId) window.history.replaceState(null, '', '#chat=' + encodeURIComponent(id));
+  else { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; }
+  route(id);
+}
 function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
 const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean; stale?: boolean }>();
