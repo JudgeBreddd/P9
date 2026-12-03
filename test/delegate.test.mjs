@@ -721,7 +721,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   assert.deepEqual(await kid.tool('send_chat', { chat: other.conversation, text: 'hello', when: 'note' }), { error: 'chat-not-found' });
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'x'.repeat(20001), when: 'note' })).error, 'request-refused');
   // A prompt the agent refuses does not use up the waiting note: the next prompt carries it.
-  const heard = async () => (await events(instance, kid.conversation)).filter((e) => e.data?.content?.text === 'note:thanks').length;
+  const heard = async () => (await events(instance, kid.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string').join('').split('note:thanks').length - 1; // a reply run is one event
   await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'auth-required', mode: 'Plan' });
   await until(instance, (event) => event.conversation === kid.conversation && event.type === 'error');
   await quiet(kid.conversation);
