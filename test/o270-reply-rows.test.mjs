@@ -181,11 +181,18 @@ test('sample chat rows carry raw timestamps with full date and time on hover', {
   const page = await app.firstWindow();
   await page.locator('#chats .pane .composer textarea').first().waitFor({ timeout: 20000 });
   const pane = page.locator('#chats .pane').first();
+  // Seeded sample rows (user, tool, and agent reply) already show timestamps with full date and time on hover.
+  const seededUserTitle = await pane.locator('.msg.user [data-time]').first().getAttribute('title');
+  const seededToolTitle = await pane.locator('details.tool [data-time]').first().getAttribute('title');
+  const seededReplyTitle = await pane.locator('.msg.agent [data-time]').first().getAttribute('title');
+  assert.match(seededUserTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'seeded sample user row has full date and time: ' + seededUserTitle);
+  assert.match(seededToolTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'seeded sample tool row has full date and time: ' + seededToolTitle);
+  assert.match(seededReplyTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'seeded sample reply row has full date and time: ' + seededReplyTitle);
   await pane.locator('.composer textarea').fill('Check sample time');
   await pane.locator('[data-send]').click();
   // Simulated tool row appears immediately while thinking, then demo reply streams in.
-  await pane.locator('details.tool [data-time]').waitFor({ timeout: 10000 });
-  const toolTitle = await pane.locator('details.tool [data-time]').last().getAttribute('title');
+  await pane.locator('details.tool', { hasText: 'Thinking about: Check sample time' }).locator('[data-time]').waitFor({ timeout: 10000 });
+  const toolTitle = await pane.locator('details.tool', { hasText: 'Thinking about: Check sample time' }).locator('[data-time]').getAttribute('title');
   assert.match(toolTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'sample tool row has full date and time in title: ' + toolTitle);
   await pane.locator('.msg.agent', { hasText: /check the record|first write/i }).waitFor({ timeout: 15000 });
   const userTitle = await pane.locator('.msg.user [data-time]').last().getAttribute('title');
