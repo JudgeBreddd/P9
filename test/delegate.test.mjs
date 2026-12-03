@@ -23,10 +23,19 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   // File protection is on in a new install, so P9 asks in the parent's chat. Reject: nothing is made.
   let pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
   let asked = await approval(a.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode Plan\. Its task: mode$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode "Plan"\. Its task: "mode"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected open_chat made no chat');
+  // Review 670 #1: the approval names the agent the worker runs on, AGY too (it said Codex for every agent but Claude).
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five({ agent: 'agy', model: '', effort: '' }) })).status, 200);
+  // The worker's name and task are quoted like every P9 approval: nothing outside printable ASCII reaches the user raw.
+  pending = a.tool('open_chat', { text: 'mode\n\u2066x', title: 'K\u202eid', provider: 'agy', mode: 'Plan' });
+  asked = await approval(asked.cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' P9 Delegate: start a AGY worker "K\\u{202e}id" in mode "Plan". Its task: "mode\\n\\u{2066}x"'), asked.hit.data.toolCall.title);
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
 
   // Allow: one chat, started by this one, working in Plan (narrower than the parent's Manual).
   pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
@@ -92,7 +101,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   console.log('PASS Delegate daemon-9');
   pending = a.tool('answer_chat', { chat: made.chat, request: waits.request, answer: { optionId: 'allow' } });
   asked = await approval(asked.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: Write marker$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: "Write marker"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   await pause(300);
@@ -102,6 +111,28 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   await answer(asked.hit.data.request, 'allow');
   assert.deepEqual(await pending, { chat: made.chat, action: 'answered' });
   assert.equal((await a.done(made.chat)).last, 'permission:allow');
+  // Review 695 r3 #1: a relayed approval shows the worker's whole request, past 400 characters too; one longer than P9 can
+  // show in full is refused before the user is asked, and the user answers it in the worker.
+  const relay = async (title) => {
+    const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+    await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ title, kind: 'execute' }) });
+    await until(instance, (e) => e.conversation === made.chat && e.type === 'approval', at);
+    return (await a.tool('wait_chat', { chat: made.chat, timeoutMs: 0 })).waiting.request;
+  };
+  let request = await relay('echo ' + 'x'.repeat(500) + '; touch TAIL-MID');
+  pending = a.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow-once' } });
+  asked = await approval(asked.cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith('; touch TAIL-MID"'), 'the relayed approval was cut: ' + asked.hit.data.toolCall.title.slice(-80));
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
+  await call(instance, `/chat/${made.chat}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  await a.done(made.chat);
+  request = await relay('echo ' + 'y'.repeat(2100) + '; touch TAIL-FAR');
+  const far = await Promise.race([a.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow-once' } }), pause(3000).then(() => ({ error: 'the user was asked' }))]);
+  assert.equal(far.error, 'request-refused', JSON.stringify(far));
+  assert.match(far.detail, /in the worker/);
+  await call(instance, `/chat/${made.chat}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  assert.equal((await a.done(made.chat)).last, 'permission:reject', 'the refused relay answered the worker');
   // O84: a question gets the same line, naming the form's fields. O197: switched to note in Settings > Notices, it starts no turn.
   assert.deepEqual((await call(instance, '/notices')).body, { ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' }, 'the defaults');
   for (const bad of [{}, { set: {} }, { set: { question: 'loud' } }, { set: { nope: 'note' } }, { set: { question: 'note' }, extra: 1 }, { set: [] }]) {
@@ -471,10 +502,14 @@ test('Delegate F2: archive_chat archives and brings back a chat the caller start
   await pause(500);
   assert.equal((await told(instance, a.conversation)).length, had, 'an archived parent was sent a turn-end line');
   await call(instance, `/chat/${a.conversation}/archive`, 'POST', { archived: false });
-  await a.tool('send_chat', { chat: made.chat, text: 'late' });
+  // #646: archiving stopped the parent's agent; a message resumes it, with a new P9 connection.
+  const from = (await events(instance, a.conversation)).at(-1).cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mcp' });
+  const back = await connect(t, instance, a.conversation, from);
+  await back.tool('send_chat', { chat: made.chat, text: 'late' });
   await until(instance, (event) => event.conversation === a.conversation && ['note', 'user'].includes(event.type) && event.data.from === 'p9', (await events(instance, a.conversation)).at(-1).cursor);
   await call(instance, '/agent-lock', 'POST', { on: true });
-  assert.equal((await a.tool('archive_chat', { chat: made.chat })).error, 'agent-lock-on');
+  assert.equal((await back.tool('archive_chat', { chat: made.chat })).error, 'agent-lock-on');
   assert.equal(await archived(made.chat), false);
   console.log('PASS Delegate F2 archive_chat');
 });
@@ -618,7 +653,7 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   const KEY = 'sk-profile-test-0f3a9c71d2e84b56'; // the made-up key profiles.test.mjs uses; no service knows it
   const hash = createHash('sha256').update(KEY).digest('hex');
   const seen = () => fs.readFileSync(path.join(instance.workspace, 'profile.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
+  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far \u05e2\u05e0\u05df', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
   const a = await agent(t, instance, { profile: profile.id, model: 'glm-5.3' });
   const started = async (args) => {
     const before = seen().length, made = await a.tool('open_chat', { text: 'hello', ...args });
@@ -640,8 +675,8 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   assert.deepEqual([moved.error, moved.field], ['request-refused', 'model'], JSON.stringify(moved));
   // list_providers: what an agent may name as provider. Of a profile its id, name and models, never its address or key.
   const listed = await a.tool('list_providers');
-  assert.deepEqual(listed.providers.map((p) => p.provider), ['claude', 'codex', 'profile:' + profile.id], JSON.stringify(listed));
-  assert.deepEqual(listed.providers[2], { provider: 'profile:' + profile.id, name: 'Far Cloud', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
+  assert.deepEqual(listed.providers.map((p) => p.provider), ['claude', 'codex', 'agy', 'profile:' + profile.id], JSON.stringify(listed));
+  assert.deepEqual(listed.providers[3], { provider: 'profile:' + profile.id, name: 'Far \u05e2\u05e0\u05df', models: [{ value: 'glm-5.3', name: 'glm-5.3' }, { value: 'kimi-k3:cloud', name: 'kimi-k3:cloud' }], efforts: listed.providers[0].efforts });
   assert.doesNotMatch(JSON.stringify(listed), /example\.test|sk-profile|baseUrl|secret/, 'list_providers told an agent a profile\'s address or key');
   // O141 review 9: a profile chat spends its service, not the Claude plan, so list_chats gives its workers no plan.
   const plans = (await a.tool('list_chats')).chats.map((c) => c.plan);
@@ -653,6 +688,14 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   assert.match(none.detail, new RegExp('Allowed provider: profile:' + profile.id + '\\.'), none.detail);
   assert.equal((await a.tool('open_chat', { text: 'hello', provider: 'profile:' })).error, 'request-refused');
   assert.equal((await rows(instance)).length, 4);
+  // Review 695 r3 #2: the approval quotes the profile's name (right-to-left letters here) and the mode, each on its own.
+  await call(instance, '/file-protection', 'POST', { on: true });
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  const asking = a.tool('open_chat', { text: 'hello', title: 'Rtl' });
+  const q = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', at);
+  assert.match(q.hit.data.toolCall.title, /^P9 Delegate: start a "Far \\u\{5e2\}\\u\{5e0\}\\u\{5df\}" worker "Rtl" in mode "[\x20-\x7e]+"\. Its task: "hello"$/, q.hit.data.toolCall.title);
+  await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: q.hit.data.request, answer: { optionId: 'reject' } });
+  assert.equal((await asking).error, 'not-allowed');
   console.log('PASS Delegate list_providers: claude, codex and the profile by id, name and models with no address or key; open_chat took profile:<id>, refused an unknown profile by field and made nothing');
   console.log('PASS Delegate profile: the worker got the profile\'s address, key and the parent\'s model, named or not; another listed model and one outside the profile were refused');
 });
@@ -663,7 +706,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   // No project: the parent, its worker and a chat that is neither.
   const a = await agent(t, instance), other = await agent(t, instance);
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
   const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
   const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
@@ -701,7 +744,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   await until(instance, (event) => event.conversation === a.conversation && event.data?.content?.text?.startsWith('model:'));
   await quiet(a.conversation);
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(replies.filter((x) => x === 'note:review is done').length, 1, 'a waiting note was sent twice');
+  assert.equal(replies.join('').split('note:review is done').length - 1, 1, 'a waiting note was sent twice'); // a reply run is one event
   assert.ok(replies.at(-1).startsWith('model:'), replies.at(-1));
   // A parent notes its worker; a chat that is neither parent, worker nor in the same project reaches nothing.
   assert.equal((await a.tool('send_chat', { chat: kid.conversation, text: 'thanks', when: 'note' })).sent, 'as a note: it reads it with its next message');
@@ -709,7 +752,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   assert.deepEqual(await kid.tool('send_chat', { chat: other.conversation, text: 'hello', when: 'note' }), { error: 'chat-not-found' });
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'x'.repeat(20001), when: 'note' })).error, 'request-refused');
   // A prompt the agent refuses does not use up the waiting note: the next prompt carries it.
-  const heard = async () => (await events(instance, kid.conversation)).filter((e) => e.data?.content?.text === 'note:thanks').length;
+  const heard = async () => (await events(instance, kid.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string').join('').split('note:thanks').length - 1; // a reply run is one event
   await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'auth-required', mode: 'Plan' });
   await until(instance, (event) => event.conversation === kid.conversation && event.type === 'error');
   await quiet(kid.conversation);
@@ -724,7 +767,7 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const a = await agent(t, instance, { project }), u = await agent(t, instance, { project });
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const sentTo = async (id) => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text);
   // The sender is in Plan; the other chat of its project is mid-turn in Auto.
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
@@ -937,13 +980,15 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   const mark = (await call(instance, '/chat/events?after=0')).body.cursor;
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'hello again' });
   const got = await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', mark);
-  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).filter((x) => x.startsWith('note:'));
-  assert.deepEqual(said, [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x), 'the waiting notes after a restart were not the newest 20 in order');
+  // O335: the replies to the notes are stored as one run, so the check reads their joined text.
+  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).join('');
+  const want = [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x);
+  assert.ok(said.includes(want.join('')) && said.match(/note:/g).length === want.length, 'the waiting notes after a restart were not the newest 20 in order: ' + said);
   assert.equal((await events(instance, made.chat)).filter((e) => e.cursor > mark && e.type === 'user').length, 1);
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'and again' });
   await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', got.cursor);
   const all = (await events(instance, made.chat)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(all.filter((x) => x === 'note:kept 20').length, 1, 'a waiting note went twice');
+  assert.equal(all.join('').split('note:kept 20').length - 1, 1, 'a waiting note went twice'); // a reply run is one event
   console.log('PASS daemon-5: after a SIGTERM restart the next prompt carried the newest 20 waiting notes in order (kept 2..20, then the one sent after the restart), each once, as notes from their sender');
 });
 
@@ -1268,7 +1313,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // While it answers: its own P9 tools only read (so no second question), and a message sent to it waits and does not
   // pin it in Plan.
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  pending = a.tool('ask_chat', { chat: B, text: 'late' });
+  pending = a.tool('ask_chat', { chat: B, text: 'late gate' });
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.ask, at);
   assert.equal((await b.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('set_rules', { rules: 'x' })).error, 'answer-only');
@@ -1276,6 +1321,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // A narrower chat still sees the helper's own (wide) mode, not the answering turn's Plan, so its message is refused.
   assert.equal((await kid.tool('send_chat', { chat: B, text: 'mode' })).error, 'mode-escalation');
   assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'mode', mode: 'Accept edits' })).body.when, 'queue', 'the user\'s message waits for the answer to end');
+  fs.writeFileSync(path.join(path.resolve(instance.workspace, made.folder), 'late-go'), ''); // B's answer ends only now
   assert.equal((await pending).reply, 'late reply');
   await said(B, 'mode:acceptEdits', at);
 

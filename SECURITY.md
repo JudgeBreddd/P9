@@ -5,8 +5,11 @@ Every request, including HEAD, OPTIONS, unknown routes and WebSocket upgrades, n
 a desktop cookie. HTTP requests require the exact P9 host and origin. Mutating
 requests and upgrades also need a separate CSRF token. Nothing is publicly exempt.
 
-Production does not bind TCP unless Phase 10's opt-in loopback listener is turned on (see
-below); there, passkeys, enrollment, lock, revoke and reset are built. Tailscale deployment
+Production tries to bind one TCP listener of its own: the MCP listener on 127.0.0.1 (IPv4
+loopback, a random port), which serves only `POST /mcp` with a chat's token. If that bind
+fails, the daemon logs it and chats fall back to the stdio relay. Any other TCP needs Phase
+10's opt-in loopback listener (see below); there, passkeys, enrollment, lock, revoke and
+reset are built. Tailscale deployment
 is Phase 11.
 Proxy identity headers and a loopback source address never authenticate a caller.
 
@@ -148,7 +151,23 @@ absolute paths, names starting with a dot (`.obsidian`, `.git`) and links that l
 File protection there as in the workspace. A folder that holds the workspace, the home folder or P9's recovery folder
 is refused. Saves use the same guarded save as workspace files: a note changed on disk since you opened it is never
 overwritten without your say. Rename keeps the note in its folder and refuses a name that exists. The preview shows a
-note's HTML, links and images as text. A paired phone has the same access to the folder as the desktop.
+note's HTML, links and images as text. A paired phone has the same access to the folder as the desktop, except for the
+two writes below.
+
+A section's Quick note folder can also take one file of any type (`POST /mission/notes/attach`): a photo, a PDF, a
+document, an archive, a script or a page, kept as its bytes, at most 8 MiB. P9 checks the name, not the content: one
+name directly in that folder, not hidden, no control or reserved characters, not a name Windows keeps for a device
+(CON, NUL, COM1, CONIN$, ...) and not ending in a dot or space, and not a name File protection keeps. An existing name is
+refused, never replaced, and the file is never made executable on Linux or macOS. P9 never runs a kept file or shows it
+as a page: the file view reads it as text, and only image bytes are drawn as an image. On Windows a kept `.exe` is still
+an `.exe` to the file manager, as a downloaded one is. A folder list with `archive` can move one file it lists into that
+subfolder and back (`POST /mission/folder/archive`), never over a name: on Linux one `renameat2` with
+`RENAME_NOREPLACE` between the two opened folders, each first checked to still be its path in the root, so the move is
+atomic and a file swapped in meanwhile is put back where it was if that name is still free (if not, the move is refused and the swapped file stays in the archive folder, a known gap left for a follow-up). Only a file directly in the list's folder archives (the
+list marks those `archive: true`), and a file comes back only if it passes the same pattern and `match` line. A Quick
+note file or an archive move into a named root needs the root as `allow_folder` saved it, still its own real path, with
+no part of it a name File protection keeps; and neither touches the space or registry while File protection is on. The
+attach route has its own body limit, the 8 MiB file as base64 plus 4 KiB. Both are desktop only: a paired phone gets 403.
 Chat Focus has a separate read-only exception for a validated In P9 project's files (threat model row MC-18).
 
 ## Mission pages with other schemes
@@ -160,12 +179,14 @@ is trusted as you chose.
 
 ## P9 MCP server
 
-The agent in each of P9's chats gets a `p9` MCP server (threat model row 33). It reaches the daemon only through the
-desktop socket or pipe with a random token for that chat, which dies when the chat stops; the phone listener has no
-`/mcp` route. An agent in a P9 chat can change Mission buttons only while you let it edit files (not under the agent
+The agent in each of P9's chats gets a `p9` MCP server (threat model row 33), with a random token for that chat, which
+dies when the chat stops. An agent that takes HTTP MCP (Claude and Codex) calls the daemon's MCP listener itself: it is
+bound to 127.0.0.1 on a free port, serves only `/mcp`, needs the chat's token, and refuses any request that carries an
+Origin header, so a web page cannot use it. Any other agent gets a small relay that reaches the daemon through the
+desktop socket or pipe with the same token. The phone listener has no `/mcp` route. An agent in a P9 chat can change Mission buttons only while you let it edit files (not under the agent
 lock or File protection), never over an edit you made since its last read, and runs nothing without your yes in that
 chat: running a script and answering a needs-you item raise the chat's own approval prompt. An agent that can run
-shell commands can read its relay's token, as it can read the desktop's own connection file.
+shell commands can read its chat's token, as it can read the desktop's own connection file.
 
 The agent can pin text cards above its own chat's composer with `pin_card` and remove them with `unpin_card` (threat model
 row 42). A card is text only, at most 8 KB, and renders like an agent reply: raw HTML shows as text, a link as its text
@@ -245,7 +266,7 @@ belong to their later gates. Static build files are trusted installed applicatio
 The remote listener exists only when the daemon starts with `--remote-port` and
 `--remote-origin` (https, or `http://localhost` / `*.localhost` for tests). It binds
 127.0.0.1 only; `tailscale serve` is the one thing that puts it on the tailnet over HTTPS.
-Without both flags there is no TCP listener at all.
+Without both flags the only TCP listener is the MCP one on 127.0.0.1 (see the top of this file and P9 MCP server above): it serves only `POST /mcp` with a chat's token, and if its bind fails there is none and chats use the relay.
 
 Identity on that port is a per-device passkey (WebAuthn, user verification required,
 RP ID = the origin's host). Tailscale identity headers and `X-Forwarded-For` are never
@@ -668,6 +689,19 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   environment). So **the agent and anything it runs in that chat can read the key**. The
   model name, which is not a secret, is in the adapter's environment. Every other chat's
   agent starts exactly as before, with nothing from any profile.
+- **Background plan-usage polling.** The daemon polls plan limits for configured Ollama and
+  OpenRouter accounts using **stored keys only** (`profiles.savedKey`) whenever usage is read:
+  at desktop startup and every minute while the window is visible (`pollUsage`, plus when the
+  window becomes visible again), at phone initialization (`loadUsage`, and every 20 s while
+  the Usage screen is open), when opening Usage, and when an agent calls `plan_usage`. A
+  profile whose key comes from a command is never executed for polling (it shows `key comes
+  from a command; read at chat start only`). Each poll makes at most one HTTPS request with
+  `redirect: 'error'` and sends the bearer key only to its account's exact fixed origin:
+  `https://ollama.com/api/balance` for a profile whose base URL origin is `https://ollama.com`,
+  and `https://openrouter.ai/api/v1/key` for a profile whose base URL origin is
+  `https://openrouter.ai`. Profiles on any other host, subdomain, scheme, or port never supply
+  a key to background polling. Errors are reduced to fixed categories (`http <status>`,
+  `timeout`, `bad response`, `network`) before logging or storing.
 - **Where P9 never puts the key.** The page, the phone, the ledger, a transcript event, the
   daemon's log, telemetry, the memory engine, Send to remote, an export. A profile chat
   cannot be sent to a remote: it is refused with the reason, because the key does not travel.
@@ -686,8 +720,11 @@ Settings on the desktop. P9 ships no preset and no key. Codex chats have no prof
   encrypted", since the key then crosses that network in the clear.
 - **Signed in to Claude as well.** A profile chat uses the profile, not your Claude sign-in
   (seen once, 2026-11-11, bundled adapter 0.106.0). Your other Claude chats are unaffected.
-  A profile chat is left out of the Claude usage rows: it does not spend that plan. list_chats
-  gives it no plan either, so a sprint lead's usage watch never holds it for the Claude plan.
+  A profile chat is left out of the Claude usage rows: it does not spend that plan. `list_chats`
+  reports a cloud pool (`ollama` or `openrouter`) only when the profile uses that service's exact
+  HTTPS origin and its key matches the tracked Usage row; local, keyless, or other-key profiles
+  report `plan: null`, so a sprint lead's usage watch never holds them for Claude's or another
+  key's plan.
 - **What the agent can do with it.** Read it and use it, as above: it is in the agent's
   environment for the whole chat. The agent's own setting that strips such keys from the
   commands it runs was tried (2026-11-11) and not used: it needs extra programs installed,
@@ -1730,6 +1767,50 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   open. Closing the preview ends the relay and every connection it carried, at both ends. Windows has no remote preview
   yet: its tunnel forwards over loopback ports any local process could reach for the whole connection, so it carries no
   `pv.sock` and the panel says so. A server from before the preview has no `pv.sock`; the panel says so.
+- **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only (a project id passed as an argument is
+  ignored): its macros, whether each changed outside P9, and that chat's latest runs. Both come back through explicit field
+  lists, so a field the store gains later is not handed out unlisted. A macro keeps its command or prompt text, so the
+  agent knows what it does. A run is metadata only (id, macro, name, trigger, state, why, exit code, start and end
+  times): its output tail is withheld, since command output can hold secrets, and so are its tmux session and pane. A
+  chat moved to another project while the macros were read gets `project-changed` and no macros. It only reads, so it is
+  allowed while the agent lock is on and during peer help.
+  An approval's text, on the desktop and the phone, is shown with its
+  spaces kept, so a quoted argument reads as it will run.
+- **Agent tools (S4, PR6b).** `add_macro` and `run_macro` act on the calling chat's project only and are refused while
+  the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: the user allows each run in the
+  chat first unless the chat is Unrestricted. The approval shows the name, the project, the folder it runs in (and the
+  project folder it gets as `P9_PROJECT_FOLDER` when that differs), the whole command, the preview URL and every switch;
+  one over 5000 characters is refused, never cut (in Unrestricted, where nothing is shown, it runs). Each value is JSON-quoted and every character outside printable ASCII
+  (0x20 to 0x7E) is shown as a `\u{hex}` escape: an allowlist, so no control, format, joining or right-to-left
+  character can hide or reorder what the user reads. Non-English names and paths show escaped; only the display
+  changes, never what runs. `run_script` (its id, title and arguments), `answer_needs_you` (the item name and the
+  answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, agent or profile, mode, folder and task), `answer_chat`
+  (the answer, the chat and the whole of what its approval asks: one too long to show in full, or longer than the 2000
+  characters P9 keeps of it, is refused unless the chat is Unrestricted, and the user answers it in the worker), sprint
+  Start and Close (the sprint's name, each role's name, profile, model and effort, each quoted on its own) and every
+  sprint script approval (each script's name, chat and command) use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
+  Unrestricted mode and never asks. It takes only the fields it lists, checks the macro with the store's own rules
+  (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
+  role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet
+  (that comes with the card's redesign), and trusted like any P9 save, so its settle hook runs (owner's choice,
+  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; P9 does not open a preview on a run
+  yet, and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
+  end of its output. Its run is stored with trigger `agent`.
+- **Where the checks run.** Every macro save and delete, the user's too, publishes in one synchronous step once its
+  file is staged: the request is still allowed (a revoked phone, a cancelled agent call), the add's checks, the file is
+  the one the save read (a hand edit since is kept and the save refused, 409 `macros-file-changed`), then the trust
+  revoke an edit or delete makes, the rename and the trust write, with nothing awaited between them, so a save or delete
+  refused before the revoke (not allowed, the add's checks, a changed file) leaves every approval as it was. A rename that
+  fails after the revoke (a filesystem error) leaves the old entry in place but untrusted: it fails closed: its settle
+  hook stops, and `run_macro`'s approval says it was changed outside P9, until it is saved in P9 again. The file check is a stat (device, inode, size and times): it catches a
+  change made up to that stat. Another program that writes `macros.json` between the stat and the rename is not caught
+  and its write is replaced; P9's own saves are one at a time, so this is only an outside writer racing the rename. A run is checked at its claim, after an async reread of
+  `macros.json` (a hand edit leaves the trust hash alone, so the file itself is read; a card run refuses one too, 409
+  `macro-changed`). For an agent the chat must still be in the project the user saw, run in the folders the approval
+  named (a Locate meanwhile refuses it) and the agent lock must be off; an add needs File protection still off, and a
+  run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it and acts on
+  nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
+  entry holds then.
 
 ## Repository checks
 

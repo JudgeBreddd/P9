@@ -47,17 +47,24 @@ export function createProfiles(directory) {
       return shown(next);
     },
     remove(id) { const before = all.length; all = all.filter((x) => x.id !== id); if (all.length === before) return false; write(); return true; },
+    // Stored key only, for background usage polling: never runs a command.
+    savedKey(id) { const p = all.find((x) => x.id === id); return p?.key || null; },
     // The key for one chat start: the saved one, or the first line the command prints (no shell, the allow-list
     // environment, 10 s). Rejects with a message that never holds the key or the command's output.
     secret(id) {
+      return this.credentials(id).then((c) => c.key);
+    },
+    // Atomic snapshot for chat start: captures baseUrl, models and resolves the key from the same profile record.
+    credentials(id) {
       const p = all.find((x) => x.id === id);
       if (!p) return Promise.reject(new Error('profile-gone'));
-      if (p.key) return Promise.resolve(p.key);
+      const baseUrl = p.baseUrl, models = [...p.models];
+      if (p.key) return Promise.resolve({ baseUrl, models, key: p.key });
       if (!p.command) return Promise.reject(new Error('profile-no-key'));
       const argv = p.command.split(/\s+/); // ponytail: split on spaces, no quoting; a path with a space needs a wrapper script
       return new Promise((resolve, reject) => execFile(argv[0], argv.slice(1), { env: childEnv(), timeout: 10000, maxBuffer: 65536, shell: false, windowsHide: true }, (error, stdout) => {
         const key = error ? '' : String(stdout).split(/\r?\n/)[0].trim();
-        key && key.length <= 500 && !/\s/.test(key) ? resolve(key) : reject(new Error('profile-command-failed'));
+        key && key.length <= 500 && !/\s/.test(key) ? resolve({ baseUrl, models, key }) : reject(new Error('profile-command-failed'));
       }));
     },
   };

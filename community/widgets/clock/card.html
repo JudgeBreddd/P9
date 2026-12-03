@@ -1,0 +1,18 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; display: grid; place-items: center; min-height: 120px; text-align: center; }
+  .t { font-size: 48px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .d { margin-top: 8px; font-size: 13px; opacity: 0.7; }
+</style>
+<div><div class="t" id="t">--:--</div><div class="d" id="d"></div></div>
+<script>
+  // No data: the time comes from the device, so this widget works in any space.
+  const tick = () => {
+    const now = new Date();
+    document.getElementById('t').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    document.getElementById('d').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  };
+  tick();
+  setInterval(tick, 15000);
+</script>

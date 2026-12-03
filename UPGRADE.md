@@ -5,6 +5,9 @@
 - **Open chats change order once.** The sidebar now keeps open chats in the order you opened them. On the first launch
   after the update nothing is saved yet, so your open chats go from newest first to oldest first, one time. After that
   they stay where they are.
+- **A source checkout: move a private root `AGENTS.md` or `CLAUDE.md` aside before you pull.** The repository now
+  tracks both files at its root (the shared build rules). Git replaces an ignored local file of the same name when
+  it updates, so copy yours somewhere else first. Copies in subfolders stay ignored.
 
 ## To 0.1.8 (beta)
 

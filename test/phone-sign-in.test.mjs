@@ -72,6 +72,9 @@ test('P9: the phone signs in to Claude and Codex; only a vendor page and a code-
   await page.waitForTimeout(2500);
   const state = await page.evaluate(async () => (await fetch('/phone/sign-in')).json());
   assert.deepEqual(state.codex, { signedIn: false, running: true, url: null, code: null, unsupported: false, exit: null });
+  // Review 670 #10: AGY signs in only in its own program: a card that says how, with no button.
+  assert.deepEqual(state.agy, { signedIn: false, external: true, name: 'AGY', how: 'Sign in once in a terminal by running agy with your Google account.' });
+  assert.deepEqual([await card('agy').getByText('Not signed in').count(), await card('agy').locator('button').count()], [1, 0]);
   assert.equal(await card('codex').locator('a').count(), 0);
   await card('codex').getByRole('button', { name: 'Cancel' }).click();
 

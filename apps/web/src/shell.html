@@ -26,6 +26,7 @@
         <button id="rChat" data-focus-btn="chat" title="Chat Focus (Ctrl 1)" aria-pressed="true"><span>Chat</span></button>
         <button id="rDev" data-focus-btn="dev" title="Dev Focus (Ctrl 2)" aria-pressed="false"><span>Dev</span></button>
         <button id="rMission" data-focus-btn="mission" title="Mission Control (Ctrl 3)" aria-pressed="false"><span>Mission</span></button>
+        <button id="rBento" data-focus-btn="bento" title="Bento: widget board (Ctrl 4)" aria-pressed="false" hidden><span>Bento</span></button>
       </div></div>
       <div class="p-find"><label class="find"><input id="navQ" placeholder="Search" aria-label="Search projects and chats" autocomplete="off"></label><button data-slot="button" data-variant="ghost" data-size="icon-sm" id="stripSearch" title="Jump to a chat or project (Ctrl K)" aria-label="Jump to a chat or project"></button></div>
       <div class="acts"><button id="newBtn" title="New chat"><span>New chat</span></button></div>
@@ -57,6 +58,7 @@
           <main class="editor" id="devMain"></main>
         </section>
         <section class="fpane" id="fMission" data-focus="mission" aria-label="Mission Control" inert></section>
+        <section class="fpane k9-pane" id="fBento" data-focus="bento" aria-label="Bento" inert></section>
       </div>
       <aside class="side" id="side" hidden aria-label="Side panel">
         <div class="handle-v" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize side panel (arrow keys)"></div>

@@ -452,7 +452,9 @@ the launcher and those copies; the rest of your state in `%LOCALAPPDATA%\P9` sta
 
 A source checkout never updates itself:
 
-- **Update:** `git pull && pnpm install --frozen-lockfile && pnpm build`, then
+- **Update:** first move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository
+  tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](UPGRADE.md)). Then
+  `git pull && pnpm install --frozen-lockfile && pnpm build`, then
   `systemctl --user restart p9-foundation`. Before a new build changes the state database, it copies
   the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
 - **Roll back:** stop the daemon, check out the older version, then run

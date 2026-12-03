@@ -32,13 +32,17 @@ export const LOOSEST = {};
 // that daemon is this computer's). Only then may they change what that daemon enforces (Unrestricted, the warnings):
 // a desktop on a remote starts from this computer's catalog, which the remote's may not match.
 export const CATALOG = { ours: false };
+// Review 670 #7: agents whose chats cannot move to a server (GET /agents' moves: false; an older daemon names none, all move).
+export const NO_MOVE = new Set();
 export const fillAgents = (agents, ours = true) => {
   CATALOG.ours = ours;
   for (const t of [modes, AUTO, LOOSE, LOOSEST]) for (const k in t) delete t[k];
+  NO_MOVE.clear();
   for (const a of agents) {
     const all = a.modes ?? []; // an older server's GET /agents names none: no modes offered, nothing thrown
     modes[a.id] = all.map((m) => m.name);
-    if (a.auto) AUTO[a.id] = a.auto;
+    if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
+    if (a.moves === false) NO_MOVE.add(a.id);
     for (const m of all) if (m.tier === 4) { LOOSEST[a.id] = m.name;
       LOOSE[m.name] ??= LOOSE_SAID[m.name] ?? (a.short || a.name) + ' acts without asking first: it can run any command and change any file it can reach.'; }
   }

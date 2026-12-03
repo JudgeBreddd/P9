@@ -230,9 +230,12 @@ async function preserveDraft(root, recovery, record) {
 
 // A new file only (Mission's New idea): the name must not exist (O_EXCL / FILE_CREATE), so it never replaces anything,
 // and the parent walk is the same no-symlink walk as resolveSafe. A failed write removes the half-written file.
+// A Buffer is written as it is (Mission's Quick note files: the caller checked its name and size).
 export async function createFile(root, relative, content) {
-  if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');
-  textFrom(Buffer.from(content));
+  if (!Buffer.isBuffer(content)) {
+    if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');
+    textFrom(Buffer.from(content));
+  }
   const parts = partsFor(relative, root), canonicalRoot = path.resolve(root);
   if (win) {
     // Windows deletes through the handle it created, so the cleanup can only remove its own file.
@@ -315,6 +318,52 @@ export async function renameFile(root, relative, name) {
   } finally { await safe.close(); }
 }
 
+// Linux's renameat2 with RENAME_NOREPLACE (review #659 1): one atomic move between two open folders that fails with EEXIST
+// rather than replace a name. Loaded on first use through node:ffi, as win32.mjs loads its calls (glibc's libc.so.6).
+let libc;
+async function renameNoReplace(fromFolder, from, toFolder, to) {
+  libc ??= await quietFfi(async () => process.getBuiltinModule('node:ffi').dlopen('libc.so.6', {
+    renameat2: { return: 'int32', arguments: ['int32', 'buffer', 'int32', 'buffer', 'uint32'] },
+    __errno_location: { return: 'pointer', arguments: [] },
+  }).functions);
+  const name = (text) => Buffer.from(text + '\0');
+  if (libc.renameat2(fromFolder.fd, name(from), toFolder.fd, name(to), 1 /* RENAME_NOREPLACE */) === 0) return;
+  const errno = process.getBuiltinModule('node:ffi').getInt32(libc.__errno_location());
+  const code = Object.keys(os.constants.errno).find((key) => os.constants.errno[key] === errno) ?? 'EIO';
+  throw Object.assign(new Error('renameat2: ' + code), { code, errno });
+}
+
+// A file moved into another folder of the same root (Mission folder archive), never over a name that exists. Linux: one
+// renameat2(RENAME_NOREPLACE) between the two opened folders, each checked first to still be its path in the root, so a
+// file swapped in at the old name is moved, never deleted, and a crash leaves one name. Windows renames into that folder's handle.
+export async function moveFile(root, relative, to) {
+  const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
+  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
+  // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
+  const safe = await resolveSafe(root, relative, Infinity), handles = [];
+  try {
+    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    handles.push(parent);
+    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
+    for (const part of toParts.slice(0, -1)) {
+      parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      handles.push(parent);
+    }
+    // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
+    if (await realpath(`/proc/self/fd/${safe.parent.fd}`) !== path.join(canonicalRoot, ...parts.slice(0, -1))
+      || await realpath(`/proc/self/fd/${parent.fd}`) !== path.join(canonicalRoot, ...toParts.slice(0, -1))) throw new Error('path-changed');
+    if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
+    await renameNoReplace(safe.parent, parts.at(-1), parent, toParts.at(-1));
+    // A file swapped in at the old name after that check was moved instead: it goes back, never lost, and the move is refused.
+    if ((await lstat(`/proc/self/fd/${parent.fd}/${toParts.at(-1)}`)).ino !== safe.stat.ino) {
+      await renameNoReplace(parent, toParts.at(-1), safe.parent, parts.at(-1));
+      throw new Error('path-changed');
+    }
+    await parent.sync();
+    await safe.parent.sync();
+  } finally { await Promise.all(handles.map((handle) => handle.close())); await safe.close(); }
+}
+
 const pending = new Map();
 export async function drainSaves() {
   await Promise.all(pending.values());
@@ -325,7 +374,9 @@ function isPathConflict(error) {
     || ['unsafe-file', 'path-changed', 'binary-or-oversize'].includes(error.message);
 }
 
-export async function guardedSave(root, relative, expectedHash, content, recovery) {
+// ready (optional): run after any earlier save of the same file finishes and right before this one starts; it throws to
+// cancel, so a caller gone while it waited in line (a revoked device, a dropped agent call) writes nothing.
+export async function guardedSave(root, relative, expectedHash, content, recovery, ready) {
   if (typeof content !== 'string' || typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('invalid-save');
   if (!content.isWellFormed()) throw new Error('invalid-save');
   textFrom(Buffer.from(content));
@@ -333,7 +384,7 @@ export async function guardedSave(root, relative, expectedHash, content, recover
   // The daemon supplies its canonical startup root; do not follow a later root swap.
   const canonicalRoot = path.resolve(root);
   const key = path.join(canonicalRoot, relative);
-  const operation = (pending.get(key) ?? Promise.resolve()).then(() => save(canonicalRoot, relative, expectedHash, content, recovery));
+  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery); });
   const settled = operation.catch(() => {});
   pending.set(key, settled);
   try { return await operation; }

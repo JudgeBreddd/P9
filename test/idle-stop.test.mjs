@@ -1,0 +1,92 @@
+// #646: Settings > Chats, "Stop idle chats after" (apps/server/idle-stop.mjs). The check runs every 5 minutes and on a
+// save; here a save runs it. Chats are made idle by moving their events back in the store.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
+
+test('#646: a save stops the running chats idle past the set minutes, quietly, and leaves the ones in use, waiting, with a background task or a running worker; a message resumes one', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const said = async (id, text, type = 'turn-end') => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); for (let i = 0; i < 300 && !(await has(id, type)); i += 1) await pause(100); assert.ok(await has(id, type), `${text}: no ${type}`); };
+  const age = (id, hours = 3) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
+  const state = async (id) => { const s = (await rows(instance)).find((c) => c.id === id).state; return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; };
+  const settled = async (ids) => { for (let i = 0; i < 100 && (await Promise.all(ids.map(state))).includes('stopping'); i += 1) await pause(100); return Promise.all(ids.map(state)); };
+
+  // The setting: 61 minutes until set, only the listed minutes are taken, and Never stops nothing.
+  const first = await call(instance, '/idle-stop');
+  assert.deepEqual([first.status, first.body.minutes, first.body.choices], [200, 61, [0, 61, 120, 240, 1440]], JSON.stringify(first.body));
+  for (const body of [{ minutes: 5 }, { minutes: '61' }, { minutes: 61, all: true }, {}, [61]]) assert.equal((await call(instance, '/idle-stop', 'POST', body)).status, 400, JSON.stringify(body));
+
+  const old = await make(), fresh = await make(), waiting = await make(), bg = await make();
+  for (const id of [old, fresh]) await said(id, 'hello');
+  await said(waiting, 'ask', 'question');
+  await said(bg, 'bg-hold');
+  // Codex sends no background-task marks, so its chats are left to run.
+  const codex = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await said(codex, 'hello');
+  // A chat and the worker its agent opened, both idle: they stop together.
+  const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  for (const id of [parent, child]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
+  // A worker idle past the minutes under a lead used just now: they count as one, so the worker keeps its place.
+  const b = await agent(t, instance), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
+  for (const id of [lead, kept]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
+  // A sprint worker (opened with an item) and its lead, both idle: kept, so Sprint View keeps its buttons.
+  const sp = await agent(t, instance), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
+  assert.ok(sWorker, 'no sprint worker');
+  for (const id of [sLead, sWorker]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
+  for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker]) age(id);
+
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).body.stopped, 0);
+  assert.equal(await state(old), 'live', 'Never stopped a chat');
+
+  const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
+  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 3], JSON.stringify(saved.body));
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  // The next check finds nothing new.
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
+  assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');
+
+  // A message into a stopped chat resumes it where it left off.
+  const before = (await events(instance, old)).length;
+  await said(old, 'again', 'resumed');
+  for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
+  assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
+  console.log('PASS #646: 3 of 11 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead a Codex chat and a sprint ran on; a message resumed one');
+});
+
+test('#646: archiving a chat stops its agent once it is idle, at once or at its turn\'s end, never mid-turn, with the setting at Never too; a message resumes it', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).status, 200); // archived counts as unused whatever the setting
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
+  const until = async (id, want) => { for (let i = 0; i < 100 && (await state(id)) !== want; i += 1) await pause(100); return state(id); };
+  const idle = await make(), busy = await make();
+  await call(instance, `/chat/${idle}/prompt`, 'POST', { text: 'hello' });
+  for (let i = 0; i < 300 && !(await has(idle, 'turn-end')); i += 1) await pause(100);
+  await call(instance, `/chat/${busy}/prompt`, 'POST', { text: 'gate' });
+  for (let i = 0; i < 300 && !(await has(busy, 'update')); i += 1) await pause(100);
+  // Idle: stopped as soon as it is archived.
+  assert.equal((await call(instance, `/chat/${idle}/archive`, 'POST', { archived: true })).status, 200);
+  assert.equal(await until(idle, 'stopped'), 'stopped', 'an idle archived chat stops');
+  // Mid-turn: archived, its turn runs on; at the turn's end it stops.
+  assert.equal((await call(instance, `/chat/${busy}/archive`, 'POST', { archived: true })).status, 200);
+  await pause(1500);
+  assert.equal(await state(busy), 'turn', 'a turn is never cut by an archive');
+  assert.equal(await has(busy, 'turn-end'), false);
+  fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  assert.equal(await until(busy, 'stopped'), 'stopped', 'stopped at its turn\'s end');
+  assert.ok(!(await events(instance, busy)).some((e) => e.type === 'turn-end' && e.data?.stopReason === 'cancelled'), 'the turn ended on its own');
+  // Brought back, a message resumes it.
+  assert.equal((await call(instance, `/chat/${idle}/archive`, 'POST', { archived: false })).status, 200);
+  assert.equal((await call(instance, `/chat/${idle}/prompt`, 'POST', { text: 'again' })).status, 202);
+  for (let i = 0; i < 300 && !(await has(idle, 'resumed')); i += 1) await pause(100);
+  assert.ok(await has(idle, 'resumed'), 'resumed after unarchive');
+  console.log('PASS #646 archive: an idle archived chat stopped at once, a busy one at its turn\'s end with its turn whole, both under Never; a message resumed one');
+});

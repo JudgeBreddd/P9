@@ -7,10 +7,10 @@ import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, renameFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, renameFile, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
-import { ID, web, problem, unknownFields, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf } from './mission-fields.mjs';
+import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf, portableName } from './mission-fields.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -126,7 +126,12 @@ export function parseSpace(text) {
   const space = JSON.parse(stripBom(text));
   if (!space || typeof space !== 'object' || !Array.isArray(space.sections)) throw new Error('invalid-space');
   const result = { sections: [], invalid: [] };
-  for (const detail of unknownFields(space, { sections: true }, 'the space')) result.invalid.push({ kind: 'space', reason: 'unknown-field', detail });
+  for (const detail of unknownFields(space, { sections: true, board: true }, 'the space')) result.invalid.push({ kind: 'space', reason: 'unknown-field', detail });
+  // The Bento board (#661): a bad one is named and left out, so Bento keeps the layout it has in the browser.
+  if (space.board !== undefined && space.board !== null) {
+    const detail = boardProblem(space.board);
+    if (detail) result.invalid.push({ kind: 'space', reason: 'malformed-board', detail }); else result.board = space.board;
+  }
   const ids = new Set();
   withIds(space.sections).forEach((section, index) => {
     const wrong = problem(section, SECTION);
@@ -200,6 +205,8 @@ export function draftAt(drafts, name) {
 // The space file a name points at (W-A): a scratch space by name, else ("" or absent) the main space. Mission draws
 // settings.space_name's, and every MCP default and the edit form use the same one, so what they read is what is shown.
 export const spaceFile = (settings, drafts, name = settings.space_name) => (name ? draftAt(drafts, name) : settings.space);
+// #667 r2: which file a board came from, without sending its path: a Main draft never follows the user into another Main file.
+export const fileId = (file) => (file ? createHash('sha256').update(String(file)).digest('hex').slice(0, 16) : null);
 // The scratch spaces there are, by name; a file whose name fails the rule is not one.
 export async function draftNames(drafts) {
   if (!drafts) return [];
@@ -218,7 +225,7 @@ export function combine(reg, space) {
   const sections = space.sections.map((section) => ({ ...section, logs: section.logs.filter((log) => logs.has(log)), folders: section.folders.filter((folder) => folders.has(folder)),
     ...(section.checklists ? { checklists: section.checklists.filter((item) => folders.has(item)) } : {}),
     ...(section.data ? { data: section.data.filter((tile) => logs.has(tile)) } : {}), ...(section.cards ? { cards: section.cards.filter((card) => logs.has(card)) } : {}) }));
-  return { ...reg, scripts, invalid, space: sections };
+  return { ...reg, scripts, invalid, space: sections, board: space.board ?? null };
 }
 
 // Every record sharing an ID with another is dropped and reported, as parseRegistry does within one kind.
@@ -262,6 +269,16 @@ export function argRefusal(item, arg, index) {
   if (target === 'ssh' && !SSH_WORD.test(arg)) return name + ' may use only letters, digits and . @ % + = : , / -';
 }
 
+// One folder, as two absolute paths: Windows paths are compared without case (C:\Users and c:\users are one folder).
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+// Review #659 round 4: a list's archive folder as it is spelled on disk. The exact name wins; else (Windows) the one folder
+// matching without case, so _archive in the space finds an existing _Archive. A folder that is case-sensitive (NTFS allows
+// it per folder) holding both keeps the other one a normal subfolder. Round 5: two folders matching without case and neither
+// exact is ambiguous, and the configured name is used (no wrong folder is picked). None there: the configured name.
+const archiveFolder = (entries, archive) => {
+  const dirs = entries.filter((entry) => entry.dir), loose = dirs.filter((entry) => samePath(entry.name, archive));
+  return dirs.find((entry) => entry.name === archive)?.name ?? (loose.length === 1 ? loose[0].name : archive);
+};
 export const inside = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // A folder P9 reaches outside the workspace (notes, threat model row 34; the Dev Focus root, row 41). One that holds the
 // workspace, the recovery folder, the home folder or one of `also` (a drive root holds them all), or sits inside recovery or
@@ -276,7 +293,10 @@ export async function rootRefused(root, { workspace, recovery, also = [], loose 
 // allowed: the file holding the user's Allow answers for data tiles (threat model row 70), beside settings.json; none keeps them in memory.
 // loose: Unrestricted mode, asked at each use (server.mjs passes chat.loose()).
 // lastRuns: the file holding each script's last run (O237), beside settings.json; none keeps them in memory.
-export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false }) {
+// Quick note's file limit; server.mjs sizes the attach route's body limit from it (review #659 5).
+export const ATTACH_LIMIT = 8 * 1024 * 1024;
+// configReadOnly: server.mjs's File protection rule for the space and script registry (a workspace path), so a Mission move or new file never reaches them.
+export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false, configReadOnly = () => false }) {
   // The settings file is read again when it changes (M2); setSettings swaps the parsed value, the next request sees it.
   const setSettings = (next) => { settings = next; plansCache.at = 0; };
   const runs = new Map();
@@ -329,11 +349,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   const parsed = { key: null, settings: null, combined: null };
   async function registry() {
     if (!settings) throw new Error('settings-missing');
+    const at = settings; // #667 r1: the space read and the name sent with it come from one settings, even if the picker switches mid-read
     const regFile = await settingFile('registry', (file) => readFile(workspace, file), { content: '{}', hash: 'none' });
     let spaceText = null, spaceHash = 'none';
     // The space picker's scratch space (settings.space_name) is shown instead of the main one; the main file is not read then.
-    const file = spaceFile(settings, drafts);
-    if (file || settings.space_name) {
+    const file = spaceFile(at, drafts);
+    if (file || at.space_name) {
       try { ({ content: spaceText, hash: spaceHash } = await readFile(...spaceAt(workspace, file))); }
       catch { spaceText = null; spaceHash = 'unreadable'; }
     }
@@ -347,7 +368,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       Object.assign(parsed, { key, settings, combined: combine(reg, space) });
     }
     const combined = parsed.combined;
-    return { ...combined, scripts: await named(combined.scripts), apps: await named(combined.apps) };
+    return { ...combined, spaceName: at.space_name ?? null, spaceId: fileId(file), scripts: await named(combined.scripts), apps: await named(combined.apps) };
   }
   async function queue() {
     const items = [];
@@ -382,6 +403,12 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const reg = await registry(), waiting = await queue(), lasts = await lastOf();
     const strip = ({ id, title, icon, picture, desc = '', group = '', section, args = [], confirm = false, terminal = false, url = '' }) =>
       ({ id, title, ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), desc, group, ...(section ? { section } : {}), args: args.map((arg) => (typeof arg === 'string' ? arg : arg.choices ? { label: arg.label, choices: arg.choices } : arg.label)), confirm, terminal, url });
+    // An app's repo, and its folder (its cwd) as a workspace path for the file view: only when that folder is in the workspace.
+    const appOf = (record) => {
+      const where = record.cwd === undefined ? '' : path.relative(workspace, path.resolve(root(), record.cwd)).split(path.sep).join('/');
+      const folder = where && inside(workspace, path.resolve(root(), record.cwd)) ? where : '';
+      return { ...strip(record), ...(record.repo ? { repo: record.repo } : {}), ...(folder ? { folder } : {}) };
+    };
     // A button a checklist runs as its Apply is not drawn again as its own row; it still runs by ID through the checklist.
     const applies = new Set(reg.space.flatMap((section) => (section.checklists ?? []).map((item) => item.apply).filter(Boolean)));
     // A card's or data tile's feeder script and a card's title-bar buttons are not rows either; they come marked hidden, so a
@@ -391,17 +418,18 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     // A card file's version (its hash, cut short): an edit to the HTML changes the overview, so an open card draws again.
     const cardV = new Map();
     for (const item of reg.space.flatMap((section) => section.cards ?? [])) cardV.set(item.id, await readFile(workspace, item.html, SPACE).then((file) => file.hash.slice(0, 12), () => ''));
-    return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(strip), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
+    return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(appOf), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
      
       // Every field the parser kept goes to the page as it is (W-F), except a section's buttons (scripts above) and what P9 alone reads: a
       // log's path, a folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
       space: reg.space.map(({ buttons, id, title, text, logs, notes, icon, picture, folders, refs, data, cards, links, checklists, widget, place, quick_note, order, widgets, ...rest }) => ({ ...rest, id, title, text,
         ...(widget ? { widget } : {}), ...(place ? { place } : {}), ...(quick_note ? { quick_note } : {}), ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), ...(order ? { order } : {}), ...(widgets ? { widgets } : {}),
-        logs: logs.map((item) => ({ ...extras(item, LOG), id: item.id, title: item.title })), folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
+        logs: logs.map((item) => ({ ...extras(item, LOG), id: item.id, title: item.title })), folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}), ...(item.archive ? { archive: item.archive } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
         ...(data ? { data: data.map((item) => ({ ...extras(item, DATA), id: item.id, title: item.title, ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),
-      queue: waiting, primary: await primary(), spaceName: settings.space_name ?? null, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
+      board: reg.board ?? null, // #661: Bento's layouts, as the file has them (checked by parseSpace)
+      queue: waiting, primary: await primary(), spaceName: reg.spaceName, spaceId: reg.spaceId, spaces: await draftNames(drafts), mainFile: Boolean(settings.space),
       // A fresh profile (M4): nothing to show, so Mission draws only the onboarding card.
       empty: !settings.space_name && !reg.space.length && !reg.scripts.length && !reg.apps.length && !reg.pages.length && !waiting.length };
   }
@@ -429,6 +457,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // Notes (threat model row 34): a folder named in settings.notes_roots and shown by a space section. Every path is
   // relative to the folder's realpath and goes through packages/files, so links out of it and locked names are refused.
   const refused = { status: 400, error: 'request-refused' };
+  const configFile = (root, relative) => { const full = path.join(root, ...relative.split('/')); return inside(workspace, full) && configReadOnly(path.relative(workspace, full).split(path.sep).join('/')); };
   const fields = (body, keys) => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).sort().join(',') === keys;
   // .md only; a name starting with a dot (.obsidian, .trash, .git, .env) is neither listed nor opened.
   const note = (value) => typeof value === 'string' && value.length <= 1024 && /\.md$/i.test(value) && !value.split('/').some((part) => part.startsWith('.'));
@@ -438,12 +467,16 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return namedRoot(name);
   }
   // A settings.notes_roots folder by its key, as its realpath; refused when it holds the workspace, home or recovery folder.
-  async function namedRoot(name) {
+  // write (review #659 2), for a new file or a move: the folder as saved, which allow_folder saves as its real path, must
+  // still be its own real path, so a root later replaced by a link to another tree takes no write; and no part of it may be
+  // a name File protection keeps (a root that is itself _private or secrets), which the walk below the root never sees.
+  async function namedRoot(name, { write = false } = {}) {
     const folder = settings.notes_roots && Object.hasOwn(settings.notes_roots, name) ? settings.notes_roots[name] : undefined;
     if (!folder) return { status: 404, error: 'unknown-root' };
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     if (await rootRefused(root, { workspace, recovery, loose: loose() })) return { status: 403, error: 'root-refused' };
+    if (write && (!samePath(root, path.resolve(folder)) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
     return { root };
   }
   // ponytail: a breadth-first walk of at most 2,000 folders, 8 deep; the newest 500 notes are sent, with the total found.
@@ -468,12 +501,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   }
   // Folder lists (threat model row M2-a): a space item names a folder in the workspace or a notes root. The walk is
   // listDirectory's (no links, no locked names) with the notes limits; only names and times are read, plus, for match,
-  // the newest FOLDER_MATCHED files through readFile. A file opens only when this walk lists it.
+  // the newest FOLDER_MATCHED files through readFile. A file opens only when this walk lists it, and archive moves only one it lists.
   const FOLDER_MATCHED = 200;
+  // Wall 15: a card's folder is listed under the card's ID, so the card can open its own files and no others.
+  const folderItem = async (id) => (await registry()).space.flatMap((section) => [...section.folders, ...(section.cards ?? []).filter((card) => card.folder).map((card) => ({ ...card.folder, id: card.id }))]).find((folder) => folder.id === id);
   async function folderFiles(id) {
     if (typeof id !== 'string' || !ID.test(id)) return refused;
-    // Wall 15: a card's folder is listed under the card's ID, so the card can open its own files and no others.
-    const item = (await registry()).space.flatMap((section) => [...section.folders, ...(section.cards ?? []).filter((card) => card.folder).map((card) => ({ ...card.folder, id: card.id }))]).find((folder) => folder.id === id);
+    const item = await folderItem(id);
     if (!item) return { status: 404, error: 'unknown-id' };
     const target = item.root ? await namedRoot(item.root) : { root: workspace };
     if (target.error) return target;
@@ -482,11 +516,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       const folder = folders.shift();
       let entries;
       try { entries = await listDirectory(target.root, folder, SPACE); } catch { if (folder === base) return { status: 404, error: 'not-found' }; continue; }
+      const skip = folder === base && item.archive ? archiveFolder(entries, item.archive) : null;
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
-        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH) folders.push(relative); }
-        else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs });
+        // A list's own archive folder is not walked: an archived file leaves the list.
+        if (entry.dir) { if (item.recursive && relative.split('/').length - depth < NOTES_DEPTH && entry.name !== skip) folders.push(relative); }
+        else if (wildcard(item.pattern ?? '*', entry.name)) files.push({ path: relative, name: relative.slice(base ? base.length + 1 : 0), modified: entry.mtimeMs, ...(item.archive && folder === base ? { archive: true } : {}) });
       }
     }
     files.sort((a, b) => b.modified - a.modified);
@@ -504,6 +540,56 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   async function folderList(id) {
     const { root, ...list } = await folderFiles(id);
     return list;
+  }
+  // Folder archive: a folder list with archive moves one file listed directly in its folder into that subfolder;
+  // back: true moves a file directly in the subfolder back. Either way a name already there is refused (409), never replaced.
+  // Review #659 7, one rule both ways: only a file directly in the folder or the subfolder, passing the list's pattern and
+  // match (a recursive list's nested files are listed without archive: true, so a page shows no Archive on them).
+  async function folderArchive(body) {
+    if (!(fields(body, 'id,path') || (fields(body, 'back,id,path') && body.back === true)) || typeof body.path !== 'string' || body.path.length > 1024) return refused;
+    if (typeof body.id !== 'string' || !ID.test(body.id)) return refused;
+    const item = await folderItem(body.id);
+    if (!item) return { status: 404, error: 'unknown-id' };
+    if (!item.archive) return { status: 403, error: 'no-archive' };
+    const base = item.path ?? '', name = path.posix.basename(body.path), inBase = (folder) => (base ? base + '/' : '') + folder;
+    if (!samePath(path.posix.dirname(body.path), (body.back ? inBase(item.archive) : base) || '.') || name.startsWith('.') || !wildcard(item.pattern ?? '*', name)) return refused;
+    const target = item.root ? await namedRoot(item.root, { write: true }) : { root: workspace };
+    if (target.error) return target;
+    // Round 4: the archive folder by its name on disk, so the match read, the move and the path returned (which Undo sends
+    // back) all agree with the folder itself.
+    // Linux spells a folder one way, so only Windows looks. Undo takes the folder the path names when it is there with that
+    // exact spelling (round 5: a new _archive beside _Archive cannot turn Undo of _Archive/a.md onto another a.md).
+    // ponytail: Windows Archive lists the base folder here and again in folderFiles; one more directory read per click.
+    let entries = [];
+    if (windows) try { entries = await listDirectory(target.root, base, SPACE); } catch {}
+    // Round 6: on Windows, Undo needs that exact folder; gone (renamed away) is 404, never another folder's file of that name.
+    const named = path.posix.basename(path.posix.dirname(body.path));
+    if (windows && body.back && !entries.some((entry) => entry.dir && entry.name === named)) return { status: 404, error: 'not-found' };
+    const box = inBase(body.back ? (windows ? named : item.archive) : archiveFolder(entries, item.archive));
+    const from = body.back ? box : base, to = body.back ? base : box;
+    const source = (from ? from + '/' : '') + name, moved = (to ? to + '/' : '') + name;
+    // Review #659 4: with File protection on, the space and script registry are read-only to P9, and a move is a write.
+    if (configFile(target.root, source) || configFile(target.root, moved)) return { status: 403, error: 'registry-read-only' };
+    if (!body.back) {
+      const list = await folderFiles(body.id);
+      if (list.error) return list;
+      if (!list.files.some((file) => file.path === source && file.archive)) return { status: 404, error: 'not-found' };
+    } else if (item.match) {
+      const line = item.match.trim();
+      let held = false;
+      try { held = (await readFile(target.root, source, SPACE)).content.split('\n').some((text) => text.trim() === line); } catch {}
+      if (!held) return { status: 404, error: 'not-found' };
+    }
+    stillAuthorized();
+    try {
+      if (!body.back) await createDirectory(target.root, box).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+      await moveFile(target.root, source, moved);
+    } catch (error) {
+      if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code) || ['unsafe-file', 'path-changed'].includes(error.message)) return { status: 404, error: 'not-found' };
+      throw error;
+    }
+    return { status: 200, path: moved };
   }
   // Review 3 L1: toAgent (Fix with Claude) reads under File protection's own lock, not P11's: P11 lets the user see a
   // _private file, but sending it to an agent's provider waits until File protection is off. Off, nothing changes.
@@ -585,7 +671,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const content = pieces.join('');
     if (!oneLineChange(file.content, content, kind === 'mark' ? 'mark' : 'review')) return refused;
     stillAuthorized();
-    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery);
+    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery, stillAuthorized);
     if (saved.kind !== 'saved') return { status: saved.kind === 'conflict' ? 409 : 500, ...saved };
     // O238: the write changed files the section's tiles and cards may read, so their next ask runs again, past the 30 s answer.
     for (const section of (await registry()).space) if ((section.checklists ?? []).some((record) => record.id === body.id)) for (const record of [...(section.data ?? []), ...(section.cards ?? [])]) tileRuns.delete(record.id);
@@ -607,7 +693,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const target = await notesRoot(body.root);
     if (target.error) return target;
     stillAuthorized();
-    const result = await guardedSave(target.root, body.path, body.hash, body.content, recovery);
+    const result = await guardedSave(target.root, body.path, body.hash, body.content, recovery, stillAuthorized);
     return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
   }
   async function notesCreate(body) {
@@ -624,6 +710,32 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { status: 404, error: 'no-such-folder' };
+      throw error;
+    }
+  }
+  // Any file into a Quick note folder (photos, PDFs, documents, anything): one new file directly in
+  // a section's quick_note folder, never a replace, never executable (createFile opens it 0644 under the umask). data is base64; at most 8 MiB (the
+  // base64 fits under the body limit). P9 never renders a kept file as a page: /files answers JSON text and /files/image
+  // checks image bytes itself, so an .html or .svg kept here is only bytes on disk.
+  async function notesAttach(body) {
+    if (!fields(body, 'data,path,root') || typeof body.root !== 'string' || typeof body.path !== 'string' || body.path.length > 1024 || typeof body.data !== 'string') return refused;
+    const at = body.path.lastIndexOf('/'), name = body.path.slice(at + 1);
+    const quick = (await registry()).space.some((section) => section.quick_note?.root === body.root && section.quick_note.path === body.path.slice(0, Math.max(at, 0)));
+    if (!quick || name.length > 103 || !portableName(name) || /[#^[\]]/.test(name)) return refused;
+    if (body.data.length > Math.ceil(ATTACH_LIMIT / 3) * 4) return { status: 413, error: 'too-large' };
+    if (body.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return refused;
+    const bytes = Buffer.from(body.data, 'base64');
+    if (bytes.length > ATTACH_LIMIT) return { status: 413, error: 'too-large' };
+    if (!bytes.length) return refused;
+    const target = await namedRoot(body.root, { write: true });
+    if (target.error) return target;
+    if (configFile(target.root, body.path)) return { status: 403, error: 'registry-read-only' };
+    stillAuthorized();
+    try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, bytes)).hash }; }
+    catch (error) {
+      if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { status: 404, error: 'no-such-folder' };
+      if (error.message === 'locked-path') return refused; // a name File protection keeps (secrets, _private, ...)
       throw error;
     }
   }
@@ -840,7 +952,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (!EMPTY_ANSWER.test(current.content)) return { status: 409, error: 'no-empty-answer-line' };
     const content = current.content.replace(EMPTY_ANSWER, () => `A. ${body.answer.trim()}`);
     stillAuthorized();
-    const result = await guardedSave(workspace, relative, body.hash, content, recovery);
+    const result = await guardedSave(workspace, relative, body.hash, content, recovery, stillAuthorized);
     return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
   }
 
@@ -944,5 +1056,5 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     } finally { release?.(); }
   }
 
-  return { overview, iconSources, run, output, launch, link, answer, stopAll, spaceLog, setSettings, named, notesList, notesRead, notesSave, notesCreate, notesRename, folderList, folderRead, checklist, checklistSet, data, allow, card };
+  return { overview, iconSources, run, output, launch, link, answer, stopAll, spaceLog, setSettings, named, notesList, notesRead, notesSave, notesCreate, notesAttach, notesRename, folderList, folderRead, folderArchive, checklist, checklistSet, data, allow, card };
 }

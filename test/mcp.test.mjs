@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, access, stat, readdir, unlink } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { request as httpRequest } from 'node:http';
 import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 import { parseSettings } from '../apps/server/mission.mjs';
+import { createMacroTools } from '../apps/server/macro-tools.mjs';
 // The real MCP SDK client (a dependency of the Claude adapter), so P9's hand-written server is held to what clients send.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
+import { StreamableHTTPClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const hash = (text) => createHash('sha256').update(text).digest('hex');
@@ -48,8 +51,8 @@ async function until(instance, match, after = 0) {
   throw new Error('event-timeout');
 }
 // A chat, the MCP entry its agent was handed, and the SDK client started from exactly that entry.
-async function agent(t, instance, provider = 'claude') {
-  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider });
+async function agent(t, instance, provider = 'claude', project) {
+  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider, ...(project && { project }) });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
   const { hit, cursor } = await until(instance, (event) => event.conversation === conversation && event.data?.content?.text?.startsWith('mcp:'));
   const [entry] = JSON.parse(hit.data.content.text.slice(4));
@@ -72,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 63); // + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 67); // + add_macro, run_macro (U11 PR6b), + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -90,6 +93,53 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   await call(instance, `/chat/${conversation}/stop`, 'POST', {});
   assert.equal((await mcp(entry.env[1].value)).status, 401);
   console.log('PASS MCP: SDK client initialized and listed 37 tools; wrong, missing, cookie-only and stopped-chat tokens all 401');
+});
+
+test('MCP over HTTP (O316): an agent that takes HTTP MCP gets the loopback URL and its token, no relay; the SDK client works; a page, a wrong or a stopped token is refused', async (t) => {
+  const instance = await start(t);
+  await writeFile(path.join(instance.workspace, 'mcp-http'), ''); // the fake agent says it takes HTTP MCP
+  const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'codex' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
+  const { hit } = await until(instance, (event) => event.conversation === conversation && event.data?.content?.text?.startsWith('mcp:'));
+  const [entry] = JSON.parse(hit.data.content.text.slice(4));
+  assert.equal(entry.type, 'http');
+  assert.equal(entry.name, 'p9');
+  assert.equal(entry.command, undefined, 'no relay process');
+  const url = new URL(entry.url);
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.equal(url.pathname, '/mcp');
+  assert.deepEqual(entry.headers.map(({ name }) => name), ['x-p9-mcp']);
+  const token = entry.headers[0].value;
+  assert.match(token, /^[0-9a-f]{64}$/);
+  const client = new Client({ name: 'p9-test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { 'x-p9-mcp': token } } }));
+  t.after(() => client.close());
+  assert.equal(client.getServerVersion().name, 'p9');
+  assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'validate_registry'));
+  const result = await client.callTool({ name: 'validate_registry', arguments: { text: '{"scripts":[{"id":"Bad"}]}' } });
+  assert.equal(JSON.parse(result.content[0].text).invalid[0].reason, 'malformed-record');
+
+  const post = (headers, body = { jsonrpc: '2.0', id: 1, method: 'ping' }, route = '/mcp', method = 'POST') => fetch(new URL(route, url), { method,
+    headers: { 'content-type': 'application/json', ...headers }, ...(method === 'POST' && { body: JSON.stringify(body) }) });
+  assert.equal((await post({ 'x-p9-mcp': token })).status, 200);
+  assert.equal((await post({ 'x-p9-mcp': token }, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+  assert.equal((await post({ 'x-p9-mcp': token, origin: 'http://127.0.0.1:' + url.port })).status, 403, 'a web page is refused even with the token');
+  for (const bad of [undefined, randomBytes(32).toString('hex'), token.toUpperCase()]) assert.equal((await post(bad === undefined ? {} : { 'x-p9-mcp': bad })).status, 401, String(bad));
+  assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/mcp', 'GET')).status, 405);
+  // No token, a body that never ends: refused before the body is read, so another local account cannot make P9 hold it.
+  const early = await new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method: 'POST', headers: { 'content-type': 'application/json', 'transfer-encoding': 'chunked' } }, resolve);
+    request.on('error', reject);
+    request.write('{"jsonrpc":"2.0",');
+  });
+  assert.equal(early.statusCode, 401);
+  early.destroy();
+  assert.equal((await post({ 'x-p9-mcp': token }, undefined, '/health', 'GET')).status, 404, 'only /mcp is served here');
+  // The desktop socket's own /mcp still takes the relay's way in, with the same token.
+  assert.equal((await call(instance, '/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'ping' }, { 'x-p9-mcp': token })).status, 200);
+  await call(instance, `/chat/${conversation}/stop`, 'POST', {});
+  assert.equal((await post({ 'x-p9-mcp': token })).status, 401);
+  console.log('PASS MCP over HTTP: loopback ' + url.host + ', SDK client listed and called tools; Origin 403, bad/stopped token 401, tokenless open body 401 unread, GET 405');
 });
 
 test('MCP writes: File protection and the agent lock refuse them; the parser, a stale hash and a clashing ID keep the file', async (t) => {
@@ -136,7 +186,7 @@ test('MCP run_script and answer_needs_you run only after Allow in the chat; Reje
 
   let pending = tool('run_script', { id: 'mark' });
   let asked = await approval(cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Mission Control: run mark \(Mark\): /);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Mission Control: run "mark" \("Mark"\): /);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   await assert.rejects(access(path.join(instance.workspace, 'marker')));
@@ -185,6 +235,31 @@ test('MCP run_script and answer_needs_you run only after Allow in the chat; Reje
   assert.equal((await tool('request_restart', { reason: 'settings changed' })).asked, true);
   assert.equal((await until(instance, (event) => event.type === 'restart-request', asked.cursor)).hit.data.reason, 'settings changed');
   console.log('PASS MCP approvals: Reject ran nothing, a cancel withdrew the prompt, the lock refused, Allow ran and answered; restart only asked');
+});
+
+// Approval titles show only printable ASCII: every other character (a bidi control here) as a \u{...} escape.
+test('MCP: run_script and answer_needs_you approval titles show a bidi character escaped, not raw', async (t) => {
+  const instance = await start(t);
+  const { conversation, tool, cursor } = await agent(t, instance);
+  const approval = (after) => until(instance, (event) => event.conversation === conversation && event.type === 'approval', after);
+  const reject = (request) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  const ascii = (title) => assert.match(title, /^[\x20-\x7e]*$/, title);
+
+  let pending = tool('run_script', { id: 'hello', args: ['ab\u202edc'] });
+  let asked = await approval(cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith('"ab\\u{202e}dc"'), asked.hit.data.toolCall.title);
+  ascii(asked.hit.data.toolCall.title);
+  await reject(asked.hit.data.request);
+  assert.equal((await pending).error, 'not-allowed');
+
+  const { items: [item] } = await tool('list_needs_you');
+  pending = tool('answer_needs_you', { name: item.name + '\u202e', hash: item.hash, answer: 'ab\u202edc' });
+  asked = await approval(asked.cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' ' + JSON.stringify(item.name).slice(0, -1) + '\\u{202e}" with "ab\\u{202e}dc"'), asked.hit.data.toolCall.title);
+  ascii(asked.hit.data.toolCall.title);
+  await reject(asked.hit.data.request);
+  assert.equal((await pending).error, 'not-allowed');
+  console.log('PASS MCP bidi: run_script and answer_needs_you titles escape U+202E, the item name too');
 });
 
 test('MCP: the phone listener has no MCP server, even for an enrolled phone holding a live chat\'s token', async (t) => {
@@ -634,6 +709,114 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
 
 // v0.1.6 U3 (threat model row 33): in Unrestricted mode (agent lock off and File protection off) run_script, answer_needs_you
 // and allow_folder act without asking (a prompt would hang the call); the other checks stay. Off, they ask as before.
+// #661: the Bento board lives in the space file, so it follows the space. The desktop saves the user's own board (File
+// protection keeps it in the browser), place_tile moves one tile under the agent's rules, and a bad board is named, never drawn.
+test('#661 Bento board: kept in the space; the desktop saves it, place_tile places one tile, a bad one is named', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [{ id: 's1', name: 'Top', folded: false }] }] };
+  const save = (body) => call(instance, '/mission/board', 'POST', body);
+  assert.equal((await call(instance, '/mission')).body.board, null);
+  assert.deepEqual([(await save({ space: null, board })).status, (await save({ space: null, board })).body.error], [403, 'registry-read-only'], 'File protection on: the board stays in the browser');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only');
+  await call(instance, '/file-protection', 'POST', { on: false });
+  assert.equal((await save({ space: null, board, extra: 1 })).status, 400);
+  assert.equal((await save({ space: null })).status, 400);
+  assert.deepEqual([(await save({ space: 'other', board })).status], [409], 'another space than the one shown');
+  assert.equal((await save({ space: null, board: { layouts: [] } })).status, 400);
+  assert.equal((await save({ space: null, board: { layouts: [{ name: 'Main', items: { a: { x: 20, y: 0, w: 8, h: 2 } } }] } })).status, 400, 'past the 24 columns');
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const saved = await save({ space: null, board });
+  assert.deepEqual([saved.status, saved.body.action], [200, 'board'], 'the user\'s own drag: the agent lock does not stop it');
+  assert.deepEqual([(await space()).board, (await space()).sections.length], [board, 1]);
+  assert.deepEqual((await call(instance, '/mission')).body.board, board);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'agent-lock-on');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  // place_tile: one tile at a time, in the shown layout or a named one (added when missing); bad places refused with a reason.
+  const placed = await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4, section: 's1' });
+  assert.deepEqual([placed.isError, placed.layout, placed.place], [false, 'Main', { x: 0, y: 6, w: 6, h: 4, s: 's1' }]);
+  assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', w: 8, section: null })).place, { x: 0, y: 6, w: 8, h: 4 }, 'a tile with a place keeps what is not given');
+  assert.match((await tool('place_tile', { tile: 'card:new', x: 0 })).detail, /has no place on Main yet/);
+  assert.match((await tool('place_tile', { tile: 'p9:usage', x: 20 })).detail, /x \+ w at most 24/);
+  assert.match((await tool('place_tile', { tile: 'p9:usage', section: 's9' })).detail, /no board section s9/);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', h: 1.5 })).error, 'request-refused');
+  for (const tile of ['__proto__', 'constructor']) assert.equal((await tool('place_tile', { tile, x: 0, y: 0, w: 2, h: 2 })).error, 'request-refused', tile + ' is no tile key');
+  assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', hidden: true })).hidden, true);
+  assert.deepEqual((await space()).board.layouts[0].hidden, ['p9:usage']);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', hidden: false })).hidden, false);
+  assert.equal((await tool('place_tile', { tile: 'section:ops', layout: 'School', x: 0, y: 0, w: 24, h: 4 })).layout, 'School');
+  assert.deepEqual((await space()).board.layouts.map((entry) => entry.name), ['Main', 'School']);
+  assert.deepEqual((await space()).board.active, 'Main');
+
+  // A bad board: named by the overview and validate_space, never drawn, and never replaced by place_tile.
+  const text = JSON.stringify({ ...(await space()), board: { layouts: [{ name: 'Main', items: { x: { x: 0, y: 0, w: 0, h: 1 } } }] } });
+  assert.match(JSON.stringify(await tool('validate_space', { text })), /malformed-board/);
+  await writeFile(path.join(instance.workspace, SETTINGS.space), text);
+  const overview = (await call(instance, '/mission')).body;
+  assert.deepEqual([overview.board, overview.invalid.find((entry) => entry.reason === 'malformed-board')?.detail], [null, 'layout 1: x: w is at least 1 and x + w at most 24 (the board is 24 columns)']);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 0, w: 4, h: 4 })).error, 'invalid-board');
+  assert.equal((await save({ space: null, board: null })).status, 200, 'null drops it');
+  assert.deepEqual([(await space()).board, (await call(instance, '/mission')).body.board], [undefined, null]);
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 0, w: 4, h: 4 })).isError, false, 'the first place makes a board');
+  assert.deepEqual((await space()).board, { active: 'Main', layouts: [{ name: 'Main', items: { 'p9:usage': { x: 0, y: 0, w: 4, h: 4 } }, hidden: [], sections: [] }] });
+  assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
+});
+
+// #667 round 1: the board save is the guarded edit Mission's editor uses. A save from a board the file moved past is refused with
+// the file's board (an agent's place_tile kept); File protection takes the user's confirm; a fresh Main gets its first file; a
+// template keeps its board; the overview's board and space name come from one read.
+test('#667 board save: base conflict, confirm past File protection, first Main file, template board', { timeout: 90000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [] }] };
+  const save = (body, at = instance) => call(at, '/mission/board', 'POST', body);
+  assert.equal((await save({ space: null, board, base: null })).status, 403);
+  assert.equal((await save({ space: null, board, base: null, confirm: 'yes' })).status, 400);
+  assert.deepEqual([(await save({ space: null, board, base: null, confirm: true })).status, (await space()).board], [200, board], 'the user confirmed: saved past File protection');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'File protection is still on');
+  await call(instance, '/file-protection', 'POST', { on: false });
+
+  // An agent places a tile after the page drew the board: the page's save from the old board is refused, and says what the file has.
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).isError, false);
+  const agents = (await space()).board, moved = structuredClone(board);
+  moved.layouts[0].items['section:ops'].w = 24;
+  const stale = await save({ space: null, board: moved, base: board });
+  assert.deepEqual([stale.status, stale.body.error, stale.body.board], [409, 'board-changed', agents]);
+  assert.deepEqual((await space()).board, agents, 'the agent\'s tile is kept');
+  assert.equal((await save({ space: null, board: moved, base: { layouts: agents.layouts, active: agents.active } })).status, 200, 'the same board in another key order is no conflict');
+  assert.deepEqual((await space()).board, moved);
+  // #667 r7: a hand-edited board that is not a board is shown as none, and a conflict names it as none, so Save over it goes through.
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify({ ...(await space()), board: { layouts: 'x' } }));
+  const junk = await save({ space: null, board: moved, base: moved });
+  assert.deepEqual([junk.status, junk.body.board], [409, null]);
+  assert.equal((await save({ space: null, board: moved, base: junk.body.board })).status, 200, 'the base the conflict named is the one compared');
+
+  // A saved template keeps the board; a space made from it shows it, with its own name beside it.
+  assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
+  assert.equal((await call(instance, '/mission/template', 'POST', { name: 'mine', space: 'copy', confirm: true })).status, 201);
+  const mainId = (await call(instance, '/mission')).body.spaceId;
+  assert.equal((await call(instance, '/mission/space', 'POST', { name: 'copy' })).status, 200);
+  const shown = (await call(instance, '/mission')).body;
+  assert.deepEqual([shown.spaceName, shown.board, typeof mainId, shown.spaceId !== mainId], ['copy', moved, 'string', true]);
+  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same name and board.
+  assert.equal((await save({ space: 'copy', board, base: moved, file: 42 })).status, 400);
+  assert.deepEqual([(await save({ space: 'copy', board, base: moved, file: mainId })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
+  assert.equal((await save({ space: 'copy', board, base: moved, file: shown.spaceId })).status, 200);
+  assert.deepEqual((await call(instance, '/mission')).body.board, board);
+  assert.equal((await save({ space: null, board, base: moved })).status, 409, 'a save for the space shown before is refused');
+
+  // A fresh profile with no space file: the confirmed first board makes Main's file, as any first write does.
+  const { space: ignored, ...bare } = SETTINGS;
+  const fresh = await start(t, '', bare, '.config/p9');
+  assert.equal((await save({ space: null, board, base: null }, fresh)).status, 403);
+  const first = await save({ space: null, board, base: null, confirm: true }, fresh), after = (await call(fresh, '/mission')).body;
+  assert.deepEqual([first.status, typeof first.body.spaceId, first.body.spaceId === after.spaceId, after.board], [200, 'string', true, board], 'the reply names the file it made, so the next save can');
+  assert.deepEqual(JSON.parse(await readFile(path.join(fresh.directory, '.config/p9/mission-space.json'), 'utf8')).board, board);
+});
+
 test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act without asking', async (t) => {
   const instance = await start(t);
   const { conversation, tool, cursor } = await agent(t, instance);
@@ -781,4 +964,96 @@ test('MC-6 MC-9: add_section with set writes a whole section once; a bad button,
   const shown = (await call(instance, '/mission')).body;
   assert.equal(shown.space.find((entry) => entry.id === 'home').refresh, 300);
   assert.ok(shown.scripts.some((item) => item.id === 'home-up' && item.section === 'home'));
+});
+
+// U11 PR6a (SECURITY.md § Macros, S4): list_macros over real MCP reads the calling chat's project, under the agent lock too.
+test('U11 PR6a MCP list_macros: reads the chat\'s project, empty and with a macro saved on the desktop, under the agent lock too', async (t) => {
+  const instance = await start(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const { tool } = await agent(t, instance, 'claude', project);
+  assert.deepEqual(await tool('list_macros'), { project: 'Site', macros: [], runs: [], refused: 'macros-need-tmux', isError: false });
+  const saved = await call(instance, `/projects/${project}/macros/${globalThis.crypto.randomUUID()}`, 'PUT', { name: 'Check', kind: 'command', command: 'pnpm lint' },
+    { ...authenticated(instance.credentials), 'x-p9-op': globalThis.crypto.randomUUID() });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const listed = await tool('list_macros');
+  assert.deepEqual([listed.isError, listed.macros.map((m) => [m.name, m.kind, m.command, m.by])], [false, [['Check', 'command', 'pnpm lint', 'user']]], JSON.stringify(listed));
+  // A project id passed as an argument is ignored: the chat's own project is the only one read.
+  const other = (await call(instance, '/projects', 'POST', { name: 'Other', work: { kind: 'p9' } })).body.project.id;
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  assert.equal((await call(instance, `/projects/${other}/macros/${globalThis.crypto.randomUUID()}`, 'PUT', { name: 'Leak', kind: 'command', command: 'cat secrets' },
+    { ...authenticated(instance.credentials), 'x-p9-op': globalThis.crypto.randomUUID() })).status, 200);
+  const foreign = await tool('list_macros', { project: other });
+  assert.deepEqual([foreign.project, foreign.macros.map((m) => m.name)], ['Site', ['Check']], JSON.stringify(foreign));
+  // A chat in no project has no macros.
+  const loose = await agent(t, instance);
+  assert.equal((await loose.tool('list_macros')).error, 'no-project');
+});
+
+// U11 PR6a cut r1: list_macros hands back allowlisted fields only. A run's output tail (which can hold a secret), its tmux
+// session and pane, and any store field not listed never reach the agent.
+test('U11 PR6a list_macros unit: runs are metadata only, the output tail and unlisted fields are withheld', async () => {
+  const chat = { macroLink: { row: () => ({ project: 'p1' }) }, projects: { record: async () => ({ name: 'Site' }) } };
+  const macros = {
+    list: async () => ({ status: 200, macros: [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true, later: 'unlisted' }], last: 'm1' }),
+    runs: () => ({ status: 200, runs: [{ id: 'run1', chat: 'c1', project: 'p1', macro: 'm1', name: 'Deploy', command: 'make deploy', trigger: 'click', state: 'exited', why: 'exit',
+      session: 'p9-macro-x', pane: '%3', code: 0, tail: 'done\nTOKEN=FAKE-SECRET-7f3a91', started: 1, ended: 2, epoch: null }] }),
+  };
+  const result = await createMacroTools({ chat, macros }).list_macros({}, 'c1');
+  assert.deepEqual(result.runs, [{ id: 'run1', macro: 'm1', name: 'Deploy', trigger: 'click', state: 'exited', why: 'exit', code: 0, started: 1, ended: 2 }]);
+  assert.ok(!JSON.stringify(result).includes('FAKE-SECRET-7f3a91'), 'the output tail is withheld');
+  assert.deepEqual(result.macros, [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true }], 'unlisted macro fields are dropped');
+});
+
+// U11 PR6a cut r1: a chat moved to another project while its macros were read gets project-changed, never the old macros.
+test('U11 PR6a list_macros unit: a chat moved during the read gets project-changed and none of the old project\'s macros', async () => {
+  let project = 'old', release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let asked = false;
+  const chat = { macroLink: { row: () => ({ project }) }, projects: { record: async (id) => ({ name: id === 'old' ? 'Old' : 'New' }) } };
+  const macros = {
+    list: (id) => { asked = id; return held.then(() => ({ status: 200, macros: [{ id: 'm-old', name: 'Old deploy', kind: 'command', command: 'old-secret-deploy' }] })); },
+    runs: () => ({ status: 200, runs: [] }),
+  };
+  const pending = createMacroTools({ chat, macros }).list_macros({}, 'c1');
+  while (!asked) await new Promise(setImmediate);
+  assert.equal(asked, 'old');
+  project = 'new';
+  release();
+  const result = await pending;
+  assert.equal(result.error, 'project-changed', JSON.stringify(result));
+  assert.ok(!JSON.stringify(result).includes('old-secret-deploy') && !result.macros, 'none of the old project\'s macros');
+});
+
+// U11 PR6 (SECURITY.md § Macros, S4): the macro tools over real MCP. File protection (on by default) refuses add_macro;
+// with it off and the lock off the chat is Unrestricted, so the add acts unasked. The lock refuses add_macro and
+// run_macro while list_macros reads; run_macro's approval in the chat holds the whole command, uncut.
+test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approval in the chat is the whole command, uncut', async (t) => {
+  const instance = await start(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const { conversation, tool, cursor } = await agent(t, instance, 'claude', project);
+  const answer = (request, optionId) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId } });
+  assert.deepEqual(await tool('list_macros'), { project: 'Site', macros: [], runs: [], refused: 'macros-need-tmux', isError: false });
+
+  const command = 'echo start && ' + Array.from({ length: 120 }, (_, i) => `test -f part-${i}.txt`).join(' && ') + ' && echo "the end"';
+  assert.equal((await tool('add_macro', { name: 'Check', kind: 'command', command })).error, 'file-protection-on');
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const added = await tool('add_macro', { name: 'Check', kind: 'command', command });
+  assert.deepEqual([added.action, added.macro.by, added.macro.command], ['added', 'agent', command], JSON.stringify(added));
+  await call(instance, '/file-protection', 'POST', { on: true });
+
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  const locked = [await tool('add_macro', { name: 'More', kind: 'command', command: 'true' }), await tool('run_macro', { id: added.macro.id })];
+  assert.deepEqual(locked.map((r) => [r.error, r.isError]), [['agent-lock-on', true], ['agent-lock-on', true]]);
+  assert.deepEqual((await tool('list_macros')).macros.map((m) => [m.name, m.by]), [['Check', 'agent']], 'list reads under the lock; nothing added');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  const running = tool('run_macro', { id: added.macro.id });
+  const asked = await until(instance, (event) => event.conversation === conversation && event.type === 'approval', cursor);
+  const title = asked.hit.data.toolCall.title;
+  assert.match(title, /^P9 macros: run "Check" from the project "Site" in the folder "[^"]+"\.\nCommand: /);
+  assert.ok(command.length > 2500 && title.includes('\nCommand: ' + JSON.stringify(command) + '\n'), 'the whole command: ' + title.slice(-120));
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await running).error, 'not-allowed');
+  console.log('PASS U11 PR6 MCP: list read, protection refused the add, Unrestricted added it marked by agent, the lock refused add and run, run asked with the whole ' + command.length + '-character command');
 });

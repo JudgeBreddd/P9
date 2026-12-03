@@ -3,9 +3,10 @@
 // agent-first-workspace (_engine/acp-connection.ts, os-process.ts, provider-service.ts); the adapter
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rmdir, unlink } from 'node:fs/promises';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
+import { found } from './deps.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,22 +18,28 @@ import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserBus } from './process-tree.mjs';
+export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this machine has no user session bus '
+  + '($XDG_RUNTIME_DIR/bus). A tool that grows very large can make P9 stop answering. Fix: install the dbus-user-session '
+  + 'package (the name on Debian, Ubuntu and Proxmox containers), then restart P9.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
+import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE } from '../../packages/protocol/index.mjs';
+import { NOT_USE, TAIL_MAX } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
+import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
-import { AGENT_IDS, ADAPTER, SIGNED_OUT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
+const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
 export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' });
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
@@ -121,7 +128,7 @@ export const rawResults = OWN_RUNS.map((origin) => ({ type: 'result', origin }))
 const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 // The approval a P9 MCP tool asks for (run_script, answer_needs_you): the chat's own prompt, two buttons.
 const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
-export const adapterEntry = (provider) => fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url));
+export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
 // ACP's authRequired (code -32000) means the agent's own CLI on this computer is not signed in (GitHub issue #4: the
 // window showed only "Authentication required"). Say how to sign in; any other error passes through, cut to 500 chars.
@@ -285,6 +292,7 @@ function trim(update) {
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath, state, ownership }) {
+  let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
@@ -320,19 +328,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
   // A malformed event row is skipped: json_extract throws on it, and that took the whole chat list down.
   const valid = 'CASE WHEN json_valid(data) THEN data END';
+  // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
+  // queries agree on which text is a warning.
+  const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
   const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE 'Warning: %'))
+    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
   // ponytail: the first 80 chunks of the reply; a first line longer than that is cut anyway.
   const replyText = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor LIMIT 80)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor LIMIT 80)`);
   // ponytail: the last 400 chunks of the reply, in order; a longer reply loses its start (read_chat pages the whole).
   const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -415,6 +426,42 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     if (!lstatSync(dir).isDirectory()) throw new Error('attachments-not-a-folder');
     return dir;
   };
+  // #633: each chat's own temp folder, <ownership>/tmp/<12 of its id> (on disk; the state folder and /tmp can be RAM). Every
+  // agent gets it as TMPDIR/TMP/TEMP and is told it (systemPrompt, or its first prompt). Kept across stops (the idle stop
+  // must not take an agent's work, so no stop removes it) and archives (an archived chat can be brought back or messaged),
+  // removed when the chat is deleted; P9's start sweeps any whose chat is gone (a crash mid-delete). Removed in the background:
+  // a folder of build output must not block the daemon.
+  // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
+  const tmpRoot = ownership && path.join(ownership, 'tmp');
+  const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
+  const tmpOf = (id) => {
+    mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+    if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');
+    const dir = path.join(tmpRoot, tmpName(id));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw new Error('tmp-not-a-folder');
+    return dir;
+  };
+  // Renamed aside at once, then removed in the background: a chat started right after gets a fresh folder, never one
+  // being removed under it.
+  const trash = (name) => {
+    const gone = path.join(tmpRoot, `.gone-${name}-${randomUUID().slice(0, 8)}`);
+    try { renameSync(path.join(tmpRoot, name), gone); } catch { return; }
+    rm(gone, { recursive: true, force: true }).catch(() => {});
+  };
+  const dropTmp = (id) => { if (tmpRoot && ID.test(id) && lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) trash(tmpName(id)); };
+  // #633: at start and then hourly, the folders of chats that are gone or archived, so archived chats hold no disk. An
+  // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
+  const sweepTmp = () => {
+    if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+    const keep = new Set(db.prepare("SELECT id FROM conversations WHERE archived = 0 OR state IN ('running', 'turn', 'stopping', 'moving')").all()
+      .map((c) => c.id).concat([...live.keys()]).map(tmpName));
+    for (const name of readdirSync(tmpRoot)) {
+      if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) trash(name);
+      else if (/^\.gone-[0-9a-f]{12}-[0-9a-f]{8}$/.test(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {}); // left by a crash mid-remove
+    }
+  };
+  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
@@ -562,6 +609,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const turnEndedHooks = new Set();
   const turnFailedHooks = new Set(); // O224: a prompted turn that failed (its agent gone or an error), which ran no turnEnded
   const settledHooks = new Set(); // called at each prompted turn's end (delegate.mjs: the completion notice)
+  // #646: called when a chat is archived, and at each turn end of an archived chat, so the idle stop (idle-stop.mjs) frees
+  // an archived chat's agent as soon as it is idle, never mid-turn.
+  const archivedHooks = new Set();
+  settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -569,7 +620,35 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const contextOf = (usage) => (Number.isFinite(usage?.used) && Number.isFinite(usage?.size) ? { used: usage.used, size: usage.size } : null);
   // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
   // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
+  const uncapped = new Set(); // #653: chats already told they run without a memory cap
+  // Streamed text arrives a few tokens per update; storing each one flooded the ledger (thousands of events a minute) and
+  // every window fell behind. A run of text chunks of one chat (same kind and shape) is held up to CHUNK_MS and stored as
+  // one event; any other event of that chat writes the held run first, so nothing is lost or reordered.
+  // ponytail: a held run lives in memory only; a crash (not a shutdown) loses at most its last 250 ms (CHUNK_MS) of text.
+  const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the event as JSON, as trim() measures
+  const chunkShape = (type, data) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk')
+    && data.content?.type === 'text' && typeof data.content.text === 'string' && !warns(data.content.text) && !data.truncated
+    ? JSON.stringify({ ...data, content: { ...data.content, text: '' } }) : null; // a warning stays its own event: the window draws it apart
+  const flushChunks = (conversation) => {
+    const held = heldChunks.get(conversation);
+    if (!held) return;
+    heldChunks.delete(conversation); clearTimeout(held.timer);
+    write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
+  };
   const emit = (conversation, type, data = {}, also) => {
+    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
+    // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
+    // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
+    // not make a warning start (warns) that no piece had (the window and the preview would take the reply for a notice).
+    if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
+      && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
+    flushChunks(conversation);
+    if (!shape) return write(conversation, type, data, also);
+    const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
+    timer.unref?.();
+    heldChunks.set(conversation, { data, shape, text: piece, size: shape.length + size, timer });
+  };
+  const write = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
       if (data.model?.current) kept.model = data.model.current;
@@ -593,7 +672,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
-  const appendEvent = (conversation, type, data = {}) => ledger.append(conversation, type, data, measured.get(data));
+  // A held text run is written first, so it stays ahead of this event. A caller that opens a transaction first writes the
+  // run before BEGIN (macro finish, held-text edit), so its rollback cannot take the run along.
+  const appendEvent = (conversation, type, data = {}) => { flushChunks(conversation); return ledger.append(conversation, type, data, measured.get(data)); };
   const publish = (conversation, type) => {
     wakeAll(type, conversation);
     if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderPublish(conversation).catch(() => {}));
@@ -655,6 +736,46 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
+  const recordAccountLimitHit = (account) => {
+    if (typeof account === 'string' && account) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('limit-hit:' + account, String(Date.now()));
+  };
+  const recordLimitHit = (session, error) => {
+    if (!isRateLimitError(error) || !session.account) return;
+    if (session.profile) {
+      if (session.keyHash) recordAccountLimitHit(hitKeyOf(session.account, session.keyHash));
+      return;
+    }
+    recordAccountLimitHit(session.account);
+  };
+  const limitHits = () => Object.fromEntries(db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'limit-hit:%'").all()
+    .map((r) => [r.key.slice('limit-hit:'.length), Number(r.value)]).filter(([, v]) => Number.isFinite(v)));
+  const liveAccounts = () => [...live.values()]
+    .filter((s) => s.profile && s.account && s.keyHash)
+    .map((s) => ({ pool: s.account, keyHash: s.keyHash }));
+  const profileAccount = (id) => {
+    const all = profiles.list();
+    const saved = (pid) => profiles.savedKey(pid);
+    const activeSession = live.get(id);
+    if (activeSession) {
+      if (!activeSession.profile || !activeSession.account || !activeSession.keyHash) return null;
+      const polled = polledKeyHash(activeSession.account, all, saved);
+      if (polled) return activeSession.keyHash === polled ? activeSession.account : null;
+      const hashes = new Set(liveAccounts().filter((a) => a.pool === activeSession.account).map((a) => a.keyHash));
+      return hashes.size === 1 && hashes.has(activeSession.keyHash) ? activeSession.account : null;
+    }
+    const p = profileOf(id);
+    if (!p) return null;
+    const cur = profiles.get(p.id);
+    if (!cur || cur.secret === 'none') return null;
+    const pool = poolOfProfile(cur);
+    if (!pool) return null;
+    const polled = polledKeyHash(pool, all, saved);
+    if (cur.secret === 'key') {
+      const hash = credentialHash(saved(cur.id));
+      return hash && hash === polled ? pool : null;
+    }
+    return null; // a key from a command is known only once a chat starts, so a stopped one claims no plan
+  };
   // Agent lock (threat model row 15): kept in the ledger so a restart keeps it. While on, sessions run in the provider's
   // no-write mode and the daemon answers every permission request Reject itself.
   db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -903,6 +1024,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // quiet time; Codex and older adapters send no marks and keep it. Other tasks (a background command) are not the run.
   // ponytail: async_task_* updates are read for this only, not stored or shown.
   const marked = (session, id, update) => {
+    // #646: any other task (a background command) is held in session.tasks until its final state, so the idle stop
+    // (idle-stop.mjs) leaves its chat running. ponytail: an agent that sends no task marks (Codex) has none held.
+    if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
+    else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
       session.marked = update.asyncTaskId;
@@ -1140,7 +1265,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const select = (o) => ({ id: o.id, name: String(o.name ?? o.id).slice(0, 60), current: String(o.currentValue ?? ''), category: typeof o.category === 'string' ? o.category.slice(0, 40) : '',
     options: o.options.flatMap((x) => Array.isArray(x?.options) ? x.options : [x]).filter((x) => typeof x?.value === 'string' && x.value.length <= 200)
       .slice(0, 50).map((x) => ({ value: x.value, name: String(x.name ?? x.value).slice(0, 200) })) });
-  const configOf = (session) => ({ model: session.models, pickers: session.pickers });
+  // r3 3: modes is the mode values the agent's session last listed (keepModes), so an open window refetches GET /agents.
+  const configOf = (session) => ({ model: session.models, pickers: session.pickers, ...(offered[session.provider] && { modes: offered[session.provider] }) });
   // O47: each agent's lists as last reported by a running agent, kept across restarts, so a chat's pickers are right
   // before its first message. Only models() writes here: a report from a live agent, never a replayed event.
   // def (MC-16): what a session starts on before anyone changes it, read from a session nobody has touched yet.
@@ -1152,9 +1278,20 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     lists[session.provider] = { ...configOf(session), def, at: Date.now() };
     db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('lists:' + session.provider, JSON.stringify(lists[session.provider]));
   };
+  // Review 670 #6: the mode values the agent's own session lists, kept like lists; GET /agents offers only these (agents.mjs modesFrom).
+  const offered = Object.fromEntries(Object.keys(MODES).map((agent) => {
+    try { return [agent, JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('modes:' + agent)?.value ?? 'null')]; } catch { return [agent, null]; }
+  }).filter(([, v]) => Array.isArray(v)));
+  const keepModes = (session, o) => {
+    const values = o ? select(o).options.map((x) => x.value) : null;
+    if (!session.provider || !values?.length || JSON.stringify(values) === JSON.stringify(offered[session.provider])) return;
+    offered[session.provider] = values;
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('modes:' + session.provider, JSON.stringify(values));
+  };
   const listed = (options) => { const o = Array.isArray(options) && options.find((x) => x?.type === 'select' && x.id === 'model' && Array.isArray(x.options)); return o ? select(o).options.length : Infinity; };
   const models = (session, id, options, tell = true) => {
     const all = (Array.isArray(options) ? options : []).filter((x) => x?.type === 'select' && typeof x.id === 'string' && x.id.length <= 60 && Array.isArray(x.options));
+    keepModes(session, all.find((x) => x.id === 'mode')); // r3 3: kept whether or not a model list came with it
     const o = all.find((x) => x.id === 'model');
     if (!o) return false;
     const { current, options: list } = select(o);
@@ -1196,13 +1333,16 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
-  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider] : [process.execPath, adapterEntry(provider)];
+  const command = (provider) => adapterOverride ? [process.execPath, adapterOverride, provider]
+    : ADAPTER[provider] ? [process.execPath, adapterEntry(provider)]
+    : [BINARY[provider], ...ACP_ARGS[provider]];
   // O47 (option B): the lists are read fresh once per daemon run, the first time a window or phone
   // asks for them, with no chat: start the agent, open a session, read its lists, end it. No prompt is ever sent, so no
   // model is called. Not while the agent lock is on. A failure (signed out, offline, slow) is quiet: the kept list stays
   // and the reply says 'failed'. A second ask never starts a second read.
   const reading = new Map(), readState = {};
   async function readLists(provider) {
+    if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return false; // r3 4: not installed, nothing to start
     const proc = launchTree(command(provider), workspace, { instance, scope: true });
     let timer;
     try {
@@ -1258,6 +1398,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     async start(body) {
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !agentName(body.agent)) return refused(400, 'request-refused');
       const { agent } = body;
+      if (SIGN_IN_KIND[agent] === 'external') return refused(400, 'external-sign-in');
       if (closing) return refused(503, 'shutting-down');
       if (logins.has(agent) && logins.get(agent).exit === undefined) return refused(409, 'login-running');
       const [program, ...entry] = adapterOverride ? [process.execPath, adapterOverride, agent] : [process.execPath, adapterEntry(agent)];
@@ -1357,16 +1498,26 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
-    const env = { ...ENV[conversation.provider],
+    let tmp = null; try { tmp = tmpRoot ? tmpOf(conversation.id) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
+    const env = { ...ENV[conversation.provider], ...(tmp && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    // #653: on Linux a chat without its scope runs in the daemon's own cgroup, with no 4 GB cap, so a runaway tool can freeze
+    // P9. Said once per chat per daemon run, to the user only (not parked for the agent).
+    if (process.platform === 'linux' && !proc.unit && !uncapped.has(conversation.id)) {
+      uncapped.add(conversation.id);
+      emit(conversation.id, 'uncapped', { from: 'p9', text: UNCAPPED }); // its own type: not a note the agent reads or a test counts
+    }
     let stderr = '';
     proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
-    // mcpToken: what this chat's MCP relay sends (mcp.mjs); it lives only in the relay's environment and this map.
-    const session = { id: conversation.id, provider: conversation.provider, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
-    const mcpServers = socketPath ? [{ name: 'p9', command: process.execPath, args: [mcpRelay],
-      env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }] : [];
+    // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
+    // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
+    // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
+    const mcpServers = () => (!socketPath ? []
+      : httpMcp && session.capabilities?.mcpCapabilities?.http ? [{ type: 'http', name: 'p9', url: httpMcp, headers: [{ name: 'x-p9-mcp', value: session.mcpToken }] }]
+      : [{ name: 'p9', command: process.execPath, args: [mcpRelay], env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }]);
     session.exited = new Promise((resolve) => {
       proc.child.once('exit', (code, signal) => {
         resolve();
@@ -1487,12 +1638,21 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // the adapter keeps neither between runs. Never the adapter's environment or a command line; the adapter itself puts
       // both in the environment of the agent it starts, so that agent's commands can read the key (SECURITY.md).
       const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults } : {}; // O190, rawResults above
-      const _meta = profile ? { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: profiles.get(profile.id).baseUrl, ANTHROPIC_AUTH_TOKEN: await bounded(profiles.secret(profile.id)) } } } }
-        : own.emitRawSDKMessages ? { claudeCode: own } : undefined;
+      let _meta = own.emitRawSDKMessages ? { claudeCode: own } : undefined;
+      if (profile) {
+        const creds = await bounded(profiles.credentials(profile.id));
+        session.account = poolOfProfile(creds);
+        session.keyHash = session.account ? credentialHash(creds.key) : null;
+        _meta = { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
+      }
       // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
-      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id)] } : {};
+      // #633: and its temp folder, so writing there never asks (the agent is told to use it).
+      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
+      // #633: told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
+      if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
+      else if (tmp) session.tmpNote = tmpText(tmp);
       if (conversation.session) {
-        const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers, ...extra, ...(_meta && { _meta }) }));
+        const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
         session.sessionId = conversation.session;
         // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
@@ -1514,7 +1674,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
         if (session.models) emit(conversation.id, 'config', configOf(session));
       } else {
-        const created = await bounded(session.agent.newSession({ cwd, mcpServers, ...extra, ...(_meta && { _meta }) }));
+        const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.sessionId = created.sessionId;
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
@@ -1536,7 +1696,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       proc.child.stdin.end();
       await Promise.race([session.exited, wait(1000)]);
       const result = await endTree(proc);
-      emit(conversation.id, 'error', { message: PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr.slice(-1000) });
+      // Review 670 #2, r3 2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary. A start that failed
+      // because it is missing says so plainly, on the failed start's own path (no lookup before the start, so nothing waits there).
+      // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).
+      const missing = !adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]).catch(() => true));
+      recordLimitHit(session, error);
+      emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
+        : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr.slice(-1000) });
       settle(conversation.id, proc, result);
       emit(conversation.id, 'stopped', { result });
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
@@ -1561,6 +1727,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // until it ends. The row then holds the real outcome; cleanup-failed keeps refusing prompts until a later Stop
   // confirms the scope is empty.
   // quiet: a handoff or a Send to remote, whose work goes on there: no settle hook.
+  const idling = new Set(), idleFailed = new Set(); // #646: chats the idle stop is stopping (idle-stop.mjs), and those it left cleanup-failed
   function stopConversation(id, { quiet = false } = {}) {
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
@@ -1838,11 +2005,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); try { macroHook?.settle(id); } catch {} }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
+      Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+      flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
-      gauges.delete(id); parked.delete(id); claims.delete(id);
+      gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
+      try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
@@ -1881,7 +2051,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       try { return { status: 200, mimeType: type, data: (await readFile(path.join(imageDir, hash + EXT[type]))).toString('base64') }; }
       catch { return refused(404, 'not-found'); }
     },
-    // The P9 MCP server (mcp.mjs): which live chat a relay's token belongs to, or null.
+    // O316: the loopback MCP listener's URL (main.mjs), once it is bound; chats started after get it.
+    mcpUrl(url) { httpMcp = url; },
+    // The P9 MCP server (mcp.mjs): which live chat a relay's or agent's token belongs to, or null.
     mcpConversation(token) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
       let found = null;
@@ -1937,6 +2109,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
+    offeredModes: () => offered, // review 670 #6
     search, // O200
     // How many chats have a turn running: the idle watch and the update's turn wait ask only this (finding 12).
     turning: () => db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE state = 'turn'").get().n,
@@ -1976,6 +2149,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!PROVIDERS.has(body?.provider) || (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))
           || (body.project !== undefined && !project))
         return refused(400, 'request-refused');
+      // An archived project takes no new chats from any client, Delegate and sprint starts included: their
+      // callers in delegate.mjs check first, so nothing is half-made; the project's existing chats keep working.
+      if (project?.archived === true) return refused(409, 'project-archived');
       // O48: profile + model, Claude chats only; the model is one the profile lists and is fixed for the chat.
       const chosen = body.profile === undefined ? null : profiles.get(body.profile);
       if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return refused(400, 'request-refused');
@@ -1984,7 +2160,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const there = () => (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       if (typeof folder !== 'string' || !await there()) return refused(400, project && body.folder === undefined ? 'folder-unavailable' : 'request-refused');
       // lineage.id (Start sprint only, never a body field): the lead's chat takes its sprint's id, so the prep's folder is its own.
-      const id = lineage?.id ?? randomUUID(), title = body.title?.trim() || (profile ? profile.model.slice(0, 120) : body.provider === 'claude' ? 'Claude' : 'Codex');
+      const id = lineage?.id ?? randomUUID(), title = body.title?.trim() || (profile ? profile.model.slice(0, 120) : SHORT[body.provider]);
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
@@ -2008,6 +2184,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (from && body && typeof body === 'object') { senders.set(body, from); if (!titles.has(body)) titles.set(body, titleOf(from)); }
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
+      // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
+      // An idle stop that could not confirm its cleanup is tried once more on the chat's next prompt, whenever it comes, not
+      // left for a Stop the user never pressed.
+      if (idling.has(id)) await stops.get(id)?.catch(() => {});
+      if (idleFailed.delete(id) && row(id)?.state === 'cleanup-failed') await stopConversation(id, { quiet: true }).catch(() => {});
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
@@ -2295,6 +2476,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };
+      let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       const dispatch = async () => {
         await shellFrom;
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
@@ -2307,7 +2489,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
         session.heard?.forEach((m) => { m.copied = true; });
-        return session.agent.prompt({ sessionId: session.sessionId, prompt });
+        // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
+        const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
+        const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
+        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
@@ -2323,7 +2508,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           untake(id, turn); // O214: a failed turn is not a message that arrived
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } if (session.turn === turn && !session.stopping && !error?.told) emit(id, 'error', { message: profileError(error, session), ends: true }); },
+          if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
+          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) emit(id, 'error', { message: profileError(error, session), ends: true }); },
       ).finally(() => {
         if (session.turn !== turn) return;
         session.turn = null; session.turnEdits = null;
@@ -2421,8 +2607,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
+      flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); ledger.append(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
       item.body.text = body.text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       wakeAll('held-text', id);
@@ -2479,8 +2666,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const c = ID.test(id ?? '') && row(id);
       if (!c) return null;
       const session = live.get(id), effort = session?.pickers?.find((o) => o.category === 'thought_level');
-      const asks = session && !session.stopping ? [...session.pending].map(([request, p]) => ({ kind: p.kind, request,
-        text: String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '').slice(0, 2000), ...(p.form && { form: p.form }),
+      const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
+        text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
       return { id: c.id, provider: c.provider, title: c.title, state: c.state, folder: c.folder, project: c.project, parent: c.parent, key: c.key,
@@ -2507,7 +2694,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     macroLink: {
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
-      record: appendEvent, publish, park: parkStrict,
+      record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
       closing: () => closing, // shutdown has begun: a hook run still in preflight is refused at its claim
@@ -2701,6 +2888,19 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         .map(({ hours, at, ids, count }) => ({ hours, at, ids, ...(count !== undefined && { count }) }));
     } catch { return []; } },
     setArchiveAfter(hours) { db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(hours)); return this.archiveAfter(); },
+    // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
+    // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
+    // prefs under 'stop-after'.
+    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
+    // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
+    // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
+    isLive: (id) => live.has(id),
+    // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
+    idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
+    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
+    // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
+    stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
     setSlot: (id, n) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('slot:' + id, String(n)); },
@@ -2727,6 +2927,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     modes: MODES,
     // The newest reply's text, whole (preview() keeps its first line): the chunks since the prompt or tool call before it.
     reply(id) {
+      flushChunks(id); // a reply run still held (up to CHUNK_MS) is written first, so the reply has its last words
       const last = said.get(id);
       if (!last || last.type === 'user') return '';
       try { return String(replyEnd.get(id, runFrom.get(id, last.cursor)?.cursor ?? 0, last.cursor).text ?? ''); } catch { return ''; }
@@ -2739,15 +2940,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       listeners.add(done);
     }),
     settled: (hook) => { settledHooks.add(hook); },
+    archived: (hook) => { archivedHooks.add(hook); },
     asked: (hook) => { askedHooks.add(hook); },
     compacting: (id) => Boolean(live.get(id)?.compacting),
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose });
+      const move = createMove({ db, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
+        idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
     })(),
+    limitHits,
+    liveAccounts,
+    recordAccountLimitHit,
+    profileAccount,
+    profileSavedKey: (id) => profiles.savedKey(id),
     // O48, desktop only (server.mjs): what Settings and New chat show (never a key), save and remove.
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).
@@ -2769,7 +2977,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(waitMs) || waitMs < 0) return refused(400, 'request-refused');
       if (only !== undefined || until !== undefined || tail !== undefined) {
         if (!Array.isArray(only) || only.length > 100 || !only.every((id) => ID.test(id)) || (until !== undefined && (!Number.isSafeInteger(until) || until < after))
-          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > 200))) return refused(400, 'request-refused');
+          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return refused(400, 'request-refused');
         return { status: 200, ...out(tail === undefined ? ledger.of(only, after, until) : ledger.tail(only, until, tail)) };
       }
       let events = ledger.after(after);
@@ -2787,6 +2995,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // if any scope may still hold work (the next start stops leftover scopes again).
     async shutdown() {
       closing = true;
+      for (const id of [...heldChunks.keys()]) flushChunks(id);
       for (const wake of listeners) wake();
       await Promise.all(Object.keys(LOGIN).map(endLogin));
       await Promise.all(reading.values());
@@ -2797,5 +3006,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return stopAll();
     },
   };
+  try { sweepTmp(); } catch {} // #633: never stops P9 starting
+  setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }

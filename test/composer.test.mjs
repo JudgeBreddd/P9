@@ -32,7 +32,7 @@ async function setup(t, name, { provider = 'claude', files = [], env: extra = {}
   const env = { ...process.env, ...extra }; delete env.ELECTRON_RUN_AS_NODE;
   const id = (await call(instance, '/chat', 'POST', { provider })).conversation;
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
-  const agentSaid = async (text) => (await said(instance, id, 'update')).some((e) => e.data.content?.text === text);
+  const agentSaid = async (text) => (await said(instance, id, 'update')).some((e) => e.data.content?.text?.includes(text)); // a run of chunks is stored as one event
   await until(() => agentSaid('echo:hello'), 'hello answered');
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();

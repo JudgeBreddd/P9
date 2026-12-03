@@ -1,0 +1,1051 @@
+import * as React from "react"
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  FolderIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  PaperclipIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  XIcon,
+} from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { AskCard } from "@/components/ui/ask-card"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import {
+  Composer,
+} from "@/components/ui/composer"
+import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
+import { GoalBar } from "@/components/ui/goal-bar"
+import { Input } from "@/components/ui/input"
+import { MacroCard } from "@/components/ui/macro-card"
+import {
+  ModelMenu,
+  type ModelAgent,
+  type ModelConfig,
+  type ModelOption,
+} from "@/components/ui/model-menu"
+import { Panel, PanelRow } from "@/components/ui/panel"
+import { ProjectSwitcher } from "@/components/ui/project-switcher"
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable"
+import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { Tag } from "@/components/ui/tag"
+import { StepGroup, type Step } from "@/components/ui/tool-steps"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { UsagePace } from "@/components/ui/usage-pace"
+import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
+import { createSeededFakeStore } from "./fake-store.mjs"
+import { createLiveStore } from "./live-store.mjs"
+
+const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
+const SIDEBAR_DEFAULT = 256
+const SIDEBAR_MIN = 200
+const SIDEBAR_MAX = 420
+const READING_MAX_WIDTH = 760
+
+type FileNode = {
+  id: string
+  name: string
+  kind: "folder" | "file"
+  size?: string
+  children?: FileNode[]
+}
+
+type ChatMessage = {
+  id: string
+  role: "user" | "assistant" | "steps"
+  author?: string
+  time?: string
+  divider?: string
+  text?: string
+  attached?: string[]
+  steps?: Step[]
+  ask?: {
+    question: string
+    detail?: string
+    options: string[]
+    chosen?: string
+  }
+}
+
+type ChatThread = {
+  id: string
+  title: string
+  agent: string
+  model: string
+  projectId: string | null
+  projectName: string
+  branch: string
+  updated: string
+  elapsed?: string
+  state: "running" | "idle" | "stopped" | "needs-review"
+  pinned: boolean
+  archived: boolean
+  goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
+  messages: ChatMessage[]
+  loading?: boolean
+  loadError?: string | null
+  more?: boolean
+  earlierError?: string | null
+  pages?: number
+}
+
+function readSavedSidebarWidth(): number {
+  if (typeof window === "undefined") return SIDEBAR_DEFAULT
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY)
+    const num = Number(raw)
+    if (Number.isFinite(num) && num >= SIDEBAR_MIN && num <= SIDEBAR_MAX) return Math.round(num)
+  } catch {}
+  return SIDEBAR_DEFAULT
+}
+
+function writeSavedSidebarWidth(px: number) {
+  if (typeof window === "undefined") return
+  try {
+    const clamped = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(px)))
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(clamped))
+  } catch {}
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = React.useState(true)
+  React.useEffect(() => {
+    const mql = window.matchMedia(query)
+    const update = () => setMatches(mql.matches)
+    update()
+    mql.addEventListener("change", update)
+    return () => mql.removeEventListener("change", update)
+  }, [query])
+  return matches
+}
+
+const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = {
+  settings: { title: "Settings", body: "Tool step visibility, Anymouse, Guard status, and daemon preferences wire in Phase 3 Part 2." },
+  usage: { title: "Usage", body: "The full usage page (each plan, its pace and history) moves over from P9 in Phase 3 Part 2." },
+  terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
+  split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
+}
+
+// In the app (the window's bridge is there) the chats are live; in a plain browser and the layout tests, the fake store.
+function makeStore(): ReturnType<typeof createSeededFakeStore> {
+  const fake = createSeededFakeStore()
+  return (window as { p9?: { chat?: unknown } }).p9?.chat ? createLiveStore(fake).start() : fake
+}
+
+export default function NextApp() {
+  const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
+  if (!storeRef.current) storeRef.current = makeStore()
+  const store = storeRef.current
+
+  const [snap, setSnap] = React.useState(() => store.getState())
+  React.useEffect(() => {
+    const unsub = store.subscribe(setSnap)
+    // What the store took before this effect ran (a live daemon can answer before the first paint) is read once here.
+    setSnap(store.getState())
+    return () => { unsub() }
+  }, [store])
+
+  const isDesktop = useMediaQuery("(min-width: 48rem)")
+  const isWide = useMediaQuery("(min-width: 64rem)")
+  const [sidebarWidth, setSidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
+  const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
+  // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
+  const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
+  // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
+  const [stackFits, setStackFits] = React.useState(true)
+  const floatStack = isDesktop && stackFits
+  // A drawer exists only in the mode that needs it, so widening the window can never leave one open over its desktop twin
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const m = /^Digit([1-9])$/.exec(e.code)
+      if (!m || e.shiftKey || (e.ctrlKey && e.altKey)) return
+      const st = store.getState()
+      // ponytail: Alt+N macro keys are cut from the preview (main uses Alt+N for focus); real macro keys wire in Part 2
+      if (e.altKey) return
+      if (e.ctrlKey || e.metaKey) {
+        const model = st.models.find((x: { shortcut: string }) => x.shortcut === `Ctrl+${m[1]}`)
+        if (!model) return
+        e.preventDefault()
+        store.setModelConfig({ modelId: model.id, agentId: model.agentId })
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [store])
+  // Narrowing from floating to drawer width puts open cards back to the drawer's default (closed), so a drawer never pops over a window the user shrank
+  const [prevFloat, setPrevFloat] = React.useState(floatStack)
+  if (prevFloat !== floatStack) {
+    setPrevFloat(floatStack)
+    if (!floatStack && cardsPref) setCardsPref(null)
+  }
+  const cardsOpen = cardsPref ?? floatStack
+  const navOpen = mobileDrawer === "nav" && !isDesktop
+  const cardsDrawer = cardsOpen && !floatStack
+  const drawerOpen = navOpen || cardsDrawer
+  React.useEffect(() => {
+    if (mobileDrawer && !navOpen) setMobileDrawer(null)
+  }, [mobileDrawer, navOpen])
+
+  const [searchQuery, setSearchQuery] = React.useState("")
+  const [fileQuery, setFileQuery] = React.useState("")
+  const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
+  // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
+  const [page, setPage] = React.useState<SidebarFooterAction | null>(null)
+
+  // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
+  const [showFiles, setShowFiles] = React.useState(false)
+  const [showArtifacts, setShowArtifacts] = React.useState(false)
+  const [showMacros, setShowMacros] = React.useState(true)
+  const [showWorkspace, setShowWorkspace] = React.useState(true)
+
+  // Composer state
+  // Composer state, kept per chat so an unsent draft never follows the user into another chat
+  const [drafts, setDrafts] = React.useState<Record<string, { text: string; chips: string[] }>>(() => ({
+    [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
+  }))
+
+  const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const chatMainRef = React.useRef<HTMLElement>(null)
+  const threadScrollRef = React.useRef<HTMLDivElement>(null)
+  // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
+  const threadColRef = React.useRef<HTMLDivElement>(null)
+  const dockColRef = React.useRef<HTMLDivElement>(null)
+  const colAnimTimer = React.useRef<number | null>(null)
+
+  const chats = snap.chats as ChatThread[]
+  // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
+  const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
+  // Live: chats come from the daemon, and what is not wired to it yet (New chat, Add project) is not offered.
+  const isLive = "live" in snap
+  const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  const messageCount = activeChat?.messages.length ?? 0
+  // One switch hides or restores the whole stack; the per-card flags keep what it holds
+  const anyCard = showMacros || showFiles || showArtifacts || showWorkspace
+  const hasRightPanel = cardsOpen && floatStack && anyCard
+  // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
+  const openCards = () => {
+    setCardsPref(true)
+    if (!anyCard) {
+      setShowMacros(true)
+      setShowWorkspace(true)
+    }
+  }
+  const closeCards = () => setCardsPref(false)
+  const activeId = activeChat?.id ?? ""
+  const draft = drafts[activeId]?.text ?? ""
+  const chips = drafts[activeId]?.chips ?? []
+  const patchDraft = (fn: (d: { text: string; chips: string[] }) => { text: string; chips: string[] }) =>
+    setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
+  const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
+
+  // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
+  // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
+  const followRef = React.useRef(true)
+  // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
+  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  React.useLayoutEffect(() => {
+    followRef.current = true
+    earlierRef.current = null // a page still loading for the chat left behind does not move this one
+  }, [activeChat?.id, snap.focus])
+  React.useLayoutEffect(() => {
+    const el = threadScrollRef.current
+    // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
+    // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
+    const pressed = earlierRef.current
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
+    else if (el && followRef.current) el.scrollTop = el.scrollHeight
+  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
+
+  // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
+  // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
+  const hasRightPanelRef = React.useRef(hasRightPanel)
+  hasRightPanelRef.current = hasRightPanel && floatStack
+  const computeSteadyColumn = React.useCallback(() => {
+    const el = chatMainRef.current
+    if (!el || typeof window === "undefined") return
+    const cols = [threadColRef.current, dockColRef.current].filter(
+      (c): c is HTMLDivElement => Boolean(c)
+    )
+    const rect = el.getBoundingClientRect()
+    const vw = window.innerWidth
+    // 300px reading minimum + 2x32 padding + 320px card column
+    setStackFits(rect.width >= 684)
+    if (vw < 768) {
+      for (const c of cols) {
+        c.style.width = ""
+        c.style.marginLeft = ""
+      }
+      return
+    }
+    const pad = 32
+    const avail = Math.max(0, rect.width - pad * 2)
+    const baseWidth = Math.min(READING_MAX_WIDTH, avail)
+    const idealViewportLeft = (vw - baseWidth) / 2
+    const minViewportLeft = rect.left + pad
+    const maxViewportLeft = rect.left + rect.width - pad - baseWidth
+    const clampedViewportLeft = Math.max(minViewportLeft, Math.min(maxViewportLeft, idealViewportLeft))
+    const marginLeft = Math.max(0, Math.round(clampedViewportLeft - rect.left - pad))
+
+    let width = baseWidth
+    if (hasRightPanelRef.current) {
+      const panelLeft = rect.right - 300
+      const maxRight = panelLeft - 20
+      if (clampedViewportLeft + width > maxRight) {
+        width = Math.max(300, Math.floor(maxRight - clampedViewportLeft))
+      }
+    }
+
+    const w = `${Math.round(width)}px`
+    const ml = `${marginLeft}px`
+    for (const c of cols) {
+      if (c.style.width !== w) c.style.width = w
+      if (c.style.marginLeft !== ml) c.style.marginLeft = ml
+    }
+  }, [])
+
+  // Resize observer + window resize: no transition, written in the same frame as the layout change.
+  React.useLayoutEffect(() => {
+    computeSteadyColumn()
+    const el = chatMainRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => computeSteadyColumn())
+    ro.observe(el)
+    window.addEventListener("resize", computeSteadyColumn)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener("resize", computeSteadyColumn)
+    }
+  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page])
+
+  // Panel open/close: the only time the column width animates.
+  const firstPanelRun = React.useRef(true)
+  React.useLayoutEffect(() => {
+    const cols = [threadColRef.current, dockColRef.current].filter(
+      (c): c is HTMLDivElement => Boolean(c)
+    )
+    if (firstPanelRun.current) {
+      firstPanelRun.current = false
+      computeSteadyColumn()
+      return
+    }
+    for (const c of cols) c.dataset.colAnim = "on"
+    computeSteadyColumn()
+    if (colAnimTimer.current !== null) window.clearTimeout(colAnimTimer.current)
+    colAnimTimer.current = window.setTimeout(() => {
+      for (const c of cols) delete c.dataset.colAnim
+    }, 240)
+  }, [hasRightPanel, computeSteadyColumn])
+
+  // The search field shows from 64rem; below it no hidden filter may keep hiding chats
+  const q = isWide ? searchQuery.trim().toLowerCase() : ""
+  const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
+  const matchesProject = (c: ChatThread) =>
+    snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
+
+  const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
+  // Working: a run going, or an ask waiting for you.
+  const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
+  const workingThreads = visibleChats.filter((c) => !c.archived && busy(c))
+  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c))
+  const archivedThreads = visibleChats.filter((c) => c.archived)
+
+  const replyAuthor = () => {
+    const st = store.getState()
+    const model = st.models.find((m: { id: string }) => m.id === st.modelConfig.modelId)
+    const agent = st.agents.find((a: { id: string }) => a.id === st.modelConfig.agentId)
+    return `${agent?.name ?? "Agent"} · ${model?.name ?? "Model"}`
+  }
+
+  const handleSend = (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed || !activeChat) return
+    // A live chat takes no message from /next yet (PR 3): the draft stays in the box.
+    if (!store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })) return
+    patchDraft(() => ({ text: "", chips: [] }))
+    store.sendMessage(
+      activeChat.id,
+      "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
+      "assistant",
+      { author: replyAuthor() }
+    )
+  }
+
+  const handleSelectThread = (id: string) => {
+    store.selectChat(id)
+    setPage(null)
+    setMobileDrawer(null)
+  }
+
+  const handleAttachChip = (label: string) => {
+    setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
+  }
+
+  const renderSidebarContent = () => (
+    <div
+      ref={sidebarElRef}
+      data-slot="next-sidebar-surface"
+      className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+    >
+      {!isLive && (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          onClick={() => {
+            const targetProject =
+              snap.selectedProjectId === "all"
+                ? snap.projects[0]
+                : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+            store.addChat({
+              title: "New chat",
+              projectId: targetProject?.id ?? "proj-p9",
+              projectName: targetProject?.name ?? "P9 · Event Horizon",
+            })
+            setPage(null)
+            setMobileDrawer(null)
+          }}
+          className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          <PlusIcon className="size-4" />
+          New chat
+        </Button>
+      )}
+
+      <ProjectSwitcher
+        value={snap.selectedProjectId}
+        projects={snap.projects}
+        onValueChange={(id) => store.setSelectedProject(id)}
+        onAddProject={
+          isLive
+            ? undefined
+            : () => {
+                const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
+                store.setSelectedProject(created.id)
+              }
+        }
+      />
+
+      <SidebarNav
+        activeId={activeChat?.id ?? ""}
+        workingThreads={workingThreads}
+        settledThreads={settledThreads}
+        archivedThreads={archivedThreads}
+        onSelect={handleSelectThread}
+      />
+
+      <SidebarFooter
+        active={page}
+        onAction={(action) => {
+          setPage((cur) => (cur === action ? null : action))
+          setMobileDrawer(null)
+        }}
+      />
+    </div>
+  )
+
+  const renderFileNodes = (nodes: FileNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      const fq = fileQuery.trim().toLowerCase()
+      if (node.kind === "folder") {
+        const children = node.children ?? []
+        const open = fq ? true : Boolean(openFolders[node.id])
+        const renderedChildren = renderFileNodes(children, depth + 1)
+        return (
+          <div key={node.id} className="flex flex-col">
+            <PanelRow
+              onClick={() => setOpenFolders((prev) => ({ ...prev, [node.id]: !prev[node.id] }))}
+              style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              className="gap-1.5 py-1 text-[12.5px]"
+            >
+              {open ? (
+                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              ) : (
+                <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <FolderIcon className="size-3.5 shrink-0 text-ring/80" />
+              <span className="truncate">{node.name}</span>
+            </PanelRow>
+            {open && renderedChildren}
+          </div>
+        )
+      }
+      if (fq && !node.name.toLowerCase().includes(fq) && !node.id.toLowerCase().includes(fq)) {
+        return null
+      }
+      return (
+        <PanelRow
+          key={node.id}
+          onClick={() => handleAttachChip(node.name)}
+          style={{ paddingLeft: `${depth * 12 + 24}px` }}
+          className="gap-2 py-1 text-[12.5px]"
+        >
+          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          {node.size && <span className="text-[11px] text-muted-foreground tabular-nums">{node.size}</span>}
+        </PanelRow>
+      )
+    })
+
+  const renderRightStack = (floating = false) => {
+    const workspaceProjectId: string =
+      activeChat?.projectId ?? (snap.selectedProjectId !== "all" ? snap.selectedProjectId : "proj-p9")
+    const workspaceInfo: WorkspaceInfo =
+      (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
+        folder: "~/workspace",
+        hasGit: false,
+        branch: null,
+        status: "No git repository",
+        scripts: [],
+      }
+    const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
+    const panelClass = floating
+      ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+      : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+    const macrosClass = floating
+      ? "rounded-[22px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+      : "rounded-[22px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+
+    return (
+      <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {showMacros && (
+          <div className={wrapClass}>
+            <Panel
+              title="Usage & Macros"
+              data-slot="macros-panel"
+              className={macrosClass}
+            >
+              <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
+                <UsagePace
+                  contextPercent={snap.usage.contextPercent}
+                  windows={snap.usage.windows}
+                />
+                <div className="border-t border-border pt-3">
+                  <MacroCard
+                    macros={snap.macros}
+                    onRun={(id) => store.toggleMacro(id)}
+                    onStop={(id) => store.toggleMacro(id)}
+                    onNew={() =>
+                      store.addMacro({
+                        title: `Check ${snap.macros.length + 1}`,
+                        shortcut: "",
+                      })
+                    }
+                    sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
+                    artifactCount={snap.artifacts.length}
+                    onOpenSession={() => setShowWorkspace(true)}
+                    onOpenArtifacts={() => setShowArtifacts((v) => !v)}
+                  />
+                </div>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showWorkspace && (
+          <div className={wrapClass}>
+            <WorkspacePanel
+              serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
+              serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
+              workspace={workspaceInfo}
+              onOpenFolder={() => setShowFiles((v) => !v)}
+              tasks={snap.tasks}
+              onStopTask={(id) => store.stopTask(id)}
+              onOpenDev={() => store.setFocus("dev")}
+              onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
+              onAddScript={() =>
+                store.addWorkspaceScript(workspaceProjectId, {
+                  name: `Script ${workspaceInfo.scripts.length + 1}`,
+                  command: "pnpm check",
+                })
+              }
+              onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+              className={panelClass}
+            />
+          </div>
+        )}
+
+        {showFiles && (
+          <div className={wrapClass}>
+            <Panel
+              data-slot="files-panel"
+              title="Files"
+              onClose={() => setShowFiles(false)}
+              className={panelClass}
+            >
+              <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
+                <Input
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  placeholder="Search files..."
+                  aria-label="Search files"
+                  className="h-7 rounded-lg border-border bg-card px-2 text-[12px]"
+                />
+                <div className="next-scroll next-fade-b flex max-h-[196px] flex-col overflow-y-auto pb-5">
+                  {renderFileNodes(snap.files as FileNode[])}
+                </div>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showArtifacts && (
+          <div className={wrapClass}>
+            <Panel
+              data-slot="artifacts-panel"
+              title="Artifacts"
+              onClose={() => setShowArtifacts(false)}
+              className={panelClass}
+            >
+              <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
+                  <PanelRow
+                    key={art.id}
+                    onClick={() => handleAttachChip(art.title)}
+                    className="items-center justify-between gap-2 py-1.5"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FileTextIcon className="size-3.5 shrink-0 text-ring" />
+                      <span className="truncate text-[12.5px] font-medium">{art.title}</span>
+                    </span>
+                    <Tag className="shrink-0 text-[10.5px]">{art.kind}</Tag>
+                  </PanelRow>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        )}
+
+      </div>
+    )
+  }
+
+  const renderChatStage = () => (
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <main
+        ref={chatMainRef}
+        data-slot="chat-main"
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
+      >
+        {/* Breadcrumb row: clean title + Resume only when stopped */}
+        <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
+          <div
+            data-slot="breadcrumb-column"
+            className="flex w-full min-w-0 items-center justify-between gap-3"
+            style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {!isDesktop && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Open threads sidebar"
+                  onClick={() => setMobileDrawer((d) => (d === "nav" ? null : "nav"))}
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                >
+                  <PanelLeftIcon className="size-4" />
+                </Button>
+              )}
+              <div className="truncate text-[13.5px] font-medium text-foreground">
+                <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
+                <span className="mx-1.5 text-muted-foreground/50">/</span>
+                <span>{activeChat?.title ?? "New chat"}</span>
+              </div>
+              {activeChat?.state === "stopped" && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  onClick={() => store.toggleThreadState(activeChat.id)}
+                  className="h-7 shrink-0 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  Resume
+                </Button>
+              )}
+            </div>
+
+            {!isDesktop && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Open workspace panels"
+                onClick={() => (cardsOpen ? closeCards() : openCards())}
+                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <SlidersHorizontalIcon className="size-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Reading column with stable scrollbar gutters and top/bottom gradient fade */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            data-slot="thread-fade-top"
+            aria-hidden="true"
+            className="next-fade-edge-t pointer-events-none absolute inset-x-0 top-0 z-10 h-12"
+          />
+          <div
+            ref={threadScrollRef}
+            data-slot="thread-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget
+              followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+            }}
+            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
+          >
+          <div
+            ref={threadColRef}
+            data-slot="thread-column"
+            className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
+          >
+            {page ? (
+              <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
+                <div className="flex items-center justify-between">
+                  <div className="text-[14px] font-medium text-foreground">{PAGE_COPY[page].title}</div>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setPage(null)}>
+                    Done
+                  </Button>
+                </div>
+                <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
+              </div>
+            ) : snap.focus !== "chat" ? (
+              <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
+                <div className="text-[14px] font-medium text-foreground">
+                  {snap.focus === "dev" ? "Dev Focus" : "Mission / Bento"} migrates in a later phase
+                </div>
+                <p className="mt-1 text-[12.5px] text-muted-foreground">
+                  Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
+                </p>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={() => store.setFocus("chat")}
+                  className="mt-4"
+                >
+                  Back to Chat
+                </Button>
+              </div>
+            ) : (
+              <>
+              {activeChat?.more && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-slot="show-earlier"
+                  onClick={() => {
+                    const el = threadScrollRef.current
+                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, pages: activeChat.pages }
+                    ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
+                  }}
+                  className="self-center text-muted-foreground"
+                >
+                  Show earlier
+                </Button>
+              )}
+              {(activeChat?.messages ?? []).map((msg) => {
+                if (msg.role === "steps") {
+                  return (
+                    <div key={msg.id} className="flex flex-col gap-3">
+                      {msg.divider && (
+                        <div className="text-center text-[11.5px] text-muted-foreground/80">
+                          {msg.divider}
+                        </div>
+                      )}
+                      {msg.steps && <StepGroup steps={msg.steps} />}
+                    </div>
+                  )
+                }
+
+                if (msg.role === "user") {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
+                        <div className="mb-1 text-[11px] text-muted-foreground">
+                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
+                        </div>
+                        <div className="whitespace-pre-wrap">{msg.text}</div>
+                        {msg.attached && msg.attached.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {msg.attached.map((item) => (
+                              <Tag key={item} className="text-[11px]">
+                                {item}
+                              </Tag>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                }
+
+                return (
+                  <div key={msg.id} className="flex flex-col gap-2">
+                    <div className="flex items-baseline gap-2 text-[12px]">
+                      <span className="font-medium text-ring">
+                        {msg.author ?? "Primary Agent · Model Large"}
+                      </span>
+                      {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
+                    </div>
+                    <div className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
+                      {msg.text}
+                    </div>
+                    {msg.ask && (
+                      <div className="mt-1">
+                        {msg.ask.chosen ? (
+                          <Tag className="border-success/40 bg-card text-[12px] text-success">
+                            Decision recorded: {msg.ask.chosen}
+                          </Tag>
+                        ) : (
+                          <AskCard
+                            eyebrow="Needs your decision"
+                            question={msg.ask.question}
+                            options={msg.ask.options}
+                            onAnswer={(choice: string) =>
+                              activeChat && store.answerApproval(activeChat.id, msg.id, choice)
+                            }
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </>
+            )}
+            </div>
+          </div>
+          <div
+            data-slot="thread-fade-bottom"
+            aria-hidden="true"
+            className="next-fade-edge-b pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
+          />
+        </div>
+
+        {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
+        {snap.focus === "chat" && (
+          <div
+            data-slot="chat-dock"
+            className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
+          >
+            <div
+              ref={dockColRef}
+              data-slot="dock-column"
+              className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
+            >
+              {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
+                  drawn stays), this chat still loading, or Show earlier's read failed. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError) && (
+                <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
+                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? "Loading this chat…"}
+                </div>
+              )}
+              {activeChat?.goal && (
+                <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
+              )}
+
+              <Composer
+                value={draft}
+                onValueChange={setDraft}
+                onSubmit={handleSend}
+                running={activeChat?.state === "running"}
+                onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
+                placeholder={
+                  isDesktop
+                    ? "Message agent… (@ thread, # PR, / command, $ skill)"
+                    : "Message agent…"
+                }
+                textareaProps={{ "aria-label": "Message composer" }}
+                className="border border-transparent focus-within:border-ring/50"
+                trailing={
+                  <ModelMenu
+                    agents={snap.agents as ModelAgent[]}
+                    models={snap.models as ModelOption[]}
+                    config={snap.modelConfig as ModelConfig}
+                    onChange={(patch) => store.setModelConfig(patch)}
+                    onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
+                  />
+                }
+                above={
+                  chips.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {chips.map((chip) => (
+                        <Tag
+                          key={chip}
+                          onRemove={() => setChips((prev) => prev.filter((c) => c !== chip))}
+                          className="rounded-md border-border bg-card text-[11.5px] text-ring"
+                        >
+                          {chip}
+                        </Tag>
+                      ))}
+                    </div>
+                  ) : undefined
+                }
+                leading={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Attach file"
+                    onClick={() => {
+                      setShowFiles(true)
+                      setCardsPref(true)
+                    }}
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                  >
+                    <PaperclipIcon className="size-3.5" />
+                  </Button>
+                }
+              />
+
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Desktop right-side floating glass overlay: sits above everything in main area */}
+      {floatStack && hasRightPanel && (
+        <aside
+          data-slot="right-panel-column"
+          aria-label="Workspace panels"
+          className="pointer-events-none absolute top-0 right-0 bottom-0 z-30 flex w-[332px] flex-col overflow-hidden"
+        >
+          <div className="next-scroll next-scroll-hover next-fade-b flex h-full w-full flex-col overflow-y-auto pt-3 pr-3 pb-8 pl-8">
+            {renderRightStack(true)}
+          </div>
+        </aside>
+      )}
+    </div>
+  )
+
+  return (
+    <TooltipProvider>
+    <div
+      data-slot="next-app-shell"
+      className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
+    >
+      {/* Calm 48px borderless top bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
+              P9
+            </span>
+            <span className="hidden text-[13.5px] font-semibold tracking-tight text-foreground sm:inline">
+              Event Horizon
+            </span>
+          </div>
+          <FocusSwitcher
+            value={snap.focus as FocusMode}
+            onValueChange={(next) => store.setFocus(next)}
+          />
+        </div>
+
+        <div className="relative hidden w-full max-w-sm items-center lg:flex">
+          <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search chats and projects..."
+            aria-label="Search chats"
+            className="h-8 rounded-lg border-border bg-panel pr-3 pl-8 text-[12px] placeholder:text-muted-foreground/75"
+          />
+        </div>
+
+        {/* Right side: one toggle for the side cards (Usage & Macros, Workspace) */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Toggle side cards"
+          aria-pressed={floatStack ? hasRightPanel : cardsDrawer}
+          onClick={() => ((floatStack ? hasRightPanel : cardsDrawer) ? closeCards() : openCards())}
+          className="hidden size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground md:inline-flex"
+        >
+          <PanelRightIcon className="size-4" />
+        </Button>
+      </header>
+
+      {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {isDesktop ? (
+          <ResizablePanelGroup
+            orientation="horizontal"
+            onLayoutChanged={(_layout, meta) => {
+              // Save the whole panel (not the inner card), and only when the library says the user moved it, so reloads and window resizes never overwrite it.
+              if (meta?.isUserInteraction) {
+                const panel = sidebarElRef.current?.closest('[data-slot="resizable-panel"]')
+                const w = panel?.getBoundingClientRect().width
+                if (w && w > 0) {
+                  writeSavedSidebarWidth(w)
+                  setSidebarWidth(Math.round(w)) // the panel remounts after a phone-width trip; keep the dragged width
+                }
+              }
+              computeSteadyColumn()
+            }}
+            className="h-full w-full"
+          >
+            <ResizablePanel
+              id="next-sidebar"
+              defaultSize={sidebarWidth}
+              minSize={SIDEBAR_MIN}
+              maxSize={SIDEBAR_MAX}
+              className="h-full p-3 pr-1.5"
+            >
+              {renderSidebarContent()}
+            </ResizablePanel>
+            <ResizableHandle
+              withHandle
+              aria-label="Resize sidebar"
+              className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
+            />
+            <ResizablePanel id="next-main" minSize={420} className="h-full min-w-0">
+              {renderChatStage()}
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        ) : (
+          <>
+            {renderChatStage()}
+          </>
+        )}
+        <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
+          <DialogContent
+            showCloseButton={false}
+            aria-label={navOpen ? "Chats" : "Workspace panels"}
+            className={cn(
+              "top-0 h-full max-h-none translate-x-0 translate-y-0 content-start gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
+              navOpen ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)]"
+            )}
+          >
+            {navOpen && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}
+            {!navOpen && cardsDrawer && (
+              <>
+                <div className="flex justify-end">
+                  <Button type="button" variant="outline" size="icon-xs" aria-label="Close panels" onClick={closeCards}>
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </div>
+                {renderRightStack()}
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
+      </div>
+    </div>
+    </TooltipProvider>
+  )
+}

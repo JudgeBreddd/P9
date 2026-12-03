@@ -108,8 +108,8 @@ jobs:
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
-      # Each check runs even when one before it failed, so one red names every problem. O232: dependency-licenses.json
-      # matches what is installed (Linux only: elsewhere optional platform packages read installed: false).
+      # Each check runs even when one before it failed, so one red names every problem. Licences: every installed package
+      # states a licence on scripts/licenses.mjs's allowed list (no frozen inventory, so dependency updates pass).
       - name: Type check
         run: pnpm check
       - name: Licence inventory
@@ -118,6 +118,9 @@ jobs:
       - name: Scan
         if: ${{ !cancelled() }}
         run: node scripts/scan.mjs
+      - name: Next drift checks
+        if: ${{ !cancelled() }}
+        run: node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs
       # The shards' reporters: spec for people, test/file-limit.mjs's P9_PASS lines for the sprint gate (#574 r1: without
       # them a plan row naming one of these tests could never pass scripts/green-check.mjs).
       - name: Convention tests
@@ -313,6 +316,10 @@ jobs:
       - name: Windows notes test
         if: ${{ !cancelled() && !inputs.files }}
         run: node --test test/mission-notes.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+      - name: Windows Quick note files, folder archive and app repo tests
+        if: ${{ !cancelled() && !inputs.files }}
+        # createFile with bytes, and renameNamed into another folder's handle (win32.mjs); the mode-bit checks skip on Windows.
+        run: node --test test/mission-notes-attach.test.mjs test/mission-folder-archive.test.mjs test/mission-app-repo.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows file guard test
         if: ${{ !cancelled() && !inputs.files }}
         # BL9: Windows PowerShell 5.1 started from this pwsh 7 step inherits its module folders and fails to load Get-Acl's

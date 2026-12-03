@@ -5,6 +5,7 @@ import { DUWOP, shareLook } from './theme-picker';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
 import { WHATS_NEW } from './whats-new.mjs';
 import { chip, waiting, turnKey, lineDiff } from './composer.mjs';
+import { liveCall } from './live-call.mjs';
 import { MAINTENANCE, maintenanceGroup } from './maintenance.mjs';
 import { PATH_KEYS, missionKeys, missionShown, missionValue, editItems } from './mission-files.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode } from './security.mjs';
@@ -16,7 +17,7 @@ import { pinned, applyCard } from './pinned.mjs';
 import { createSide, SIDE_GAP, SIDE_MIN } from './side.mjs';
 import { PARTS, partOrder, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { artifactView, artifactsIn, chipArtifact, mountCard, KIND_NAMES } from './artifact.mjs';
-import { installMission } from './mission-view.mjs';
+import { installMission, bentoShown } from './k9-mount.mjs';
 import { installChat, askKey } from './chat-view.mjs';
 import { installPanel } from './panel.mjs';
 import { commands } from './commands.mjs';
@@ -28,11 +29,35 @@ import { written, morph, addHalos, sync, attrs, setHTML } from './morph.mjs'; //
 // The admin password window (shell-start.ts, row I2), for row 61 on a remote.
 let adminAsk = null;
 export function mountShell({ askAdmin } = {}) {
+// The sample data lives in the test folder and never ships (sample data is never part of the app).
+// Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
+// empty and fill from the daemon (GitHub issue #4: a fresh Windows install showed the sample items, and so did a dead daemon).
+const sampleView = !!window.p9?.sample;
+const M = sampleView ? structuredClone(window.p9.sample) : { sessions: [], history: [], files: [], fileBody: {}, queue: [], notifications: [],
+  apps: [], tools: [], pages: [], scripts: {}, terminal: [], outputs: {}, space: [] };
+// The sample's GET /agents answer, or (review 12) this computer's own catalog over the preload (main.mjs p9:agents), so history
+// replays, a new chat and its first send, and Settings have every agent's modes before GET /agents answers (chat-view.mjs
+// loadAgents replaces them). ponytail: only the modes; a third local agent's name waits for GET /agents (two ship today).
+// Review 13: it counts as the daemon's own catalog (security.mjs CATALOG) only when that daemon is this computer's.
+fillAgents(sampleView ? M.agents : window.p9?.agents?.agents ?? [], sampleView || window.p9?.agents?.local === true);
+const lifetime = new AbortController(), timers = new Set(), observers = [];
+// The Sprint tracker's state (loadSprint): declared up here, as renderMission reads it.
+const SP = { on: false, data: null, error: '', waiting: 0, timer: 0 };
+const addEventListener = (type, listener) => window.addEventListener(type, listener, { signal: lifetime.signal });
+const removeEventListener = (type, listener) => window.removeEventListener(type, listener);
+const setTimeout = (fn, delay) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, delay); timers.add(id); return id; };
+const setInterval = (fn, delay) => { const id = window.setInterval(fn, delay); lifetime.signal.addEventListener('abort', () => window.clearInterval(id)); return id; }; // F7: ends with the view
+const observe = fn => { const observer = new ResizeObserver(fn); observers.push(observer); return observer; };
+const popover = (...args) => createPopover(args[0], args[1], args[2], lifetime.signal);
+DUWOP.init(); shareLook(lifetime.signal);
+
+const $ = s => document.querySelector(s);
+
   // outer: mountShell's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
     get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; }, get cmds() { return cmds; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
-    get addHalos() { return addHalos; }, get autoArchived() { return autoArchived; }, get readArchived() { return readArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
+    get addHalos() { return addHalos; }, get adminAsk() { return adminAsk; }, get autoArchived() { return autoArchived; }, get readArchived() { return readArchived; }, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
     get bottoms() { return bottoms; }, get busy() { return busy; }, get applyMode() { return applyMode; }, get modeShown() { return modeShown; }, get cardList() { return cardList; }, get chatImgs() { return chatImgs; },
     get chatOn() { return chatOn; }, get closeModal() { return closeModal; }, get closedChats() { return closedChats; },
     get danChat() { return danChat; }, get dataNote() { return dataNote; }, get defaultMode() { return defaultMode; }, get dirty() { return dirty; },
@@ -79,12 +104,15 @@ export function mountShell({ askAdmin } = {}) {
     get usageNow() { return usageNow; }, get usageRows() { return usageRows; },
     get usageSoon() { return usageSoon; }, set usageSoon(v) { usageSoon = v; }, get view() { return view; }, get walkthrough() { return walkthrough; },
     get welcome() { return welcome; }, get winTop() { return winTop; }, get wins() { return wins; }, get wireEditor() { return wireEditor; },
-    get wiredBars() { return wiredBars; }, get wizPicked() { return wizPicked; }, get wizRender() { return wizRender; },
-    get written() { return written; }, get xfer() { return xfer; }, get xferAsk() { return xferAsk; }, get xferRefused() { return xferRefused; } };
+    get wiredBars() { return wiredBars; }, get wizPicked() { return wizPicked; }, get wizRender() { return wizRender; }, set wizRender(v) { wizRender = v; },
+    get written() { return written; }, get wsChanged() { return wsChanged; }, get xfer() { return xfer; }, get xferAsk() { return xferAsk; }, get xferRefused() { return xferRefused; } };
   const { pullTopLevels, usage, loadUsage, pollUsage, usageNow, restartBtn, restartP9, loadMission, refreshMission, pollMission, queueSoon, noticeLine, listRow, answerLive, widgetOn, allNotes, usageBody, tokensSay, art, launchTile, winTop, winPanel, NEEDS, placed, placedCols, placedHtml, topRow, byFile, missionEmpty, missionIntro, loadGuide, renderSpaceBtn, bindOnboard, missionLive, noteKey, liveFileModal, noteFoot, saveNote, missionModal } = installMission(outer);
   const { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, sentImgs, takenBack, turnsOf, loadChat, keepPlace, wsChanged, toChat } = installChat(outer);
   onCodeColours(() => renderChats()); // O37: a parser arrived, so the open chats redraw once with colours
-  const { saveSettings, zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, AGENTS_PICK, wizPicked, wizReady, ADMIN_NAMES, STEP_NAMES, checkSetup, skipWelcome, tour, firstRun, W, wizPaths, wizChoosing, wizSteps, welcome, wizRefresh, WIZ_ERR, wizRemote } = installSettings(outer);
+  // O324: the wizard-only names moved with the wizard to setup-wizard.mjs (passed in from settings-view welcome); these
+  // are what the shell and outer's getters still use (skipWelcome: the Set up card's x; WIZ_ERR: mission restarts;
+  // wizPicked: Mission's build; loadSetup: chat-view's workspace read; welcome: the card, the bell and chat sign-in).
+  const { zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, wizPicked, STEP_NAMES, checkSetup, skipWelcome, firstRun, welcome, WIZ_ERR } = installSettings(outer);
   const { PET_ROLES, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, cardsOverlay, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
   const { renderTree, XFER_SETTINGS, bytes, xfer, xferRefused, sendFiles, xferAsk, doc, dirty, editorHtml, wireEditor, saveWhy, saveDoc, saveBtn, renderModalFoot } = installFiles(outer);
   // O249: the send-to-server move loads on its first use (the startup JS budget); its calls wait for it, in order. A click
@@ -100,29 +128,7 @@ export function mountShell({ askAdmin } = {}) {
   // ~/.ssh/config hosts never saved or used are not asked.
   const SERVER_STATE = { ok: ['ok', 'Connected'], 'server-no-p9': ['warn', 'P9 not running'], 'server-connecting': ['wait', 'Connecting…'], 'server-dropped': ['wait', 'Connecting…'] };
   adminAsk = askAdmin ?? null;
-// The sample data lives in the test folder and never ships (sample data is never part of the app).
-// Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
-// empty and fill from the daemon (GitHub issue #4: a fresh Windows install showed the sample items, and so did a dead daemon).
-const sampleView = !!window.p9?.sample;
-const M = sampleView ? structuredClone(window.p9.sample) : { sessions: [], history: [], files: [], fileBody: {}, queue: [], notifications: [],
-  apps: [], tools: [], pages: [], scripts: {}, terminal: [], outputs: {}, space: [] };
-// The sample's GET /agents answer, or (review 12) this computer's own catalog over the preload (main.mjs p9:agents), so history
-// replays, a new chat and its first send, and Settings have every agent's modes before GET /agents answers (chat-view.mjs
-// loadAgents replaces them). ponytail: only the modes; a third local agent's name waits for GET /agents (two ship today).
-// Review 13: it counts as the daemon's own catalog (security.mjs CATALOG) only when that daemon is this computer's.
-fillAgents(sampleView ? M.agents : window.p9?.agents?.agents ?? [], sampleView || window.p9?.agents?.local === true);
-const lifetime = new AbortController(), timers = new Set(), observers = [];
-// The Sprint tracker's state (loadSprint): declared up here, as renderMission reads it.
-const SP = { on: false, data: null, error: '', waiting: 0, timer: 0 };
-const addEventListener = (type, listener) => window.addEventListener(type, listener, { signal: lifetime.signal });
-const removeEventListener = (type, listener) => window.removeEventListener(type, listener);
-const setTimeout = (fn, delay) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, delay); timers.add(id); return id; };
-const setInterval = (fn, delay) => { const id = window.setInterval(fn, delay); lifetime.signal.addEventListener('abort', () => window.clearInterval(id)); return id; }; // F7: ends with the view
-const observe = fn => { const observer = new ResizeObserver(fn); observers.push(observer); return observer; };
-const popover = (...args) => createPopover(args[0], args[1], args[2], lifetime.signal);
-DUWOP.init(); shareLook(lifetime.signal);
 
-const $ = s => document.querySelector(s);
 // note 7: every chat starts in Auto mode
 // Each agent's last model, picker and command lists, so a new chat has them before its own session starts.
 // O47: the model and picker lists are the daemon's (GET /chat's lists: what a running agent last reported there, read
@@ -196,7 +202,7 @@ function startDefaults(s, model) {
   const e = defaultEffort(s.agent), p = lastPickers[s.agent]?.find(x => pickerKind(x) === 'effort'); if (e && p?.options.some(o => o.value === e)) (s.pick ||= {})[p.id] = e;
 }
 // Each agent's own mode names (the daemon's allowlist, chat.mjs MODES). Threat model row 25: a new chat starts in the last mode
-// picked for its agent on this computer (at first the catalog's auto, helpers AUTO); the loosened modes ask first, in red.
+// picked for its agent on this computer (at first the catalog's first, else its auto: helpers AUTO); the loosened modes ask first, in red.
 // With no catalog at all (none over the preload, GET /agents not read) no mode is known: '' (the send names none, and the
 // daemon keeps the chat's own).
 // D2 (row 25a): Settings > New chats start in, once set, wins over the last pick; a chat's own pick does not change it.
@@ -297,7 +303,8 @@ if (sampleView) { // the test door: an agent reply arrives whole and its turn en
   const at = id => S.sessions.find(s => s.id === (id ?? (S.focus === 'dev' ? sideSession()?.id : S.open[0])));
   window.__artifact = { reply: (text, id) => { const s = at(id); s.events.push({ t: 'agent', text }); renderChats(); turnEnd(s); }, render: () => renderChats(), state: () => ART.state, events: id => at(id).events };
 }
-const focusNames = { chat: 'Chat Focus', dev: 'Dev Focus', mission: 'Mission Control' };
+// Bento = the widget board (k9-mount.mjs), off until turned on in Settings; it reads Mission's data and shares its pets.
+const focusNames = { chat: 'Chat Focus', dev: 'Dev Focus', mission: 'Mission Control', bento: 'Bento' };
 /* icons */
 const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 Object.assign(svg, {
@@ -305,11 +312,12 @@ Object.assign(svg, {
   code: ic('<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/><path d="m14.5 4-5 16"/>'),
   bars: ic('<path d="M6 20v-6"/><path d="M12 20V4"/><path d="M18 20v-10"/>'),
   gauge: ic('<path d="m12 14 4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/>'),
+  bento: ic([6.5, 17.5].flatMap(y => [6.5, 17.5].map(x => '<circle cx="' + x + '" cy="' + y + '" r="4"/><circle cx="' + x + '" cy="' + y + '" r="1" fill="currentColor" stroke="none"/>')).join('')), // four sushi rolls: a bento
   clock: ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   bell: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>'),
   bot: ic('<path d="M12 4v3"/><circle cx="12" cy="3" r="1"/><rect x="4" y="7" width="16" height="13" rx="3"/><circle cx="9" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1.4" fill="currentColor" stroke="none"/><path d="M9.5 17h5M2 12v3M22 12v3"/>'),
 });
-for (const [id, k] of [['rChat','chat'],['rDev','code'],['rMission','gauge'],['rBell','bell'],['newBtn','plus'],['stopAll','stop'],['rTerm','term'],['rUsage','bars'],['rCmd','cmd'],['themeBtn','palette'],['setBtn','gear'],['dFloat','float'],['dHide','x'],['sideToggle','chat']]) $('#'+id).insertAdjacentHTML('afterbegin', svg[k]); // afterbegin: the panel's labels stay
+for (const [id, k] of [['rChat','chat'],['rDev','code'],['rMission','gauge'],['rBento','bento'],['rBell','bell'],['newBtn','plus'],['stopAll','stop'],['rTerm','term'],['rUsage','bars'],['rCmd','cmd'],['themeBtn','palette'],['setBtn','gear'],['dFloat','float'],['dHide','x'],['sideToggle','chat']]) $('#'+id).insertAdjacentHTML('afterbegin', svg[k]); // afterbegin: the panel's labels stay
 
 /* ---------- the left panel (panel.mjs): the chat switcher, in place of the tab row, History and the rail's robot heads ---------- */
 const panel = installPanel(outer, { focus, stopChat, busy });
@@ -505,8 +513,9 @@ function startTurn(s, t, when, from) {
   const images = s.images || []; s.images = [];
   if (s.live) return liveChat.prompt(s, t, images, when, from);
   if (s.state === 'idle') s.state = 'running';
-  s.events.push({t:'user', text:t, when: new Date().toTimeString().slice(0,5), images: images.length || undefined}); view['chats:' + s.id] = view['mdlBody:' + s.id] = null;
-  s.events.push({t:'tool', status:'in_progress', title:'Thinking about: ' + t.slice(0, 40)});
+  const at = Date.now();
+  s.events.push({t:'user', text:t, at, images: images.length || undefined}); view['chats:' + s.id] = view['mdlBody:' + s.id] = null;
+  s.events.push({t:'tool', status:'in_progress', title:'Thinking about: ' + t.slice(0, 40), at});
   const turn = s.turn = (s.turn || 0) + 1;
   renderTabs(); renderChats();
   setTimeout(() => { if (s.turn !== turn) return; s.events = s.events.filter(e => !(e.t === 'tool' && e.status === 'in_progress' && e.title.startsWith('Thinking'))); reply(s, s.agent === 'claude' ? 'On it. I will check the record before changing anything, then show you the diff before it lands.' : 'Acknowledged. I will stop at the first write that needs you.'); }, 1200);
@@ -637,7 +646,7 @@ function renderMission() {
   $('#fMission').querySelectorAll('[data-medit]').forEach(b => b.onclick = () => openModal({ kind: 'medit', items: editItems(M) }));
   $('#fMission').querySelectorAll('[data-sprint]').forEach(b => b.onclick = () => openModal({ kind: 'sprint', sec: b.dataset.sprint || undefined }));
   missionLive();
-  if (mdl.open && S.modal?.kind === 'win') renderModal();
+  if (mdl.open && S.modal?.kind === 'win' && S.modal.id !== 'musage') renderModal();
 }
 // One note: the rendered preview, or the editor; Save sends the hash it was read with, so a change on disk is never overwritten.
 function noteModal(m, body) {
@@ -727,12 +736,13 @@ $('#dHide').onclick = toggleTerm;
 try { localStorage.removeItem('p9-focus-looks'); } catch {}
 // All three focus panes stay in the DOM; switching only flips visibility, so nothing re-renders.
 // U8: the slim Temporary P9 on a remote has no Mission Control (Always on installs the full P9, which has it).
-const focusOn = f => !!settings.focus[f] && !(f === 'mission' && serverInfo?.slim);
+const focusOn = f => !!settings.focus[f] && !((f === 'mission' || f === 'bento') && serverInfo?.slim);
 function setFocus(f) {
   if (!focusOn(f)) return; // turned off in Settings, or not on this remote
   S.focus = f; S.nav++; // O261: a project click still waiting for its code is dropped
   if (f === 'mission') { refreshMission(); missionLive(); } // F2: renderCards skips it while Mission is out of sight
   document.querySelectorAll('.fpane').forEach(p => { const on = p.dataset.focus === f; p.classList.toggle('on', on); p.inert = !on; });
+  if (f === 'bento') bentoShown(); // K9's board loads and starts the first time Bento is shown (k9-mount.mjs)
   document.querySelector('.shell').dataset.focus = f;
   document.querySelectorAll('[data-focus-btn]').forEach(b => b.setAttribute('aria-pressed', b.dataset.focusBtn === f));
   panel.renderPanel(); // full in Chat Focus, the strip elsewhere
@@ -934,7 +944,7 @@ function walkthrough(i = 0, from = S.focus) {
   const step = WALKTHROUGH[i];
   if (!step) return setFocus(from);
   if (step.focus && step.focus !== S.focus) setFocus(step.focus);
-  const pet = [settings.pet.chat?.system, settings.pet[S.focus]?.system].find(n => n && IND.looks.get(n)), last = i + 1 === WALKTHROUGH.length;
+  const pet = [settings.pet.chat?.system, (settings.pet[S.focus] ?? settings.pet.mission)?.system].find(n => n && IND.looks.get(n)), last = i + 1 === WALKTHROUGH.length;
   document.body.insertAdjacentHTML('beforeend', `<div id="walk" class="walk" role="dialog" aria-label="${esc(step.title)}">${pet ? petCanvas(pet, '3', 128, false) : ''}<div><div class="eyebrow">${i + 1} of ${WALKTHROUGH.length}</div><h3>${esc(step.title)}</h3><p>${esc(step.text)}</p><div class="walk-foot"><button data-slot="button" data-variant="ghost" data-size="sm" data-walk="${WALKTHROUGH.length}">Skip</button><span class="spacer"></span>${i ? `<button data-slot="button" data-variant="outline" data-size="sm" data-walk="${i - 1}">Back</button>` : ''}<button data-slot="button" data-variant="default" data-size="sm" data-walk="${i + 1}">${last ? 'Done' : 'Next'}</button></div></div></div>`);
   const el = $('#walk'), at = step.at && $(step.at), w = el.offsetWidth, h = el.offsetHeight;
   at?.classList.add('walk-at'); // before measuring: an empty row (no running chats yet) takes a minimum size from it
@@ -972,7 +982,7 @@ const focusKey = (e, code) => e.code === code && (e.ctrlKey || e.altKey) && !e.s
 const zooms = () => !!window.p9?.setSettings;
 const cmds = commands();
 cmds.add(['Command palette', () => $('#palette').open ? $('#palette').close() : openPal(), { hint: 'Ctrl K', key: e => (e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k', palette: false }],
-  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], ['Mission Control', () => setFocus('mission'), { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
+  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], ['Mission Control', () => setFocus('mission'), { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission') }], ['Bento', () => setFocus('bento'), { hint: 'Ctrl 4', key: e => focusKey(e, 'Digit4'), when: () => focusOn('bento') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
   ['Zoom in', () => zoomBy(0.1), { hint: 'Ctrl =', key: e => zoomKey(e, 'Equal'), when: zooms }], ['Zoom out', () => zoomBy(-0.1), { hint: 'Ctrl -', key: e => zoomKey(e, 'Minus'), when: zooms }], ['Reset zoom', () => zoomTo(1), { hint: 'Ctrl 0', key: e => zoomKey(e, 'Digit0'), when: zooms }],
   ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id], m.focus && { when: () => focusOn(m.focus) }]));
 let palSel = 0;
@@ -1057,230 +1067,12 @@ function firstStart() {
 $('#brandBtn').onclick = () => setFocus('chat');
 
 /* ---------- first-run setup wizard (v0.1.3 C1; threat model rows 17, 31, 32) ---------- */
-// Seven screens (approved before they shipped). It opens itself once, on the first start, before the walkthrough.
-// Skip, or the Set up card's x, moves the card into the Notification Center until all four checks pass ("4 auto and if its
-// skipped, add it to notifications that goes away when its completed"). Nothing is stored but the skip: an open re-reads
-// /setup and the sign-in state every 2 s and starts at the first step not done. A failure shows its cause, one fix and Retry.
-// The last status's mode: the wizard's in-app admin password is for this computer only (row 61).
+// O324: the wizard's screens and its dialog's wiring moved to setup-wizard.mjs, which loads on first use (settings-view
+// welcome) out of the shell's startup JS. Two things stay here: the mode flag settings-view's loadSetup sets
+// (outer.setupMode, which the moved code reads through outer) and the holder the moved module fills
+// (outer.wizRender, which settings-view's wizRefresh calls).
 let setupMode = '';
-function wizRender() {
-  const s = W.s, steps = wizSteps(), key = steps[Math.min(W.i, steps.length - 1)], d = s ? setupDone(s) : {};
-  W.i = steps.indexOf(key);
-  const yes = (ok, good, bad) => `<span class="${ok ? 'ok' : 'warn'}">${ok ? '✓ ' + good : bad}</span>`;
-  const btn = (act, label, variant = 'outline') => `<button data-slot="button" data-variant="${variant}" data-act="${act}"${W.busy ? ' disabled' : ''}>${label}</button>`;
-  const PW_ERR = ['wrong-password', 'password-empty']; // fixed by Install again, not Retry
-  const fail = (error, detail = '') => { const [cause, fix] = WIZ_ERR[error] || ['That did not work (' + error + ').', 'Retry.']; return `<div class="wiz-fail" role="alert"><strong>${esc(cause)}</strong>${detail ? `<span class="mono sm">${esc(detail)}</span>` : ''}<span class="muted sm">${esc(fix)}</span>${PW_ERR.includes(error) ? '' : btn('retry', 'Retry')}</div>`; };
-  const row = (name, note, status, actions = '') => `<div class="set-row"><span><strong>${name}</strong>${note ? `<span class="muted sm">${note}</span>` : ''}</span><span class="spacer"></span>${status}${actions}</div>`;
-  const note = W.note[key];
-  let title, body, next = btn('next', 'Next', 'default');
-  if (!s && key !== 'welcome') { title = 'Setup'; body = fail('daemon-unavailable'); }
-  else if (key === 'welcome') {
-    title = 'Welcome to Event Horizon'; next = btn('next', window.p9?.server ? 'Set up this computer' : 'Start', 'default');
-    // D1: P9 can also be this window onto a P9 that runs on another machine (Server mode, Settings > Server).
-    body = `<p>A few checks make P9 yours: a workspace folder it can write to${s?.tmux === null ? ' and' : ','} an agent you are signed in to${s?.tmux === null ? '' : ' and the terminal'}. About five minutes.</p><p class="muted sm">Skip any time. The Set up card then waits in the Notification Center until every check passes.</p>`
-      + (window.p9?.server ? row('Work on a remote over ssh?', 'This window can use P9 on another machine. Once connected, you choose how P9 runs there: kept running, so your phone and this desktop reach it any time, or only while you are connected. A remote with no P9 yet gets it installed when you say so.', '', btn('remote', W.remote ? 'Hide' : 'Connect to a remote')) : '')
-      + (W.remote ? wizRemote(btn) : '');
-  } else if (key === 'workspace') {
-    title = 'Your workspace';
-    body = row('Folder', `<span class="mono" id="welWs">${esc(s.workspace)}</span>`, yes(s.writable, 'P9 can write here', 'P9 cannot write here'))
-      + `<p class="muted sm">This is your main working folder while you use P9. You can change it any time in Settings. If you have no workspace or project folder you prefer, P9 makes one for you. Changing it restarts P9's background service: running chats, scripts and terminals stop.</p>`
-      + (window.p9.workspaceChange ? `<div class="set-row">${btn('change', 'Change the folder')}</div>` : '')
-      + (s.writable ? '' : fail('workspace-unwritable'))
-      + (note?.error ? fail(note.error, note.detail) : '');
-  } else if (key === 'pick') {
-    // Item 15: which agent, why P9 asks, then Continue puts the CLI P9 ships where its terminals find it (no download, no
-    // admin password; a no-op when it is there) and goes on to sign in to the ones picked. D16: always Continue, since a CLI the
-    // owner installed may be outside the background service's PATH; when setting up fails, the reason shows and the button
-    // goes on without it (chats run on the CLI the adapter ships; only P9 terminals need the launcher).
-    const on = wizPicked(), all = AGENTS_PICK(), short = a => all.find(x => x.id === a)?.short;
-    title = all.map(x => x.short).join(', ') + (all.length > 2 ? ' or several?' : ' or both?');
-    body = '<p data-why>P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>'
-      + all.map(({ id: a, short: name, pick: sub }) => row(name, sub, on.includes(a) ? yes(true, 'Picked') : '', btn('choose:' + a, on.includes(a) ? 'Remove' : 'Pick', on.includes(a) ? 'outline' : 'default'))).join('')
-      + `<p class="muted sm">Continue sets up ${on.length > 1 ? (on.length > 2 ? 'all ' + on.length : 'both') : on.length ? short(on[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add the other one later in Settings → Setup.</p>`
-      + (note?.error ? fail(note.error, note.detail) : '');
-    next = on.length ? btn('install', note?.error ? 'Continue without it' : 'Continue', 'default') : '<span class="muted sm">Pick one to go on, or Skip.</span>' + btn('install', 'Continue', 'default').replace('<button', '<button disabled');
-  } else if (key === 'agents') {
-    title = 'Sign in to an agent';
-    const all = AGENTS_PICK(), shown = W.picked || (all.some(({ id }) => s[id + 'Cli'] || s[id]) ? wizPicked() : all.map(({ id }) => id));
-    body = '<p class="muted sm">Chats need at least one agent signed in. Sign in starts the agent\'s own sign-in; in a terminal types the agent\'s own command into a P9 terminal for you to run.</p>'
-      + all.filter(({ id }) => shown.includes(id)).map(({ id: a, short: name, account: sub, signIn }) => {
-        const l = W.login[a] || {}, on = s[a] && W.stale !== a, ended = !on && !l.running && l.exit !== null && l.exit !== undefined;
-        // D17: a login that expired still reads as signed in here, so Sign in again is always offered.
-        // D8: Codex signs in with a one-time code on OpenAI's page, which P9 opens when asked (nothing opens by itself).
-        const device = signIn === 'device-code';
-        return row(name, sub, l.running ? `<span class="muted sm">${device ? (l.code ? '' : 'Getting a code…') : 'Waiting for the browser…'}</span>` : on ? yes(true, 'Signed in') : yes(false, '', s[a] ? 'Sign-in expired' : 'Not signed in'),
-          l.running ? (l.url ? btn('open:' + a, device ? 'Open the sign-in page' : "Browser didn't open?", device ? 'default' : undefined) : '') + btn('stop:' + a, 'Cancel') : btn('start:' + a, ended ? 'Retry' : on ? 'Sign in again' : 'Sign in', on ? undefined : 'default'))
-          + (l.running && device && l.code ? `<div class="set-row" data-device-code><span class="muted sm">Your one-time code, for 15 minutes</span><span class="spacer"></span><code style="font:600 18px ui-monospace,monospace;letter-spacing:.08em;user-select:all">${esc(l.code)}</code></div>` : '')
-          + (l.running && !device ? `<div class="set-row"><input data-slot="input" id="welCode" value="${esc(W.code)}" placeholder="Paste the code from the browser" maxlength="512" autocomplete="off" spellcheck="false" aria-label="Sign-in code">${btn('code:' + a, 'Send')}</div>` : '')
-          // O71: the note goes below the code box: the redraw matches nodes by position, so a note above it replaced the box
-          // and lost what the owner was typing.
-          + (l.running && W.note[a]?.info ? `<p class="muted sm">${esc(W.note[a].info)}</p>` : '')
-          + (l.unsupported && !l.running ? '<p class="warn sm">This Codex has no sign-in with a code (P9 was built with Codex 0.171.0, which has one). Use Sign in in a terminal below and follow what Codex prints there.</p>'
-            : ended ? `<p class="warn sm">${name} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>` : '')
-          // D8: its own sign-in command in a P9 terminal, run by the CLI P9 ships (item 15). Nothing runs before Enter.
-          + (s[a + 'Cli'] && !on && !l.running ? `<div class="set-row"><span class="muted sm">Or sign in with ${name}'s own command in a P9 terminal.</span><span class="spacer"></span>${btn('term:' + a + ':login', 'Sign in in a terminal')}</div>` : '')
-          + (W.note[a]?.error ? fail(W.note[a].error, W.note[a].detail) : '');
-      }).join('');
-    if (!d.agents) next = '<span class="muted sm">Sign in to one to go on, or Skip.</span>' + btn('next', 'Next', 'default').replace('<button', '<button disabled');
-  } else if (key === 'mission') {
-    title = 'Mission Control'; next = settings.focus.mission ? btn('mission-open', 'Open Mission Control', 'default') : '';
-    // Fresh-install findings 1 and 2: Mission starts empty and is built there; the daemon writes its own empty settings file
-    // (a finished step, unless the workspace already has a registry or a waiting folder: then this step opens with them filled in), from its onboarding card (with an agent or a
-    // template). Files from an older setup sit under "I already have Mission files", every path optional. A folder with
-    // things in it keeps them (needs-done p9-wizard-respects-existing-workspace): Use these files writes only settings.json,
-    // plus any path typed here that is not there yet, listed first.
-    const choosing = wizChoosing(s), paths = wizPaths(), open = W.have ?? Boolean(s.found?.registry || s.found?.waiting || (s.conflict && (s.agentsFile !== null || s.registryFile !== null)));
-    body = '<p data-mission-empty>Last, build Mission Control: your control room for scripts, live numbers, logs, notes and links. It starts empty. Open Mission Control takes you to its own wizard, where an agent builds it with you or you start from a template.</p>'
-      + (s.settings && !(s.agentsFile === null && s.registryFile === null) ? `<p class="muted sm">Mission already uses your settings file, <span class="mono" id="welFile">${esc(s.settingsFile || '')}</span>.</p>` : '')
-      + (choosing ? `<details class="wiz-have" data-have${open ? ' open' : ''}><summary>I already have Mission files</summary>`
-        + `<div class="set-row"><span class="muted sm">Point P9 at the files you already have. Every path is optional: leave out any you do not use.</span>${btn('docs', 'How these files work')}</div>`
-        + '<div class="wiz-paths">' + PATH_KEYS.map(([k, name, kind]) =>`<label class="set-row"><span><strong>${esc(name)}</strong></span><span class="spacer"></span><input data-slot="input" class="mono" data-path="${k}" value="${esc(paths[k] || '')}" maxlength="400" autocomplete="off" spellcheck="false">${window.p9.pickFolder && kind ? btn('pick:' + k + ':' + kind, 'Pick') : ''}</label>`).join('') + '</div>'
-        + (s.pathsInvalid ? fail('paths-invalid') : '')
-        + (s.conflict ? `<p class="sm" data-conflict>This folder has its own files (${Object.values(s.found).map(esc).join(', ')}) that your settings file does not name. The paths above are what P9 found; change any, then press Use these files. Your old settings file is kept as settings.json.bak.</p>` : '')
-        + (W.paths && s.creates?.length ? `<p class="sm">These are not there yet, and Use these files makes them empty: <span class="mono" data-creates>${s.creates.map(esc).join(', ')}</span></p>` : '')
-        + (Object.keys(paths).length && !s.pathsInvalid ? `<div class="set-row">${btn('starter', 'Use these files')}<span class="muted sm">Saves these paths in your settings file.</span></div>` : '')
-        + '</details>' : '')
-      + (s.settingsInvalid ? fail('settings-invalid', s.settingsError) : '')
-      + (note?.created ? `<p class="ok sm">Saved.${note.created.length ? ' Created: ' + note.created.map(esc).join(', ') : ''}</p>` : '')
-      + (note?.error ? fail(note.error, note.detail) : '')
-      + (settings.focus.mission && (settings.focus.chat || settings.focus.dev) ? `<div class="set-row">${btn('mission-off', 'Turn Mission off for now')}</div>` : '');
-  } else if (key === 'terminal') {
-    // Item 15 (threat model row 61): what P9 cannot carry. The reason comes first, then why it needs the admin password,
-    // then the command. In the desktop app on its own computer, the admin password field and Install run it (desktop main,
-    // p9:admin-install); elsewhere Run in a terminal types it into a P9 terminal and sudo asks there (tmux: Copy, since P9's terminals are tmux).
-    const admin = (s.dependencies || []).filter(x => x.admin), here = !!window.p9?.adminInstall && setupMode !== 'server',
-      there = !!window.p9?.remoteDeps && !!adminAsk && setupMode === 'server', fixable = admin.some(x => ['tmux', 'ssh'].includes(x.id));
-    title = admin.length ? 'This needs your admin password' : 'Terminal';
-    body = admin.length ? admin.map(x => `<div class="wiz-admin" data-admin="${esc(x.id)}">${row(ADMIN_NAMES[x.id] || esc(x.id), esc(x.why), yes(false, '', 'Not installed'))}`
-        + `<p class="sm" data-admin-why>Everything else P9 needs comes with it or goes into your own folders. This one goes into the system itself, and only an admin can change that, so ${there ? 'the remote asks for your admin password there' : 'your computer asks for your password'}.</p>`
-        + (x.command && here && ['tmux', 'ssh'].includes(x.id) ? `<div class="set-row"><code class="mono" data-command>${esc(x.command)}</code></div>`
-          + `<label class="sm wiz-pw-label" for="wizPw-${esc(x.id)}">Admin password for your account on this computer</label>`
-          + `<div class="set-row"><input data-slot="input" type="password" id="wizPw-${esc(x.id)}" data-admin-pw="${esc(x.id)}" autocomplete="off" spellcheck="false" maxlength="1024">${btn('pw:' + x.id, 'Install', 'default')}</div>`
-          + '<p class="muted sm">P9 runs the command above as admin with it. It goes once to sudo on this computer; never saved, never shown in any log.</p>'
-        : there && ['tmux', 'ssh'].includes(x.id) ? '' : x.command ? `<div class="set-row"><code class="mono" data-command>${esc(x.command)}</code><span class="spacer"></span>`
-          + (x.id === 'tmux' ? btn('copy:' + x.id, 'Copy') + '</div><p class="muted sm">P9\'s terminals need tmux, so run it in your own terminal app, then Retry.</p>'
-            : btn('admin:' + x.id, 'Run in a terminal') + '</div><p class="muted sm">Types it into a P9 terminal. Read it, press Enter, then type your password there.</p>')
-          : '<p class="muted sm">Install it with your system\'s package manager, then Retry.</p>')
-        + (W.note[x.id]?.error ? fail(W.note[x.id].error, W.note[x.id].detail) : '') + '</div>').join('')
-        // Row 61 on a remote: one button for all of it; the remote computes the command and the admin window shows it.
-        + (there && fixable ? `<div class="set-row">${btn('rdeps', 'Install with admin password', 'default')}</div>`
-          + '<p class="muted sm">P9 asks for your admin password on this remote and shows the command it runs there. Never saved, never shown in any log.</p>'
-          + (W.note.rdeps?.error ? fail(W.note.rdeps.error) : '') : '')
-        + `<div class="set-row">${btn('retry', 'Retry')}</div>`
-      : row('tmux', 'The terminal dock runs real shells in tmux.', yes(s.tmux, 'Found', 'Not found')) + (s.tmux ? '' : fail('tmux-not-found'));
-  } else if (key === 'you') {
-    title = 'You';
-    body = `<label class="set-row"><span><strong>Your name</strong><span class="muted sm">Cards waiting on you put this name after "needs". Empty: no name.</span></span><span class="spacer"></span><input data-slot="input" id="welName" maxlength="40" autocomplete="off" spellcheck="false" value="${esc(W.name ?? settings.name ?? '')}"></label>`
-      // Issue #4 item 4, option C: Skipper ships as the default; petdex.dev has more.
-      + row('Pets', 'Skipper is your System pet. Find more at <a id="welPetdex" href="https://petdex.dev" target="_blank" rel="noopener">petdex.dev</a>, then add them in Settings → Pets.', '', btn('pets', 'Open Settings → Pets'));
-  } else {
-    title = Object.values(d).includes(false) ? 'Almost there' : 'You are set';
-    body = Object.entries(STEP_NAMES).filter(([k]) => k !== 'mission' && (k !== 'terminal' || s.tmux !== null)).map(([k, name]) => row(name[0].toUpperCase() + name.slice(1), '', yes(d[k], 'Done', 'Not done yet'))).join('')
-      + row('Tour', 'Each focus in about two minutes.', '', btn('tour', 'Take the tour'))
-      + '<p class="muted sm">Settings → Setup opens this again.</p>';
-  }
-  $('#welT').textContent = title;
-  $('#welStep').textContent = `Step ${W.i + 1} of ${steps.length}`;
-  morph($('#welBody'), body);
-  morph($('#welFoot'), (W.i ? btn('back', 'Back') : '') + '<span class="spacer"></span>' + (W.i === steps.length - 1 ? btn('close', 'Close') : btn('skip', 'Skip')) + next);
-}
-$('#welDlg').addEventListener('input', e => { if (e.target.id === 'welCode') W.code = e.target.value; if (e.target.id === 'welName') W.name = e.target.value;
-  if (e.target.dataset.path) W.paths = { ...wizPaths(), [e.target.dataset.path]: e.target.value.trim() }; });
-$('#welDlg').addEventListener('change', e => { if (e.target.dataset.path) wizRefresh(); });
-$('#welDlg').addEventListener('toggle', e => { if (e.target.matches?.('[data-have]')) W.have = e.target.open; }, true);
-$('#welDlg').addEventListener('change', e => { if (e.target.id === 'welName') saveSettings({ ...settings, name: e.target.value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40) }); });
-$('#welDlg').addEventListener('click', async e => {
-  if (e.target.id === 'welPetdex' && window.p9?.openPetdex) { e.preventDefault(); return window.p9.openPetdex(); }
-  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
-  const [act, agent, kind] = b.dataset.act.split(':');
-  const run = async (fn) => { W.busy = act; wizRender(); try { return await fn(); } finally { W.busy = ''; } };
-  if (act === 'next' || act === 'back') { W.i += act === 'next' ? 1 : -1; return wizRender(); }
-  if (act === 'skip' || act === 'mission-off') {
-    if (act === 'mission-off') saveSettings({ ...settings, focus: { ...settings.focus, mission: false } });
-    skipWelcome(); return $('#welDlg').close();
-  }
-  if (act === 'close') return $('#welDlg').close();
-  if (act === 'mission-open') { $('#welDlg').close(); setFocus('mission'); if (!live.empty) { live.adding = true; live.preview = null; } return renderMission(); }
-  if (act === 'docs') return window.p9.openDocs('buttons-apps-and-pages').catch(() => {}); // RH2
-  if (act === 'remote' || act === 'remote-retry') { W.remote = act === 'remote-retry' || !W.remote; if (W.remote) W.hosts = await window.p9.server().catch(() => null); return wizRender(); }
-  if (act === 'connect') {
-    const host = $('#welHost')?.value.trim() ?? '';
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/.test(host)) { W.note.remote = { error: 'host' }; return wizRender(); } // remote.mjs HOST
-    // A new name joins the remote list first, as Settings > Remote's Add remote does; then main reloads the window onto it.
-    const r = await run(() => (W.hosts?.remotes?.includes(host) ? Promise.resolve() : window.p9.remotes('add', host)).then(() => window.p9.server(host)).catch(() => ({ error: 'ipc-refused' })));
-    W.note.remote = r?.ok ? null : { error: r?.error || 'refused' };
-    return wizRender();
-  }
-  if (act === 'tour') { W.then = tour; return $('#welDlg').close(); }
-  if (act === 'pets') { W.then = null; $('#welDlg').close(); await $('#setBtn').onclick(); return [...$('#setBody').querySelectorAll('legend')].find(l => l.textContent === 'Pets')?.scrollIntoView(); }
-  if (act === 'retry') W.note = {};
-  if (act === 'change') {
-    const r = await run(() => window.p9.workspaceChange().catch(() => ({ error: 'daemon-unavailable' })));
-    W.note.workspace = r.error ? r : null;
-    if (!r.error) { W.paths = null; files.dirs = {}; renderTree(); loadMission(); } // the tree and Mission show the new folder; paths typed for the old folder are dropped
-    wsChanged(r.workspace); // the folder the daemon has now, error or not (the old one on a cancel or refusal)
-  }
-  if (act === 'pick') {
-    const picked = await window.p9.pickFolder(kind).catch(() => undefined);
-    if (picked === null || picked === '') W.note.mission = { error: picked === '' ? 'pick-root' : 'pick-outside' }; // BL6
-    else if (picked !== undefined) { W.paths = { ...wizPaths(), [agent]: picked }; W.note.mission = null; }
-  }
-  if (act === 'starter') {
-    const body = wizChoosing(W.s) ? wizPaths() : {};
-    const r = await run(() => liveChat.call('starter', body).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
-    W.note.mission = r.status === 201 ? { created: r.body.created } : { error: r.body?.error || String(r.status), detail: r.body?.detail };
-    if (r.status === 201) { files.dirs = {}; renderTree(); loadMission(); }
-  }
-  // choose, not pick: pick is the folder picker's.
-  if (act === 'choose') { const on = wizPicked(); W.picked = on.includes(agent) ? on.filter(a => a !== agent) : [...on, agent]; W.note.pick = null; return wizRender(); }
-  if (act === 'install') {
-    if (W.note.pick?.error || wizReady()) { W.note.pick = null; W.i += 1; return wizRender(); }
-    const on = wizPicked();
-    const r = await run(() => liveChat.call('installAgents', { claude: on.includes('claude'), codex: on.includes('codex') }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
-    W.picked = on;
-    W.note.pick = r.status === 200 ? null : { error: r.body?.error || String(r.status), detail: r.body?.detail };
-    if (r.status === 200) W.i += 1;
-  }
-  // Row 61: the password goes to desktop main once; the field is emptied first.
-  if (act === 'pw') {
-    const field = $('#welDlg').querySelector(`[data-admin-pw="${agent}"]`), password = field?.value ?? '';
-    if (field) field.value = '';
-    const r = password ? await run(() => window.p9.adminInstall(agent, password).catch(() => ({ error: 'admin-failed' }))) : { error: 'password-empty' };
-    W.note[agent] = r?.ok ? null : { error: r?.error || 'admin-failed' };
-  }
-  if (act === 'rdeps') {
-    // Row 61 on a remote: the remote computes the command (its start script's deps); the admin window shows it and takes only the password.
-    const host = serverInfo?.host || 'this remote', need = (W.s?.dependencies || []).filter(x => x.admin && ['tmux', 'ssh'].includes(x.id)).map(x => (ADMIN_NAMES[x.id] || x.id) + ': ' + x.why);
-    const ask = async (error = '') => {
-      const r = await run(() => window.p9.remoteDepsCheck().catch(() => ({ error: 'remote-deps-failed' })));
-      if (!r?.command) { W.note.rdeps = { error: r?.error || 'remote-deps-failed' }; return wizRefresh(); }
-      adminAsk(host, 'Install what P9 needs on ' + host, host + ' is missing what P9 needs, and only an admin can add it:', need, r.command, 'Install', error,
-        res => { if (res?.error === 'wrong-password') return void ask('That password did not work. Check it and try again.'); W.note.rdeps = res?.ok ? null : { error: res?.error || 'admin-failed' }; void wizRefresh(); }, window.p9.remoteDeps);
-    };
-    W.note.rdeps = null;
-    await ask();
-  }
-  if (act === 'copy') { const x = W.s?.dependencies?.find(d => d.id === agent); if (x?.command) copy(x.command, b); return; }
-  if (act === 'admin') {
-    const r = await run(() => liveChat.call('adminTerminal', { id: agent }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
-    if (r.body?.terminal) { W.then = () => showTerminal(r.body.terminal); return $('#welDlg').close(); }
-    W.note[agent] = { error: r.body?.error || String(r.status), detail: r.body?.command ? 'Run it yourself in a terminal: ' + r.body.command : '' };
-  }
-  if (act === 'term') {
-    const r = await run(() => liveChat.call('agentTerminal', { agent, action: kind }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
-    if (r.body?.terminal) { W.then = () => showTerminal(r.body.terminal); return $('#welDlg').close(); }
-    W.note[agent] = { error: r.body?.error || String(r.status), detail: r.body?.command ? 'Run it yourself in a terminal: ' + r.body.command : '' };
-  }
-  if (['start', 'open', 'code', 'stop'].includes(act)) {
-    const r = await run(() => (act === 'code' ? window.p9.agentLogin('code', agent, W.code.trim()) : window.p9.agentLogin(act, agent)).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } })));
-    // D8: the window says a page opened only when main opened it.
-    W.note[agent] = r.status >= 400 ? { error: r.body?.error || String(r.status) } : act === 'open' && r.body?.opened ? { info: 'Opened the sign-in page in your browser. Sign in there, then enter the code.' } : null;
-    if (act === 'code' && r.status < 400) W.code = '';
-    if (act === 'start' && r.status < 400) { W.began = agent; for (const ms of [1500, 4000]) setTimeout(wizRefresh, ms); } // the page and code come a moment after
-  }
-  await wizRefresh();
-});
-$('#welDlg').addEventListener('close', () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); });
+let wizRender = null;
 
 /* ---------- live chat (phase 6) ---------- */
 // With the daemon, Chat Focus shows only real ACP conversations, rebuilt from the daemon's event log (cursor 0 on
@@ -1290,48 +1082,18 @@ const liveChat = { on: false, cursor: 0 };
 // A source checkout's test run can shorten it (P9_SEND_CAP_MS, main.mjs); a packaged build always waits 10 minutes.
 const SEND_CAP = window.p9?.sendCap || 600000;
 liveChat.call = async (action, payload = {}, { quiet = false } = {}) => {
-  const body = ['list', 'events', 'lock'].includes(action) ? payload : { op: crypto.randomUUID(), ...payload }, start = Date.now();
-  // O267: outcome-unknown is the daemon still running the first try of this ID. The same ID again gets that try's own
-  // answer once it ends (a prompt answers when its turn starts), never a second copy. Once unsure, a dropped link (503)
-  // keeps it unsure and asks again too: the first try may still land. One deadline from the first try, for every try,
-  // checked again after each pause; then unsure. Review 7: a prompt keeps asking under its one ID for up to 10 minutes
-  // (SEND_CAP), showing Sending… while a later send waits behind it in its chat's line, so an answer that comes late is
-  // still its own and nothing is sent twice. The cap is for an ID the daemon never finishes: a daemon restarted mid-send
-  // answers outcome-unknown for it for good (ledger.mjs). ponytail: 60 s for every other action, as before.
-  const end = start + (action === 'prompt' ? SEND_CAP : 60000), unknown = { status: 409, body: { error: 'outcome-unknown', operation: body.op } };
-  // Review 9: one deadline for the whole call, cleared once it settles (it used to be one timer per try, each left running).
-  let timer; const cap = body.op && new Promise(res => { timer = setTimeout(() => res(unknown), end - start); });
-  const ask = () => body.op ? Promise.race([window.p9.chat(action, body), cap]) : window.p9.chat(action, body);
-  const pause = () => new Promise(res => setTimeout(res, 1000));
-  let r;
-  try {
-    r = await ask();
-    // Review 10: a first try that may have gone out (unsure) stays unsure whatever the next try meets, so it is read here,
-    // before any retry: a plain 503 after it used to send it back to the box though the daemon may have taken it.
-    let unsure = r.status === 503 && !!r.body?.unsure;
-    // ponytail: one retry with the same operation ID after an unanswered request; the daemon replays it or says outcome-unknown.
-    if (r.status === 503 && body.op && !unsure) { await pause(); if (Date.now() < end) r = await ask(); }
-    // Review 9: a link that dropped after the request went out (main says unsure: teh.mjs failedReply) is unsure too, even
-    // before any outcome-unknown: the daemon may have taken it, so it keeps asking under its ID rather than coming back to be
-    // sent again. One that never went out (nothing listening) is not, and comes back at once.
-    while (body.op) {
-      if ((r.status === 409 && r.body?.error === 'outcome-unknown') || (r.status === 503 && r.body?.unsure)) unsure = true; else if (!(unsure && r.status === 503)) break;
-      if (end - Date.now() <= 1000) { r = unknown; break; }
-      await pause();
-      if (Date.now() >= end) { r = unknown; break; } // a pause that woke late (a suspended timer) asks nothing more
-      r = await ask();
-    }
-  } finally { clearTimeout(timer); }
+  const { r, body, start } = await liveCall(window.p9.chat, action, payload, SEND_CAP);
   // The connecting screen already says why a remote does not answer, so a chat call failing under it raises no toast.
   // quiet: a background read the user did not start (loadSetup) says nothing; its caller shows what it needs.
   if (r.status >= 400 && !quiet && !$('#connecting')?.open && !(action === 'cancel' && r.body?.error === 'no-turn')) toast({ kind: 'chat', txt: chatFailed(action, r.body, Date.now() - start, typeof body?.macro === 'string') ?? 'Chat ' + action + ': ' + (r.body?.error || r.status), level: 'bad' }, true);
   return r;
 };
 // N1: project, a uuid, only for a chat in a project: the daemon refuses null, and a general chat leaves the key out.
-liveChat.create = async (agent, folder = '', project = null, model = '', profile = '') => {
+// title: the chat's name in the list (Bento's Omakase names its chat); none leaves the daemon's.
+liveChat.create = async (agent, folder = '', project = null, model = '', profile = '', title = '') => {
   if (!starts) await loadStarts(); // O131: the read with the chat list failed (a daemon still starting): read them now, or the chat starts on the agent's own
   const op = crypto.randomUUID(), f = { agent, model, op }; fresh.push(f);
-  const r = await liveChat.call('create', { op, provider: agent, ...(folder && { folder }), ...(project && { project }), ...(profile && { profile, model }) });
+  const r = await liveChat.call('create', { op, provider: agent, ...(folder && { folder }), ...(project && { project }), ...(profile && { profile, model }), ...(title && { title }) });
   if (r.status !== 201) { if (fresh.includes(f)) fresh.splice(fresh.indexOf(f), 1); }
   else if (!f.id) { // not claimed by its 'created' yet: that is still to come (claimFresh finds it by id), or came without op
     f.id = r.body.conversation; const s = S.sessions.find(x => x.id === f.id);

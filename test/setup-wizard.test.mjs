@@ -398,7 +398,7 @@ test('Setup wizard sign-in: the daemon runs only the fixed login of the bundled 
   assert.equal((await call(instance, '/setup/login', 'POST', { agent: 'claude' })).status, 202);
   assert.equal((await call(instance, '/setup/login', 'POST', { agent: 'claude' })).body.error, 'login-running', 'one login per agent');
   const state = await until(async () => { const s = (await call(instance, '/setup/login')).body; return s.claude.url && s; }, 'the CLI URL');
-  assert.deepEqual(state, { claude: { running: true, url: 'https://claude.com/cai/oauth/authorize?fake=1', code: null, unsupported: false, exit: null }, codex: { running: false, url: null, code: null, unsupported: false, exit: null } });
+  assert.deepEqual(state, { claude: { running: true, url: 'https://claude.com/cai/oauth/authorize?fake=1', code: null, unsupported: false, exit: null }, codex: { running: false, url: null, code: null, unsupported: false, exit: null }, agy: { running: false, url: null, code: null, unsupported: false, exit: null } });
   assert.deepEqual(JSON.parse(await readFile(at('fake-login-argv'), 'utf8')), ['claude', '--cli', 'auth', 'login', '--claudeai']);
   // At most 512 printable characters, one line: never a second line, a second command or an argument.
   for (const code of ['a\nwhoami', 'a\rb', 'x'.repeat(513), '', 7]) assert.equal((await call(instance, '/setup/login/code', 'POST', { agent: 'claude', code })).status, 400, JSON.stringify(code));

@@ -56,7 +56,7 @@ test('Sprint scripts: hooks.json is refused by row and field; a run gets its inp
   bad([{ ...one, point: 'whenever' }], /point: one of before-start/);
   bad([{ ...one, blocking: 'yes' }], /blocking: true or false/);
   bad([{ ...one, point: 'sprint-start' }], /blocking: only at before-start, before-new-worker, before-merge, before-close/);
-  assert.equal(said(one), 'check (before-start, blocking): node check.mjs');
+  assert.equal(said(one), '"check" (before-start, blocking): "node check.mjs"');
   assert.equal(clean('a |\u0007 b\n' + 'c'.repeat(400)).length, 300); assert.equal(clean(' a |\u0007  b\tc '), 'a b c');
   assert.ok(BLOCKING.every((p) => POINTS.includes(p)) && FIRED.every((p) => POINTS.includes(p)) && POINTS.length === 13);
   assert.deepEqual(planItems('# P\n\n- [ ] A1: x. Role w1\n- [x] A2: y\nnot an item\n'), [{ id: 'A1', text: 'A1: x. Role w1', role: 'w1', ticked: false, phase: null }, { id: 'A2', text: 'A2: y', role: null, ticked: true, phase: null }]);
@@ -356,7 +356,7 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => { fs.ap
   assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200); // not Unrestricted: the tools ask
   let run = B.tool('run_sprint_script', { name: 'notify', sprint: B.sprint });
   let q = await answer(B.chat, 0, 'reject');
-  assert.ok(q.data.toolCall.title.includes(`notify (sprint-start): ${cmd}`), q.data.toolCall.title); assert.equal(q.data.toolCall.kind, 'execute');
+  assert.ok(q.data.toolCall.title.includes(`"notify" (sprint-start): ${JSON.stringify(cmd)}`), q.data.toolCall.title); assert.equal(q.data.toolCall.kind, 'execute');
   got = await run; assert.equal(got.error, 'not-allowed', JSON.stringify(got)); assert.equal(out().length, 1, 'a declined run ran');
   run = B.tool('run_sprint_script', { name: 'notify', sprint: B.sprint }); await answer(B.chat, 1, 'allow'); got = await run;
   assert.deepEqual([got.error, got.sprint, got.script, got.point, got.exit, got.reason, got.line], [undefined, B.sprint, 'notify', 'sprint-start', 0, null, 'ran fine'], JSON.stringify(got));
@@ -369,7 +369,7 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => { fs.ap
   fs.writeFileSync(path.join(B.folder, 'hooks.json'), JSON.stringify({ scripts: [moved] }));
   run = B.tool('run_sprint_script', { name: 'notify', sprint: B.sprint });
   q = await eventually(async () => (await events(instance, B.chat)).filter((e) => e.type === 'approval')[2], 'the third run question');
-  assert.ok(q.data.toolCall.title.includes(`notify (sprint-start): ${cmd}`) && !q.data.toolCall.title.includes('again'), q.data.toolCall.title);
+  assert.ok(q.data.toolCall.title.includes(`"notify" (sprint-start): ${JSON.stringify(cmd)}`) && !q.data.toolCall.title.includes('again'), q.data.toolCall.title);
   got = await call(instance, `/sprints/${B.sprint}/start`, 'POST', { hooks: (await B.page()).files.find((f) => f.name === 'hooks.json').hash });
   assert.deepEqual([got.status, (await B.page()).started.scripts.map((x) => x.command)], [200, [moved.command]], JSON.stringify(got.body));
   await call(instance, `/chat/${B.chat}/answer`, 'POST', { request: q.data.request, answer: { optionId: 'allow' } });
@@ -570,7 +570,7 @@ test('Sprint scripts S20: a script added after Start waits with "Allow additiona
   const two = { name: 'two', command: script('two', 0), point: 'worker-folder-made', blocking: false };
   await L.tool('sprint_script_save', two);
   let ask = L.tool('request_sprint_scripts'), title = await answer(0, 'reject'); got = await ask;
-  assert.ok(title.includes('these 2 scripts') && title.includes(`stop (before-new-worker, blocking): ${stop.command}`) && title.includes(`two (worker-folder-made): ${two.command}`), title);
+  assert.ok(title.includes('these 2 scripts') && title.includes(`"stop" (before-new-worker, blocking): ${JSON.stringify(stop.command)}`) && title.includes(`"two" (worker-folder-made): ${JSON.stringify(two.command)}`), title);
   assert.deepEqual([got.error, await stands()], ['not-allowed', [false, [], ['stop', 'two']]], JSON.stringify(got));
   // Changed while the user is asked: the yes approves nothing.
   const three = { name: 'three', command: script('three', 0), point: 'worker-folder-made', blocking: false };
@@ -586,7 +586,7 @@ test('Sprint scripts S20: a script added after Start waits with "Allow additiona
   assert.deepEqual([got.status, names(got.body.approved), await stands()], [200, ['three'], [false, ['three'], ['stop', 'two']]], JSON.stringify(got.body));
   // Yes: the two left are approved by one question, and the gate now refuses the next worker with its own exit.
   ask = L.tool('request_sprint_scripts'); title = await answer(2, 'allow'); got = await ask;
-  assert.ok(title.includes('these 2 scripts') && !title.includes('three ('), title);
+  assert.ok(title.includes('these 2 scripts') && !title.includes('"three" ('), title);
   assert.deepEqual([got.error, names(got.approved), await stands(), (await asked()).length], [undefined, ['stop', 'two'], [false, ['three', 'stop', 'two'], []], 3], JSON.stringify(got));
   got = await L.tool('open_chat', { text: 'config', key: 'w2' });
   assert.deepEqual([got.error, got.script, got.exit, ran('stop')], ['script-refused', 'stop', 3, 1], JSON.stringify(got));
@@ -739,7 +739,7 @@ test('Close sprint: a before-close script refuses it, the close_sprint tool asks
   const script = (name, exit) => { const f = path.join(ws, name + '.mjs'); fs.writeFileSync(f, `import fs from 'node:fs'; import path from 'node:path'; fs.appendFileSync(path.join(import.meta.dirname, '${name}.ran'), '1'); console.log('${name} says ${exit}'); process.exit(${exit});`); return `${node} ${f}`; };
   const ran = (name) => (fs.existsSync(path.join(ws, name + '.ran')) ? fs.readFileSync(path.join(ws, name + '.ran'), 'utf8').length : 0);
   const project = (await call(instance, '/projects', 'POST', { name: 'Omega', work: { kind: 'new', parent: '', name: 'omega' } })).body.project.id;
-  const s = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'To close' })).body, sprint = s.sprint;
+  const s = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'To close\u202e' })).body, sprint = s.sprint;
   const plan = (two) => `# Plan\n\n- [x] A1: the first thing; role w1\n- [${two ? 'x' : ' '}] A2: the second thing; role w1\n`;
   fs.writeFileSync(path.join(s.folder, 'sprint.md'), plan(false));
   fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }] }));
@@ -785,7 +785,7 @@ test('Close sprint: a before-close script refuses it, the close_sprint tool asks
   };
   let going = P.tool('close_sprint', { sprint });
   const title = await answer(0, 'reject');
-  assert.match(title, /^P9: close the sprint "To close": stop every chat of it/);
+  assert.match(title, /^P9: close the sprint "To close\\u\{202e\}": stop every chat of it/);
   assert.equal((await going).error, 'not-allowed');
   assert.deepEqual([ran('gate'), ran('tidy'), (await status()).closed], [1, 0, null]);
   // Yes: the gate passes now, the worker and then the lead are stopped, the close is recorded, after-close runs.
@@ -1055,7 +1055,10 @@ process.exit(fs.existsSync(path.join(${JSON.stringify(dir)}, 'fail')) ? 1 : 0);\
 
 test('Sprint scripts every: the approval text says the row repeats; every is needed at point every and refused elsewhere', () => {
   const row = { name: 'pace', command: 'node pace.mjs', point: 'every', every: 10 };
-  assert.equal(said(row), 'pace (repeats every 10 minutes while the sprint is started and not paused, until it is closed): node pace.mjs');
+  assert.equal(said(row), '"pace" (repeats every 10 minutes while the sprint is started and not paused, until it is closed): "node pace.mjs"');
+  // The one script line every script approval shows (Start, Run now, scripts added after Start): each value quoted,
+  // nothing outside printable ASCII raw, so a script cannot fake a second line or reorder what the user reads.
+  assert.equal(said({ name: 'n\u202ex', command: 'a\nb\u2066c', point: 'sprint-start', notify: 'c\u200b' }), '"n\\u{202e}x" (sprint-start, may also message chat "c\\u{200b}"): "a\\nb\\u{2066}c"');
   assert.deepEqual(parse(JSON.stringify({ scripts: [row] })).scripts, [{ ...row, blocking: false }]);
   for (const bad of [{ ...row, every: 121 }, { ...row, every: 9 }, { ...row, every: 10.5 }, { ...row, every: '10' }, { name: 'x', command: 'x', point: 'every' }, { name: 'x', command: 'x', point: 'pause', every: 10 }, { ...row, blocking: true }])
     assert.match(parse(JSON.stringify({ scripts: [bad] })).error ?? 'accepted', /every|blocking/, JSON.stringify(bad));

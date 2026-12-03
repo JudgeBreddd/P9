@@ -83,6 +83,7 @@ section[data-view=chat]:not([hidden]){display:flex;flex-direction:column;overflo
 .bar button{min-height:44px;min-width:44px;border:0;border-radius:12px;background:transparent;color:var(--cyan);font-weight:600}
 .bar button svg{width:24px;height:24px}
 .bar>button:has(>svg:only-child){padding:0} /* icon-only: 44 px, not 50, so the Terminal title and its clock fit at 390 wide */
+.bar-run{display:contents}
 .bar .sync{flex:none;width:8px;height:8px;border-radius:50%;background:var(--cyan);margin:0 8px}
 .bar .sync[data-state=stale]{background:var(--amber)}
 nav{flex:none;display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom);background:color-mix(in oklch,var(--bg) 96%,transparent);border-top:1px solid rgba(255,255,255,.08);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
@@ -254,7 +255,7 @@ body.inchat nav{display:none}
 #events .msg.user{padding:10px 14px;border-radius:16px;background:var(--raised);white-space:pre-wrap;overflow-wrap:anywhere}
 #events .msg.user[data-from]{background:none;border:1px dashed var(--line)}#events .msg .who{font-size:12px;color:var(--dim);white-space:normal;margin-bottom:4px}
 #events .msg.ask{padding:10px 14px;border:1px solid rgba(255,255,255,.08);border-radius:12px;overflow-wrap:anywhere}
-#events .msg.ask>div:first-child{white-space:pre-line} /* O210: start_sprint's question, one line per script */
+#events .msg.ask>div:first-child{white-space:pre-wrap} /* O210: start_sprint's question, one line per script; #650 r1 3: its spaces kept */
 #events .msg.ask.open{border-color:var(--amber)}
 #events .msg.ask .actions{margin-top:8px}
 #events .msg.ask .ask-plan{max-height:50vh;overflow:auto;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.04)}

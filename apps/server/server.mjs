@@ -15,13 +15,15 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, TEMPLATES } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
+import { idleStop as stopUnused } from './idle-stop.mjs';
+const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
@@ -30,6 +32,7 @@ import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
+import { createAccountUsage } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
@@ -120,13 +123,13 @@ export const AGENTS_FETCH_MS = 1_300_000;
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENTS_FETCH_MS() { return AGENTS_FETCH_MS; }, get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get agentsFetching() { return agentsFetching; }, set agentsFetching(v) { agentsFetching = v; }, get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -145,9 +148,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const lastRuns = settingsFile ? path.join(path.dirname(settingsFile), 'mission-runs.json') : undefined;
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
-  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose });
+  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
   const chat = createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
+  const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
+  chat.archived((id) => setImmediate(() => { try { idleStop(id); } catch { /* the 5-minute check tries again */ } })); // #646: archived = done with
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
@@ -213,7 +218,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
   };
-  const limit = bodyLimit({ maxSize: MAX_BYTES * 6 + 8192, onError: (c) => c.json({ error: 'body-too-large', message: 'The message and its files are over 12 MiB; nothing was sent.' }, 413) });
+  const messageLimit = bodyLimit({ maxSize: MAX_BYTES * 6 + 8192, onError: (c) => c.json({ error: 'body-too-large', message: 'The message and its files are over 12 MiB; nothing was sent.' }, 413) });
+  // Review #659 5: the attach route's own cap (the 8 MiB file as base64 plus its JSON), picked here so the read stops at
+  // it before the operation ledger reads the body, not after the 12 MiB every other route has.
+  const attachLimit = bodyLimit({ maxSize: Math.ceil(ATTACH_LIMIT / 3) * 4 + 4096, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  const limit = (c, next) => (c.req.path === '/mission/notes/attach' ? attachLimit : messageLimit)(c, next);
 
   // The routes both listeners serve. Device management is desktop-only and the login routes are remote-only.
   const api = new Hono();
@@ -252,7 +261,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   };
-  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: () => usageNow() });
+  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: () => usageNow(), macros });
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
@@ -346,7 +355,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
     // Read-only names are workspace paths; the second root has none.
     if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery);
+    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
@@ -559,18 +568,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
   api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
   api.post('/mission/checklist', async (c) => reply(c, await mission.checklistSet(await json(c))));
+  // Desktop only, like held-text: the phone has no Archive control, and a move is a write the phone has no need to make.
+  api.post('/mission/folder/archive', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.folderArchive(await json(c)))));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));
   api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
+  // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
+  api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
   api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
   api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
   api.get('/agent-lock', (c) => reply(c, chat.lock()));
-  api.get('/agents', (c) => c.json(publicAgents())); // CAT-1: the agent catalog, no paths or commands
+  api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands
   // Settings > Security (c18, threat model rows 15, 4, 49 and 66): the phone changes the agent lock, File protection and
   // Mission Control files too, through the desktop's own handlers, behind its session, CSRF and the op ledger.
   api.post('/agent-lock', async (c) => reply(c, await chat.setLock(await json(c))));
@@ -587,12 +600,34 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // One answer for the page and for a sprint script's input (sprint-hooks.mjs). look = false (the usage history's tick)
   // takes each poll's last answer and starts no read, and leaves the projection to the tick. O244: each window carries
   // its projected % at the reset.
+  const accountUsage = createAccountUsage({
+    profiles: () => chat.profiles.list().profiles,
+    savedKey: (id) => chat.profileSavedKey(id),
+    liveAccounts: () => chat.liveAccounts(),
+    limitHits: () => chat.limitHits(),
+    onLimitHit: (account) => chat.recordAccountLimitHit(account),
+    apiOverrides: accountApi,
+  });
   const usageNow = async (look = true) => {
     const { claudeLive, ...usage } = ledger.usage(), window = await claudeWindow(agentDirs(os.homedir()).claudeDir);
     const contexts = usage.contexts?.map((item) => (window && item.provider === 'claude' && item.size > window ? { ...item, size: window } : item));
-    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
-    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id]).map((a) => a.id);
-    const all = { ...limits, ...Object.fromEntries(signedOut.map((id) => [id, null])), signedOut };
+    // r3 4: an agent P9 does not ship (AGY) and that is not installed is not polled and has no usage row (not "not logged in").
+    const absent = new Set((await Promise.all(CATALOG.map(async (a) => a.signIn.kind === 'external' && !(await onPath(a.binary)) && a.id))).filter(Boolean));
+    const limits = await planLimits({ home: os.homedir(), polled: Object.fromEntries(Object.entries(polls).map(([id, poll]) => [id, absent.has(id) ? null : look ? poll.look() : poll.peek?.() ?? null])), live: { claude: claudeLive } });
+    const on = await signedIn(), signedOut = CATALOG.filter((a) => a.usage.hideSignedOut && !on[a.id] && !absent.has(a.id)).map((a) => a.id);
+    const hits = chat.limitHits();
+    const builtIn = Object.fromEntries(Object.entries(limits).filter(([id]) => !absent.has(id)).map(([id, row]) => {
+      if (signedOut.includes(id)) return [id, null];
+      const hit = Number.isFinite(hits[id]) ? hits[id] : null;
+      if (row) return [id, hit !== null ? { ...row, lastLimitHit: hit } : row];
+      if (hit !== null) {
+        const agent = CATALOG.find((a) => a.id === id);
+        return [id, { name: agent?.name ?? id, notReported: true, reason: 'no plan limits recorded yet', lastLimitHit: hit, asOf: hit, stale: true, pool: agent?.usage.pool ?? id, sharedWith: [] }];
+      }
+      return [id, null];
+    }));
+    const accounts = accountUsage.read(look);
+    const all = { ...builtIn, ...accounts, signedOut };
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).
@@ -705,20 +740,25 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
 
   const app = new Hono();
   app.onError(onError);
-  // The P9 MCP server (mcp.mjs): a chat's relay over the desktop socket, with that chat's token instead of the desktop
-  // cookie, so it comes before the desktop check. A stopped chat's token stops working.
-  app.post('/mcp', hardening, limit, async (c) => {
-    const conversation = ['unix', 'pipe'].includes(transport) ? chat.mcpConversation(c.req.header('x-p9-mcp')) : null;
+  // The P9 MCP server (mcp.mjs), with a chat's token instead of the desktop cookie, so it comes before the desktop check.
+  // A stopped chat's token stops working. Reached two ways: a chat's relay over the desktop socket (agents without HTTP
+  // MCP), and the loopback listener below (O316), which the agent itself calls, so no relay process runs per chat.
+  const mcpPost = async (c, token, accepted) => {
+    const conversation = chat.mcpConversation(token);
     if (!conversation) return c.json({ error: 'login-required' }, 401);
     let message;
     try { message = await c.req.json(); } catch { return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-    // The relay exits when its agent is done with it, which closes this request and cancels an approval still waiting.
+    // The caller closing its request (the relay exiting, the agent cancelling or ending) cancels an approval still waiting.
     const ended = new AbortController();
-    c.env.outgoing.once('close', () => ended.abort());
+    // close also follows a sent answer; only a request closed before its answer was written is a cancel. Work the call queued
+    // (a message, a paused sprint's prompt) keeps this check, so it must stay true after a normal answer.
+    c.env.outgoing.once('close', () => { if (!c.env.outgoing.writableFinished) ended.abort(); });
     await reloadSettings(); // as on every Mission request (M2), so an agent's settings.json edit counts at once
+    if (!chat.mcpConversation(token)) return c.json({ error: 'login-required' }, 401); // the chat stopped while the body came in
     const answer = await mcp.handle(conversation, message, ended.signal);
-    return answer ? c.json(answer) : c.body(null, 204);
-  });
+    return answer ? c.json(answer) : c.body(null, accepted);
+  };
+  app.post('/mcp', hardening, limit, (c) => (['unix', 'pipe'].includes(transport) ? mcpPost(c, c.req.header('x-p9-mcp'), 204) : c.json({ error: 'login-required' }, 401)));
   // O189: a running sprint script's note or queued prompt to its sprint's chats (sprint-hooks.mjs say), with its run's
   // token instead of the desktop cookie. Like /mcp: the desktop socket or pipe only, never the phone's listener.
   app.post('/script', hardening, limit, async (c) => {
@@ -924,6 +964,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (next.error) return next;
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
+      stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
       await replaceSettings(disk.text, parsed);
       return { settings: parsed };
     });
@@ -947,6 +988,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // MCP tools' own update() with its guards. File protection asks first: the form sends confirm once the user agreed.
   const editing = async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); };
   app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));
+  // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) until the
+  // user confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from (409 board-changed).
+  const boardLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  app.post('/mission/board', boardLimit, editing, async (c) => {
+    const body = (await json(c)) ?? {};
+    const keys = body && typeof body === 'object' ? Object.keys(body) : [];
+    if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))
+      || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
+    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
+  });
   // Tile art (apps/server/icons.mjs): site icons fetched from the sites themselves, program icons, and the user's pictures,
   // all as data: URIs for <img>. Desktop only; the phone lists links and shows no tiles.
   const icons = createIcons({ dir: ownership ?? state, workspace, registry: () => settings.registry });
@@ -1007,12 +1059,28 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   Object.assign(server, { chat, mission, terminals, lifecycle, auth });
   if (history) server.on('close', () => history.close());
+  server.closeAccountUsage = () => accountUsage.close();
+  server.on('close', () => { void accountUsage.close(); });
   // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
   const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
+  // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
+  archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   archiveTimers.forEach((timer) => timer.unref());
-  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); });
+  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); clearInterval(archiveTimers[2]); });
   if (auth) server.remote = remoteListener();
+  // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
+  // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
+  // are plain JSON (MCP streamable HTTP allows it); P9 never opens a stream to the agent, so GET is 405.
+  const mcpApp = new Hono();
+  mcpApp.onError(onError);
+  mcpApp.use('*', hardening, async (c, next) => (c.req.header('origin') !== undefined ? c.json({ error: 'forbidden' }, 403) : next()));
+  // The token before the body: a caller without one (another local account) never gets the body read or held.
+  mcpApp.post('/mcp', (c, next) => (chat.mcpConversation(c.req.header('x-p9-mcp')) ? next() : c.json({ error: 'login-required' }, 401)), limit,
+    (c) => mcpPost(c, c.req.header('x-p9-mcp'), 202));
+  mcpApp.all('/mcp', (c) => c.body(null, 405, { allow: 'POST' }));
+  mcpApp.all('*', (c) => c.json({ error: 'not-found' }, 404));
+  server.mcp = createServer(options, getRequestListener(mcpApp.fetch));
   server.editor = editor;
   if (preview) server.on('close', () => preview.close());
   return server;
@@ -1154,7 +1222,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.header('cache-control', 'no-store');
       return c.json(Object.fromEntries(Object.keys(SIGN_IN_ORIGINS).map((agent) => { const l = state[agent]; return [agent, { signedIn: on[agent],
         running: l.running, url: typeof l.url === 'string' ? signInUrl(agent, l.url) : null, code: SIGN_IN_KIND[agent] === 'device-code' && DEVICE_CODE.test(l.code ?? '') ? l.code : null,
-        unsupported: l.unsupported, exit: l.exit }]; })));
+        unsupported: l.unsupported, exit: l.exit }]; }).concat(
+        // Review 670 #10: an agent that signs in only in its own program (AGY) is a line that says how, with no sign-in to start.
+        CATALOG.filter((a) => SIGN_IN_KIND[a.id] === 'external').map((a) => [a.id, { signedIn: on[a.id] === true, external: true, name: a.short, how: a.account }]))));
     });
     remoteApp.post('/phone/sign-in', async (c) => reply(c, await chat.login.start(await json(c))));
     remoteApp.post('/phone/sign-in/code', async (c) => reply(c, chat.login.code(await json(c))));

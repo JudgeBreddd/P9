@@ -14,12 +14,12 @@ import { connectServer, forwardPath, restartServer, startServer, stopServer, ssh
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
-import { AGENT_IDS, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
+import { AGENT_IDS, ADAPTER, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
 import { XFER_LIMITS, planFolder, resolve as resolveXfer, overLimit, runPlan, describe as describeXfer, noAnswer, open as openXfer, isFull } from './xfer.mjs';
-import { ORIGIN, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
+import { ORIGIN, TAIL_MAX, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
 import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
@@ -42,6 +42,8 @@ import { localService } from './local-service.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
+// The new UI's hidden page (MIGRATION-PLAN.md): a source checkout started with P9_NEXT=1 opens it in place of the shell.
+export const NEXT_URL = 'p9://app/next/index.html';
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -78,11 +80,14 @@ const checkPet = p => exactly(p, 'claude,codex,on,pane,size,system,top') && type
 export function checkSettings(value) {
   if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(value.xfer) || typeof value.closeOnSend !== 'boolean' || !Number.isFinite(value.zoom)
       || typeof value.name !== 'string' || !NAME.test(value.name)
-      || value.zoom < 0.5 || value.zoom > 3 || !exactly(value.focus, 'chat,dev,mission') || !exactly(value.pet, 'chat,dev,mission')) return null;
+      || value.zoom < 0.5 || value.zoom > 3 || !(exactly(value.focus, 'chat,dev,mission') || exactly(value.focus, 'bento,chat,dev,mission'))
+      || !exactly(value.pet, 'chat,dev,mission')) return null;
   const focus = value.focus, pet = { chat: checkPet(value.pet.chat), dev: checkPet(value.pet.dev), mission: checkPet(value.pet.mission) };
-  if (![focus.chat, focus.dev, focus.mission].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission)) return null;
+  // bento (the widget board, apps/web/src/k9-mount.mjs) is optional and off when missing, so older files load as they are.
+  const bento = 'bento' in focus ? [focus.bento] : [];
+  if (![focus.chat, focus.dev, focus.mission, ...bento].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission || focus.bento)) return null;
   if (!pet.chat || !pet.dev || !pet.mission) return null;
-  return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission }, pet, name: value.name,
+  return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission, ...(bento.length ? { bento: focus.bento } : {}) }, pet, name: value.name,
     xfer: { fileMiB: value.xfer.fileMiB, files: value.xfer.files, sendGiB: value.xfer.sendGiB } };
 }
 // Older files: no pet, one pet name, or one pet per agent ({ claude, codex, system }) become every focus's pets, shown in Chat only.
@@ -156,8 +161,10 @@ export async function createDesktop({ state, open } = {}) {
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const files = await assets(webDist);
-    const html = files.get('/index.html').toString('utf8');
-    return { files, csp: `default-src 'none'; script-src 'self' ${inlineHashes(html).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'` };
+    const policy = key => `default-src 'none'; script-src 'self' ${inlineHashes(files.get(key).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'`;
+    // Each page allows only its own inline scripts: the shell's, and /next's island loader (so P9_NEXT=1 can open it).
+    const next = new URL(NEXT_URL).pathname;
+    return { files, csp: policy('/index.html'), pages: new Map(files.has(next) ? [[next, policy(next)]] : []) };
   };
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
     '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg',
@@ -172,7 +179,7 @@ export async function createDesktop({ state, open } = {}) {
     const key = url.pathname === '/' ? '/index.html' : url.pathname;
     const site = hosts.includes(url.host) && Object.hasOwn(sites, url.host) ? sites[url.host] : null, data = site?.files.get(key);
     if (request.method !== 'GET' || url.username || url.password || url.port || !data) return new Response('Not found', { status: 404 });
-    return new Response(data, { headers: { 'Content-Type': types[path.extname(key)] ?? 'application/octet-stream', 'Content-Security-Policy': site.csp, 'X-Content-Type-Options': 'nosniff', 'Document-Policy': 'include-js-call-stacks-in-crash-reports' } });
+    return new Response(data, { headers: { 'Content-Type': types[path.extname(key)] ?? 'application/octet-stream', 'Content-Security-Policy': site.pages?.get(key) ?? site.csp, 'X-Content-Type-Options': 'nosniff', 'Document-Policy': 'include-js-call-stacks-in-crash-reports' } });
   };
   protocol.handle('p9', serve('app', 'frame'));
   const name = await nameSoon;
@@ -240,7 +247,7 @@ export async function createDesktop({ state, open } = {}) {
   const fetchAgents = (host, names) => {
     if (!names.length || !server?.slim || (agentsJob?.host === host && agentsJob.phase === 'running')) return;
     const job = agentsJob = { host, names, phase: 'running' };
-    daemonRequest(state, 'POST', '/setup/agents-fetch', Object.fromEntries(AGENT_IDS.map(a => [a, names.includes(a)])), undefined, 1320000) // review 3 L4: past the daemon's 1,300 s
+    daemonRequest(state, 'POST', '/setup/agents-fetch', Object.fromEntries(AGENT_IDS.filter(a => ADAPTER[a]).map(a => [a, names.includes(a)])), undefined, 1320000) // review 3 L4: past the daemon's 1,300 s
       .then(r => r.status === 200 ? { phase: 'done' } : { phase: 'failed', error: r.status === 404 || r.body?.error === 'request-refused' ? 'daemon-outdated' : r.body?.detail ?? r.body?.error ?? 'daemon-unavailable' },
         () => ({ phase: 'failed', error: 'daemon-unavailable' }))
       .then(end => { if (agentsJob === job) agentsJob = { ...job, ...end, at: Date.now() }; });
@@ -422,6 +429,8 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
+  // ponytail: only chat calls are open to /next until it takes over the shell; the installed app never loads it.
+  const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;
   // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in shell.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
@@ -479,7 +488,7 @@ export async function createDesktop({ state, open } = {}) {
     const menu = windowMenu(window.webContents, clipboard, params);
     if (menu.length) Menu.buildFromTemplate(menu).popup({ window });
   });
-  window.webContents.on('will-navigate', (event, url) => { if (url !== APP_URL) event.preventDefault(); });
+  window.webContents.on('will-navigate', (event, url) => { if (url !== PAGE_URL) event.preventDefault(); });
   window.webContents.on('will-frame-navigate', event => { if (!event.isMainFrame && event.url !== FRAME_URL) event.preventDefault(); }); // item 19: only the artifact frame's page
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   // Freeze record (the window froze until the app was closed and reopened): when the window
@@ -627,6 +636,7 @@ export async function createDesktop({ state, open } = {}) {
     build: ({ provider, space, mode, template, confirm }) => AGENT_IDS.includes(provider) && ['POST', '/mission/build', { provider, ...(space !== undefined ? { space } : {}), ...(typeof mode === 'string' ? { mode } : {}),
       ...(typeof template === 'string' ? { template } : {}), ...(confirm === true ? { confirm } : {}) }],
     space: ({ name }) => (name === null || typeof name === 'string') && ['POST', '/mission/space', { name }],
+    board: ({ space, board, base, confirm, file }) => (space === null || typeof space === 'string') && board !== undefined && ['POST', '/mission/board', { space, board, ...(base !== undefined ? { base } : {}), ...(file === null || typeof file === 'string' ? { file } : {}), ...(confirm === true ? { confirm } : {}) }], // #661: Bento's layout into the space
     deleteSpace: ({ name, confirm }) => typeof name === 'string' && ['POST', '/mission/space/delete', { name, ...(confirm !== undefined ? { confirm } : {}) }],
     saveTemplate: ({ name, about, replace }) => typeof name === 'string' && ['POST', '/mission/template/save', { name, ...(about !== undefined ? { about } : {}), ...(replace !== undefined ? { replace } : {}) }],
     // Sprint tracker: the connected machine's status file, and a terminal attached to its sprint tmux session (no body).
@@ -661,7 +671,9 @@ export async function createDesktop({ state, open } = {}) {
     checklist: ({ id: item }) => id(item) && ['GET', '/mission/checklist?' + new URLSearchParams({ id: item })],
     checklistSet: body => ['POST', '/mission/checklist', body],
     noteCreate: body => ['POST', '/mission/notes/create', body],
+    noteAttach: body => ['POST', '/mission/notes/attach', body],
     noteRename: body => ['POST', '/mission/notes/rename', body],
+    folderArchive: body => ['POST', '/mission/folder/archive', body],
     // The Mission edit form (names and icons): the daemon checks the kind, fields, hash and File protection.
     editState: () => ['GET', '/mission/edit'],
     edit: body => ['POST', '/mission/edit', body],
@@ -742,7 +754,7 @@ export async function createDesktop({ state, open } = {}) {
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places (O249, chat-view.mjs).
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
-      && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= 200)
+      && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
@@ -771,8 +783,10 @@ export async function createDesktop({ state, open } = {}) {
       && ['POST', '/setup/agent-terminal', { agent, action }],
     // Item 15: the wizard's Install of the agents picked (launchers for the CLIs P9 ships), and a system package's admin
     // command typed into a terminal (row 61); the daemon holds the commands, the page only names a dependency.
-    installAgents: body => exactly(body, [...AGENT_IDS].sort().join()) && AGENT_IDS.every(a => typeof body[a] === 'boolean')
-      && ['POST', '/setup/agents', Object.fromEntries(AGENT_IDS.map(a => [a, body[a]]))],
+    // Review 670 #3: the agents the connected daemon names (an older remote names two), each a boolean; the daemon checks the rest.
+    installAgents: body => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0
+      && Object.keys(body).every(a => AGENT_IDS.includes(a) && typeof body[a] === 'boolean')
+      && ['POST', '/setup/agents', Object.fromEntries(Object.keys(body).map(a => [a, body[a]]))],
     adminTerminal: ({ id, ...rest }) => ['tmux', 'ssh'].includes(id) && !Object.keys(rest).length && ['POST', '/setup/admin-terminal', { id }],
     // A worker's notes file (SECURITY.md § Sprint files): read-only; the daemon builds the name from the chat's parent and key.
     notes: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['GET', `/chat/${chat}/notes`],
@@ -797,12 +811,15 @@ export async function createDesktop({ state, open } = {}) {
     notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
     // Settings > Chats (O302): {} reads the hours, anything else saves them (the daemon checks the shape).
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
+    idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
+  // /next reads chats only for now: its list, events and projects. Each later PR adds the actions it wires.
+  const NEXT_READS = ['list', 'events', 'projects'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
+        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && !NEXT_READS.includes(action)) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
@@ -1179,12 +1196,14 @@ export async function createDesktop({ state, open } = {}) {
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
-    // Ctrl/Alt+1/2/3 switch focus from inside the editor too: hand the key to the shell.
+    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell. A focus that is off (Bento is
+    // off unless its setting says true) leaves the key to the editor.
     devView.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && (input.control || input.alt) && !input.shift && ['1', '2', '3'].includes(input.key)) {
+      const focus = input.type === 'keyDown' && (input.control || input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
+      if (focus && settings.focus[focus] === true) {
         event.preventDefault();
         window.webContents.focus();
-        window.webContents.send('p9:focus', { 1: 'chat', 2: 'dev', 3: 'mission' }[input.key]);
+        window.webContents.send('p9:focus', focus);
       }
     });
     window.contentView.addChildView(devView);
@@ -1566,7 +1585,7 @@ export async function createDesktop({ state, open } = {}) {
   }
   // A reload that starts before this first load finishes (Ctrl+R, the hot reload above, a test) aborts it: the newer load
   // took over, the window is fine. Before, the rejection ended createDesktop and start.cjs quit the app (CI agent-setup :359).
-  await window.loadURL(APP_URL).catch((error) => { if (error.code !== 'ERR_ABORTED') throw error; });
+  await window.loadURL(PAGE_URL).catch((error) => { if (error.code !== 'ERR_ABORTED') throw error; });
   if (open) request(open);
   return window;
 }

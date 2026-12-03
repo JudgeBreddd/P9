@@ -5,16 +5,18 @@
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
+import { MACRO_TOOLS, createMacroTools, quote } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
-import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName } from './mission-fields.mjs';
+import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -23,6 +25,9 @@ const run = promisify(execFile);
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 // Under Codex's 60 s MCP tool timeout: a longer run is followed with status.
 const WAIT_MS = 45_000;
+// Two JSON values are the same whatever their key order (Bento's board as drawn vs as stored).
+const sortedJson = (v) => (Array.isArray(v) ? v.map(sortedJson) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedJson(v[k])])) : v);
+const sameJson = (a, b) => JSON.stringify(sortedJson(a)) === JSON.stringify(sortedJson(b));
 const HASH = /^[a-f0-9]{64}$/;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const rpcError = (code, message) => Object.assign(new Error(message), { rpc: { code, message } });
@@ -34,7 +39,7 @@ const words = (value) => typeof value === 'string';
 const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission before building the space (it also reads as p9://schema/space; the registry\'s is p9://schema/registry), '
   + 'and dry-run a whole file with validate_registry or validate_space. Every write tool says what changed and returns the file\'s new '
   + 'hash; pass it back as hash so a file changed meanwhile is reported instead of overwritten. Writes are refused while the agent lock '
-  + 'is on, and the registry and space are read-only while File protection is on. run_script, answer_needs_you and allow_folder ask the user in this '
+  + 'is on, and the registry and space are read-only while File protection is on. run_script, run_macro, answer_needs_you and allow_folder ask the user in this '
   + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
   + 'block whose info string is "<type> artifact [panel|pinned|full] [title]" (type: html, svg, mermaid, jsx, markdown, or any code '
   + 'language); it runs sandboxed with no network, React may import only react and react-dom, and the user\'s comments come back as one message.';
@@ -54,7 +59,7 @@ const input = (properties, required = []) => ({ type: 'object', properties, requ
 const spaceField = { type: 'string', description: 'Optional. Without it a tool reads and writes the space Mission shows (the main space, or the scratch space '
   + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
-const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button']);
+const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile']);
 const setField = { type: 'object', description: 'The fields to write, by name, each to its new value; null removes one. Checked by the same tables as the file (describe_mission).' };
 // A save racing another edit (the desktop form, or an agent that read the file a while ago): with base, a changed file is no reason to refuse.
 const baseField = { type: 'object', description: 'Optional, with hash: each field of set as it was when you read the record (null or left out: it had none). If the file changed since hash, '
@@ -91,7 +96,7 @@ export const TOOLS = [
   ['remove_app', 'Remove an app by ID.', input({ id: { type: 'string' }, hash: hashField }, ['id'])],
   ['remove_page', 'Remove a link by ID.', input({ id: { type: 'string' }, hash: hashField }, ['id'])],
   ['remove_section', 'Remove a space section, its buttons and log views, by id (or a title only one section has).', input({ title: { type: 'string', description: sectionName }, space: spaceField, hash: hashField }, ['title'])],
-  ['allow_folder', 'Ask the user, in this chat, to let Mission Control list a folder outside the workspace: read-only, except that a space checklist can change review and mark lines in it. On yes it is added to settings.notes_roots '
+  ['allow_folder', 'Ask the user, in this chat, to let Mission Control list a folder outside the workspace: read-only, except that a space checklist can change review and mark lines in it, a section\'s Quick note can add new files of any type to it, and a folders list with archive can move a listed file into its archive subfolder and back (nothing is replaced or deleted). On yes it is added to settings.notes_roots '
     + 'as name: use name as a space folders item\'s root, or as a section\'s notes. A folder holding the workspace, the home folder or P9\'s own files is refused.',
     input({ name: { type: 'string', description: 'The root\'s name: 1 to 64 of a-z 0-9 -, starting with a letter or digit, not already in settings.notes_roots.' },
       folder: { type: 'string', description: 'The folder, as an absolute path.' } }, ['name', 'folder'])],
@@ -113,6 +118,13 @@ export const TOOLS = [
   ['move_button', 'Move a space button to index within its section (0 is first), or into another section with to (at index, default last).',
     input({ id: { type: 'string' }, section: { type: 'string', description: 'The button\'s section. ' + sectionName }, to: { type: 'string', description: 'The section to move it into. ' + sectionName },
       index: { type: 'integer', minimum: 0 }, space: spaceField, hash: hashField }, ['id', 'section'])],
+  ['place_tile', 'Move, size or hide one tile of the Bento board, kept in the space\'s board field (#661). The board is ' + BOARD.columns + ' columns wide; x and y count from the top left. '
+    + 'A tile is named by its key: ' + BOARD_KEYS + '. The first call on a space with no board makes one, with a layout named Main; every tile not placed keeps the place Bento gives it. '
+    + 'A layout named that is not there yet is added. Bento moves a tile that overlaps another down when it draws.',
+    input({ tile: { type: 'string', description: 'The tile\'s key, like section:ops or p9:waiting.' }, layout: { type: 'string', description: 'The layout\'s name. Default: the one shown.' },
+      x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, w: { type: 'integer', minimum: 1 }, h: { type: 'integer', minimum: 1 },
+      hidden: { type: 'boolean', description: 'true takes the tile off this layout, false puts it back.' },
+      section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' }, space: spaceField, hash: hashField }, ['tile'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -128,6 +140,7 @@ export const TOOLS = [
     input({ id: cardIdField, kind: { type: 'string', enum: KINDS }, text: { type: 'string', description: 'Markdown, at most ' + MAX_TEXT + ' bytes of UTF-8.' } }, ['id', 'kind', 'text'])],
   ['unpin_card', 'Remove a card pinned in this chat.', input({ id: cardIdField }, ['id'])],
   ...DELEGATE_TOOLS(input),
+  ...MACRO_TOOLS(input),
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 
 const RESOURCES = [
@@ -151,9 +164,9 @@ const spaceWords = (subject, error) => (error === 'empty'
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
-const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat']);
+const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros']);
 
-export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage }) {
+export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
 
   const need = () => { const settings = current(); if (!settings) throw new Error('settings-missing'); return settings; };
@@ -265,10 +278,68 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     catch (error) { return { file, ...unparsable(error) }; }
     if (done.accepted && !done.accepted(all)) return { error: 'not-accepted', detail: 'Mission Control would drop it.', file, invalid: all.invalid };
     if (before !== undefined && !await keep(file, before)) return { error: 'save-failed', file, detail: 'P9 could not keep a copy of the space before adding section ids, so nothing was written.' };
-    const saved = await guardedSave(...(which === 'space' ? spaceAt(workspace, file) : [workspace, file]), disk.hash, text, recovery);
+    const saved = await guardedSave(...(which === 'space' ? spaceAt(workspace, file) : [workspace, file]), disk.hash, text, recovery, stillAuthorized);
     if (saved.kind === 'conflict') return { error: saved.reason, file, ...(saved.diskHash ? { diskHash: saved.diskHash } : {}) };
     if (saved.kind !== 'saved') return { error: 'save-failed', file, code: saved.code };
     return { file, ...done.changed, hash: saved.hash };
+  }
+  // The Bento board (#661). place_tile changes one tile's place; a board that is there but bad is named, never replaced.
+  function placeTile({ tile, layout, x, y, w, h, hidden, section, hash }) {
+    const box = { x, y, w, h };
+    if (typeof tile !== 'string' || !tile || tile.length > 200 || tile in Object.prototype || /[\x00-\x1f\x7f]/.test(tile) || (layout !== undefined && !words(layout))
+      || Object.values(box).some((n) => n !== undefined && !(Number.isSafeInteger(n) && n >= 0)) || (hidden !== undefined && typeof hidden !== 'boolean')
+      || (section !== undefined && section !== null && !(typeof section === 'string' && BOARD_SECTION.test(section)))) {
+      return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null' };
+    }
+    return edit('space', hash, (data) => {
+      if (data.board !== undefined && data.board !== null) {
+        const wrong = boardProblem(data.board);
+        if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
+      }
+      const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
+      const name = layout?.trim() ?? board.active ?? board.layouts[0].name;
+      let at = board.layouts.find((entry) => entry.name.trim() === name);
+      if (!at) {
+        if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
+        at = { name, items: {}, hidden: [], sections: [] };
+        board.layouts.push(at);
+      }
+      const old = Object.hasOwn(at.items, tile) ? at.items[tile] : undefined;
+      if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
+        if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
+        const place = { ...old, ...Object.fromEntries(Object.entries(box).filter(([, n]) => n !== undefined)) };
+        if (section === null) delete place.s;
+        else if (section !== undefined) {
+          if (!(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
+          place.s = section;
+        }
+        at.items[tile] = place;
+      }
+      if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
+      const wrong = boardProblem(board);
+      if (wrong) return { error: 'request-refused', detail: wrong };
+      data.board = board;
+      return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile) }, accepted: (all) => all.board !== null };
+    });
+  }
+  // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
+  // from (space: its name, null the main space). The user's drag is the write, so the agent lock does not stop it; File protection
+  // does, unless the user confirmed (confirm, as the edit form sends it). base: the file's board the drag started from, checked inside
+  // the guarded edit as patch() checks its base, so a board an agent or another machine changed meanwhile is refused, never overwritten.
+  // file: the overview's spaceId the board was drawn from (another file now, even under the same name: space-changed).
+  async function saveBoard(space, board, base, confirm, file) {
+    if (!(space === null || spaceName(space)) || (board !== null && boardProblem(board) !== undefined)) return { error: 'request-refused', ...(board !== null ? { detail: boardProblem(board) } : {}) };
+    if ((current()?.space_name ?? null) !== space || (file !== undefined && file !== fileId(current() ? spaceFile(current(), drafts) : null))) return { error: 'space-changed', detail: 'Mission shows another space now.' };
+    // A scratch space deleted while Mission still names it is not made again just for a board; Main is made by edit() as any first write makes it.
+    if (space !== null && !(draftAt(drafts, space) && await lstat(draftAt(drafts, space)).catch(() => null))) return { error: 'no-space', detail: 'There is no space file yet, so the board stays in this browser.' };
+    const done = await drafting.run(space ?? '', () => edit('space', undefined, (data) => {
+      // Compared with the board as the overview shows it: a malformed one is shown as none, so a save from none replaces it.
+      const shown = data.board === undefined || data.board === null || boardProblem(data.board) !== undefined ? null : data.board;
+      if (base !== undefined && !sameJson(shown, base)) return { error: 'board-changed', board: shown, detail: 'The board in the space file changed since this one was drawn.' };
+      if (board === null) delete data.board; else data.board = board;
+      return { changed: { action: 'board' }, accepted: (all) => (board === null) === (all.board === null) };
+    }, { user: true, confirm: confirm === true }));
+    return done.error ? done : { ...done, spaceId: fileId(done.file) }; // the file written (a first Main save made it)
   }
   // The new space file: owner-only, never through a link or over another file; a plain file already there is used as is.
   async function makeSpace(file) {
@@ -306,6 +377,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (!Array.isArray(data.sections)) return { error: 'invalid-space' };
       if (data.sections.length) return { error: 'space-not-empty', detail: 'The space has sections already, so P9 adds no template to it.' };
       data.sections = structuredClone(template.space.sections);
+      if (template.space.board && boardProblem(template.space.board) === undefined && data.board === undefined) data.board = structuredClone(template.space.board); // #667 r1: a saved template keeps its layout
       return { changed: { action: 'installed', template: name, ...(space !== undefined ? { space } : {}) } };
     }, { user: true, confirm: confirm === true }));
   }
@@ -543,7 +615,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return item && (await currentMission().named([item]))[0];
   };
   // Unrestricted mode (v0.1.6 U3, threat model row 33): the user turned the asks off, so the tool acts; every other check stays.
-  const allowed = (conversation, request, signal) => chat.loose(conversation) || chat.approve(conversation, request, signal);
+  // A call its agent already dropped (signal aborted: the HTTP request or relay closed) acts on nothing, even after a yes.
+  const allowed = async (conversation, request, signal) => !signal?.aborted
+    && (chat.loose(conversation) || await chat.approve(conversation, request, signal)) && !signal?.aborted;
   async function runScript(conversation, { id, args }, signal) {
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(id, 64) || (args !== undefined && !Array.isArray(args))) return { error: 'request-refused' };
@@ -554,9 +628,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const refused = (args ?? []).map((arg, index) => argRefusal(item, arg, index)).find(Boolean);
     if (refused) return { error: 'request-refused', reason: refused };
     const argv = (entry) => argvFor(entry, args ?? [], settings.scripts_root ?? workspace);
-    const shown = argv(item).map((part) => JSON.stringify(part)).join(' ');
+    const shown = argv(item).map(quote).join(' ');
     // The user approves exactly what this shows, so it is never cut: a command too long to read is refused instead.
-    const title = 'P9 Mission Control: run ' + id + ' (' + item.title + '): ' + shown;
+    const title = 'P9 Mission Control: run ' + quote(id) + ' (' + quote(item.title) + '): ' + shown;
     if (title.length > 5000) return { error: 'request-refused', reason: 'the command is too long to show the user in full; run it from Mission Control' };
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The command the user allowed, not one the file holds now.
@@ -587,7 +661,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (Object.hasOwn(roots, name)) return { error: 'name-taken', name, folder: roots[name] };
     if (Object.keys(roots).length >= 16) return { error: 'request-refused', reason: 'settings.notes_roots already has 16 folders' };
     // Threat model row M4-a: a checklist can write review and mark lines in a notes root, so the question says so.
-    const title = 'P9 Mission Control: let Mission list the folder ' + real + ', named ' + name + '. Mission reads it, and a checklist in your space can change the review and mark lines of files in it, nothing else.';
+    // Review #659 2: and the two writes Mission added since, so a yes covers what the user was told.
+    const title = 'P9 Mission Control: let Mission list the folder ' + quote(real) + ', named ' + quote(name) + '. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
+      + 'a Quick note can add new files of any type to it, and an Archive button can move a listed file into its archive subfolder and back. Nothing in it is replaced or deleted.';
     if (title.length > 5000) return { error: 'request-refused', reason: 'the folder is too long to show the user in full' };
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     if (await realpath(folder).catch(() => null) !== real) return { error: 'changed-since-allowed', detail: 'The folder changed after the user allowed it; nothing was added.' };
@@ -600,7 +676,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(name, 120) || !string(hash, 64) || !string(answer)) return { error: 'request-refused' };
     need();
-    const title = 'P9 Mission Control: answer the needs-you item ' + name + ' with ' + JSON.stringify(answer); // never cut: the answer is at most 4,000 characters
+    const title = 'P9 Mission Control: answer the needs-you item ' + quote(name) + ' with ' + quote(answer); // never cut: the answer is at most 4,000 characters
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     const { status: code, diskContent, content, conflict, ...result } = await currentMission().answer({ name, hash, answer });
     return result.kind === 'saved' ? { action: 'answered', name, hash: result.hash } : result.kind === 'conflict' ? { error: result.reason, name, diskHash: result.diskHash }
@@ -610,6 +686,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
+    ...(macros && createMacroTools({ chat, macros, allowed, protection })),
     describe_mission: () => describeMission(),
     validate_registry: (args) => validate('registry', args.text),
     validate_space: (args) => validate('space', args.text),
@@ -676,6 +753,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     preview_card: (args) => previewCard(args),
     move_section: ({ section: key, index, hash }) => (index === undefined ? { error: 'request-refused', detail: 'index: 0 is first' } : move({ section: key, index, hash })),
     move_button: ({ id, section: key, to, index, hash }) => (id === undefined ? { error: 'request-refused' } : move({ section: key, id, to, index, hash })),
+    place_tile: (args) => placeTile(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },
@@ -778,7 +856,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!(typeof id === 'string' || Number.isSafeInteger(id))) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
     const key = conversation + '\0' + JSON.stringify(id), controller = new AbortController();
     inflight.set(key, controller);
-    try { return { jsonrpc: '2.0', id, result: await dispatch(conversation, method, params, AbortSignal.any([signal, controller.signal])) }; }
+    // A dropped or cancelled call fails the same last-moment check a revoked phone does (authority.mjs): Mission's launch and
+    // guarded save and the settings writer call stillAuthorized() right before they act, so a call ended meanwhile acts on nothing.
+    const ended = AbortSignal.any([signal, controller.signal]);
+    try { return { jsonrpc: '2.0', id, result: await authority.run(() => !ended.aborted, () => dispatch(conversation, method, params, ended)) }; }
     catch (error) { return { jsonrpc: '2.0', id, error: error.rpc ?? { code: -32603, message: String(error.message ?? 'Internal error').slice(0, 200) } }; }
     finally { if (inflight.get(key) === controller) inflight.delete(key); }
   }
@@ -812,5 +893,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const reg = read(registry), spc = read(space), lists = (data, key) => (Array.isArray(data[key]) ? data[key].filter(object) : []);
     return { registry: registry.hash, space: space?.hash ?? null, protection: protection(), records: { scripts: lists(reg, 'scripts'), apps: lists(reg, 'apps'), pages: lists(reg, 'pages'), sections: lists(spc, 'sections') } };
   }
-  return { handle, update, patch, move, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay };
+  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay };
 }

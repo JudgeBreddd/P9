@@ -250,7 +250,7 @@ export function v1Stream(stream) {
       // close, resume and list are v2's baseline, so v2 does not list them; v1 code asks before closing.
       return [{ ...message, result: { protocolVersion: r.protocolVersion, agentInfo: r.info, authMethods: r.authMethods ?? [], ...(r._meta && { _meta: r._meta }),
         agentCapabilities: { promptCapabilities: { image: !!session.prompt?.image, embeddedContext: !!session.prompt?.embeddedContext, audio: !!session.prompt?.audio },
-          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {} },
+          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {}, ...(session.systemPrompt && { systemPrompt: session.systemPrompt }) },
           ...(r.capabilities?._meta && { _meta: r.capabilities._meta }) } } }];
     }
     if (!v2) return [message];

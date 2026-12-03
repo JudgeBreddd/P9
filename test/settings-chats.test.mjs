@@ -272,7 +272,7 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   const echoed = await pane.locator('.msg.agent', { hasText: 'echo:describe this[image image/jpeg' }).last().textContent({ timeout: 15000 });
   assert.match(echoed, /\[image image\/jpeg \d+\]/);
   assert.deepEqual([await pane.locator('.attach').count(), await box.inputValue()], [0, '']);
-  assert.match(await pane.locator('.msg.user').last().textContent(), /1 image/);
+  assert.match(await pane.locator('.msg.user:not([data-from])').last().textContent(), /1 image/);
   await shot('attach-sent.png');
   // A pasted screenshot and a file dropped on the chat attach the same way (pasted screenshots did not attach).
   // Synthetic events, so the test never touches the desktop clipboard.
@@ -991,7 +991,7 @@ test('Interrupt and send: a queued message sent with the bolt, or Ctrl+Enter, re
   await slowTurn(2);
   await box.fill('right now'); await box.press('Control+Enter');
   await agentSaid('echo:right now');
-  assert.deepEqual(await pane.evaluate((p) => ({ users: [...p.querySelectorAll('.msg.user')].map((m) => m.lastChild.textContent), queue: p.querySelectorAll('.queue .q').length })),
+  assert.deepEqual(await pane.evaluate((p) => ({ users: [...p.querySelectorAll('.msg.user:not([data-from])')].map((m) => m.lastChild.textContent), queue: p.querySelectorAll('.queue .q').length })),
     { users: ['hello', 'slow', 'queued one', 'slow', 'right now'], queue: 0 });
   // A prompt the daemon refuses (over 100,000 characters) comes back to the box instead of vanishing.
   const long = 'x'.repeat(100001);
@@ -1442,6 +1442,7 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
   await old(100);
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).archived, 1);
+  await old(3); // #654: archived chats stop on archive, so the stop setting below needs one idle chat that is not archived
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-archive-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
@@ -1460,15 +1461,22 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await shut();
   await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
   await page.click('[data-set-page="Chat Focus"]');
-  const pick = page.locator('#setBody > [data-page="Chat Focus"] #setArchive select:not([disabled])');
+  const pick = page.locator('#setBody > [data-page="Chat Focus"] #setArchive [data-archive-after]:not([disabled])');
   await pick.waitFor({ timeout: 10000 });
   assert.deepEqual(await pick.evaluate((s) => [s.value, [...s.options].map((o) => o.textContent)]), ['72', ['Never', '24 hours', '48 hours', '72 hours', '7 days', '30 days', '90 days']]);
   await pick.selectOption('48');
   const note = page.locator('#setArchive [data-archive-note]');
   await note.waitFor({ timeout: 10000 });
   assert.equal(await note.textContent(), 'Archived 1 chat unused for 48 hours. They are on the Archived page.');
-  assert.equal(await page.locator('#setArchive select').inputValue(), '48');
+  assert.equal(await page.locator('#setArchive [data-archive-after]').inputValue(), '48');
   assert.equal((await call(instance, '/auto-archive')).hours, 48, 'P9 did not keep the setting');
+  // #646: Stop idle chats after, in the same group: 61 minutes until set, saved to P9. The 3-hour chat stops; the archived ones stopped when archived.
+  const stop = page.locator('#setArchive [data-stop-after]:not([disabled])');
+  assert.deepEqual(await stop.evaluate((s) => [s.value, [...s.options].map((o) => o.textContent)]), ['61', ['Never', '61 minutes', '2 hours', '4 hours', '1 day']]);
+  await stop.selectOption('120');
+  await page.locator('#setArchive [data-stop-note]').waitFor({ timeout: 10000 });
+  assert.match(await page.locator('#setArchive [data-stop-note]').textContent(), /^Stopped [12] idle chats?\. A message starts one again\.$/);
+  assert.equal((await call(instance, '/idle-stop')).minutes, 120, 'P9 did not keep the stop setting');
   // Settings' open-time reads (controller.mjs setLoad) can draw it again mid-shot on a slow machine: "not attached".
   let shot; for (let i = 0; !shot; i += 1) shot = await page.locator('#setArchive').screenshot({ type: 'png' }).catch((e) => { if (i >= 4 || !/not attached/.test(e.message)) throw e; });
   if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'o302-setting.png'), shot); else console.log('P9_SHOT o302-setting ' + shot.toString('base64'));

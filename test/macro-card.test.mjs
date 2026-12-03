@@ -544,3 +544,25 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
   });
   assert.deepEqual(errors, []);
 });
+
+// #650 r1 B3: an approval's text keeps every space as it was sent (white-space: pre-wrap), so a quoted argument with
+// two spaces in it reads as it will run.
+test('U11 PR6a desktop: an approval keeps two spaces inside a quoted argument (dark, light)', { timeout: 120000 }, async (t) => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  t.after(async () => { await app.close(); await rm(profile, { recursive: true, force: true }); });
+  const page = await app.firstWindow({ timeout: 15000 });
+  await shellReady(page, { timeout: 15000 });
+  await page.evaluate(() => window.__setup({ writable: false }));
+  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' });
+  const command = 'cp "two  spaces.txt" "/tmp/out  dir/"';
+  const title = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify(command) + '\nFolder: "/tmp"';
+  await page.evaluate(title => window.__sprint.set('s-claude-1', { pending: 'approval', events: [{ t: 'approval', title, diff: [], options: [['allow', 'Allow once', 'allow_once'], ['reject', 'Reject', 'reject_once']] }] }), title);
+  const shown = page.locator('#chats .pane[data-id="s-claude-1"] .pending h4');
+  await shown.waitFor({ timeout: 5000 });
+  assert.equal(await shown.innerText(), title, 'the approval reads exactly as sent: two spaces stay two, each line its own');
+  await shotAt(page, app, 'u11-approval-spaces-dark');
+  await page.click('#themeBtn'); await page.click('[data-theme-pick="daylight"]'); await page.keyboard.press('Escape');
+  await shotAt(page, app, 'u11-approval-spaces-light');
+});

@@ -6,6 +6,7 @@
 // "new folder somewhere else". A chat's project is the conversations.project column, set only by the user.
 import { remoteOk } from './worker-folders.mjs';
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createDirectory, lockedName } from '../../packages/files/index.mjs';
@@ -24,10 +25,17 @@ const partOk = (name) => typeof name === 'string' && name.length > 0 && name.isW
 const only = (body, keys) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((key) => keys.includes(key));
 
 // The record lands whole: a temp file in the same folder, synced, renamed over the old one.
-export async function replace(file, content) {
+// commit: for a caller whose last checks and own record must land with the file as one step (macros.mjs). It is called
+// once the file is staged, with publish (a synchronous rename), so nothing runs between its checks, the rename and what
+// it writes after. A reason it returns is returned; unless it published, the staged file is removed (a throw too).
+export async function replace(file, content, commit) {
   const temporary = file + '.p9-tmp-' + randomUUID();
   const handle = await open(temporary, 'wx', 0o600);
   try { await handle.writeFile(content); await handle.sync(); } finally { await handle.close(); }
+  if (commit) {
+    let published = false;
+    try { return commit(() => { renameSync(temporary, file); published = true; }); } finally { if (!published) await unlink(temporary).catch(() => {}); }
+  }
   try { await rename(temporary, file); } catch (error) { await unlink(temporary).catch(() => {}); throw error; }
 }
 // An added file never replaces one: a temp file, then link() to the name, which fails with EEXIST (createFile's way).
@@ -338,6 +346,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       put('merge:' + sprint, on); return { status: 200, merge: on };
     },
     recordStart: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-start:' + sprint, JSON.stringify(value)); },
+    clearStart: (sprint) => { db.prepare('DELETE FROM prefs WHERE key = ?').run('sprint-start:' + sprint); },
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,

@@ -43,6 +43,10 @@ async function until(instance, match, after = 0) {
   }
   throw new Error('event-timeout: ' + JSON.stringify(seen.slice(-5)));
 }
+// O335: the daemon may store a reply's pieces as one event or several (each run of up to 250 ms is one), so these compare
+// each reply's whole text: [messageId, text] per run of events under one id.
+const replies = (events) => events.reduce((out, event) => { const last = out.at(-1), id = event.data.messageId, text = event.data.content.text;
+  if (last && last[0] === id) last[1] += text; else out.push([id, text]); return out; }, []);
 const said = (conversation, prefix) => (event) => event.conversation === conversation && event.type === 'update'
   && event.data.sessionUpdate === 'agent_message_chunk' && event.data.content.text?.startsWith(prefix); // a piece that is not text has none
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -55,7 +59,7 @@ test('a turn streams through the event log; reconnecting from any cursor gives t
   // turn-end the test waited for (main went red on that race). The test checks the turn's own events, up to that turn-end.
   const { seen: batch, cursor: ended } = await until(instance, (event) => event.type === 'turn-end');
   const seen = batch.filter((event) => event.cursor <= ended);
-  assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'update'), ['created', 'user', 'connected', 'config', 'mode', 'turn-end']); // MC-3: a prompt naming no mode says the one it runs in
+  assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'update' && type !== 'uncapped'), ['created', 'user', 'connected', 'config', 'mode', 'turn-end']); // MC-3: a prompt naming no mode says the one it runs in
   assert.ok(seen.some(said(id, 'echo:hello')));
   const cursors = seen.map((event) => event.cursor);
   assert.deepEqual(cursors, [...new Set(cursors)].sort((a, b) => a - b));
@@ -165,8 +169,8 @@ test('a reply the agent sends a second time in one piece is recorded once', asyn
   const long = 'x'.repeat(150), tail = 'y'.repeat(150);
   // The three whole copies are gone. Kept: a reply said in one piece and said again ('end'), a short piece that equals
   // an earlier reply ('alpha'), and a reply that repeats itself while it streams.
-  assert.deepEqual(seen.filter(said(id, '')).map((event) => event.data.content.text),
-    ['one ', 'two', long, tail, long + tail, 'more', long + tail, 'end', 'end', 'al', 'pha', 'so ', 'alpha', long, tail, long + tail, 'sh', 'ort']);
+  assert.deepEqual(replies(seen.filter(said(id, ''))),
+    [['m1', 'one two'], ['m2', long + tail], ['r1', long + tail + 'more'], ['r2', long + tail], ['m3', 'end'], ['m4', 'end'], ['m5', 'alpha'], ['m6', 'so alpha'], ['m7', long + tail + long + tail], ['m8', 'short']]);
   // The chat takes its next message as before.
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
   const next = await until(instance, said(id, 'mode:'));
@@ -183,7 +187,7 @@ test('a reply the agent sends again after its turn ended is recorded once', asyn
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
   const next = await until(instance, said(id, 'mode:'), end.cursor);
   const long = 'p'.repeat(150), tail = 'q'.repeat(150);
-  assert.deepEqual(end.seen.filter(said(id, '')).map((event) => event.data.content.text), [long, tail]);
+  assert.deepEqual(replies(end.seen.filter(said(id, ''))), [['L1', long + tail]]);
   assert.deepEqual(next.seen.filter(said(id, '')).map((event) => event.data.content.text).filter((text) => !text.startsWith('mode:')), [], 'a copy after the turn-end was recorded');
 });
 
@@ -196,25 +200,25 @@ test('a reply the agent sends again after its turn ended is recorded once', asyn
 test('a short reply the adapter sends again is recorded once; the same words said again as a reply are kept', async (t) => {
   const instance = await start(t);
   const id = await create(instance);
-  const ids = (events) => events.filter(said(id, '')).map((event) => [event.data.messageId, event.data.content.text]);
+  const ids = (events) => replies(events.filter(said(id, '')));
   let from = 0;
   for (const mode of ['twice short', 'twice early']) {
     await call(instance, `/chat/${id}/prompt`, 'POST', { text: mode });
     const end = await until(instance, said(id, 'twice: end'), from);
-    assert.deepEqual(ids(end.seen), [['S1', 'Done, '], ['S1', 'merged.'], ['S2', 'Done, merged.'], ['M', 'twice: end']], mode + ': the copy was recorded, or S2 was not');
+    assert.deepEqual(ids(end.seen), [['S1', 'Done, merged.'], ['S2', 'Done, merged.'], ['M', 'twice: end']], mode + ': the copy was recorded, or S2 was not');
     from = end.cursor;
   }
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'said again' });
   const again = await until(instance, said(id, 'twice: end'), from);
-  assert.deepEqual(ids(again.seen), [['S1', 'Done, '], ['S1', 'merged.'], ['R1', 'Done, merged.'], ['M2', 'twice: end']], 'a reply that said the same words at once was taken for a copy');
+  assert.deepEqual(ids(again.seen), [['S1', 'Done, merged.'], ['R1', 'Done, merged.'], ['M2', 'twice: end']], 'a reply that said the same words at once was taken for a copy');
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'command result' });
   const result = await until(instance, said(id, 'twice: end'), again.cursor);
-  assert.deepEqual(ids(result.seen).map(([, text]) => text), ['Done, merged.', 'twice: end'], 'the next prompt\'s own output was taken for a copy of the reply before it');
+  assert.equal(ids(result.seen).map(([, text]) => text).join(''), 'Done, merged.twice: end', 'the next prompt\'s own output was taken for a copy of the reply before it');
   // Review 7: the uuid rule is only the Claude adapter's; another agent's reply under a uuid with the same words is kept.
   const codex = await create(instance, 'codex');
   await call(instance, `/chat/${codex}/prompt`, 'POST', { text: 'twice short' });
   const other = await until(instance, said(codex, 'twice: end'));
-  assert.deepEqual(other.seen.filter(said(codex, '')).map((event) => event.data.content.text), ['Done, ', 'merged.', 'Done, merged.', 'Done, merged.', 'twice: end'], 'another agent\'s uuid reply was taken for a copy');
+  assert.equal(other.seen.filter(said(codex, '')).map((event) => event.data.content.text).join(''), 'Done, merged.Done, merged.Done, merged.twice: end', 'another agent\'s uuid reply was taken for a copy');
 });
 
 // phone-1: "No, keep planning" on Claude's plan approval ended the turn as an internal error on the phone and the
@@ -720,6 +724,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const id = await create(instance), other = await create(instance);
   const b64 = (text) => Buffer.from(text).toString('base64');
   const attachments = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments'), mine = path.join(attachments, id);
+  const tmp = path.join(path.dirname(attachments), 'tmp', id.replace(/-/g, '').slice(0, 12)); // #633: its temp folder too
   const send = (chat, body) => json(call(instance, `/chat/${chat}/prompt`, 'POST', { text: '', ...body }));
   assert.equal((await send(id, { text: 'take', files: [{ name: 'notes.txt', data: b64('hello') }, { name: 'empty.bin', data: '' }] })).status, 202);
   let { hit, seen, cursor } = await until(instance, said(id, 'echo:'));
@@ -728,7 +733,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   assert.equal(await readFile(path.join(mine, 'notes.txt'), 'utf8'), 'hello');
   if (process.platform !== 'win32') assert.deepEqual([(await stat(mine)).mode & 0o777, (await stat(path.join(mine, 'notes.txt'))).mode & 0o777], [0o700, 0o600]);
   const dirs = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine], 'the agent may open and save there');
+  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine, tmp], 'the agent may open and save there');
   cursor = (await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, cursor - 1)).cursor;
   // The same name again, and a name the agent made a link to a file outside: neither is overwritten or followed.
   await writeFile(path.join(instance.directory, 'outside.txt'), 'keep');
@@ -763,7 +768,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const back = await until(second, said(id, 'echo:after'), 0);
   assert.equal(back.hit.data.content.text, `echo:after[file later.txt ${pathToFileURL(path.join(mine, 'later.txt')).href}]`);
   const resumed = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((d) => d.what === 'resume');
-  assert.deepEqual(resumed.at(-1)?.dirs, [mine]);
+  assert.deepEqual(resumed.at(-1)?.dirs, [mine, tmp]);
   console.log('PASS files: saved 0600 in a 0700 chat folder, sent as links, clash and link renamed, 13 bad shapes 400, 8 MiB+ 413 plainly, delete took only its chat folder, resume carried the folder');
 });
 
@@ -1676,4 +1681,90 @@ test('resume: a chat last in Full access comes back in it for a message with no 
   assert.ok(resumed, 'the held chat resumed');
   assert.deepEqual((resumed.data.restoreNotice ?? []).filter((line) => line.startsWith('Mode:')), [], 'the lock\'s own mode was reported as a setting that could not be restored');
   console.log('PASS resume: Full access comes back for a message with no mode; with the lock on, read-only and no "could not restore" for the mode');
+});
+
+// #633: every chat gets its own temp folder in P9's ownership folder, as TMPDIR and through the connection's systemPrompt
+// (or, for an agent that takes none, a note in its first prompt). It outlives a stop and goes with an archive or a delete.
+test('#633 each chat gets its own temp folder, told through systemPrompt or its first prompt, kept across a stop, removed on archive (its agent stopped), on delete, or at the next start once archived', async (t) => {
+  const instance = await start(t);
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor, seen: r.seen }; };
+  const id = await create(instance, 'claude');
+  const first = await probe(id);
+  const dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  assert.equal(first.tmpdir, dir); assert.equal(first.temp, dir);
+  assert.ok(first.system.includes(dir) && first.system.includes('never in /tmp'), first.system);
+  assert.equal(first.note, 'none'); // told through the connection, so not in the prompt
+  assert.ok((await stat(dir)).isDirectory());
+  assert.ok(path.relative(path.dirname(root), dir).length <= 16, 'short, so a socket under it fits 108 bytes: ' + dir); // tmp/ + 12
+  await writeFile(path.join(dir, 'work.txt'), 'in progress');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  const again = await probe(id, first.cursor);
+  assert.ok(again.seen.some((event) => event.type === 'resumed'));
+  assert.equal(again.tmpdir, dir); assert.ok(again.system.includes(dir), 'told again on resume');
+  assert.equal(await readFile(path.join(dir, 'work.txt'), 'utf8'), 'in progress'); // a stop keeps the work
+  // Archived (#646): its idle agent stops and the folder goes with it. Brought back, a message gets a fresh one.
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(dir), false, 'archiving an idle chat frees its folder');
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  const back = await probe(id, again.cursor);
+  assert.equal(back.tmpdir, dir); assert.ok(existsSync(dir), 'a fresh folder after unarchive');
+  await writeFile(path.join(dir, 'work.txt'), 'in progress');
+  // An agent that takes no systemPrompt is told once, in its first prompt after each start.
+  await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
+  const other = await create(instance, 'claude');
+  const told = await probe(other, again.cursor);
+  const otherDir = path.join(root, other.replace(/-/g, '').slice(0, 12));
+  assert.equal(told.system, 'none'); assert.ok(told.note.includes(otherDir), told.note);
+  const next = await probe(other, told.cursor);
+  assert.equal(next.note, 'none');
+  assert.ok(existsSync(otherDir));
+  assert.equal((await call(instance, `/chat/${other}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${other}/archive`, 'POST', { archived: true })).status, 200);
+  assert.ok(existsSync(otherDir), 'an archived chat keeps its folder');
+  const third = await create(instance, 'claude'), thirdDir = path.join(root, third.replace(/-/g, '').slice(0, 12));
+  await probe(third, next.cursor);
+  assert.ok(existsSync(thirdDir));
+  assert.equal((await call(instance, `/chat/${third}/stop`, 'POST')).status, 200);
+  assert.equal((await call(instance, `/chat/${third}/delete`, 'POST', {})).status, 200);
+  for (let i = 0; i < 50 && existsSync(thirdDir); i += 1) await new Promise((r) => setTimeout(r, 100)); // removed in the background
+  assert.equal(existsSync(thirdDir), false, 'removed on delete');
+  // At the next start, archived chats' folders and folders of chats that are gone are removed; an open chat's stays.
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: false })).status, 200);
+  const stray = path.join(root, 'aaaaaaaaaaaa'); await mkdir(stray);
+  const half = path.join(root, '.gone-bbbbbbbbbbbb-12345678'); await mkdir(half); // a remove cut short by a crash
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  const second = await restart(t, instance, 'state-2');
+  assert.ok(second);
+  for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
+  console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across a stop, freed on archive and fresh after, removed on delete, archived and leftover folders removed at the next start');
+});
+
+test('#633 an archived chat\'s temp folder is removed once its agent stops (#646: at its turn\'s end), never while it works; a message after gets a fresh one', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
+  const first = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id);
+  assert.ok(existsSync(dir));
+  // Archived mid-turn: the turn runs on and keeps its folder through five sweeps; at its end the agent stops and the folder goes.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'gate' });
+  const gated = await until(instance, (event) => event.type === 'update' && event.conversation === id, first.cursor);
+  assert.equal((await call(instance, `/chat/${id}/archive`, 'POST', { archived: true })).status, 200);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(existsSync(dir), 'kept while its agent works');
+  await writeFile(path.join(instance.workspace, 'go'), '');
+  const ended = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, gated.cursor);
+  await unlink(path.join(instance.workspace, 'go'));
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(dir), false, 'removed once the archived chat\'s agent stopped');
+  // A message to the archived chat after gets a fresh folder, never one being removed under it.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' });
+  await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, ended.cursor);
+  assert.ok(existsSync(dir), 'a fresh folder for the resumed chat');
+  for (let i = 0; i < 50 && (await readdir(root)).some((n) => n.startsWith('.gone-')); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual((await readdir(root)).filter((n) => n.startsWith('.gone-')), [], 'the renamed folder is removed');
+  console.log('PASS #633 archived: the folder kept while the agent worked, removed when it stopped at its turn end, and a message after got a fresh one');
 });

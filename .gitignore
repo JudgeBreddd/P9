@@ -4,10 +4,15 @@ node_modules/
 dist/
 apps/web/dist/
 apps/web/.astro/
+# Private agent notes stay out of the repo, except the shared build rules at the root.
 AGENTS.md
 CLAUDE.md
+!/AGENTS.md
+!/CLAUDE.md
 CONTEXT.md
 .publish
 # The Cortana pet (added 2026-10-29) stays local: never shipped in 0.1.6, and a game character is not ours to publish
 # (2026-11-03; the owner decides whether it ever ships).
 /apps/desktop/pets/cortana/
+eh-data/
+dependency-licenses.json

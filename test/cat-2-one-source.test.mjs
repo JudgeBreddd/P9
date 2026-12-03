@@ -13,7 +13,7 @@ import * as security from '../apps/web/src/security.mjs';
 import * as onboarding from '../apps/web/src/onboarding.mjs';
 import * as mcp from '../apps/server/mcp.mjs';
 import * as limits from '../apps/server/limits.mjs';
-import { publicAgents, AUTO } from '../apps/server/agents.mjs';
+import { publicAgents } from '../apps/server/agents.mjs';
 import { WIDGETS, SETTINGS, SECTION, RECORD, PAGE, CARD } from '../apps/server/mission-fields.mjs';
 import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
@@ -32,7 +32,7 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   try {
     assert.equal(typeof security.fillAgents, 'function', 'security.mjs fills the modes from GET /agents');
     // The catalog renames Claude's Auto and Bypass permissions: the window has no copy of the old names left to refuse them by.
-    const renamed = publicAgents().agents.map((a) => a.id !== 'claude' ? a : { ...a, auto: 'Auto pilot',
+    const renamed = publicAgents().agents.map((a) => a.id !== 'claude' ? a : { ...a, auto: 'Auto pilot', first: 'Auto pilot',
       modes: a.modes.map((m) => ({ ...m, name: { Auto: 'Auto pilot', 'Bypass permissions': 'Skip asking' }[m.name] ?? m.name })) });
     security.fillAgents(renamed);
     assert.ok(helpers.modes.claude.includes('Skip asking') && helpers.modes.claude.includes('Auto pilot'), 'the renamed modes are offered and pass the mode check');
@@ -44,7 +44,7 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
     security.fillAgents(publicAgents().agents);
     for (const a of publicAgents().agents) {
       assert.deepEqual(helpers.modes[a.id], a.modes.map((m) => m.name));
-      assert.equal(helpers.AUTO[a.id], AUTO[a.id]);
+      assert.equal(helpers.AUTO[a.id], a.first); // r4 1: the window's first mode (AGY: Default, not its workers' auto)
       assert.equal(security.LOOSEST[a.id], a.modes.find((m) => m.tier === 4)?.name);
     }
     assert.equal(helpers.LOOSE['Bypass permissions'], helpers.LOOSE_SAID['Bypass permissions']);
@@ -164,7 +164,7 @@ test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted an
   assert.ok(helpers.modes.claude.length, 'it still fills the pickers');
   security.fillAgents(agents);
   assert.deepEqual([security.modesKnown(), security.freeLocked(false, true)], [true, false], 'the daemon in use answered: unlocked');
-  const [settings, phone, chat] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts', 'apps/web/src/chat-view.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
+  const [settings, phone, chat] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts', 'apps/web/src/chat-events.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
   // The warning switch is disabled by the same test as Unrestricted, on both pages.
   assert.match(settings, /box\('setWarn', warn\[0\], warnsLoose\(\), modesKnown\(\) \? warn\[1\] : modesNote\(\), !modesKnown\(\),/, 'desktop: the warnings wait for the modes');
   assert.match(phone, /toggle\('setWarn', [^\n]*, warnsLoose\(\), !modesKnown\(\)\)/, 'phone: the warnings wait for the modes');

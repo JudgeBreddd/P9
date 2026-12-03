@@ -1,0 +1,140 @@
+import { PlayIcon, PlusIcon, SquareIcon } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+
+export type MacroItem = {
+  id: string
+  title: string
+  shortcut: string
+  running?: boolean
+  elapsed?: string
+}
+
+export function MacroCard({
+  macros,
+  onRun,
+  onStop,
+  onNew,
+  sessionLabel,
+  artifactCount,
+  onOpenSession,
+  onOpenArtifacts,
+  className,
+}: {
+  macros: MacroItem[]
+  onRun: (id: string) => void
+  onStop: (id: string) => void
+  onNew?: () => void
+  sessionLabel?: string
+  artifactCount?: number
+  onOpenSession?: () => void
+  onOpenArtifacts?: () => void
+  className?: string
+}) {
+  return (
+    <div data-slot="macro-card" className={cn("flex flex-col gap-2.5", className)}>
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          Macros
+        </span>
+        {onNew && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={onNew}
+            className="h-6 gap-1 rounded-md border-border bg-card px-2 text-[11.5px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
+          >
+            <PlusIcon className="size-3" />
+            New
+          </Button>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        {macros.map((macro) => (
+          <div
+            key={macro.id}
+            data-macro-id={macro.id}
+            data-running={macro.running ? "true" : "false"}
+            className={cn(
+              "flex min-h-11 items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors",
+              macro.running
+                ? "border-ring bg-accent"
+                : "border-border bg-card hover:border-input hover:bg-accent/60"
+            )}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => (macro.running ? onStop(macro.id) : onRun(macro.id))}
+              className="h-auto min-w-0 flex-1 justify-start gap-2 px-0 py-0 text-left hover:bg-transparent"
+            >
+              {macro.running ? (
+                <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+              ) : (
+                <PlayIcon className="size-3 shrink-0 fill-current text-muted-foreground" />
+              )}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-medium text-foreground">
+                  {macro.title}
+                </span>
+                {macro.running && (
+                  <span className="text-[11px] text-success tabular-nums">
+                    Running · {macro.elapsed ?? "0s"}
+                  </span>
+                )}
+              </span>
+            </Button>
+            {macro.running ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="icon-xs"
+                aria-label={`Stop ${macro.title}`}
+                onClick={() => onStop(macro.id)}
+                className="size-6 shrink-0 rounded-md"
+              >
+                <SquareIcon className="size-2.5 fill-current" />
+              </Button>
+            ) : macro.shortcut ? (
+              <Kbd className="shrink-0 bg-secondary px-1.5 text-[11px] text-muted-foreground">
+                {macro.shortcut}
+              </Kbd>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      {(sessionLabel || artifactCount !== undefined) && (
+        <div className="grid grid-cols-2 gap-1.5 pt-1">
+          {sessionLabel && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenSession}
+              className="h-8 justify-center truncate rounded-lg border-border bg-card text-[12px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
+            >
+              {sessionLabel}
+            </Button>
+          )}
+          {artifactCount !== undefined && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenArtifacts}
+              className="h-8 justify-center truncate rounded-lg border-border bg-card text-[12px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
+            >
+              Artifacts ({artifactCount})
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

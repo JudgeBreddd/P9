@@ -23,7 +23,27 @@ const dist = path.join(root, 'apps/web/dist');
 // 493827: O249 (#513), the Mission edit form loading on its first open (-7.0 KB) less #513's launch and queue code (+1.2 KB).
 // 488464: O249 part 2, the send-to-server move and the screenshot loader (shots.mjs) each loading on first use, and one
 // chat lookup (sess) for 17 copies in chat-view (-5.4 KB net).
-const BUDGET = 488464;
+// 471653: O324, the first-run wizard loading on first use, out of the shell's startup JS — the 489147 that O223 (#670)
+// and AGY's setup lines raised on purpose by the owner (2026-12-02), taken back down as planned. Measured on the branch.
+// 471910: O324 review round 1 (#676), the dialog's close-to-tour handling and the chunk-missing Reload button moved into
+// the shell's always-loaded startup JS, where the review asked them to live (+257 on 471653; raised on purpose, owner ask).
+// 472911: the Usage page's per-account rows (+1001 on 471910).
+// 472934: single redraw owner for the Usage modal (+23 on 472911).
+// 474659: per-message timestamps (O333) and chat event-loop recovery after a sleep (O332) on 472934 (+1725).
+// 474726: no new jump while a shown chat still loads from the last one (O335, +67 on 474659).
+// 474800: the jump guard also counts the side pane's chat and skips a retrying load (O335 r1, +74 on 474726).
+// 474910: the jump guard waits only on a drawn chat's history request in flight (O335 r2, +110 on 474800).
+// 474917: the jump guard is checked again when a jump lands (O335 r1b, +7 on 474910).
+// 475014: the live-chat transport moved into its own module, live-call.mjs (migration 3.2 PR 1, +97 on 474917).
+// 475201: O313, each drawn chat block keyed by its event so a redraw keeps its node, a tool call's screenshots and plan
+// button too (+187 on 475014; the lead's ask).
+// 475319: an archived project's refused create named in words, in the shared chatFailed (+118 on 475201).
+// 475600: the chat event rebuild moved into chat-events.mjs, shared with /next; the window's hooks object costs +281.
+// 476181: Show earlier's paging and the sender name moved into chat-events.mjs, shared with /next, with the protocol's
+// TAIL_MAX (+581 on 475600, measured on this branch merged with main).
+// 474405: the icon table shares one stroke frame, paying for the spent dollars on the usage rows; locked to the measured
+// size on this branch merged with main.
+const BUDGET = 474405;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
@@ -116,7 +136,7 @@ test('Shell bundle: JS the desktop shell page loads, and its look', { timeout: 3
         assert.ok(cut > 0, `the reload's usable mark came ${cut < 0 ? 'never' : 'before any script'}: ${JSON.stringify(order)}`);
         const startup = sizes([...new Set(order.slice(0, cut))]), startupRaw = startup.reduce((n, f) => n + f.raw, 0);
         console.log('P9_STARTUP ' + JSON.stringify({ raw: startupRaw, files: startup.length, after: [...new Set(order.slice(cut + 1))], scripts: startup }));
-        assert.ok(startupRaw <= BUDGET, `the shell page parsed ${startupRaw} bytes of JS before it was usable, over the budget of ${BUDGET}`);
+        assert.ok(startupRaw <= BUDGET, `the shell page parsed ${startupRaw} bytes of JS before it was usable, over the budget of ${BUDGET} by ${startupRaw - BUDGET}. The budget only goes down: cut what grew, never raise BUDGET to pass.`);
         // O261: the project page's code (projects-view.mjs) is not on the startup path; it loads once the window is idle.
         assert.deepEqual(pages(startup.map((f) => f.file)), [], 'the project page\'s code was parsed before the shell was usable');
         assert.equal(pages([...new Set(order.slice(cut + 1))]).length, 1, 'the project page\'s code loaded once the window was idle');

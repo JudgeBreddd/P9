@@ -112,8 +112,11 @@ test('Phase 11: phone editor, offline cursor replay, operation retry and usage s
   // "No new recorded events." once the phone had a saved cursor).
   await page.fill('#prompt', 'late'); await page.click('#composer button');
   await page.waitForSelector('#events article:has-text("late reply")', { timeout: 10000 });
-  const labels = () => page.locator('#events > article').evaluateAll((items) => items.map((item) => item.dataset.kind));
+  const labels = () => page.locator('#events > article:not([data-from])').evaluateAll((items) => items.map((item) => item.dataset.kind));
   assert.deepEqual(await labels(), ['user', 'agent']);
+  // #653: a Linux daemon without a user session bus (as tests run) tells each chat once that it has no memory cap; the
+  // phone shows that warning as a message from P9, outside the user/agent turns above.
+  if (process.platform === 'linux') assert.match((await page.locator('#events > article[data-from]').allInnerTexts()).join('\n'), /runs without its 4 GB memory cap/);
   await page.reload();
   await page.waitForSelector('#events article:has-text("late reply")');
   assert.deepEqual(await labels(), ['user', 'agent']);

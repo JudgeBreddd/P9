@@ -15,6 +15,10 @@ export function relativePath(value) {
 export const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item && !item.includes('\0'));
 export const optional = (record, key, check) => !(key in record) || check(record[key]);
 export const web = (value) => typeof value === 'string' && /^https?:\/\/[^\s]+$/.test(value);
+// One file or folder name every system can open: not hidden, no control or reserved characters, not a name Windows keeps for a
+// device (CON, nul.txt, "com1 .md", CONIN$, CONOUT$), not ending in a dot or space (the file manager, sync tools and Node could not open or remove those).
+const windowsOdd = (name) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i.test(name) || /[. ]$/.test(name);
+export const portableName = (name) => typeof name === 'string' && Boolean(name) && !name.startsWith('.') && !/[\x00-\x1f\x7f/\\:*?"<>|]/.test(name) && !windowsOdd(name);
 
 // A page may open with a scheme the user listed in settings.page_schemes. These never open, even when listed (they run code or read files).
 const NEVER_SCHEMES = new Set(['javascript', 'file', 'data', 'vbscript', 'blob']);
@@ -62,6 +66,8 @@ export const RECORD = {
   tail: { type: 'array', items: 'string', check: strings, doc: 'Fixed arguments after the typed ones. Non-empty strings.' },
   cwd: relative('Where it runs, under settings.scripts_root (default: the workspace).'),
   url: { type: 'string', check: web, doc: 'Apps: an http(s) link opened after launch.' },
+  repo: { type: 'string', check: (value) => typeof value === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(value) && !/\/\.\.?$/.test(value),
+    doc: 'Apps: the app\'s GitHub repository, https://github.com/<owner>/<name> and nothing after it. The overview carries it, so a Mission page may show a GitHub button.' },
   terminal: { type: 'boolean', check: flag, doc: 'Run in a new terminal window instead of capturing output.' },
   confirm: { type: 'boolean', check: flag, doc: 'Ask the user before every run.' },
   print_url: { type: 'boolean', check: flag, doc: 'Apps: run up to 30 s and open the last line it prints if it is an http(s) link.' },
@@ -92,7 +98,8 @@ export const LOG = {
     doc: 'Which end the lines are taken from: end (the default, the newest lines of a log) or start (the top, e.g. a status file).' },
   lines: { type: 'integer', check: (value) => Number.isSafeInteger(value) && value >= 1 && value <= 2000, doc: 'How many lines it shows, 1 to 2000. Default 200.' },
 };
-// A folder list (threat model row M2-a): file names and times only, read through packages/files, never written.
+// A folder list (threat model row M2-a): file names and times only, read through packages/files. Its only write is archive: one
+// file moved into a subfolder and back, never over a name.
 export const FOLDER = {
   id,
   title: { type: 'string', required: true, check: text, doc: 'The list label.' },
@@ -107,6 +114,10 @@ export const FOLDER = {
   fix: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 2000,
     doc: 'What a Claude chat should do with an opened file, at most 2000 characters. With it, the file viewer has Fix with Claude: a new Claude chat gets this text, then the file.',
     example: 'This is a doctor incident. Find the cause and fix it, then run doctor.sh --fix to confirm it passes.' },
+  // Not a name File protection keeps (_private, secrets): the move would always be refused.
+  archive: { type: 'string', check: (value) => portableName(value) && value.length <= 64 && !/^(_private|secrets)$/i.test(value),
+    doc: 'A subfolder name. With it, the overview carries archive and POST /mission/folder/archive (desktop only) moves one file listed directly in the folder '
+    + 'into this subfolder (made when missing), or back with back: true; a name already there is never replaced. A Mission page may show this as Archive and Undo.', example: '_archive' },
 };
 // A checklist (threat model row M4-a): rows like "- [x] text" and a "review: word" line in .md files, each changed one mark or
 // one line at a time through the guarded save. The audit's Approve, Park, Deny and Apply, the Wiki inbox's merge or reject.
@@ -221,8 +232,8 @@ export const SECTION = {
   // Threat model row 76: a create-only form for one folder; no example, so the build guide's item list leaves it out.
   quick_note: { type: 'object', check: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).every((key) => key === 'root' || key === 'path') && typeof value.root === 'string' && ID.test(value.root) && relativePath(value.path),
-    doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced.' },
-  folders: { type: 'array', check: Array.isArray, fields: FOLDER, doc: 'Folder lists: files in a folder, newest first, with a count. Each opens read-only. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
+    doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach (desktop only) adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.' },
+  folders: { type: 'array', check: Array.isArray, fields: FOLDER, doc: 'Folder lists: files in a folder, newest first, with a count. Each opens read-only; with archive, a file can be moved into a subfolder and back. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
     example: [{ id: 'open-handoffs', title: 'Open handoffs', path: 'projects', pattern: 'HANDOFF.md', recursive: true, match: 'Status: open' }] },
   refs: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 64 && value.every((item) => typeof item === 'string' && ID.test(item)),
     doc: 'IDs of registry scripts, apps or pages (or space buttons) shown in this section too, at most 64. An ID nothing has shows "not found".', example: ['disk-free', 'dashboard'] },
@@ -261,6 +272,64 @@ export const SECTION = {
     doc: 'How wide the section\'s column is, 1 to 6, against the other columns (2 is twice as wide as 1). A column takes the largest span of the sections placed in it, 1 when none has one. '
       + 'Only for a placed section (col1 to col6). While no section has span and only col1 to col3 are used, the columns keep P9\'s own widths. The phone ignores it.', example: 2 },
 };
+
+// The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
+// board is 24 columns wide; a tile is named by its key (BOARD_KEYS). Bento, place_tile and the file all use this shape.
+export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
+export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, notifications, waiting, apps or primary>, '
+  + 'folder:<group>:<widget folder> (folder:ekiben:<slug> a community widget, folder:tezukuri:<slug> one made here)';
+export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
+export const BOARD_EXAMPLE = { active: 'Main', layouts: [
+  { name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 8, h: 6 }, 'section:ops': { x: 8, y: 0, w: 16, h: 6, s: 's1' } }, hidden: ['p9:usage'],
+    sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }] },
+  { name: 'School', items: {}, hidden: [], sections: [] }] };
+const boardName = (value) => typeof value === 'string' && value.trim().length >= 1 && value.length <= BOARD.name;
+const boardKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
+const nat = (value) => Number.isSafeInteger(value) && value >= 0;
+// What is wrong with a tile's place, in words, or undefined.
+export function placeProblem(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return 'a place is an object { x, y, w, h, s? }';
+  if (!['x', 'y', 'w', 'h'].every((k) => nat(p[k]))) return 'x, y, w and h are whole numbers from 0';
+  if (p.w < 1 || p.x + p.w > BOARD.columns) return 'w is at least 1 and x + w at most ' + BOARD.columns + ' (the board is ' + BOARD.columns + ' columns)';
+  if (p.h < 1 || p.h > BOARD.maxH) return 'h is 1 to ' + BOARD.maxH;
+  if (p.y > BOARD.maxY) return 'y is at most ' + BOARD.maxY;
+  if (p.s !== undefined && !(typeof p.s === 'string' && BOARD_SECTION.test(p.s))) return 's is a section id (main or s1, s2, ...)';
+  return undefined;
+}
+// The first thing wrong with a board, in words, or undefined when Bento can draw it.
+export function boardProblem(board) {
+  if (!board || typeof board !== 'object' || Array.isArray(board)) return 'board is an object { active, layouts }';
+  if (!Array.isArray(board.layouts) || !board.layouts.length || board.layouts.length > BOARD.layouts) return 'layouts is a list of 1 to ' + BOARD.layouts + ' layouts';
+  const names = new Set();
+  for (const [n, l] of board.layouts.entries()) {
+    const at = 'layout ' + (n + 1) + ': ';
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return at + 'a layout is an object { name, items, hidden, sections }';
+    if (!boardName(l.name)) return at + 'name is 1 to ' + BOARD.name + ' characters';
+    if (names.has(l.name.trim())) return at + 'another layout is already named ' + l.name.trim();
+    names.add(l.name.trim());
+    if (!l.items || typeof l.items !== 'object' || Array.isArray(l.items)) return at + 'items is an object of tile key to place';
+    const keys = Object.keys(l.items);
+    if (keys.length > BOARD.tiles) return at + 'at most ' + BOARD.tiles + ' tiles';
+    for (const key of keys) {
+      if (!boardKey(key)) return at + 'a tile key is 1 to 200 characters';
+      const wrong = placeProblem(l.items[key]);
+      if (wrong) return at + key + ': ' + wrong;
+    }
+    if (l.hidden !== undefined && !(Array.isArray(l.hidden) && l.hidden.length <= BOARD.tiles && l.hidden.every(boardKey))) return at + 'hidden is a list of tile keys';
+    if (l.sections !== undefined) {
+      if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
+      const ids = new Set();
+      for (const s of l.sections) {
+        if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !BOARD_SECTION.test(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
+        ids.add(s.id);
+        if (s.name !== undefined && !boardName(s.name)) return at + 'a section name is 1 to ' + BOARD.name + ' characters';
+        if (s.folded !== undefined && typeof s.folded !== 'boolean') return at + 'folded is true or false';
+      }
+    }
+  }
+  if (board.active !== undefined && !(typeof board.active === 'string' && names.has(board.active.trim()))) return 'active names one of the layouts';
+  return undefined;
+}
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).
 export const SPACE_FILE = 'mission-space.json';
 // A scratch space's name (threat model row 71) becomes <settings folder>/spaces/<name>.json, so it is checked before any
@@ -337,6 +406,19 @@ export function jsonSchema(fields, extra = {}, closed = false) {
 }
 
 const list = (items, description) => ({ type: 'array', items, description });
+const PLACE_SCHEMA = { type: 'object', required: ['x', 'y', 'w', 'h'], properties: { x: { type: 'integer', minimum: 0, maximum: BOARD.columns - 1 }, y: { type: 'integer', minimum: 0, maximum: BOARD.maxY },
+  w: { type: 'integer', minimum: 1, maximum: BOARD.columns }, h: { type: 'integer', minimum: 1, maximum: BOARD.maxH }, s: { type: 'string', pattern: BOARD_SECTION.source, description: 'The board section it sits in.' } } };
+const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Optional. The Bento board\'s layouts, so the board follows the space to another machine (#661). '
+  + 'The board is ' + BOARD.columns + ' columns wide (x + w at most ' + BOARD.columns + '). A tile is named by its key: ' + BOARD_KEYS + '. A tile with no place takes a free one. '
+  + 'A bad board is named by validate_space and left out; Bento then keeps the layout it has. place_tile moves one tile.',
+  properties: { active: { type: 'string', description: 'The name of the layout shown.' },
+    layouts: { type: 'array', minItems: 1, maxItems: BOARD.layouts, items: { type: 'object', required: ['name', 'items'], properties: {
+      name: { type: 'string', minLength: 1, maxLength: BOARD.name },
+      items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
+      hidden: { type: 'array', maxItems: BOARD.tiles, items: { type: 'string' }, description: 'Tile keys taken off this layout.' },
+      sections: { type: 'array', maxItems: BOARD.sections, description: 'Named bands of the board; a tile joins one with s.',
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } } } } } },
+  example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));
 export const SCHEMAS = {
@@ -348,7 +430,7 @@ export const SCHEMAS = {
     + 'and a section repeating an earlier one\'s id, is dropped (titles may repeat) and listed as invalid. An unknown field of a section or an item is listed by name and kept as it is.',
     properties: { sections: list(jsonSchema(SECTION, { buttons: { items: jsonSchema(RECORD) }, logs: { items: jsonSchema(LOG) }, folders: { items: jsonSchema(FOLDER) },
       data: { items: jsonSchema(DATA) }, cards: { items: jsonSchema(CARD) }, links: { items: jsonSchema(WEBLINK) }, checklists: { items: jsonSchema(CHECKLIST) },
-      widgets: { items: { type: 'string', enum: WIDGETS } } }), 'Sections in order.') } },
+      widgets: { items: { type: 'string', enum: WIDGETS } } }), 'Sections in order.'), board: BOARD_SCHEMA } },
 };
 
 // describe_mission's answer (threat model row 68): constants only, never the user's files, so it is safe for any chat.
@@ -368,7 +450,8 @@ export function describeMission() {
       + 'A data tile\'s or card\'s script is stopped at 10 s; refresh (seconds) on its section runs it less often. For a slower check, have a timer or cron job write its result to a file, '
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
-      + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one.',
+      + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size or hide one tile with place_tile; the user\'s own drags save there too.',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };

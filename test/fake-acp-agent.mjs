@@ -67,7 +67,7 @@ const START = ['[P9: your instructions', '[P9: you lead this sprint', '[P9: your
 const LINES = ['[P9: from the user, in this chat.]\n\n', '[P9: a line from P9 itself, not from the user.]\n\n']; // a sender line as its own block (O109)
 // O231: what cut a call short (a steer, a restart, stop_chat) is P9's line, not the message: it goes to cut.log the same way.
 const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short'];
-const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (CUTS.some((c) => block.text.startsWith(c)) || block.text.startsWith(SPRINT) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
+const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || block.text.startsWith(SPRINT) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
 // A real w x h RGB PNG as base64 (a red-green gradient), like the image an agent makes.
 const png = (w, h) => {
   const chunk = (type, data) => { const head = Buffer.alloc(4), tail = Buffer.alloc(4), body = Buffer.concat([Buffer.from(type), data]);
@@ -77,6 +77,8 @@ const png = (w, h) => {
   ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
+let systemText = 'none'; // #633: the last session/new or session/resume systemPrompt text
+const TMP_NOTE = 'P9 gives this chat its own temporary folder: ';
 let inflight = 0, squeezes = 0, mode = 'unset', model = process.env.ANTHROPIC_MODEL ?? 'default', cwd = '', mcpServers = null, folder = '';
 // claude-home (Send to server, D14): a transcript where Claude Code keeps one, <home>/.claude/projects/<folder>/<id>.jsonl,
 // and a resume only of a session whose transcript is there (claude-agent-acp's findTranscript searches every folder).
@@ -109,6 +111,7 @@ const custom = process.env.ANTHROPIC_CUSTOM_MODEL_OPTION;
 // O190: like claude-agent-acp 0.106.0, it sends a raw SDK result as '_claude/sdkMessage' only when the session asked for it
 // (_meta.claudeCode.emitRawSDKMessages, new and resume), filtered by type and origin as the adapter's shouldEmitRawMessage.
 let rawAsked = false;
+let replyTurns = 0; // the turn number of 'reply then tools'
 const rawWanted = (message) => rawAsked === true || (Array.isArray(rawAsked) && rawAsked.some((f) => f.type === message.type && (f.subtype === undefined || f.subtype === message.subtype) && (f.origin === undefined || f.origin === message.origin?.kind)));
 const provider = (what, params) => {
   if (existsSync('dirs.log')) appendFileSync('dirs.log', JSON.stringify({ what, dirs: params.additionalDirectories ?? null }) + '\n'); // A2 step 1
@@ -162,8 +165,9 @@ const connection = acp.connectAgent(stream, {
     air = Boolean(declared && typeof declared === 'object' && !Array.isArray(declared));
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
+    if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {} } },
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
@@ -192,6 +196,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('slow-lists')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('slow-lists', 'utf8')) || 2500)); // the file may say how long, in ms
     provider('new', params);
     called('new');
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
     if (projects() && process.argv[2] === 'codex') {
       const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
@@ -209,6 +214,7 @@ const connection = acp.connectAgent(stream, {
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
     provider('resume', params);
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
     mcpServers = params.mcpServers;
@@ -282,6 +288,38 @@ const connection = acp.connectAgent(stream, {
       await say('edited:' + links.map((link) => link.name + '=' + link.uri).join(','));
       return { stopReason: 'end_turn' };
     }
+    // A model that streams its thinking a token at a time: n one-token thought chunks over a few seconds, then a short reply.
+    const flood = /^flood (\d+)$/.exec(text);
+    if (flood) {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      for (let i = 0; i < Number(flood[1]); i++) { await think('t' + i + ' '); if (i % 10 === 9) await new Promise((resolve) => setTimeout(resolve, 5)); }
+      await say('flood done');
+      return { stopReason: 'end_turn' };
+    }
+    // Text chunks with a tool call between them, all at once: each run must stay on its own side of the call.
+    if (text === 'chunks around tool') {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      await think('a'); await think('b');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'between', title: 'Between', kind: 'execute', status: 'completed' } });
+      await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
+      return { stopReason: 'end_turn' };
+    }
+    // n tool calls at once, each its own event (none merge): a window that is held back falls a full page behind.
+    const tools = /^tool flood (\d+)$/.exec(text);
+    if (tools) {
+      for (let i = 0; i < Number(tools[1]); i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool' + i, title: 'Tool ' + i, kind: 'read', status: 'completed' } });
+      await say('tools done');
+      return { stopReason: 'end_turn' };
+    }
+    // A quoted "Warning:" line split across two pieces, then two long pieces of one reply (24,000 characters in all).
+    if (text === 'split warning and long') {
+      await say('Warn'); await say('ing: disk is low\n\n'); await say('fine');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'apart', title: 'Apart', kind: 'read', status: 'completed' } });
+      await say('a'.repeat(12000)); await say('b'.repeat(12000));
+      return { stopReason: 'end_turn' };
+    }
+    // A lowercase "warning: " line split across two pieces: the join must not make text the preview reads as a warning.
+    if (text === 'split lowercase warning') { await say('warn'); await say('ing: disk is low'); return { stopReason: 'end_turn' }; }
     // codex-acp 2.1.1 to a client that takes no notices: its warnings arrive as whole reply chunks, then the reply.
     if (text === 'codex warning') {
       await say('Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed\n\n');
@@ -335,6 +373,35 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // A long chat: 250 steps, then one reply.
+    // A reply, then (once 'go' is in the folder) three tool calls one by one while the turn runs; it ends after 'go2'.
+    if (text === 'reply then tools') { // each turn's reply and tool calls are its own (turn n: 'Read part n.1' to 'n.3')
+      const n = ++replyTurns;
+      await say(`The first paragraph of reply ${n}.\n\nThe second paragraph, the one being read.`);
+      const wait = async (file) => { while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20)); };
+      await wait('go');
+      for (let i = 1; i <= 3; i++) {
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: `read-${n}-${i}`, title: `Read part ${n}.${i}`, kind: 'read', status: 'in_progress' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: `read-${n}-${i}`, status: 'completed' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      await wait('go2');
+      await say('tools read');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'two shots then steps') { // two screenshots at the top of a full window, then steps that slide it past the first
+      const shot = (id, size) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: id, title: 'Shot ' + id, kind: 'read', status: 'completed',
+        content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png(size, size) } }] } });
+      const fill = (i) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'fill-' + i, title: 'Fill ' + i, kind: 'read', status: 'completed' } });
+      // the prompt, shot 1, 10 steps, shot 2, 185 steps and the reply: 199 drawn steps, so both shots are in the window
+      await shot('shot-1', 4); for (let i = 1; i <= 10; i++) await fill(i);
+      await shot('shot-2', 6); for (let i = 11; i <= 195; i++) await fill(i);
+      await say('Shots up.');
+      while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let i = 1; i <= 5; i++) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'more-' + i, title: 'More ' + i, kind: 'read', status: 'completed' } }); await new Promise((resolve) => setTimeout(resolve, 150)); }
+      await say('Slid.');
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'many steps') {
       for (let i = 1; i <= 250; i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'step-' + i, title: 'Step ' + i, kind: 'read', status: 'completed' } });
       await say('All steps done.');
@@ -402,6 +469,8 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
+    // #633: the temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
+    if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && b.text.startsWith(TMP_NOTE))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {
       const child = process.platform === 'win32'
@@ -611,9 +680,16 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'late') { await new Promise((resolve) => setTimeout(resolve, 1500)); await say('late reply'); return { stopReason: 'end_turn' }; }
+    // 'late gate' is 'late' held until a file named late-go is in the chat's folder: for a test that must do several
+    // daemon round trips while the turn still runs, on a runner of any speed.
+    if (text === 'late gate') { while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
+    if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
+    if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
+    if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
+    if (text === 'context-429') throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
     if (text === 'slow') {
       cancelled.delete(sessionId);
@@ -642,6 +718,12 @@ const connection = acp.connectAgent(stream, {
     // O190: "bg-usage [origin]" is "bg-marked" whose unprompted run ends with a result of its own (origin task-notification
     // unless one is named, 7 in,
     // 3 out, 500 cache read, 20 cache write), sent raw only if asked; its prompted turn's reply carries 10 in, 5 out, 900 cache read.
+    // #646: "bg-hold" starts a background command's task that never ends (only for a client that advertises asyncTasks).
+    if (text === 'bg-hold') {
+      if (asyncTasks) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'async_task_spawned', asyncTaskId: 'bash-hold', name: 'sleep', taskType: 'local_bash', description: 'sleep', showInTranscript: true, canStop: true } });
+      await say('bg-hold reply');
+      return { stopReason: 'end_turn' };
+    }
     const usage = /^bg-usage( [a-z-]+)?$/.test(text), origin = text.split(' ')[1] ?? 'task-notification';
     if (text === 'bg-marked' || usage) {
       const task = (update) => asyncTasks && connection.sessionUpdate({ sessionId, update });

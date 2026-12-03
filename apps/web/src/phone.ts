@@ -3,7 +3,7 @@ import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open P
 import type { EditorView } from 'codemirror';
 import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
-import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
+import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, projectActive, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
@@ -505,7 +505,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     // A moved chat's first message also carried P9's note about the folder: shown, so the history has what the agent was told.
     if (kind === 'user' && typeof data.note === 'string') add('note', 'P9 told the agent · ' + data.note.trim());
     if (kind === 'user') add('user', data.text, { sent: (Array.isArray(data.images) ? data.images : []).map((image: Json) => String(image?.hash)).filter((hash: string) => /^[0-9a-f]{64}$/.test(hash)), files: (Array.isArray(data.files) ? data.files : []).map((file: Json) => String(file?.name)), who: sentBy(data) });
-    else if (kind === 'note') add('user', data.text, { who: sentBy({ ...data, info: true }) }); // another chat's note, waiting for this chat's next message
+    else if (kind === 'note' || kind === 'uncapped') add('user', data.text, { who: sentBy({ ...data, info: true }) }); // another chat's note, waiting for this chat's next message
     else if (kind === 'update') {
       const update = String(data.sessionUpdate), text = (data.content as Json | undefined)?.text ?? '';
       if (update === 'agent_message_chunk' || update === 'agent_thought_chunk') {
@@ -755,7 +755,7 @@ function chatBar(id: string, run: string) {
   // user made is pending there (the browser selects the first option when none matches).
   const listed = [...model.options].find((option) => option.value === current)?.textContent, name = listed || current;
   const pending = model.value && model.value !== current && (listed || chosen.get(id)?.get('model')?.value === model.value) ? picked || model.value : '';
-  const html = `<button type="button" class="back" data-back aria-label="Back to Chats">${ICON.back}Chats</button><div class="title"><h1>${escape(item?.title || agent)}</h1><button type="button" class="sub" id="modelBtn" aria-label="${escape('Model: ' + (name || agent) + (pending ? ', ' + pending + ' pending' : ''))}"><span class="now">${escape(agent + (name ? ' · ' + name : ''))}</span>${pending ? ` <span class="pick-q">→ ${escape(pending)}</span>` : ''} ${ICON.chevron}</button></div>${run === 'idle' ? '' : `<span class="run" data-run="${run}" role="img" aria-label="${run === 'needs' ? 'Waiting on you' : 'Working'}"></span><button type="button" class="stop" id="stopTurn">${ICON.stop}Stop</button>`}<span class="sync" role="img" aria-label="Live"></span>`;
+  const html = `<button type="button" class="back" data-back aria-label="Back to Chats">${ICON.back}Chats</button><div class="title"><h1>${escape(item?.title || agent)}</h1><button type="button" class="sub" id="modelBtn" aria-label="${escape('Model: ' + (name || agent) + (pending ? ', ' + pending + ' pending' : ''))}"><span class="now">${escape(agent + (name ? ' · ' + name : ''))}</span>${pending ? ` <span class="pick-q">→ ${escape(pending)}</span>` : ''} ${ICON.chevron}</button></div><span class="bar-run">${run === 'idle' ? '' : `<span class="run" data-run="${run}" role="img" aria-label="${run === 'needs' ? 'Waiting on you' : 'Working'}"></span><button type="button" class="stop" id="stopTurn">${ICON.stop}Stop</button>`}</span><span class="sync" role="img" aria-label="Live"></span><button type="button" id="newChat" aria-label="New chat">${ICON.plus}</button>`;
   if (html === barSig) return;
   barSig = html; const next = document.createElement('template'); next.innerHTML = html;
   patchBar(one('[data-bar="chat"]'), next.content); // O107, O108: a later draw (the folder answer, the model's name, the run state) keeps a focused button
@@ -997,18 +997,44 @@ one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target a
 let projectOpen: { id: string; sprints: Json[] } | null = null;
 async function openProject(id: string) {
   projectOpen = null;
-  openSheet(projectName(id) || 'Project', '<p class="empty">Loading…</p>');
+  openSheet(projectName(id) || 'Project', `<button type="button" class="opt" data-project-new="${escape(id)}">New chat</button><div data-project-sprints><p class="empty">Loading…</p></div>`);
   const gen = sheetGen;
   let sprints: Json[];
   try { sprints = (((await request('/projects/' + encodeURIComponent(id))).project as Json)?.sprints ?? []) as Json[]; }
-  catch { if (gen === sheetGen) one('#sheetBody').innerHTML = '<p class="empty">This project could not be read.</p>'; return; }
+  catch { if (gen === sheetGen) { const box = one('#sheetBody').querySelector('[data-project-sprints]'); if (box) box.innerHTML = '<p class="empty">This project could not be read.</p>'; } return; }
   if (gen !== sheetGen) return; // the sheet was closed or opened for something else meanwhile
   projectOpen = { id, sprints };
   const said = (s: Json) => s.closed ? 'Closed ' + clock((s.closed as Json).at) : s.prep || !s.started ? 'Prepared, not started' : (s.paused ? 'Paused · ' : '') + 'Started ' + clock(s.started);
-  one('#sheetBody').innerHTML = sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
+  const box = one('#sheetBody').querySelector('[data-project-sprints]');
+  if (box) box.innerHTML = sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
     return `<div class="sprint-row" data-sprint="${escape(s.lead)}"><span class="t"><b>${escape(s.title)}</b><small>${escape(said(s))}</small></span>${ask ? `<button type="button" class="quiet" data-sprint-ask="${ask}" data-lead="${escape(s.lead)}">Ask to ${ask}</button>` : ''}</div>`; }).join('')
     + '<p class="muted">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>'
     : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>';
+}
+function newChatRows(project?: string) {
+  const attr = project ? ` data-project="${escape(project)}"` : '';
+  return `<div data-new-group${attr}>` + Object.entries(names).map(([a, n]) =>
+    `<button type="button" class="opt" data-new="${escape(a)}"${attr}>New ${escape(n)} chat</button>`).join('') + '</div>';
+}
+// Shared New chat sheet for the + button and a project's sheet; provider profiles append once loaded.
+function openNewChatSheet(project?: string, both = false) {
+  const name = project ? projectName(project) : '';
+  const title = project && !both && name ? `New chat in ${name}` : 'New chat';
+  openSheet(title, project && both && name
+    ? `<h3 class="sheet-h">In ${escape(name)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
+    : newChatRows(project));
+  const gen = sheetGen;
+  if (navigator.onLine) request('/profiles/names').then((body) => {
+    if (!sheet.open || gen !== sheetGen) return;
+    const profiles = Array.isArray(body.profiles) ? body.profiles as { id: string; name: string; models: string[] }[] : [];
+    if (!profiles.length) return;
+    for (const group of one('#sheetBody').querySelectorAll<HTMLElement>('[data-new-group]')) {
+      if (group.querySelector('[data-profile]')) continue;
+      const attr = group.dataset.project ? ` data-project="${escape(group.dataset.project)}"` : '';
+      group.insertAdjacentHTML('beforeend', profiles.map((p) => p.models.map((m) =>
+        `<button type="button" class="opt" data-profile="${escape(p.id)}" data-profile-model="${escape(m)}"${attr}>New ${escape(p.name)} chat · ${escape(m)}</button>`).join('')).join(''));
+    }
+  }).catch(() => {});
 }
 // L3, P3: a turn that runs can be stopped from the top bar: a labelled Stop beside its working spinner (the composer's send button turns into Stop
 // only when the box is empty and nothing is queued). The route is the composer's and the desktop's: POST /chat/:id/cancel.
@@ -1023,13 +1049,9 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
   if (button.dataset.back !== undefined) back();
   else if (button.id === 'stopTurn') stopChat(openId);
   else if (button.id === 'newChat') {
-    openSheet('New chat', Object.entries(names).map(([a, n]) => `<button type="button" class="opt" data-new="${escape(a)}">New ${escape(n)} chat</button>`).join(''));
-    // O48p: one row per model of each provider profile (id, name and model names are all the phone is given). A daemon
-    // without the route, or offline: the two agents alone.
-    if (navigator.onLine) request('/profiles/names').then((body) => {
-      if (!sheet.open || one('#sheetTitle').textContent !== 'New chat' || one('#sheetBody').querySelector('[data-profile]')) return;
-      one('#sheetBody').insertAdjacentHTML('beforeend', (Array.isArray(body.profiles) ? body.profiles : []).map((p: { id: string; name: string; models: string[] }) => p.models.map((m) => `<button type="button" class="opt" data-profile="${escape(p.id)}" data-profile-model="${escape(m)}">New ${escape(p.name)} chat · ${escape(m)}</button>`).join('')).join(''));
-    }).catch(() => {});
+    const current = openId ? state.conversations.find((entry) => entry.id === openId) : null;
+    const project = typeof current?.project === 'string' && projectActive(current.project) ? current.project : '';
+    openNewChatSheet(project || undefined, !!project);
   }
   else if (button.id === 'modelBtn') {
     const model = one<HTMLSelectElement>('#model'), options = [...model.options];
@@ -1038,36 +1060,60 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
     one('#sheetBody').insertAdjacentHTML('beforeend', '<p class="empty">Send to remote is in the desktop app, on a chat that runs on that computer. A chat here is already on the remote.</p>');
   }
 });
+function createNotice(reason: string, view: string | undefined, from: string) {
+  if (document.body.dataset.view !== view || openId !== from) return;
+  if (sheet.open) {
+    const prev = one('#sheetBody').querySelector('[data-create-error]');
+    if (prev) prev.textContent = reason;
+    else one('#sheetBody').insertAdjacentHTML('afterbegin', `<p class="muted" data-create-error role="status">${escape(reason)}</p>`);
+    return;
+  }
+  if (openId) note(reason);
+  else openSheet('Could not start chat', `<p class="empty" role="status">${escape(reason)}</p>`);
+}
 one('#sheetBody').addEventListener('click', async (event) => {
-  const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
+  const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), projectNew = target.closest<HTMLElement>('[data-project-new]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
   if (pick) { const model = one<HTMLSelectElement>('#model'); model.value = pick.dataset.model!; model.dispatchEvent(new Event('change')); barSig = ''; sheet.close(); render(); }
+  if (projectNew?.dataset.projectNew) { openNewChatSheet(projectNew.dataset.projectNew); return; }
   if (make) {
     if (!navigator.onLine) return;
+    const view = document.body.dataset.view, from = openId;
+    linked = true; // the user chose a new chat, so a still-loading initial hash link must not hijack openId
     sheet.close();
-    const made = await madeChat(agent, make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {});
-    if (made) openChat(made);
+    const extra: Json = {
+      ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
+      ...(make.dataset.project ? { project: make.dataset.project } : {}),
+    };
+    const made = await madeChat(agent, extra);
+    if (made.id) { if (!sheet.open && document.body.dataset.view === view && openId === from) openChat(made.id); }
+    else createNotice(made.error, view, from);
   }
   const ask = target.closest<HTMLElement>('[data-sprint-ask]'), open = projectOpen;
   if (ask && open) {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);
     if (!navigator.onLine) return;
+    const view = document.body.dataset.view, from = openId;
+    linked = true;
     sheet.close();
-    const chat = askingChat(state.conversations, open.id, open.sprints) ?? await madeChat('claude', { project: open.id });
-    if (!chat) return;
-    editDraft(chat, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text);
-    openChat(chat);
+    const existing = askingChat(state.conversations, open.id, open.sprints);
+    const made = existing ? { id: existing, error: '' } : await madeChat('claude', { project: open.id });
+    if (!made.id) { createNotice(made.error, view, from); return; }
+    editDraft(made.id, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text);
+    if (!sheet.open && document.body.dataset.view === view && openId === from) openChat(made.id);
   }
 });
-// A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else null.
-async function madeChat(agent: string, extra: Json) {
-  const result = await mutate('/chat', { provider: agent, ...extra });
-  if (result.status !== 201) return null;
-  // A loosened last pick carries to a new chat only after "don't show again": a plain "Turn on" was for that chat (review #2).
+// A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else the failure reason.
+async function madeChat(agent: string, extra: Json): Promise<{ id?: string; error: string }> {
+  let result: { status: number; body: Record<string, unknown> };
+  try { result = await mutate('/chat', { provider: agent, ...extra }); }
+  catch (error) { return { error: 'Could not start chat: ' + ((error as Error).message || 'network error') }; }
+  if (result.status !== 201) return { error: chatFailed('create', result.body, 0) ?? 'Could not start chat: ' + String(result.body?.detail ?? result.body?.error ?? result.status) };
+  // A loosened last pick carries to a new chat only after "don't show again": a plain "Turn on" was for that chat.
   const last = localStorage.getItem('p9-mode:' + agent);
-  // A mode the catalog does not list (or not read yet) is not carried: it cannot be checked for a warning (CAT-2).
+  // A mode the catalog does not list (or not read yet) is not carried: it cannot be checked for a warning.
   if (last && (modes as Record<string, string[]>)[agent]?.includes(last) && (!(last in LOOSE) || localStorage.getItem('p9-mode-ok:' + last))) startPick.set(String(result.body.conversation), last);
   await loadChat();
-  return String(result.body.conversation);
+  return { id: String(result.body.conversation), error: '' };
 }
 // Mode and Model for the picked chat (the phone could change neither; threat model row 15). An open
 // chat starts at "as set", which sends the mode the daemon last set (its 'mode' event, the lock's too; O246), so a Plan picked
@@ -2605,7 +2651,8 @@ async function refreshing(button: HTMLButtonElement, load: () => Promise<unknown
 }
 // P9 (threat model row 31): sign in to Claude or Codex from the phone, the wizard's own login on the daemon's machine. The
 // daemon hands over only a vendor's sign-in URL and Codex's code; the link is set as a property and opens only on a tap.
-type SignIn = { signedIn: boolean; running: boolean; url: string | null; code: string | null; unsupported: boolean; exit: number | null };
+type SignIn = { signedIn: boolean; running: boolean; url: string | null; code: string | null; unsupported: boolean; exit: number | null;
+  external?: true; name?: string; how?: string }; // review 670 #10: external, an agent signed in to in its own program (no start here)
 const SIGN_IN: [agent: 'claude' | 'codex', name: string, page: string][] = [['claude', 'Claude', 'Claude'], ['codex', 'Codex', 'OpenAI']];
 let signInShown = '', signInTimer = 0, signInAsked = 0, signInData: Record<string, SignIn> | null = null;
 const signInNote: Record<string, string> = {};
@@ -2641,7 +2688,9 @@ async function loadSignIn() {
       if (s.signedIn && !s.running && !said && !note) return `<p class="sign-line" data-agent="${agent}"><span>${name} · Signed in</span>${act}</p>`;
       return `<article class="card sign-in${said || note ? ' warn' : ''}" data-agent="${agent}"><h2>${name} <small>${s.signedIn ? 'Signed in' : 'Not signed in'}</small></h2>${running}`
         + (said ? `<p>${escape(said)}</p>` : '') + (note ? `<p>${escape(note)}</p>` : '') + `<div class="sign-acts">${act}</div></article>`;
-    }).join('');
+    }).join('') + Object.entries(data).filter(([, s]) => s.external).map(([agent, s]) => s.signedIn
+      ? `<p class="sign-line" data-agent="${escape(agent)}"><span>${escape(s.name ?? agent)} · Signed in</span></p>`
+      : `<article class="card sign-in" data-agent="${escape(agent)}"><h2>${escape(s.name ?? agent)} <small>Not signed in</small></h2><p>${escape(s.how ?? '')} Do it on the computer P9 runs on.</p></article>`).join('');
     for (const link of box.querySelectorAll<HTMLAnchorElement>('[data-sign-link]')) {
       const agent = link.dataset.signLink as 'claude' | 'codex';
       link.href = data[agent].url!;
@@ -2759,7 +2808,7 @@ let usageData: Usage | undefined;
 function usageLines(data: Usage) {
   // Plan limits (5 h and week used %): one card per agent in /usage limits (USE-1, helpers limitLines), named from GET /agents
   // (as text): its age, then a row per window with the pace tick (helpers.mjs paceRow).
-  const plan = (l: Json, window: Limits | null) => `<article class="plan${l.stale ? ' muted' : ''}" data-agent="${escape(l.id)}"><h2>${escape(l.name)} plan</h2><small>${escape(window ? 'Last read ' + (l.text as string).split(' · ').at(-1)!.replace(/ old$/, ' ago') + (l.shared ? ' · shared plan with ' + l.shared : '') : l.text)}</small>${window ? planWindows(window).map(([label, w, mins]: [string, Window | null, number]) => paceRow(label, w, mins)).join('') : ''}</article>`;
+  const plan = (l: Json, window: Limits | null) => `<article class="plan${l.stale ? ' muted' : ''}" data-agent="${escape(l.id)}"><h2>${escape(l.name)} plan</h2><small>${escape(window && !(window as Json).notReported ? 'Last read ' + (l.text as string).split(' · ').at(-1)!.replace(/ old$/, ' ago') + (l.shared ? ' · shared plan with ' + l.shared : '') : l.text)}${escape(l.spent as string)}</small>${window && !(window as Json).notReported ? planWindows(window).map(([label, w, mins]: [string, Window | null, number]) => paceRow(label, w, mins)).join('') : ''}</article>`;
   const limits = data.limits ? `<div class="plans" data-limits>${limitLines(data.limits, names).map((l: Json) => plan(l, (data.limits as Json)[l.id as string] as Limits | null)).join('')}</div>` : '';
   const shown = data.telemetryTab !== false; // set once the Limits below are built, so a malformed answer changes nothing
   if (data.state === 'unavailable') { UH.limits = limits + '<article class="card"><h2>No chat token records yet</h2><p>Token counts arrive when a P9 chat turn ends.</p></article>' + profileLines(data, 'muted'); UH.shown = shown; drawUsage(); return; }

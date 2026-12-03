@@ -63,11 +63,11 @@ test('Item 15: dependencies() gives each missing system package its reason and i
   t.after(() => rm(empty, { recursive: true, force: true }));
   const manager = { name: 'apt', command: 'sudo apt-get update; sudo apt-get install -y' };
   const list = await dependencies({ platform: 'linux', env: { PATH: empty }, home: empty, manager, desktop: false });
-  assert.deepEqual(list.map((x) => [x.id, x.ok, x.admin, x.command]), [['claude', false, false, null], ['codex', false, false, null],
+  assert.deepEqual(list.map((x) => [x.id, x.ok, x.admin, x.command]), [['claude', false, false, null], ['codex', false, false, null], ['agy', false, false, null],
     ['tmux', false, true, 'sudo apt-get update; sudo apt-get install -y tmux'], ['ssh', false, true, 'sudo apt-get update; sudo apt-get install -y openssh-client']]);
   assert.ok(list.every((x) => x.why.length > 20), 'every item says why');
   assert.deepEqual((await dependencies({ platform: 'linux', env: { PATH: empty }, home: empty, manager: null, desktop: false })).filter((x) => x.admin).map((x) => x.command), [null, null]);
-  assert.deepEqual((await dependencies({ platform: 'win32', env: { PATH: empty }, home: empty })).map((x) => x.id), ['claude', 'codex']);
+  assert.deepEqual((await dependencies({ platform: 'win32', env: { PATH: empty }, home: empty })).map((x) => x.id), ['claude', 'codex', 'agy']);
 });
 
 test('Item 15: scripts/deps.mjs exits 3 only when P9 cannot run without what is missing (install.sh tells that from a failed check)', { skip: !linux, timeout: 60000 }, async (t) => {

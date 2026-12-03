@@ -9,9 +9,10 @@ import { childEnv } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
+import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
-import { TIER, AUTO, CATALOG, AGENT_IDS } from './agents.mjs';
+import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -26,6 +27,7 @@ const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const ROW_KEYS = ['key', 'provider', 'model', 'effort', 'mode', 'owns'], OWNS_MAX = 500;
 const WAIT_MS = 50_000; // ponytail: below both agents' MCP call limit as the spec read it; not measured against a real agent yet
 const NOTE_MAX = 20_000; // one note (send_chat when: 'note')
+export const READ_MAX = 20_000; // read_chat: the text of one page, and of one event (chat.mjs merges no reply run past it)
 const MAX_CHILDREN = 20, MAX_DEPTH = 3; // ponytail: a runaway guard, not a tuned limit
 const MAX_RULES = 8000;
 // Peer help (ask_chat). ponytail: both are first guesses, not measured. A helper is cold when it is stopped or went
@@ -107,7 +109,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat }, ['chat'])],
     ['rename_chat', 'Rename a chat you started, or your own chat (no chat), so the list and the sprint card name the work it does now. The user can rename it again; P9 no longer names it from its first message.',
       input({ chat, title: { type: 'string', maxLength: 120, description: 'The new name: 1 to 120 characters, one line.' } }, ['title'])],
-    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads, as a provider-profile chat), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), and goal ({ objective, status }) when its agent keeps one.', input({})],
+    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), and goal ({ objective, status }) when its agent keeps one.', input({})],
     ['list_providers', 'What can be named as provider, in open_chat and in a sprint\'s roles.json: ' + AGENT_IDS.join(', ') + ' with the models and efforts each offers (null until P9 has read that agent\'s list), and each provider profile the user made in Settings as profile:<id> with its name and models. '
       + 'A profile takes Claude\'s efforts. It says what exists, not what you may start: open_chat still starts only what a free Settings > Delegation row starts.', input({})],
     ['plan_usage', 'Every provider\'s plan use, from the same source as the user\'s Usage page: providers has one key per provider P9 runs, null when nothing is recorded or it is signed out (signedOut lists those). '
@@ -238,6 +240,8 @@ export function createDelegate({ chat, allowed, usage }) {
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Delegation. Do the work in this chat, or ask the user to turn them on.' };
   const tooMany = (set) => ({ error: 'too-many-chats', detail: 'At most ' + set.max + ' running workers per chat (the user sets this in Settings > Delegation), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' });
+  // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
+  const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
   const running = (caller, family) => family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state)).length;
   // O174: a sprint lead is a chat with a Start record (sprint-start:<id>, its plan hash), open and not closed. Its chats are
   // the sprint's, not Delegation's: Settings > Delegation's Off, Workers per chat and rows (places) do not apply to them,
@@ -266,6 +270,8 @@ export function createDelegate({ chat, allowed, usage }) {
   const asleep = (id) => { for (let at = id, n = 0; at && n < 8; at = chat.info(at)?.parent, n += 1) if (closing.has(at) || chat.projects.closed(at)) return { error: 'sprint-closed', detail: 'That chat is in a closed sprint: nothing scheduled wakes it.', ...(!chat.projects.closed(at) && { again: true }) }; return null; };
   const shutFor = (caller) => { for (let id = caller, n = 0; id && n < 8; id = chat.info(id)?.parent, n += 1) if (chat.projects.closed(id)) return { error: 'sprint-closed', detail: 'This sprint is closed: it starts no more chats.' }; return null; };
   async function openChat(caller, args, signal, opts = {}) {
+    // An archived project starts no worker. Read first, so the sync checks below see the state after this await.
+    const away = chat.info(caller)?.project ? (await chat.projects.record(chat.info(caller).project))?.archived === true : false;
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
@@ -283,6 +289,8 @@ export function createDelegate({ chat, allowed, usage }) {
     const family = chat.family(), set = chat.delegation();
     const same = args.key !== undefined && family.find((c) => c.parent === caller && c.key === args.key);
     if (same) return { chat: same.id, existing: true, title: same.title, state: stateOf(chat.info(same.id)), folder: await chat.startFolder(same.id) };
+    // An archived project starts no worker either: refused before anything is asked, hooked or made for it.
+    if (away) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     // A sprint call: Start sprint's own (it passes the role's profile) or a sprint lead's (O174).
     const sprintCall = opts.profile !== undefined || sprintLead(caller);
     // Settings > Delegation, Who may start workers: Off refuses every new delegate worker; a sprint's chats are not Delegation's.
@@ -384,8 +392,8 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : provider === 'claude' ? 'Claude' : 'Codex') : profile ? (rowProfile && mine ? rowProfile.name : me.profile.name) : provider === 'claude' ? 'Claude' : 'Codex') + ' worker "' + title + '" in mode ' + picked.mode
-      + (args.folder ? ', folder ' + args.folder : '') + '. Its task: ' + args.text.slice(0, 600) + (args.text.length > 600 ? '…' : '');
+    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(rowProfile && mine ? rowProfile.name : me.profile.name) : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
+      + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
@@ -434,7 +442,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (after) return { ...after, detail: (after.detail ? after.detail + ' ' : '') + 'The worker folder was made and is kept; the worker was not started.' };
     }
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(me.project && { project: me.project }), ...profile }, undefined, { parent: caller, key: args.key });
-    if (made.status !== 201) return { error: made.error === 'key-taken' ? 'key-taken' : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
+    if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     chat.setSlot(made.conversation, at);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
@@ -550,10 +558,14 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!chat.sprintFiles.exists(sprint) || (!prep && !lead)) return { error: 'unknown-sprint' };
     // A lead chat may have no project (SECURITY.md § Delegation's setup command); only then is prep's read.
     const project = lead ? lead.project ?? null : prep.project;
+    // Read first, so no await sits between the checks below and starting.add.
+    const away = project ? (await chat.projects.record(project))?.archived === true : false;
     if (caller && (chat.info(caller)?.project ?? null) !== project) return { error: 'unknown-sprint' };
     if (caller && chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.projects.closed(sprint)) return { error: 'sprint-closed', detail: 'This sprint is closed. Make a new sprint to go on.' };
     if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED; // S13: a paused sprint makes no chat
+    // An archived project starts nothing, from any caller: refused before anything is asked, hooked, recorded or made.
+    if (away) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
     if (starting.has(sprint)) return { error: 'sprint-starting', detail: 'This sprint is being started now.' };
     starting.add(sprint);
     let reserved = null;
@@ -599,7 +611,8 @@ export function createDelegate({ chat, allowed, usage }) {
         holding.set(caller, [...(holding.get(caller) ?? []), reserved]);
       }
       const plan = createHash('sha256').update((chat.sprintFiles.read(sprint, 'sprint.md') ?? '') + '\0' + (chat.sprintFiles.read(sprint, 'roles.json') ?? '')).digest('hex');
-      const said = (r) => `${r.key} (${r.profile ? 'profile:' + r.profile : r.provider} ${r.model}${r.effort ? ' ' + r.effort : ''}${r.kept ? ', kept as it runs' : ''})`;
+      // Each field quoted on its own (the provider is one of P9's own ids), so no name can move the delimiters around it.
+      const said = (r) => `${quote(r.key)} (${r.profile ? 'profile:' + quote(r.profile) : r.provider} ${quote(r.model)}${r.effort ? ' ' + quote(r.effort) : ''}${r.kept ? ', kept as it runs' : ''})`;
       // The sprint's scripts: this approval is theirs too, so the user must have seen each command. The copy read here
       // is the one stored and run; the file is never run (an agent can write it).
       const hooksText = chat.sprintFiles.read(sprint, 'hooks.json'), file = parseScripts(hooksText);
@@ -619,7 +632,7 @@ export function createDelegate({ chat, allowed, usage }) {
       };
       if (caller) {
         const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute',
-          title: `P9: start the sprint "${(prep?.title ?? lead.title).slice(0, 120)}": ${[kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', ')}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
+          title: `P9: start the sprint ${quote((prep?.title ?? lead.title).slice(0, 120))}: ${[kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', ')}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
             + (file.scripts.length ? ` It also approves ${file.scripts.length === 1 ? 'this script' : `these ${file.scripts.length} scripts`}, which P9 will run as you, outside every agent's mode, one per line:\n${file.scripts.map(scriptSaid).join('\n')}` : '') };
         if (!await chat.approve(caller, request, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
         if (signal?.aborted) return { error: 'cancelled' };
@@ -641,10 +654,13 @@ export function createDelegate({ chat, allowed, usage }) {
       if (late) return late;
       // The press is the approval record: the plan's hash, when and by whom, and files (taken above, before the scripts).
       const started = { at: Date.now(), plan, by: caller ?? 'owner', scripts: file.scripts, files };
+      const before = chat.projects.started(sprint);
       chat.projects.recordStart(sprint, started);
       const L = roles.lead, chats = [];
       if (!lead) {
         const made = await chat.create({ provider: L.provider, title: prep.title, project, ...(L.profile && { profile: L.profile, model: L.model }) }, undefined, { id: sprint, ...(caller && { parent: caller }) });
+        // A refused lead (the project archived during the ask or a script, say) leaves the record as it was.
+        if (made.status !== 201) before ? chat.projects.recordStart(sprint, before) : chat.projects.clearStart(sprint);
         if (made.status !== 201) return { error: made.error ?? 'request-refused', role: 'lead', detail: 'The lead\'s chat was not made. Nothing was made.' };
       }
       if (!chat.delivered(sprint)) {
@@ -733,7 +749,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const inside = caller && (caller === sprint || below(chat.family(), sprint).includes(caller));
     try {
       if (caller) {
-        const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: `P9: close the sprint "${(lead?.title ?? prep.title).slice(0, 120)}": stop every chat of it, keep its record and turn its scripts off.${inside ? ' No worker folder is removed (this chat is one of the sprint\'s).' : ' Worker folders whose work is merged and saved are removed; a saved branch not merged is kept as a git bundle beside the sprint\'s notes and its folder removed; the rest stay.'} A closed sprint is not started again.` };
+        const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: `P9: close the sprint ${quote((lead?.title ?? prep.title).slice(0, 120))}: stop every chat of it, keep its record and turn its scripts off.${inside ? ' No worker folder is removed (this chat is one of the sprint\'s).' : ' Worker folders whose work is merged and saved are removed; a saved branch not merged is kept as a git bundle beside the sprint\'s notes and its folder removed; the rest stay.'} A closed sprint is not started again.` };
         if (!await chat.approve(caller, request, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
         if (signal?.aborted) return { error: 'cancelled' };
         if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -1119,7 +1135,7 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
-    const place = target.parent && ['stopped', 'moved'].includes(target.state) ? take(target.parent, args.chat) : null;
+    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
     if (place?.error) { if (told) chat.rekey(args.chat, target.key ?? null); return place; }
     const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(args.when && args.when !== 'auto' && { when: args.when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
@@ -1167,8 +1183,8 @@ export function createDelegate({ chat, allowed, usage }) {
       if (said) {
         // ponytail: 20,000 characters or 60 messages a call; next carries on from the first one left out. A page's first
         // message is always let in, cut to the limit, or a longer one would be the whole of every page after it.
-        if (messages.length && (size + said.text.length > 20_000 || messages.length >= 60)) { more = true; break; }
-        if (said.text.length > 20_000) { said.text = said.text.slice(0, 20_000); said.truncated = true; }
+        if (messages.length && (size + said.text.length > READ_MAX || messages.length >= 60)) { more = true; break; }
+        if (said.text.length > READ_MAX) { said.text = said.text.slice(0, READ_MAX); said.truncated = true; }
         size += said.text.length;
         const run = messages.at(-1);
         if (said.role === 'assistant' && run?.role === 'assistant') run.text += said.text; else messages.push({ cursor: event.cursor, ...said });
@@ -1230,7 +1246,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // A stopped worker starts again to compact, so it takes a place under Workers per chat like send_chat (daemon-7),
     // held until the start is through and released on every outcome.
     const target = chat.info(args.chat);
-    const place = target?.parent && ['stopped', 'moved'].includes(target.state) ? take(target.parent, args.chat) : null;
+    const place = target?.parent && await stoppedNow(args.chat, target) ? take(target.parent, args.chat) : null;
     if (place?.error) return place;
     const result = await chat.command(args.chat, '/compact', caller).finally(() => place?.release());
     return result.status === 202 ? { chat: args.chat, action: 'compacting' } : { error: result.error };
@@ -1318,9 +1334,10 @@ export function createDelegate({ chat, allowed, usage }) {
       ...chat.profiles.list().profiles.map((p) => ({ provider: 'profile:' + p.id, name: p.name, models: p.models.map((m) => ({ value: m, name: m })), efforts: efforts('claude') })),
     ] };
   }
-  // O141 review 9: the plan a chat spends, as plan_usage's pool names it, so a usage watch holds only a worker on the window
-  // running hot. A profile chat spends its profile's service, not its agent's plan (SECURITY.md § Provider profiles): null.
-  const planOf = (c) => chat.profileOf?.(c.id) ? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null;
+  // The plan a chat spends, as plan_usage's pool names it, so a usage watch holds only a worker on the window running hot.
+  // A profile chat never spends Claude's plan: supported cloud profiles whose key matches the tracked Usage row report that
+  // pool; local, keyless, or untracked-key profiles return null (SECURITY.md § Provider profiles).
+  const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
     const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller);
     const rows = chat.list().filter((c) => c.id !== caller && !c.archived && (mine.includes(c.id) || (me?.project && c.project === me.project)));
@@ -1347,7 +1364,9 @@ export function createDelegate({ chat, allowed, usage }) {
       }
       // An approval (SECURITY.md § Delegate): the same check as every acting P9 tool. Unrestricted: no ask; otherwise the
       // user says yes in the caller's own chat. The request may have been answered meanwhile, so the lock and it are re-read.
-      const title = `P9 Delegate: answer ${JSON.stringify(args.answer?.optionId ?? null)} to the approval "${chat.info(args.chat).title}" waits on: ${ask.text.slice(0, 400)}`;
+      // The worker's whole request, never cut: one too long to show in full is answered by the user in the worker.
+      const title = `P9 Delegate: answer ${quote(args.answer?.optionId ?? null)} to the approval ${quote(chat.info(args.chat).title)} waits on: ${quote(ask.text)}`;
+      if (!chat.loose?.(caller) && (ask.cut || title.length > TOO_LONG)) return { error: 'request-refused', guidance: CROSS_CHAT, detail: 'This approval is too long to show the user in full here; the user answers it in the worker.' };
       if (!await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     }
@@ -1386,7 +1405,7 @@ export function createDelegate({ chat, allowed, usage }) {
       // S13: a paused sprint's worker takes no question (chat.mjs refuses it too); said now, not as an answer that never came.
       if (chat.paused(it?.parent)) return { error: 'sprint-paused', detail: 'That chat\'s sprint is paused. Ask again once the user resumes it, or work it out yourself.' };
       // daemon-7: a question to a stopped worker starts it again, so it needs a free place under its parent's limit.
-      const place = it?.parent && ['stopped', 'moved'].includes(it.state) ? take(it.parent, args.chat) : null;
+      const place = it?.parent && await stoppedNow(args.chat, it) ? take(it.parent, args.chat) : null;
       if (place?.error) return { ...place, detail: 'That chat is a stopped worker and its parent is at its Workers per chat limit. Ask again later, or work it out yourself.' };
       const asked = chat.ask(args.chat, args.text, caller, () => beside()), mine = open = { chat: args.chat, waits: 0 };
       asked.sent.finally(() => place?.release()).catch(() => {});

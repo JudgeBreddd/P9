@@ -3,6 +3,7 @@ import { esc, info, modes, LOOSE, runnerPicks, profileModel } from './helpers.mj
 import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-files.mjs';
 import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
+import { bentoOff } from './k9-mount.mjs';
 
 export function installSettings(outer) {
 async function saveSettings(next) {
@@ -20,19 +21,20 @@ const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
 function applySettings() {
   document.querySelectorAll('[data-focus-btn]').forEach(b => { b.hidden = !outer.focusOn(b.dataset.focusBtn); });
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
+  if (!outer.focusOn('bento')) bentoOff(); // Bento turned off: K9's board stops (k9-mount.mjs)
   if (outer.$('#setDlg').open) renderSettings();
   outer.loadPetLook();
 }
 // Pets in Settings: the library (add from a folder picker, remove), then one focus mode's pets at a time.
 const PET_WHY = { name: 'its folder name must be lowercase letters, digits and dashes', invalid: 'it is not a petdex pet (pet.json and a sheet)', exists: 'a pet with that name is already in P9', command: 'paste the install command from petdex.dev', unknown: 'petdex.dev has no pet by that name', offline: 'petdex.dev could not be reached' };
 function petSettings() {
-  const mode = outer.petMode ||= outer.S.focus, f = outer.settings.pet[mode], pick = (role, label, none) => `<label class="set-row"><span><strong>${label}</strong></span><span class="spacer"></span><select data-slot="input" id="setPet-${role}" data-pet-role="${role}"><option value="">${none}</option>${outer.pets.pets.map(p => `<option value="${esc(p.name)}" ${f[role] === p.name ? 'selected' : ''}>${esc(p.displayName)}</option>`).join('')}</select>${info('The pet shown while ' + (role === 'system' ? 'P9 itself' : label) + ' is working.', 'pets')}</label>`;
+  const mode = outer.petMode ||= outer.S.focus === 'bento' ? 'mission' : outer.S.focus, f = outer.settings.pet[mode], pick = (role, label, none) => `<label class="set-row"><span><strong>${label}</strong></span><span class="spacer"></span><select data-slot="input" id="setPet-${role}" data-pet-role="${role}"><option value="">${none}</option>${outer.pets.pets.map(p => `<option value="${esc(p.name)}" ${f[role] === p.name ? 'selected' : ''}>${esc(p.displayName)}</option>`).join('')}</select>${info('The pet shown while ' + (role === 'system' ? 'P9 itself' : label) + ' is working.', 'pets')}</label>`;
   return `<fieldset class="set-group"><legend>Pets ${info('A small animated character (a petdex pet) that shows while an agent works, in place of the spinner, in each chat.', 'pets')}</legend>`
     + `<p class="muted sm">Find a pet at <a id="petdexLink" href="https://petdex.dev" target="_blank" rel="noopener">petdex.dev</a>, copy its install command and paste it below.</p>`
     + (window.p9?.installPets ? `<form class="set-row" id="petInstallForm"><input data-slot="input" id="petInstall" placeholder="npx petdex@latest install boba" autocomplete="off" spellcheck="false" style="flex:1"><button data-slot="button" data-variant="default" id="petInstallGo">Install</button></form>` : '')
     + `<div class="pet-lib">${outer.pets.pets.map(p => `<figure><canvas data-thumb="${esc(p.name)}" width="192" height="208"></canvas><figcaption>${esc(p.displayName)}</figcaption><button data-slot="button" data-variant="ghost" data-size="icon-sm" data-pet-remove="${esc(p.name)}" title="Remove ${esc(p.displayName)}">×</button></figure>`).join('') || '<p class="muted sm">No pets yet.</p>'}</div>`
     + (window.p9?.addPets ? `<div class="set-row">${outer.pets.importable ? `<button data-slot="button" data-variant="default" id="petImport">Import ${outer.pets.importable} new petdex pet${outer.pets.importable === 1 ? '' : 's'}</button>` : ''}<button data-slot="button" data-variant="outline" id="petAdd">Add pets…</button></div>` : '')
-    + `<div class="set-row" role="group" aria-label="Focus mode">${Object.entries(outer.focusNames).map(([m, n]) => `<button data-slot="button" data-variant="${m === mode ? 'default' : 'outline'}" data-size="sm" data-pet-mode="${m}" aria-pressed="${m === mode}">${n}</button>`).join('')}</div>`
+    + `<div class="set-row" role="group" aria-label="Focus mode">${Object.entries(outer.focusNames).filter(([m]) => m in outer.settings.pet).map(([m, n]) => `<button data-slot="button" data-variant="${m === mode ? 'default' : 'outline'}" data-size="sm" data-pet-mode="${m}" aria-pressed="${m === mode}">${n}</button>`).join('')}</div>`
     + `<label class="set-row"><input type="checkbox" id="setPetOn" ${f.on ? 'checked' : ''}><span><strong>Show pets in ${outer.focusNames[mode]}</strong><span class="muted sm">Off: chats show no pet.</span></span><span class="spacer"></span>${info('Shows the pets in this focus mode\'s chats.', 'pets')}</label>`
     + `<label class="set-row"><span><strong>Size</strong></span><span class="spacer"></span><input type="range" id="setPetSize" min="24" max="128" step="4" value="${f.size}"><span class="mono">${f.size}px</span>${info('How big the pets are in this focus mode.', 'pets')}</label>`
     + pick('system', 'System', 'None (spinner)') + pick('claude', 'Claude', 'Same as System') + pick('codex', 'Codex', 'Same as System')
@@ -185,7 +187,7 @@ function settingsPages() {
   if (chatRows.length) group('Chat Focus', 'Chat windows', info('How a chat window opened from a card or the Notification Center behaves.', 'settings'), chatRows);
   for (const g of [...body.children]) {
     // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip.
-    if (legend(g) === 'Focus modes') { for (const row of [...g.querySelectorAll('.set-row')]) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true), row); pages[outer.focusNames[row.querySelector('input').id.slice(5)]].append(one); } continue; }
+    if (legend(g) === 'Focus modes') { for (const row of [...g.querySelectorAll('.set-row')]) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true), row); (pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']).append(one); } continue; }
     pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
@@ -273,25 +275,37 @@ function noticesGroup() {
 // O302: Settings > Chats, "Archive unused chats after". The daemon keeps the hours and names the choices (GET and POST
 // /auto-archive, desktop only); read once, as Delegation is. A save runs the check at once: the note says how many went.
 let archive = null, archiveNote = '', archiveNone = '', archiveAsking = false;
+// #646: "Stop idle chats after", in the same group: GET and POST /idle-stop (desktop only), read with the hours.
+let idle = null, idleNote = '';
+const minutesText = m => !m ? 'Never' : m < 120 ? m + ' minutes' : m < 1440 ? m / 60 + ' hours' : m / 1440 + ' day' + (m === 1440 ? '' : 's');
 const hoursText = h => !h ? 'Never' : h < 168 ? h + ' hours' : h / 24 + ' days';
 function archiveGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
   return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info('Archive unused chats after: a chat nobody has used for that long moves to Archived. Nothing is deleted; the Archived page in the sidebar brings it back.', 'settings')}</legend>`
     + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent's work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
-    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.' : archiveNone ? 'P9 did not answer. Open Settings again to retry.' : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + '</fieldset>';
+    + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">Frees the memory a running chat's agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.</span></span><span class="spacer"></span>`
+    + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
+    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.' : archiveNone ? 'P9 did not answer. Open Settings again to retry.' : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + '</fieldset>';
 }
 // ask: only Settings' own draw reads the hours; the row's redraw after an answer never does (a P9 without the route, or
 // one that failed, is asked once per opening of Settings, not in a loop).
 function drawArchive() { const el = outer.$('#setArchive'); if (el) { el.outerHTML = archiveGroup(); bindArchive(false); } }
 function bindArchive(ask = true) {
   const el = outer.$('#setArchive'); if (!el) return;
-  if (ask && !archive && !archiveAsking) { archiveAsking = true; archiveNone = '';
-    window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }).then(() => { archiveAsking = false; drawArchive(); }); }
+  if (ask && (!archive || !idle) && !archiveAsking) { archiveAsking = true; archiveNone = '';
+    Promise.all([archive || window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
+      idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? 'Stop idle chats: the P9 this window is on does not have it yet.' : 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; }, () => { idleNote = 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; })]).then(() => { archiveAsking = false; drawArchive(); }); }
   el.querySelector('[data-archive-after]').onchange = async e => {
     const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(() => null);
     if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? `Archived ${r.body.archived} chat${r.body.archived === 1 ? '' : 's'} unused for ${hoursText(r.body.hours)}. They are on the Archived page.` : ''; }
     else archiveNote = 'Not saved: P9 did not take it. Try again in a moment.';
+    drawArchive();
+  };
+  el.querySelector('[data-stop-after]').onchange = async e => {
+    const r = await window.p9.chat('idleStop', { minutes: +e.target.value }).catch(() => null);
+    if (r?.status === 200) { idle = r.body; idleNote = r.body.stopped ? `Stopped ${r.body.stopped} idle chat${r.body.stopped === 1 ? '' : 's'}. A message starts one again.` : ''; }
+    else idleNote = 'Not saved: P9 did not take it. Try again in a moment.';
     drawArchive();
   };
 }
@@ -441,7 +455,7 @@ function renderSettings() {
     + archiveGroup()
     + profilesGroup()
     + delegationGroup() + sprintGroup() + noticesGroup()
-    + `<fieldset class="set-group"><legend>Focus modes ${info('The three workspaces of P9: Chat Focus, Dev Focus and Mission Control. Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
+    + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and Mission Control, plus Bento, a widget board of Mission Control\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
     + (outer.pets ? petSettings() : '')
     + securityGroup(box)
     + (outer.missionFiles?.settings ? missionGroup() : '')
@@ -540,7 +554,7 @@ async function loadSetup(paths) {
 // The four checks the card counts. Off Linux tmux is null and counts as done: the dock's terminals are tmux there only.
 // pick (item 15): an agent installed or signed in; while it is false the wizard asks Claude, Codex or both first. The
 // card leaves it out: a missing pick is a missing sign-in too.
-function setupDone(s) { return { workspace: s.writable, pick: s.claudeCli || s.codexCli || s.claude || s.codex, agents: s.claude || s.codex, mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
+function setupDone(s) { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
 function welSkipped() { try { return localStorage.getItem('p9-welcome-skipped') === '1'; } catch { return false; } }
 // Item 15: the agents the wizard offers, each with the one line that says what it needs. CAT-1e: GET /agents, read when
 // the wizard opens (W.agents; read again on each refresh until one answers). An older remote's has no short: its name then.
@@ -565,7 +579,7 @@ async function firstRun() {
   if (!s || welSkipped() || !Object.values(setupDone(s)).includes(false)) return tour();
   W.then = tour; welcome(0);
 }
-const W = { i: 0, s: null, login: {}, timer: 0, note: {}, code: '', name: null, busy: '', then: null, paths: null, picked: null, have: null };
+const W = { i: 0, s: null, login: {}, timer: 0, note: {}, code: '', name: null, busy: '', then: null, paths: null, picked: null, have: null, load: null }; // load: the wizard chunk's promise; null again after a failed load, so the next open retries
 // The paths the wizard would write: the owner's edits, else what the daemon proposed (what it found, filled in with the
 // starter paths). Empty fields are left out.
 const wizPaths = () => Object.fromEntries(Object.entries(W.paths || (W.s?.conflict ? W.s.proposed : W.s?.found) || {}).filter(([k, v]) => PATH_KEYS.some(([key]) => key === k) && v));
@@ -578,6 +592,15 @@ const wizSteps = () => ['welcome', 'workspace', 'pick', 'agents', ...(W.s?.tmux 
 async function welcome(at, agent, stale) {
   if (!window.p9?.chat) return; // a browser preview has no daemon to set up
   Object.assign(W, { note: {}, code: '', name: null, busy: '', paths: null, have: null, remote: false, hosts: null, picked: null, stale: stale ? agent : null, began: null });
+  // The dialog's close handling lives in the shell, not in the chunk, so it works with no
+  // chunk loaded at all — the refresh timer stops, the Set up card re-checks, the pending tour runs. Registered on the
+  // first open: every open goes through here, and W.close holds it, so once, not at install time: outer.$ is a controller
+  // module const that is still initializing while the shell mounts, and reading it from installSettings takes the whole
+  // startup chunk down with it.
+  if (!W.close) { W.close = () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); }; outer.$('#welDlg').addEventListener('close', W.close); }
+  // The wizard's own screens and dialog wiring (setup-wizard.mjs) load here, on first use, out of the shell's
+  // startup JS — once (W.load holds it); a failed load says so in words, in the dialog, and the next open tries again.
+  try { await (W.load ??= import('./setup-wizard.mjs').then(m => m.install(outer, { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths }))); } catch { W.load = null; return wizMissing(at, agent, stale); }
   W.s = await loadSetup();
   await wizAgents();
   if (agent) W.picked = [...new Set([...wizPicked(), agent])];
@@ -587,6 +610,20 @@ async function welcome(at, agent, stale) {
   clearInterval(W.timer); W.timer = setInterval(wizRefresh, 10000);
   await wizRefresh();
   if (!outer.$('#welDlg').open) outer.$('#welDlg').showModal();
+}
+// The wizard's chunk could not load (P9 was updated under this window, so the file it asks for is gone): the
+// dialog itself says so, in words, with Reload and Try again — no chunk needed to say it. Reload reads the new files in
+// one press; Try again asks for the chunk once more.
+function wizMissing(at, agent, stale) {
+  const $ = outer.$;
+  $('#welT').textContent = 'Setup';
+  $('#welStep').textContent = '';
+  $('#welBody').innerHTML = '<p class="warn sm">The setup wizard could not load. P9 may have been updated: reload the window, or try again.</p>';
+  $('#welFoot').innerHTML = '<span class="spacer"></span><button data-slot="button" data-variant="outline">Reload</button><button data-slot="button" data-variant="default">Try again</button>';
+  const [reload, again] = $('#welFoot').querySelectorAll('button');
+  reload.onclick = () => location.reload();
+  again.onclick = () => welcome(at, agent, stale);
+  if (!$('#welDlg').open) $('#welDlg').showModal();
 }
 async function wizRefresh() {
   const [s, l] = await Promise.all([loadSetup(W.paths && wizPaths()), window.p9.agentLogin('state').catch(() => null), wizAgents()]);

@@ -10,6 +10,7 @@ import { found as onPath, wizardDependencies, placeAgents, AGENTS, adminCommand 
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
+import { STOP_MINUTES } from './idle-stop.mjs';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { childEnv, FETCH_NAMES } from './child-env.mjs';
@@ -30,8 +31,10 @@ export function setupRoutes(outer) {
     const own = await outer.existing();
     return Object.fromEntries(Object.entries(own).filter(([key, value]) => loaded[key] !== value));
   };
-  // Whether each agent is signed in: its credentials file exists (never read).
-  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn }) => [id, await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file))])));
+  // Whether each agent is signed in: its credentials file exists (never read). Review 670 #5: an agent P9 does not ship
+  // (sign-in kind external: AGY) also needs its binary found, or setup, the chat picker and the usage meter call it ready while no chat can start.
+  const signedIn = async () => Object.fromEntries(await Promise.all(CATALOG.map(async ({ id, signIn, binary }) => [id,
+    await outer.present(path.join(agentDirs(os.homedir())[signIn.dir], signIn.file)) && (signIn.kind !== 'external' || await onPath(binary))])));
   outer.app.get('/setup', async (c) => {
     const disk = await outer.settingsOnDisk(), empty = !(await readdir(outer.workspace)).length;
     // A settings file (loaded or on disk) decides the paths. Without one: an empty folder gets the starter paths, any other
@@ -53,7 +56,7 @@ export function setupRoutes(outer) {
       tmux: outer.terminals.socket ? await outer.terminals.list().then(() => true, (error) => error.message !== 'tmux-not-found') : null,
       ...await signedIn(),
       // D8: each agent's own CLI, for a terminal and Hand off (chats use the CLI the adapter ships, so they work without it).
-      claudeCli: await onPath('claude'), codexCli: await onPath('codex'),
+      claudeCli: await onPath('claude'), codexCli: await onPath('codex'), agyCli: await onPath('agy'),
       // Item 15: every dependency, its reason and, for a system package, the admin command (deps.mjs).
       dependencies: await wizardDependencies() });
   });
@@ -160,9 +163,10 @@ export function setupRoutes(outer) {
     const made = await outer.terminals.create({}, { cwd: outer.workspace, typed: command });
     return outer.reply(c, made.terminal ? { status: 201, terminal: made.terminal, command } : { ...made, command });
   });
-  // CAT-1d: the body names every catalog agent, each true or false, at least one true; no other key.
-  const picked = (body) => !!body && typeof body === 'object' && Object.keys(body).sort().join() === [...AGENTS].sort().join()
-    && AGENTS.every((agent) => typeof body[agent] === 'boolean') && AGENTS.some((agent) => body[agent]);
+  // CAT-1d: the body names catalog agents only, each true or false, at least one true. Review 670 #3: an agent left out is
+  // false, so a desktop or wizard that knows fewer agents (an older one) still installs.
+  const picked = (body) => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((agent) => AGENTS.includes(agent))
+    && Object.values(body).every((on) => typeof on === 'boolean') && AGENTS.some((agent) => body[agent] === true);
   // Item 15: the wizard's Install for the agents the owner picked, one boolean per catalog agent: a launcher in P9's bin folder
   // for each true one, pointing at the CLI P9 ships. Nothing is downloaded and nothing needs the admin password.
   outer.app.post('/setup/agents', async (c) => {
@@ -261,6 +265,17 @@ export function setupRoutes(outer) {
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
     return c.json({ hours, choices: ARCHIVE_HOURS, archived });
   });
+  // Desktop only, Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
+  // STOP_MINUTES (0 never). A save runs the check at once and says how many it stopped.
+  outer.app.get('/idle-stop', (c) => c.json({ minutes: outer.chat.stopAfter(), choices: STOP_MINUTES }));
+  outer.app.post('/idle-stop', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'minutes') || !STOP_MINUTES.includes(body.minutes)) return c.json({ error: 'bad-request' }, 400);
+    const minutes = outer.chat.setStopAfter(body.minutes);
+    let stopped = 0;
+    try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
+    return c.json({ minutes, choices: STOP_MINUTES, stopped });
+  });
   // Desktop only (SECURITY.md § Worker folders, "Who cleans up"): one sprint's worker folders, by the store's own rules
   // (worker-folders.mjs clean). Refused while a worker the lead started is not stopped, and while the lead is in a turn or
   // has a message waiting: it may be making a worker folder, which has nothing of its own yet and would read as merged.
@@ -308,7 +323,7 @@ export function setupRoutes(outer) {
     // hooks: the SHA-256 of the hooks.json the page showed (SECURITY.md § Sprint scripts); nothing else is taken.
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hooks') || (body.hooks !== undefined && !/^[0-9a-f]{64}$/.test(body.hooks))) return c.json({ error: 'request-refused' }, 400);
     const result = await outer.mcp.ownerStart(c.req.param('id'), undefined, body.hooks);
-    const status = !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-starting', 'scripts-changed'].includes(result.error) ? 409
+    const status = !result.error ? 200 : result.error === 'unknown-sprint' ? 404 : ['sprint-starting', 'scripts-changed', 'project-archived'].includes(result.error) ? 409
       : ['role-refused', 'too-many-roles', 'request-refused', 'delegate-off', 'scripts-refused', 'script-refused'].includes(result.error) ? 400 : 500;
     return c.json(result, status);
   });

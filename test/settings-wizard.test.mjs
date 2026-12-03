@@ -53,12 +53,12 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const credentials = path.join(instance.directory, '.claude', '.credentials.json'), marker = 'P9-CREDENTIAL-MARKER-' + Date.now();
   const setup = () => call(instance, '/setup');
   let s = await setup();
-  assert.deepEqual(Object.keys(s).sort(), ['agentsFile', 'claude', 'claudeCli', 'codex', 'codexCli', 'conflict', 'creates', 'dependencies', 'found', 'proposed', 'registryFile', 'settings', 'settingsError', 'settingsFile',
+  assert.deepEqual(Object.keys(s).sort(), ['agentsFile', 'agy', 'agyCli', 'claude', 'claudeCli', 'codex', 'codexCli', 'conflict', 'creates', 'dependencies', 'found', 'proposed', 'registryFile', 'settings', 'settingsError', 'settingsFile',
     'settingsInvalid', 'settingsPresent', 'tmux', 'workspace', 'workspaceEmpty', 'writable']);
   assert.deepEqual([s.settings, s.settingsPresent, s.claude, s.codex, s.writable], [false, false, false, false, true]);
   // Off Linux there is no Terminal screen and tmux counts as done; tmux missing here leaves that one check open.
   // Item 15: step 3 asks Claude, Codex or both; the card opens there unless a CLI is on PATH already.
-  const total = s.tmux === null ? 7 : 8, first = s.claudeCli || s.codexCli ? [4, 'Sign in to an agent'] : [3, 'Claude, Codex or both?'], rows = s.tmux === null ? 2 : 3, settingsFile = s.settingsFile;
+  const total = s.tmux === null ? 7 : 8, first = s.claudeCli || s.codexCli || s.agyCli ? [4, 'Sign in to an agent'] : [3, 'Claude, Codex, AGY or several?'], rows = s.tmux === null ? 2 : 3, settingsFile = s.settingsFile;
 
   let { app, page } = await launch();
   const card = () => page.locator('#cards [data-key="welcome"]'), body = () => page.locator('#welBody').innerText();
@@ -67,7 +67,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const next = () => page.click('#welFoot [data-act="next"]');
   // The pick step: Claude unless something is picked already, Install, then the same button is Next.
   const pickThrough = async () => {
-    await at(3, 'Claude, Codex or both?');
+    await at(3, 'Claude, Codex, AGY or several?');
     if (await page.locator('#welFoot [data-act="install"]').isDisabled()) await page.click('#welBody [data-act="choose:claude"]');
     if (await page.locator('#welFoot [data-act="install"]').innerText() === 'Install') {
       await page.click('#welFoot [data-act="install"]'); await page.locator('#welBody [data-installed]').waitFor({ timeout: 10000 });
@@ -81,7 +81,12 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   await card().locator('.open').click();
   await at(...first);
   if (first[0] === 4) { assert.ok(await page.locator('#welFoot [data-act="next"]').isDisabled(), 'no agent signed in: Next waits'); await page.click('[data-act="back"]'); }
-  await at(3, 'Claude, Codex or both?');
+  await at(3, 'Claude, Codex, AGY or several?');
+  // Review 670 #2: AGY does not come with P9; picked while agy is missing, the step says to install it first.
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction((want) => !!document.querySelector('#welBody [data-external-missing]') === want, !s.agyCli);
+  await page.click('#welBody [data-act="choose:agy"]');
+  await page.waitForFunction(() => !document.querySelector('#welBody [data-external-missing]'));
   await page.click('[data-act="back"]'); await at(2, 'Your workspace');
   assert.equal(await page.locator('#welWs').textContent(), s.workspace);
   assert.match(await body(), /P9 can write here/);
@@ -146,7 +151,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   if (s.tmux !== null) {
     // Item 15: something only an admin can install (the SSH client on a machine without it) turns this step into the admin screen.
     const admin = s.dependencies.filter((x) => x.admin).map((x) => x.id);
-    await at(5, admin.length ? 'This needs your admin password' : 'Terminal');
+    await at(5, admin.length ? 'Admin password required' : 'Terminal');
     if (admin.length) assert.deepEqual(await page.locator('#welBody [data-admin]').evaluateAll((all) => all.map((x) => x.dataset.admin)), admin);
     else assert.match(await body(), s.tmux ? /✓ Found/ : /tmux is not installed/);
     await shot('wizard-4-terminal.png');
@@ -414,8 +419,8 @@ test('Setup wizard: a done setup keeps reading the agents until one answers (CAT
   await page.waitForTimeout(1000); // the opening read and refresh have failed
   await app.evaluate(() => { globalThis.agentsUp = true; });
   await page.waitForTimeout(12000); // one 10 s refresh
-  for (let i = 0; i < 4 && await page.locator('#welT').innerText() !== 'Claude, Codex or both?'; i++) await page.locator('#welFoot [data-act="next"]').click();
-  assert.equal(await page.locator('#welT').innerText(), 'Claude, Codex or both?');
+  for (let i = 0; i < 4 && await page.locator('#welT').innerText() !== 'Claude, Codex, AGY or several?'; i++) await page.locator('#welFoot [data-act="next"]').click();
+  assert.equal(await page.locator('#welT').innerText(), 'Claude, Codex, AGY or several?');
   await page.locator('#welBody').getByText('Claude Code, by Anthropic.').waitFor({ timeout: 2000 });
   console.log('PASS wizard agents: a done setup read them again after the first reads failed');
 });
@@ -441,5 +446,57 @@ const launchOn = async (t, instance, profile) => {
   return { app, page };
 };
 const pickNext = (app, filePaths) => app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }); }, filePaths);
+
+// The chunk missing: the dialog itself says so with Reload and Try again, and the close-to-tour handoff lives in
+// the shell, so the first run's tour still starts with no chunk loaded at all. The chunk is blocked in this test's
+// own page alone, so no shared file changes and a second instance launched beside this one still gets the wizard.
+test('Setup wizard: the chunk missing shows Reload, the tour still starts on close, and a second instance still gets the real wizard', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
+  const instance = await missionDaemon(t, false); // signed out: the first run opens the wizard
+  const astro = path.join(root, 'apps/web/dist/_astro');
+  const built = (await readdir(astro)).filter((f) => /^setup-wizard[\w.-]*\.js$/i.test(f));
+  assert.equal(built.length, 1, 'the built wizard chunk: ' + built.join(', '));
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-chunk-missing-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_LANDING; delete env.P9_FIRST_RUN; // the first run on (start-chat's recipe)
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  // The block can only go in once the page exists, so the auto-open may already have the real wizard up: arm the
+  // first run again and reload, and the wizard opens with the block surely live. What a P9 update took away under
+  // an open window looks like to the import, without touching the files every other instance reads.
+  await page.route('**/_astro/' + built[0], (route) => route.abort());
+  // Wait for the first page's own first start to write its marker, or it could write it again after the clear below.
+  await page.waitForFunction(() => localStorage.getItem('p9-walked'), null, { timeout: 20000 });
+  await page.evaluate(() => localStorage.removeItem('p9-walked'));
+  await page.reload();
+  await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#welT').textContent(), 'Setup', 'the chunk-missing words, not a half-drawn step');
+  assert.match(await page.locator('#welBody').innerText(), /setup wizard could not load/);
+  const foot = page.locator('#welFoot button');
+  assert.deepEqual(await foot.allTextContents(), ['Reload', 'Try again']);
+  // Reload reads the new files: the window starts again, and with the first run spent it comes up clean.
+  await foot.nth(0).click();
+  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#welDlg[open]').count(), 0, 'no wizard after the reload');
+  // The close-to-tour handoff survives the missing chunk: the first run armed again, and close starts the tour.
+  await page.evaluate(() => localStorage.removeItem('p9-walked'));
+  await page.reload();
+  await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  await page.keyboard.press('Escape');
+  await page.locator('#walk').waitFor({ timeout: 5000 });
+  // No shared file was touched, so this instance missing its chunk costs no other instance anything: a second one
+  // from the same build opens Setup for its own first run and loads the real wizard.
+  const secondProfile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-chunk-second-')), 'profile');
+  const second = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + secondProfile], env, chromiumSandbox: true, timeout: 20000 });
+  const secondProc = second.process();
+  t.after(async () => { await Promise.race([second.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); secondProc.kill(); });
+  const secondPage = await second.firstWindow();
+  await secondPage.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  // A drawn wizard step: every step's footer has Skip or Close, and the fallback dialog has neither.
+  await secondPage.locator('#welFoot [data-act="skip"], #welFoot [data-act="close"]').first().waitFor({ timeout: 20000 });
+  assert.doesNotMatch(await secondPage.locator('#welBody').innerText(), /setup wizard could not load/, 'the second instance loads the real wizard');
+  assert.notDeepEqual(await secondPage.locator('#welFoot button').allTextContents(), ['Reload', 'Try again'], 'a real wizard step, not the missing-chunk dialog');
+  console.log('PASS wizard chunk missing: Reload shown, the tour still starts on close, and a second instance gets the real wizard');
+});
 
 

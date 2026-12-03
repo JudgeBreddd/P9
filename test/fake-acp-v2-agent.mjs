@@ -9,7 +9,8 @@ import { existsSync } from 'node:fs';
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
-const text = (prompt) => prompt.map((block) => block.text ?? '').join('');
+// #633: the temp-folder note P9 puts ahead of a first prompt (an agent without systemPrompt) is not the message.
+const text = (prompt) => prompt.filter((block) => !block.text?.startsWith('P9 gives this chat its own temporary folder: ')).map((block) => block.text ?? '').join('');
 const usage = { totalTokens: 120, inputTokens: 100, cachedReadTokens: 0, cachedWriteTokens: 0, outputTokens: 20, thoughtTokens: 0 };
 let mcp = [], v2 = false, mode = 'agent', model = 'default', next = 0, sessionId = 'fake-v2-' + process.pid + '-' + Date.now();
 const asked = new Map(), cancels = new Map();
@@ -93,7 +94,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (params.protocolVersion < 2 || existsSync('v1-only')) return send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { resume: {}, close: {} } } } });
       if (!params.info?.name || !params.capabilities) return fail(-32602, 'Invalid params: info');
       v2 = true;
-      return send({ id, result: { protocolVersion: 2, info: { name: 'fake-v2', title: 'Fake', version: '0' }, capabilities: { session: { prompt: { image: true, embeddedContext: true } } }, _meta: { steering: { supported: true } } } });
+      return send({ id, result: { protocolVersion: 2, info: { name: 'fake-v2', title: 'Fake', version: '0' }, capabilities: { session: { prompt: { image: true, embeddedContext: true }, systemPrompt: {} } }, _meta: { steering: { supported: true } } } });
     case 'session/new': case 'session/resume':
       if (v2 && !(params.mcpServers ?? []).every((server) => server.type)) return fail(-32602, 'Invalid params: mcpServers type'); // as codex-acp 2.6.0
       if (method === 'session/resume') sessionId = params.sessionId;

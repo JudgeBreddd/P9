@@ -10,11 +10,11 @@ const KIND = agents.SIGN_IN_KIND ?? {}, FLAG = agents.SIGN_IN_FLAG ?? {}, loginR
 const PAGE = 'https://auth.example.test/codex/device';
 const output = '\x1b[1mWelcome\x1b[0m\nOpen this page: ' + PAGE + '\nand enter the code \x1b[94mWXYZ-12345\x1b[0m (it expires in 15 minutes)\n';
 
-test('sign-in kind: the catalog says browser for claude and device-code for codex', () => {
-  assert.deepEqual(agents.CATALOG.map((a) => [a.id, KIND[a.id]]), [['claude', 'browser'], ['codex', 'device-code']]);
+test('sign-in kind: the catalog says browser for claude, device-code for codex and external for agy', () => {
+  assert.deepEqual(agents.CATALOG.map((a) => [a.id, KIND[a.id]]), [['claude', 'browser'], ['codex', 'device-code'], ['agy', 'external']]);
   assert.ok(Object.isFrozen(KIND));
   // The flag the unsupported check looks for is the one the login is started with.
-  assert.deepEqual(agents.CATALOG.map((a) => [a.id, FLAG[a.id]]), [['claude', null], ['codex', '--device-auth']]);
+  assert.deepEqual(agents.CATALOG.map((a) => [a.id, FLAG[a.id]]), [['claude', null], ['codex', '--device-auth'], ['agy', null]]);
   for (const a of agents.CATALOG) if (FLAG[a.id]) assert.ok(agents.LOGIN[a.id].includes(FLAG[a.id]), a.id);
 });
 

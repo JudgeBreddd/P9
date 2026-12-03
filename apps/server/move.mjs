@@ -67,7 +67,7 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false }) {
+export function createMove({ db, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
@@ -136,6 +136,7 @@ export function createMove({ db, workspace, ownership, row, emit, stopConversati
   return {
     async sendAway(id) {
       await recovered;
+      if (ID.test(id)) await idleDone(id); // #654: an archive's idle stop still running ends first, not a 409 stopping
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable');

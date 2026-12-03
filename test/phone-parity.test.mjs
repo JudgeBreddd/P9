@@ -1349,7 +1349,7 @@ test('CAT-1f on the phone: New chat lists every agent from GET /agents, a new on
   await page.reload(); await page.locator('#newChat').waitFor();
   await page.click('#newChat'); await page.locator('#sheet[open]').waitFor();
   assert.deepEqual(await page.locator('#sheet[open] [data-new]').evaluateAll((all) => all.map((b) => b.dataset.new + ':' + b.textContent)),
-    ['claude:New Claude chat', 'codex:New Codex chat', 'tester:New Tester chat']);
+    ['claude:New Claude chat', 'codex:New Codex chat', 'agy:New AGY chat', 'tester:New Tester chat']);
 });
 // USE-1 web on the phone: one plan card per agent in /usage limits, named from GET /agents (as text), each with its own
 // signed-out mark and the daemon's stale mark, and two agents on one plan say so.
@@ -1374,6 +1374,29 @@ test('USE-1 web on the phone: Usage draws one plan card per agent in the usage l
   assert.deepEqual(await read(), [['Claude plan', 'Last read just now · shared plan with <i>Kes</i>', false], ['Codex plan', 'Codex not logged in', true],
     ['<i>Kes</i> plan', 'Last read 20 min ago · shared plan with Claude', true]]);
   assert.equal(await page.locator('#usage i:text-is("Kes")').count(), 0, 'the name is text, not markup');
+});
+// O337: the phone's plan card shows the spent dollars for a capped row and a notReported row, after the age
+// the card already reads — the label the daemon baked at read time, verbatim, never one the client recomputed.
+test('O337 web on the phone: a capped and a notReported plan card both show the spent dollars', { timeout: 90000 }, async (t) => {
+  const { page } = await phoneOn(t);
+  const { spentLabel } = await import('../apps/server/provider-usage.mjs'); // the daemon bakes the label; the card only shows it
+  const [agents, usage] = await page.evaluate(() => Promise.all(['/agents', '/usage'].map((p) => fetch(p).then((r) => r.json()))));
+  const now = Date.now(), spentUsd = { week: 1.234, month: 9.5 }, spent = spentLabel(spentUsd, now);
+  usage.limits = {
+    openrouter: { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: now + 3600000, windowMins: 43200 }, asOf: now, stale: false, pool: 'openrouter', sharedWith: [], spentUsd, spent },
+    openrouter_free: { name: 'OpenRouter Free', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: now, stale: false, pool: 'openrouter', sharedWith: [], spentUsd, spent },
+    signedOut: [],
+  };
+  await page.route('**/agents', (route) => route.fulfill({ json: agents }));
+  await page.route('**/usage', (route) => route.fulfill({ json: usage }));
+  await page.reload(); await page.locator('#newChat').waitFor();
+  await page.click('[data-nav="usage"]');
+  const read = () => page.locator('#usage [data-limits] article.plan').evaluateAll((all) => all.map((a) => [a.querySelector('h2').textContent, a.querySelector('small').textContent, a.classList.contains('muted')]));
+  await page.waitForFunction(() => [...document.querySelectorAll('#usage [data-limits] h2')].some((h) => h.textContent === 'OpenRouter plan'), null, { timeout: 7000 });
+  assert.deepEqual(await read(), [
+    ['OpenRouter plan', 'Last read just now · ' + spent, false],
+    ['OpenRouter Free plan', 'not reported (no spending limit set) · no limit hit recorded · ' + spent, true],
+  ]);
 });
 // #547 review 3: the agents' names arriving drew the plan cards again from the last read even after a newer read failed,
 // so the cards came back over its "Usage unavailable".
@@ -1417,7 +1440,7 @@ test('O48 on the phone: New chat lists each provider profile\'s models; the chat
   if (await page.isVisible('[data-bar="chat"] [data-back]')) await page.click('[data-bar="chat"] [data-back]');
   await page.click('#newChat');
   await page.waitForSelector('#sheet[open] [data-profile]');
-  assert.deepEqual(await page.$$eval('#sheet .opt', (rows) => rows.map((row) => row.textContent)), ['New Claude chat', 'New Codex chat', 'New Far <b>Cloud chat · glm-5.3', 'New Far <b>Cloud chat · kimi-k3:cloud']);
+  assert.deepEqual(await page.$$eval('#sheet .opt', (rows) => rows.map((row) => row.textContent)), ['New Claude chat', 'New Codex chat', 'New AGY chat', 'New Far <b>Cloud chat · glm-5.3', 'New Far <b>Cloud chat · kimi-k3:cloud']);
   assert.equal(await page.locator('#sheet b').count(), 0, 'a profile name was drawn as markup');
   assert.ok(!(await page.content()).includes('models.example.test'), 'the phone page holds the base URL');
   await shot(page, 'o48p-new-chat');
@@ -1782,7 +1805,9 @@ test('A2 step 6b: quote a whole reply or a selection on the phone, as a chip wit
   // #600 r1: a selection at the history's bottom edge gets the button above it, not over the message box under the history.
   await page.evaluate(() => Object.defineProperty(window, 'visualViewport', { configurable: true, value: window.__realVV }));
   await page.evaluate(() => { const h = document.querySelector('#chatBody'), sel = getSelection().getRangeAt(0).getBoundingClientRect();
-    h.style.flex = 'none'; h.style.height = (sel.bottom + 20 - h.getBoundingClientRect().top) + 'px'; getSelection().removeAllRanges(); });
+    h.style.flex = 'none'; h.style.height = (sel.bottom + 20 - h.getBoundingClientRect().top) + 'px';
+    // The shrink can scroll the history (a P9 line above the reply, #653, moves it lower): put the selection back at the bottom edge.
+    h.scrollTop += getSelection().getRangeAt(0).getBoundingClientRect().bottom + 20 - h.getBoundingClientRect().bottom; getSelection().removeAllRanges(); });
   await reselect();
   at = await rects(); assert.ok(at.hist.bottom - at.sel.bottom < 40, 'set up: no room under the selection inside the history ' + JSON.stringify(at));
   assert.ok(at.pop.bottom <= at.hist.bottom && at.pop.top < at.sel.top, 'above, inside the history ' + JSON.stringify(at));

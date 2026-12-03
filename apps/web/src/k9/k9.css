@@ -1,0 +1,710 @@
+/* K9 in the DUWOP look, laid out as a bento: mixed tile sizes, tight gaps, each tile lit by the theme's own colours.
+   Every colour comes from the theme's tokens on <html>, so K9 follows P9's theme picker. */
+.k9-root {
+  --k9-r: calc(var(--radius, 12px) + 6px);
+  --k9-line: color-mix(in oklch, var(--border) 85%, transparent);
+  --k9-lift: inset 0 1px 0 color-mix(in oklch, var(--foreground) 7%, transparent), 0 12px 28px -18px rgb(0 0 0 / 0.6);
+  min-height: 100vh; box-sizing: border-box; padding: 18px 14px 48px;
+  background: var(--background); color: var(--foreground);
+  font-family: var(--app-font, "Inter"), ui-sans-serif, system-ui, sans-serif;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+  -webkit-font-smoothing: antialiased;
+}
+.k9-root ::selection { background: color-mix(in oklch, var(--primary) 38%, transparent); color: var(--foreground); }
+.k9-root :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-svg { width: 16px; height: 16px; flex: none; }
+.k9-sr, .k9-todo-live, .k9-fold-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Bar: title, layout switcher, tools */
+.k9-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 0 5px 14px; }
+.k9-title { margin: 0 6px 0 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+.k9-layouts {
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 4%, transparent); border: 1px solid var(--k9-line);
+}
+.k9-pill {
+  min-height: 34px; max-width: 16rem; padding: 0 14px; border: 0; border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; color: var(--muted-foreground); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: color 150ms ease-out, background-color 150ms ease-out;
+}
+.k9-pill:hover { color: var(--foreground); }
+.k9-pill[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 16%, var(--card)); color: var(--foreground); }
+/* One layout: no switcher to show, so it reads as a breadcrumb, "Mission Control / Main". */
+.k9-layouts.is-solo { background: none; border: 0; padding: 0; align-items: center; }
+.k9-layouts.is-solo::before { content: "/"; margin-right: 8px; color: var(--muted-foreground); opacity: 0.6; font-size: 18px; }
+.k9-layouts.is-solo .k9-pill { background: none; padding: 0; min-height: 0; color: var(--muted-foreground); font-size: 18px; font-weight: 500; cursor: default; }
+.k9-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.k9-action {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 14px;
+  border: 1px solid var(--k9-line); border-radius: 999px; background: var(--card); color: var(--foreground);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.k9-action:hover { background: var(--accent); }
+.k9-action:disabled { opacity: 0.45; cursor: not-allowed; background: var(--card); }
+.k9-action.is-primary { background: var(--primary); border-color: transparent; color: var(--primary-foreground); }
+.k9-action.is-primary:hover { background: color-mix(in oklch, var(--primary) 86%, var(--foreground)); }
+.k9-action.is-danger { background: var(--destructive); border-color: transparent; color: var(--destructive-foreground, oklch(0.98 0 0)); }
+.k9-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A widget's settings in the bar: each label beside its field, wrapping as a group. */
+.k9-set-form { row-gap: 10px; }
+.k9-set { display: inline-flex; align-items: center; gap: 6px; }
+.k9-set-check { cursor: pointer; }
+.k9-set-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.k9-set-title { flex-basis: 100%; font-weight: 600; } /* its own line: never reads as part of the first label */
+.k9-bar.is-pinned { position: sticky; top: 0; z-index: 100; padding-top: 10px; background: var(--background);
+  box-shadow: 0 12px 20px -18px rgb(0 0 0 / 0.7); }
+.k9-input {
+  box-sizing: border-box; width: 17rem; max-width: 100%; min-height: 38px; padding: 0 14px;
+  border: 1px solid var(--input, var(--border)); border-radius: 999px; background: var(--background); color: var(--foreground);
+  font: inherit; font-size: 14px;
+}
+.k9-input::placeholder { color: var(--muted-foreground); }
+.k9-input[aria-invalid="true"] { border-color: var(--destructive); }
+.k9-err { flex-basis: 100%; color: var(--destructive); font-size: 12.5px; }
+.k9-err:empty { display: none; }
+.k9-confirm { margin: 0; font-size: 13.5px; }
+
+/* Hidden widgets wait here in Edit layout. */
+.k9-tray {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 5px 14px; padding: 10px 12px;
+  border: 1px dashed var(--k9-line); border-radius: var(--k9-r); color: var(--muted-foreground); font-size: 13px;
+}
+.k9-tray[hidden] { display: none; }
+.k9-tray p { margin: 0 4px 0 2px; }
+
+/* + Omakase: a sentence in, an agent makes the widget. A plain panel under the bar, like the tray but solid. */
+.k9-omakase, .k9-add {
+  margin: 0 5px 14px; padding: 14px 16px; border: 1px solid var(--k9-line); border-radius: var(--k9-r);
+  background: var(--card); color: var(--card-foreground, var(--foreground)); max-width: 44rem;
+}
+.k9-omakase[hidden], .k9-add[hidden] { display: none; }
+.k9-omk-title { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.k9-omk-title small { margin-left: 6px; color: var(--muted-foreground); font-size: 12.5px; font-weight: 400; }
+.k9-omk-form { display: grid; gap: 6px; }
+.k9-omk-form label { font-size: 13px; color: var(--muted-foreground); }
+.k9-omakase .k9-input, .k9-add .k9-input { width: 100%; }
+.k9-omakase textarea.k9-input, .k9-add textarea.k9-input { min-height: 0; padding: 10px 14px; border-radius: calc(var(--radius, 12px)); resize: vertical; line-height: 1.45; }
+.k9-omk-prompt { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }
+.k9-omk-text { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; }
+.k9-omk-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.k9-omk-agent { margin: 2px 0 0; font-size: 12.5px; color: var(--muted-foreground); }
+.k9-omk-agent b { font-weight: 600; color: var(--foreground); }
+/* The Omakase agent picker sits at the end of Edit layout's tray. */
+.k9-agent { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--foreground); }
+.k9-agent select.k9-input { width: auto; padding-right: 10px; }
+.k9-refused { flex-basis: 100%; color: var(--foreground); }
+.k9-refused ul { margin: 4px 0 0; padding-left: 18px; }
+.k9-refused b { font-weight: 600; }
+.k9-refused-note { margin: 0 7px 10px; }
+.k9-board-note { margin: 0 7px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.k9-board-note[hidden] { display: none; }
+
+/* + Add (Edit layout): the three groups, each widget with what it shows and, for folder widgets, a live preview. */
+.k9-add { max-width: none; }
+.k9-add-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.k9-add-groups { display: grid; gap: 18px; }
+.k9-add-group h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; }
+.k9-add-group h3 small { margin-left: 6px; color: var(--muted-foreground); font-size: 12.5px; font-weight: 400; }
+.k9-add-group > .k9-note { margin: 0; }
+.k9-add-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.k9-add-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--k9-line); border-radius: calc(var(--radius, 12px)); }
+.k9-add-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.k9-add-head h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.k9-add-by, .k9-add-about { color: var(--muted-foreground); font-size: 12.5px; }
+.k9-add-about { margin: 0; line-height: 1.45; }
+.k9-add-prev { min-height: 120px; height: max(140px, calc(var(--k9-ah, 3) * 56px)); margin: 2px 0 0; border: 1px dashed var(--k9-line); border-radius: 12px; }
+.k9-add-item .k9-omk-row { margin-top: auto; padding-top: 4px; }
+.k9-add-on { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: var(--muted-foreground); font-size: 13px; }
+.k9-add-shared { margin: 0 0 14px; }
+.k9-add-shared:focus { outline: none; }
+.k9-add-shared code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; overflow-wrap: anywhere; }
+
+/* ---- Sections: optional named groups of tiles, each its own grid. A quiet label and a hairline, so the tiles stay
+   the loudest thing on the board. */
+.k9-band + .k9-band { margin-top: 22px; }
+.k9-band-head { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 5px 4px; }
+.k9-band-head::after { content: ""; flex: 1; height: 1px; margin-left: 6px; background: var(--k9-line); }
+.k9-band-title { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+.k9-band-fold {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px 0 4px; margin-left: -4px;
+  border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer;
+  font: inherit; letter-spacing: inherit; text-transform: inherit;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.k9-band-fold:hover { background: var(--accent); color: var(--foreground); }
+.k9-band-fold .k9-svg { width: 15px; height: 15px; transition: transform 180ms ease-out; }
+.k9-band-fold[aria-expanded="false"] .k9-svg { transform: rotate(-90deg); }
+.k9-band-tools { display: none; order: 2; gap: 2px; margin-left: 6px; }
+.k9-bands.is-editing .k9-band-tools { display: flex; }
+.k9-band-btn {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--muted-foreground); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.k9-band-btn .k9-svg { width: 15px; height: 15px; }
+.k9-band-btn:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
+.k9-band-btn:disabled { opacity: 0.3; cursor: default; }
+.k9-band-empty {
+  display: none; margin: 5px; padding: 16px; border: 1px dashed var(--k9-line); border-radius: var(--k9-r);
+  color: var(--muted-foreground); font-size: 13px;
+}
+.k9-band.is-empty .k9-band-empty { display: block; }
+.k9-bands.is-editing .k9-band.is-empty .k9-band-empty { display: none; }
+/* gridstack keeps an empty grid one row tall; outside Edit layout the note stands in for it (width kept, so its
+   column count doesn't drop to the phone's 1). */
+.k9-band.is-empty .k9-grid:not(.k9-editing) { height: 0 !important; min-height: 0; overflow: hidden; }
+/* Editing: an empty section is a drop zone. */
+.k9-band.is-empty .k9-grid.k9-editing { min-height: 120px; outline: 1px dashed var(--k9-line); outline-offset: -5px; border-radius: var(--k9-r); }
+.k9-band.is-empty .k9-grid.k9-editing::before {
+  content: "Drag tiles here"; position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--muted-foreground); font-size: 13px; pointer-events: none;
+}
+
+/* ---- Tiles */
+.k9-grid .grid-stack-item-content {
+  display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 14px;
+  border: 1px solid var(--k9-line); border-radius: var(--k9-r);
+  background:
+    radial-gradient(130% 90% at 0% 0%, color-mix(in oklch, var(--primary) 8%, transparent), transparent 62%),
+    var(--card);
+  box-shadow: var(--k9-lift);
+  color: var(--card-foreground, var(--foreground));
+  overflow: hidden auto; scrollbar-width: thin;
+  transition: border-color 180ms ease-out, box-shadow 180ms ease-out, opacity 180ms ease-out;
+}
+.k9-grid .grid-stack-item-content > * { flex: none; } /* a short tile scrolls; it never cuts a line in half */
+.k9-grid .grid-stack-item:hover > .grid-stack-item-content { border-color: color-mix(in oklch, var(--foreground) 16%, var(--border)); }
+/* Live content (cards, data, checklists) carries the board: a stronger glow from the top-right corner. */
+.k9-tone-live > .grid-stack-item-content {
+  background:
+    radial-gradient(120% 110% at 100% 0%, color-mix(in oklch, var(--primary) 20%, transparent), transparent 58%),
+    var(--card);
+  border-color: color-mix(in oklch, var(--primary) 28%, var(--border));
+}
+.k9-tone-live .k9-head h2 { font-size: 17px; }
+.k9-tone-act > .grid-stack-item-content {
+  background:
+    radial-gradient(110% 120% at 0% 100%, color-mix(in oklch, var(--glow, var(--primary)) 13%, transparent), transparent 60%),
+    var(--card);
+}
+.k9-tone-note > .grid-stack-item-content { background: color-mix(in oklch, var(--card) 72%, var(--background)); }
+
+.k9-head { display: flex; align-items: center; gap: 10px; min-width: 0; user-select: none; }
+.k9-icon {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px;
+  background: color-mix(in oklch, var(--primary) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--primary); font-size: 17px; font-weight: 650; line-height: 1;
+}
+.k9-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k9-text {
+  margin: 0; max-width: 65ch; color: var(--muted-foreground); font-size: 13px; line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+
+/* The (i) after a tile's title, and what it opens: the tile's sentence, laid over the top of the tile. */
+.k9-info {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: -4px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.k9-info .k9-svg { width: 15px; height: 15px; }
+.k9-info:hover, .k9-info[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
+.k9-about {
+  position: absolute; z-index: 2; top: 58px; left: 12px; right: 12px; margin: 0; padding: 12px 14px;
+  max-height: calc(100% - 70px); overflow: auto;
+  border: 1px solid var(--k9-line); border-radius: 12px; background: var(--popover, var(--card)); color: var(--popover-foreground, var(--foreground));
+  box-shadow: var(--k9-lift); font-size: 13px; line-height: 1.5;
+}
+.k9-about[hidden] { display: none; }
+
+.k9-slots, .k9-links, .k9-chips { margin: 0; padding: 0; list-style: none; }
+.k9-slots li { display: flex; align-items: center; gap: 10px; min-height: 36px; border-top: 1px solid var(--k9-line); font-size: 13.5px; }
+.k9-slots li:last-child { border-bottom: 1px solid var(--k9-line); }
+.k9-slots .k9-svg { color: var(--primary); }
+.k9-links { display: flex; flex-direction: column; margin: 0 -8px; }
+.k9-link {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 0 8px;
+  border-radius: 9px; color: inherit; font-size: 13.5px; text-decoration: none;
+  transition: background-color 150ms ease-out;
+}
+.k9-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k9-link .k9-svg { width: 14px; height: 14px; color: var(--muted-foreground); opacity: 0.35; transition: opacity 150ms ease-out; } /* always a faint arrow: touch has no hover */
+.k9-link:hover { background: var(--accent); }
+.k9-link:hover .k9-svg, .k9-link:focus-visible .k9-svg { opacity: 1; }
+/* A section's buttons run its scripts: small outlined pills at the foot of the tile. */
+.k9-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.k9-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px;
+  border: 1px solid var(--k9-line); border-radius: 999px; background: color-mix(in oklch, var(--foreground) 3%, transparent);
+  color: var(--foreground); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.k9-chip:hover { background: var(--accent); border-color: color-mix(in oklch, var(--primary) 35%, var(--border)); }
+
+/* ---- Built-in widget content: data tiles, cards, panels */
+.k9-grid .grid-stack-item-content > .k9-body, .k9-grid .grid-stack-item-content > .k9-cardbox { flex: 1 1 auto; min-height: 0; }
+.k9-body { display: flex; flex-direction: column; gap: 8px; }
+.k9-body > .k9-note, .k9-cardbox > .k9-note { margin: 0; }
+.k9-note { font-size: 13px; line-height: 1.45; }
+/* The tile's level (warn, bad) from its script: a dot after the title. */
+.k9-lvl { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; }
+.k9-lvl[data-l="warn"] { background: var(--warning, oklch(0.8 0.15 80)); } /* fallback only for themes without --warning */
+.k9-lvl[data-l="bad"] { background: var(--destructive); box-shadow: 0 0 0 4px color-mix(in oklch, var(--destructive) 22%, transparent); }
+.k9-stat { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.k9-stat b { font-size: 40px; font-weight: 650; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.k9-stat span { color: var(--muted-foreground); font-size: 13px; }
+.k9-big { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+.k9-mono { font-family: var(--font-mono, ui-monospace), ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.k9-rows { margin: 0; padding: 0; list-style: none; }
+.k9-rows li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 0; border-top: 1px solid var(--k9-line); font-size: 13.5px; }
+.k9-rows li:first-child { border-top: 0; }
+.k9-rows li > div { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.k9-rows li > div > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k9-rows .k9-link { display: block; min-height: 0; margin: 0 -8px; padding: 2px 8px; }
+.k9-rows small { color: var(--muted-foreground); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Row badges: neutral ones ("every month") are quiet outlines; urgent ones (ASAP, overdue: red; due soon: amber) are filled. */
+.k9-rows em {
+  flex: none; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--k9-line);
+  color: var(--muted-foreground); font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums;
+}
+.k9-rows em[data-l="bad"] {
+  background: color-mix(in oklch, var(--destructive) 22%, transparent); color: var(--foreground); font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--destructive) 55%, transparent);
+}
+.k9-rows em[data-l="warn"] {
+  background: color-mix(in oklch, var(--warning, oklch(0.8 0.15 80)) 18%, transparent); color: var(--foreground);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--warning, oklch(0.8 0.15 80)) 50%, transparent);
+}
+.k9-table { overflow-x: auto; }
+.k9-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.k9-table th { color: var(--muted-foreground); font-weight: 500; text-align: left; }
+.k9-table th, .k9-table td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--k9-line); }
+.k9-rings { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+.k9-rings figure { display: grid; justify-items: center; gap: 4px; width: 76px; margin: 0; position: relative; }
+.k9-rings svg { width: 64px; height: 64px; transform: rotate(-90deg); }
+.k9-rings circle { fill: none; stroke-width: 3.2; stroke: color-mix(in oklch, var(--foreground) 10%, transparent); }
+.k9-rings circle + circle { stroke: var(--primary); stroke-linecap: round; }
+.k9-rings b { position: absolute; top: 21px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.k9-rings figcaption { color: var(--muted-foreground); font-size: 12px; text-align: center; }
+.k9-printed {
+  max-height: 14rem; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 10px;
+  background: color-mix(in oklch, var(--background) 70%, transparent); border: 1px solid var(--k9-line);
+  font: 12px/1.5 var(--font-mono, ui-monospace), ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.k9-printed[hidden] { display: none; }
+/* A card: P9's sandboxed frame fills the rest of the tile and scrolls inside. */
+.k9-cardbox { display: flex; flex-direction: column; min-height: 120px; margin: 0 -6px -4px; }
+.k9-frame { flex: 1; width: 100%; min-height: 120px; border: 0; border-radius: 12px; background: transparent; color-scheme: light; }
+:root.dark .k9-frame { color-scheme: dark; }
+.k9-editing .k9-frame { pointer-events: none; } /* arranging: the frame must not swallow the drag */
+/* A button's run panel: its inputs, Run, Close, and the output as it comes. */
+.k9-run {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px;
+  border: 1px solid color-mix(in oklch, var(--primary) 30%, var(--border)); background: color-mix(in oklch, var(--background) 55%, var(--card));
+}
+.k9-run-title { margin: 0; font-size: 13.5px; font-weight: 600; }
+.k9-run .k9-note { margin: 0; }
+.k9-run label { display: flex; flex-direction: column; gap: 5px; color: var(--muted-foreground); font-size: 12.5px; }
+.k9-run .k9-input { width: 100%; border-radius: 10px; }
+.k9-run-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---- Edit layout */
+.k9-hide {
+  position: absolute; top: 13px; right: 13px; display: none; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--k9-line); border-radius: 10px; background: var(--card); color: var(--muted-foreground); cursor: pointer;
+}
+.k9-hide:hover { background: var(--accent); color: var(--foreground); }
+.k9-editing .k9-hide { display: grid; }
+.k9-editing .k9-hide { right: 51px; }
+/* Edit layout = arrange mode: the whole tile is the drag handle, so links stop being links and text can't be selected. */
+.k9-editing .k9-head { padding-right: 80px; }
+.k9-editing .grid-stack-item > .grid-stack-item-content { cursor: grab; user-select: none; -webkit-user-select: none; }
+.k9-editing .grid-stack-item-content a { pointer-events: none; }
+.k9-editing .grid-stack-item > .grid-stack-item-content { border-color: color-mix(in oklch, var(--foreground) 18%, var(--border)); }
+.k9-editing .grid-stack-item:focus-visible { outline: none; }
+.k9-editing .grid-stack-item:focus-visible > .grid-stack-item-content { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-grid .ui-draggable-dragging > .grid-stack-item-content { cursor: grabbing; }
+
+/* A dot at every cell corner: the grid the tiles snap to. */
+.k9-grid.k9-editing {
+  background-image: radial-gradient(circle, color-mix(in oklch, var(--muted-foreground) 45%, transparent) 1.2px, transparent 1.7px);
+  background-size: var(--k9-cw, 8.333%) var(--k9-ch, 64px);
+  background-position: calc(var(--k9-cw, 0px) / -2) calc(var(--k9-ch, 0px) / -2);
+}
+.k9-moving .grid-stack-item:not(.ui-draggable-dragging, .ui-resizable-resizing, .grid-stack-placeholder) > .grid-stack-item-content { opacity: 0.72; }
+.k9-grid .ui-draggable-dragging > .grid-stack-item-content,
+.k9-grid .ui-resizable-resizing > .grid-stack-item-content {
+  opacity: 1; box-shadow: inset 0 1px 0 color-mix(in oklch, var(--foreground) 9%, transparent), 0 28px 50px -20px rgb(0 0 0 / 0.75);
+  border-color: color-mix(in oklch, var(--primary) 55%, var(--border));
+}
+.k9-grid .grid-stack-placeholder > .placeholder-content {
+  border: 2px dotted color-mix(in oklch, var(--primary) 70%, transparent); border-radius: var(--k9-r);
+  background: color-mix(in oklch, var(--primary) 7%, transparent);
+}
+
+/* Snap guides (guides.mjs): dotted lines along the moving tile's edges, accent where they meet another tile's edge. */
+.k9-guides { position: absolute; inset: 0; z-index: 10001; pointer-events: none; }
+.k9-guide { position: absolute; --c: color-mix(in oklch, var(--muted-foreground) 60%, transparent); --d: 1.1px; }
+.k9-guide.is-match { --c: var(--primary); --d: 1.5px; }
+.k9-guide-v { top: 0; bottom: 0; width: 4px; margin-left: -2px; background: radial-gradient(circle, var(--c) var(--d), transparent calc(var(--d) + 0.5px)) 0 0 / 4px 8px repeat-y; }
+.k9-guide-h { left: 0; right: 0; height: 4px; margin-top: -2px; background: radial-gradient(circle, var(--c) var(--d), transparent calc(var(--d) + 0.5px)) 0 0 / 8px 4px repeat-x; }
+.k9-size {
+  position: absolute; transform: translate(calc(-100% - 14px), calc(-100% - 14px)); padding: 4px 10px; border-radius: 999px;
+  background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 650;
+  font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 6px 16px -6px rgb(0 0 0 / 0.6);
+}
+
+/* Resize: a grip on every corner and a short bar mid-edge, shown on hover in Edit layout. */
+.k9-grid .grid-stack-item > .ui-resizable-handle { background: none; transform: none; }
+.k9-grid .grid-stack-item > :is(.ui-resizable-ne, .ui-resizable-nw, .ui-resizable-se, .ui-resizable-sw) { width: 24px; height: 24px; }
+.k9-grid .grid-stack-item > .ui-resizable-handle::after {
+  content: ""; position: absolute; border-radius: 4px; background: color-mix(in oklch, var(--primary) 75%, transparent);
+  opacity: 0; transition: opacity 150ms ease-out;
+}
+.k9-grid .grid-stack-item:hover > .ui-resizable-handle::after, .k9-grid .ui-resizable-resizing > .ui-resizable-handle::after { opacity: 1; }
+.k9-grid .grid-stack-item > :is(.ui-resizable-e, .ui-resizable-w)::after { top: 50%; width: 4px; height: 28px; margin-top: -14px; left: 3px; }
+.k9-grid .grid-stack-item > :is(.ui-resizable-n, .ui-resizable-s)::after { left: 50%; height: 4px; width: 28px; margin-left: -14px; top: 3px; }
+.k9-grid .grid-stack-item > :is(.ui-resizable-ne, .ui-resizable-nw, .ui-resizable-se, .ui-resizable-sw)::after {
+  inset: 5px; background: none; border: 0 solid color-mix(in oklch, var(--primary) 80%, transparent); border-radius: 0;
+}
+.k9-grid .grid-stack-item > .ui-resizable-se::after { border-width: 0 3px 3px 0; border-bottom-right-radius: 9px; }
+.k9-grid .grid-stack-item > .ui-resizable-sw::after { border-width: 0 0 3px 3px; border-bottom-left-radius: 9px; }
+.k9-grid .grid-stack-item > .ui-resizable-ne::after { border-width: 3px 3px 0 0; border-top-right-radius: 9px; }
+.k9-grid .grid-stack-item > .ui-resizable-nw::after { border-width: 3px 0 0 3px; border-top-left-radius: 9px; }
+
+/* ---- The tile menu (menu.mjs): right-click, Menu key / Shift+F10, long press, or the tile's ⋯ button */
+.k9-more {
+  position: absolute; top: 13px; right: 13px; z-index: 2; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--k9-line); border-radius: 10px; background: var(--card); color: var(--muted-foreground); cursor: pointer;
+  opacity: 0; transition: opacity 150ms ease-out, background-color 150ms ease-out, color 150ms ease-out;
+}
+.k9-more:hover, .k9-more[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
+.k9-grid .grid-stack-item:hover .k9-more, .k9-grid .grid-stack-item:focus-within .k9-more, .k9-editing .k9-more { opacity: 1; }
+.k9-menu {
+  position: fixed; z-index: 10050; min-width: 230px; max-width: min(320px, calc(100vw - 16px)); overflow-y: auto; padding: 6px;
+  border: 1px solid var(--k9-line); border-radius: calc(var(--radius, 12px) + 2px); background: var(--popover, var(--card));
+  color: var(--popover-foreground, var(--foreground)); box-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.65); font-size: 13.5px;
+}
+.k9-menu:focus { outline: none; }
+.k9-menu-item {
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 8px; cursor: pointer; user-select: none;
+}
+.k9-root .k9-menu-item:focus-visible, .k9-menu-item:focus { outline: none; background: var(--accent); color: var(--accent-foreground, var(--foreground)); }
+.k9-menu-item[aria-disabled="true"] { color: var(--muted-foreground); cursor: default; }
+.k9-menu-item[aria-disabled="true"] .k9-menu-label { opacity: 0.7; }
+.k9-menu-item.is-danger { color: var(--destructive); }
+.k9-menu-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted-foreground); }
+.k9-menu-ico .k9-svg { width: 16px; height: 16px; }
+.k9-menu-item.is-danger .k9-menu-ico { color: inherit; }
+.k9-menu-item[aria-checked="true"] .k9-menu-ico { color: var(--primary); }
+.k9-menu-label { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 0; line-height: 1.3; }
+.k9-menu-hint { flex: none; margin-left: 12px; color: var(--muted-foreground); font-size: 12px; }
+.k9-menu-head { padding: 8px 10px 4px; color: var(--muted-foreground); font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.k9-menu-sep { height: 1px; margin: 5px 4px; background: var(--k9-line); }
+
+/* ---- Tile views (views.mjs, design round 4): Minimal = one line, Expanded = as tall as its content */
+.k9-grid .grid-stack-item[data-view="min"] > .grid-stack-item-content {
+  flex-direction: row; align-items: center; gap: 0; padding: 0 6px 0 8px; overflow: hidden;
+}
+.k9-grid .grid-stack-item[data-view="min"] > .grid-stack-item-content > .k9-min { flex: 1 1 auto; }
+.k9-min { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; height: 100%; cursor: pointer; }
+.k9-editing .k9-min { cursor: inherit; }
+.k9-min-open {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 60%; min-height: 32px; padding: 0 6px 0 0;
+  border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.k9-min-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-min-open .k9-icon { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
+.k9-min-open b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.k9-min-sum {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.k9-min > .k9-lvl { margin-left: 4px; }
+/* A card's own one line: its frame fills the rest of the row. */
+.k9-min > .k9-cardbox { flex: 1 1 auto; min-height: 0; height: 100%; margin: 0; }
+.k9-min > .k9-cardbox > .k9-frame { min-height: 0; height: 100%; border-radius: 8px; }
+.k9-min > .k9-cardbox:not(.k9-min-on) { visibility: hidden; } /* a card with no Minimal line of its own: K9's line only */
+/* Something needs you: a tinted border (as in the mockup), so a row of Minimal tiles still shows it. */
+.k9-grid .grid-stack-item[data-view="min"]:has(.k9-lvl[data-l="warn"]) > .grid-stack-item-content { border-color: color-mix(in oklch, var(--warning, oklch(0.8 0.15 80)) 55%, var(--k9-line)); }
+.k9-grid .grid-stack-item[data-view="min"]:has(.k9-lvl[data-l="bad"]) > .grid-stack-item-content { border-color: color-mix(in oklch, var(--destructive) 55%, var(--k9-line)); }
+/* The tile's buttons sit over the line's end, shown on hover or focus. */
+.k9-grid .grid-stack-item[data-view="min"] .k9-more,
+.k9-grid .grid-stack-item[data-view="min"] .k9-hide { top: 50%; transform: translateY(-50%); width: 28px; height: 28px; right: 6px; }
+.k9-editing .grid-stack-item[data-view="min"] .k9-hide { right: 38px; }
+.k9-grid .grid-stack-item[data-view="min"] .k9-more { box-shadow: -14px 0 10px -2px var(--card); }
+.k9-editing .grid-stack-item[data-view="min"] .k9-head { padding-right: 0; }
+/* Expanded: the frame takes the height the card says it needs; the tile grows to fit. */
+.k9-grid .grid-stack-item[data-view="exp"] .k9-frame { min-height: 120px; }
+
+/* The peek: a Minimal tile's Normal view over the board. */
+.k9-peek {
+  position: fixed; z-index: 10040; display: flex; flex-direction: column;
+  border: 1px solid var(--k9-line); border-radius: var(--k9-r); background: var(--popover, var(--card));
+  color: var(--popover-foreground, var(--foreground)); box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.7);
+}
+.k9-peek:focus { outline: none; }
+.k9-peek:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-peek-box {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  overflow: hidden auto; scrollbar-width: thin;
+}
+.k9-peek-box > * { flex: none; }
+.k9-peek-box > .k9-head { padding-right: 40px; } /* room for the close button, nothing else gives it up */
+.k9-peek-box > .k9-body, .k9-peek-box > .k9-cardbox { flex: 1 1 auto; min-height: 0; }
+.k9-veil { position: fixed; inset: 0; z-index: 10039; background: rgb(0 0 0 / 0.72); backdrop-filter: blur(3px); }
+/* In the pop-up the content keeps its own height: the backup button sits right under the form, not at the screen's foot. */
+.k9-peek.is-form .k9-peek-box > .k9-body, .k9-peek.is-form .k9-peek-box > .k9-cardbox { flex: none; }
+.k9-peek.is-form .k9-chips { margin-top: 0; }
+.k9-peek.is-modal {
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: var(--k9-pw, min(560px, calc(100vw - 32px))); height: var(--k9-ph, auto); max-height: min(86vh, 760px);
+  overscroll-behavior: contain;
+}
+.k9-toast {
+  position: fixed; z-index: 10060; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); margin: 0;
+  padding: 10px 16px; border: 1px solid var(--k9-line); border-radius: 999px; background: var(--popover, var(--card));
+  color: var(--popover-foreground, var(--foreground)); font-size: 13.5px; box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.6);
+}
+.k9-toast[hidden] { display: none; }
+.k9-peek-close {
+  position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--k9-line); border-radius: 10px; background: var(--card); color: var(--muted-foreground); cursor: pointer;
+}
+.k9-peek-close:hover { background: var(--accent); color: var(--foreground); }
+.k9-peek-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-peek-close .k9-svg { width: 16px; height: 16px; }
+
+/* A section's view switch: Minimal / Normal / Expanded for every tile in it. */
+.k9-viewsw { order: 3; display: inline-flex; flex: none; gap: 2px; margin-left: 8px; padding: 2px; border: 1px solid var(--k9-line); border-radius: 999px; }
+.k9-viewsw-btn {
+  min-height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
+  color: var(--muted-foreground); font: inherit; font-size: 12px; cursor: pointer;
+}
+.k9-viewsw-btn:hover { color: var(--foreground); }
+.k9-viewsw-btn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 18%, var(--card)); color: var(--foreground); }
+.k9-viewsw-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* ---- States */
+.k9-note { margin: 12px 6px; color: var(--muted-foreground); }
+.k9-error { margin: 24px; padding: 14px 16px; border: 1px solid var(--destructive, var(--border)); border-radius: var(--k9-r); }
+.k9-error p { margin: 0 0 10px; }
+
+@media (max-width: 699px) {
+  .k9-root { padding: 14px 10px 40px; }
+  [data-k9="edit"] { display: none; }
+  .k9-pill, .k9-action, .k9-input { min-height: 44px; }
+  .k9-link, .k9-rows .k9-link, .k9-slots li, .k9-chip { min-height: 44px; }
+  .k9-info { width: 44px; height: 44px; margin: -8px -8px -8px -12px; }
+  .k9-band-head { flex-wrap: wrap; }
+  .k9-viewsw { margin-left: 0; }
+}
+@media (pointer: coarse) {
+  .k9-pill, .k9-action, .k9-input, .k9-link, .k9-rows .k9-link, .k9-chip { min-height: 44px; }
+  .k9-hide, .k9-info, .k9-band-btn, .k9-more { width: 44px; height: 44px; }
+  .k9-more { opacity: 1; top: 8px; right: 8px; }
+  .k9-editing .k9-hide { right: 58px; }
+  .k9-menu-item { min-height: 44px; }
+  .k9-band-fold { min-height: 44px; }
+  .k9-viewsw-btn { min-height: 44px; padding: 0 12px; }
+  .k9-peek-close { width: 44px; height: 44px; top: 6px; right: 6px; }
+  .k9-grid .grid-stack-item[data-view="min"] .k9-more { opacity: 1; }
+  .k9-grid .grid-stack-item[data-view="min"] .k9-more,
+  .k9-grid .grid-stack-item[data-view="min"] .k9-hide { width: 44px; height: 44px; right: 2px; }
+  .k9-editing .grid-stack-item[data-view="min"] .k9-hide { right: 50px; }
+}
+@media (prefers-reduced-motion: reduce) { .k9-root * { transition: none !important; } }
+
+/* ---- Round 5a: Waiting on you by project (rows open the side panel) and Apps and pages (rows open straight away) */
+.k9-wrow {
+  display: flex; align-items: center; gap: 10px; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 4px 8px;
+  border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+.k9-wrow:hover, .k9-wrow[aria-expanded="true"] { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.k9-rows li:has(> .k9-wrow) { padding: 0; }
+.k9-wrow-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.k9-wrow-t > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k9-apps-rows li:has(> .k9-apps-side) { gap: 2px; }
+.k9-apps-rows li:has(> .k9-apps-side) > .k9-wrow { flex: 1; width: auto; min-width: 0; margin-right: 0; }
+.k9-apps-side { flex: none; display: flex; gap: 2px; }
+.k9-apps-btn {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none;
+  color: var(--muted-foreground); cursor: pointer;
+}
+.k9-apps-btn[hidden] { display: none; }
+.k9-apps-btn .k9-svg { width: 16px; height: 16px; }
+.k9-apps-btn:hover { background: var(--accent); color: var(--foreground); }
+.k9-apps-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (max-width: 700px), (pointer: coarse) { .k9-apps-btn { width: 44px; height: 44px; } }
+.k9-wrow-i { flex: none; display: grid; place-items: center; width: 22px; color: var(--muted-foreground); }
+.k9-old { color: var(--destructive); }
+.k9-wait-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin: 0; }
+.k9-wait-foot > .k9-note { margin: 0; font-size: 12.5px; }
+.k9-wait-rec { flex: none; }
+/* Your record (phase 8): two plain bars, fast to slow. Each part's flex is its count; the words above say the numbers. */
+.k9-rec { display: grid; gap: 10px; font-size: 14px; }
+.k9-rec p { margin: 0; }
+.k9-rec-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.k9-rec-bar .is-fast { background: var(--success, var(--primary)); }
+.k9-rec-bar .is-mid { background: var(--primary); }
+.k9-rec-bar .is-slow { background: var(--destructive); }
+.k9-wait-msg, .k9-apps-msg { margin: 0; }
+.k9-wait-msg:empty, .k9-apps-msg:empty { display: none; }
+.k9-wait-msg .k9-action { margin-left: 8px; }
+.k9-apps-msg .k9-note { margin: 0 0 6px; }
+.k9-apps-ask { display: flex; gap: 8px; flex-wrap: wrap; }
+.k9-bad { color: var(--destructive); }
+.k9-input-num { width: 6rem; text-align: center; }
+
+.k9-side-veil { position: fixed; inset: 0; z-index: 10049; background: rgb(0 0 0 / 0.45); }
+.k9-side {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 10050; width: min(460px, 100vw); box-sizing: border-box; overflow: auto;
+  display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 24px;
+  background: var(--card); color: var(--card-foreground, var(--foreground)); border-left: 1px solid var(--k9-line);
+  box-shadow: -24px 0 60px -30px rgb(0 0 0 / 0.8); animation: k9-side-in 180ms ease-out;
+}
+.k9-side:focus { outline: none; }
+@keyframes k9-side-in { from { transform: translateX(40px); opacity: 0; } }
+.k9-side-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted-foreground); }
+.k9-side-navb { display: flex; gap: 2px; }
+.k9-iconbtn {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px;
+  background: none; color: var(--muted-foreground); cursor: pointer;
+}
+.k9-iconbtn:hover { background: var(--accent); color: var(--foreground); }
+.k9-side-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.k9-side-from { margin: -6px 0 0; font-size: 12.5px; color: var(--muted-foreground); }
+.k9-side-h { margin: 6px 0 -4px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+.k9-side-h.is-old { color: var(--destructive); }
+.k9-q { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--k9-line); border-radius: 12px; }
+.k9-q.is-due { border-color: color-mix(in oklch, var(--destructive) 55%, var(--k9-line)); }
+.k9-q.is-decided, .k9-q.is-saved { border-color: color-mix(in oklch, var(--success, var(--primary)) 50%, var(--k9-line)); }
+.k9-q-h { display: flex; justify-content: space-between; gap: 10px; font-size: 14.5px; }
+.k9-q-h b { font-weight: 600; overflow-wrap: anywhere; }
+.k9-q-h small { flex: none; font-size: 12px; color: var(--muted-foreground); }
+.k9-q-h small.k9-old { color: var(--destructive); }
+.k9-q-file { margin: -4px 0 0; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.k9-q-ans {
+  box-sizing: border-box; width: 100%; min-height: 64px; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--input, var(--border)); border-radius: 10px; background: var(--background); color: var(--foreground);
+  font: inherit; font-size: 14px; line-height: 1.45;
+}
+.k9-q-ans:disabled { opacity: 0.45; }
+.k9-q-dec { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.k9-or { font-size: 12px; color: var(--muted-foreground); }
+.k9-side .k9-action { min-height: 44px; }
+.k9-q-dec .k9-action[aria-pressed="true"] {
+  background: color-mix(in oklch, var(--success, var(--primary)) 22%, var(--card)); border-color: var(--success, var(--primary));
+}
+.k9-q-st { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--success, var(--primary)); }
+.k9-q-st.is-bad { color: var(--destructive); }
+.k9-side-via { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--k9-line); border-radius: 12px; }
+.k9-side-via legend { padding: 0 4px; font-size: 12px; color: var(--muted-foreground); }
+.k9-side-via label { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.k9-side-via input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--primary); }
+.k9-side-via small { display: block; font-size: 12px; color: var(--muted-foreground); }
+.k9-side-save { position: sticky; bottom: -24px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 0; background: var(--card); box-shadow: -24px 0 0 var(--card), 24px 0 0 var(--card); } /* Save always in reach on a long list; shadows (not margins) widen the band, so nothing scrolls sideways */
+.k9-q-dec .k9-action[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 22%, var(--card)); }
+.k9-q-dec .k9-action[aria-pressed="true"]::before { content: '✓'; margin-right: 2px; }
+.k9-side-left { font-size: 12.5px; color: var(--muted-foreground); }
+.k9-side-err { margin: -4px 0 0; }
+@media (prefers-reduced-motion: reduce) { .k9-side { animation: none; } }
+/* A section's Quick note (P9's noteCreate) and its folders (round 5a fix). Drop a text file on the form to add it. */
+.k9-qn { display: grid; gap: 6px; padding: 10px; margin: 0 -2px; border: 1px dashed transparent; border-radius: 12px; transition: border-color 150ms ease-out, background-color 150ms ease-out; }
+.k9-qn.is-drop { border-color: color-mix(in oklch, var(--primary) 60%, transparent); background: color-mix(in oklch, var(--primary) 6%, transparent); }
+.k9-qn-l { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.k9-qn-in {
+  box-sizing: border-box; width: 100%; min-height: 36px; padding: 7px 10px;
+  border: 1px solid var(--input, var(--border)); border-radius: 10px; background: var(--background); color: var(--foreground);
+  font: inherit; font-size: 14px; line-height: 1.45;
+}
+textarea.k9-qn-in { min-height: 84px; resize: vertical; }
+.k9-qn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.k9-qn-file { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.k9-qn-file .k9-svg { width: 15px; height: 15px; }
+.k9-qn-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.k9-qn-file:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+.k9-qn-say { margin: 0; }
+.k9-folders li { flex-direction: column; align-items: stretch; gap: 0; }
+.k9-wrow[data-k9s="folder"] .k9-svg { color: var(--primary); }
+.k9-fold-list { padding: 4px 0 8px 34px; }
+.k9-fold-files { margin: 0; padding: 0; list-style: none; }
+.k9-fold-files li { min-height: 0; padding: 0; border: 0; }
+.k9-fold-file {
+  display: block; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: none;
+  color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.k9-fold-file:hover { background: var(--accent); }
+.k9-fold-file.is-plain { cursor: default; color: var(--muted-foreground); line-height: 24px; }
+.k9-fold-file.is-plain:hover { background: none; }
+.k9-fold-files li:has(.k9-fold-arch) { flex-direction: row; align-items: center; gap: 2px; }
+.k9-fold-files li:has(.k9-fold-arch) .k9-fold-file { flex: 1; min-width: 0; }
+.k9-fold-arch {
+  flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none;
+  color: var(--muted-foreground); cursor: pointer;
+}
+.k9-fold-arch .k9-svg { width: 15px; height: 15px; }
+.k9-fold-arch:hover { background: var(--accent); color: var(--foreground); }
+.k9-fold-arch:focus-visible, .k9-fold-file:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.k9-fold-say { margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.k9-fold-undo { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 700px), (pointer: coarse) { .k9-fold-arch { width: 44px; height: 44px; } .k9-fold-file { min-height: 44px; } }
+.k9-fold-read { display: grid; gap: 6px; }
+.k9-fold-read .k9-action { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.k9-fold-name { margin: 0; font-size: 13px; font-weight: 600; }
+.k9-fold-text { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--background); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Phone: the panel is the whole screen, the page behind it stays put, and boxes are 16px, the smallest text a phone browser does not zoom in on when a box gets focus. */
+.k9-side { overscroll-behavior: contain; }
+@media (max-width: 700px), (pointer: coarse) {
+  html.k9-side-open, html.k9-side-open body { overflow: hidden; }
+  html.k9-modal-open, html.k9-modal-open body { overflow: hidden; }
+  .k9-peek.is-modal { left: 0; top: 0; transform: none; width: 100vw; height: 100dvh; max-height: none; border-radius: 0; border: 0; }
+  .k9-q-ans, .k9-input-num, .k9-qn-in, .k9-run .k9-input, .k9-set-form .k9-input { font-size: 16px; }
+  .k9-set-check { min-height: 44px; }
+  .k9-qn-bar .k9-action, .k9-fold-file { min-height: 44px; }
+}
+@media (max-width: 700px) {
+  .k9-side {
+    width: 100%; height: 100dvh; border-left: 0; box-shadow: none; animation-name: k9-side-up;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  }
+  .k9-q { padding: 10px; }
+}
+@keyframes k9-side-up { from { transform: translateY(24px); opacity: 0; } }
+/* To-do rows (phase 8): open = an empty circle; Done = the circle fills, the line is struck and muted; Snoozed = dimmed,
+   a clock in place of the circle and a dashed "snoozed" chip. Three looks that differ without colour alone. */
+.k9-todos + .k9-todos, .k9-todos + .k9-rows, .k9-qn + .k9-todos { margin-top: 10px; }
+.k9-todo-h { margin: 0; font-size: 13px; font-weight: 600; outline: none; }
+.k9-todo-n { margin: 0 0 2px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.k9-rows .k9-todo-row { padding: 0; gap: 4px; }
+.k9-todo-t { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; padding: 6px 0; }
+.k9-tick, .k9-todo-act {
+  flex: none; display: grid; place-items: center; min-width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 10px;
+  background: none; color: var(--muted-foreground); cursor: pointer;
+}
+.k9-tick .k9-svg { width: 20px; height: 20px; padding: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; color: var(--muted-foreground); stroke: transparent; }
+.k9-tick:hover .k9-svg { stroke: currentColor; }
+.k9-tick[aria-pressed="true"] .k9-svg { background: var(--success, var(--primary)); box-shadow: none; stroke: var(--background); }
+.k9-todo-act:hover, .k9-tick:hover { background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); }
+.k9-tick:focus-visible, .k9-todo-act:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
+.k9-tick:disabled, .k9-todo-act:disabled { cursor: default; opacity: .5; }
+.k9-todo-act.is-word { padding: 0 12px; font: inherit; font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--k9-line); border-radius: 999px; height: 44px; border: 6px solid transparent; background-clip: padding-box; }
+.k9-todo-row[data-state="done"] .k9-todo-t { color: var(--muted-foreground); text-decoration: line-through; }
+.k9-todo-row[data-state="snoozed"] .k9-todo-t { opacity: .7; }
+.k9-todo-i { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--primary); }
+.k9-todo-i .k9-svg { width: 18px; height: 18px; }
+.k9-todo-row[data-state="snoozed"] em { box-shadow: none; border: 1px dashed currentColor; color: var(--primary); opacity: .85; }
+.k9-todo-more summary { display: flex; align-items: center; gap: 6px; min-height: 36px; color: var(--muted-foreground); font-size: 12.5px; cursor: pointer; border-top: 1px solid var(--k9-line); }
+.k9-todo-more summary small { font-variant-numeric: tabular-nums; }
+.k9-todo-say { margin: 6px 0 0; font-size: 12.5px; }
+.k9-todo-say:empty { display: none; }
+.k9-todo-say .k9-todo-act { display: inline-grid; margin-left: 6px; vertical-align: middle; }
+
+/* Waiting: the question itself above its answer box (audit A07) */
+.k9-q-ask { margin: .25rem 0; font-weight: 600; }
+.k9-q-body { margin: .25rem 0 .5rem; font-size: .85em; }
+.k9-q-body summary { cursor: pointer; color: var(--muted-foreground); min-height: 24px; }
+.k9-q-body pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; font: inherit; margin: .25rem 0 0; }

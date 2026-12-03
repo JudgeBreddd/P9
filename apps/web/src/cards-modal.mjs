@@ -42,7 +42,7 @@ function drawPet(cv) {
 }
 // ponytail: one 125 ms timer redraws every pet and re-finds the chat panes (they are re-rendered often); fine for a few pets.
 function tickPets() {
-  const f = outer.settings.pet[outer.S.focus], glyph = outer.IND.glyphs[outer.IND.frame % outer.IND.glyphs.length];
+  const f = outer.settings.pet[outer.S.focus] ?? outer.settings.pet.mission, glyph = outer.IND.glyphs[outer.IND.frame % outer.IND.glyphs.length];
   if (!outer.$('#agentInd').hidden) outer.$('#indGlyph').textContent = glyph;
   document.querySelectorAll('.working .glyph').forEach(g => { g.textContent = glyph; });
   document.querySelectorAll('#chats .pane, #mdlBody .pane').forEach(p => {
