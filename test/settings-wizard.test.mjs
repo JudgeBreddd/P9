@@ -465,6 +465,8 @@ test('Setup wizard: the chunk missing shows Reload, the tour still starts on clo
   // first run again and reload, and the wizard opens with the block surely live. What a P9 update took away under
   // an open window looks like to the import, without touching the files every other instance reads.
   await page.route('**/_astro/' + built[0], (route) => route.abort());
+  // Wait for the first page's own first start to write its marker, or it could write it again after the clear below.
+  await page.waitForFunction(() => localStorage.getItem('p9-walked'), null, { timeout: 20000 });
   await page.evaluate(() => localStorage.removeItem('p9-walked'));
   await page.reload();
   await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
@@ -490,6 +492,8 @@ test('Setup wizard: the chunk missing shows Reload, the tour still starts on clo
   t.after(async () => { await Promise.race([second.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); secondProc.kill(); });
   const secondPage = await second.firstWindow();
   await secondPage.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  // A drawn wizard step: every step's footer has Skip or Close, and the fallback dialog has neither.
+  await secondPage.locator('#welFoot [data-act="skip"], #welFoot [data-act="close"]').first().waitFor({ timeout: 20000 });
   assert.doesNotMatch(await secondPage.locator('#welBody').innerText(), /setup wizard could not load/, 'the second instance loads the real wizard');
   assert.notDeepEqual(await secondPage.locator('#welFoot button').allTextContents(), ['Reload', 'Try again'], 'a real wizard step, not the missing-chunk dialog');
   console.log('PASS wizard chunk missing: Reload shown, the tour still starts on close, and a second instance gets the real wizard');
