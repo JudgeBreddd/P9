@@ -142,12 +142,33 @@ export default function NextApp() {
   }, [store])
 
   const isDesktop = useMediaQuery("(min-width: 48rem)")
-  const [sidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
+  const isWide = useMediaQuery("(min-width: 64rem)")
+  const [sidebarWidth, setSidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | "right" | null>(null)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
   const [stackFits, setStackFits] = React.useState(true)
   const floatStack = isDesktop && stackFits
   // A drawer exists only in the mode that needs it, so widening the window can never leave one open over its desktop twin
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const m = /^Digit([1-9])$/.exec(e.code)
+      if (!m || e.shiftKey || (e.ctrlKey && e.altKey)) return
+      const st = store.getState()
+      if (e.altKey && !e.metaKey) {
+        const macro = st.macros.find((x: { shortcut: string }) => x.shortcut.replace(/\s+/g, "") === `Alt${m[1]}`)
+        if (!macro) return
+        e.preventDefault()
+        store.toggleMacro(macro.id)
+      } else if (e.ctrlKey || e.metaKey) {
+        const model = st.models.find((x: { shortcut: string }) => x.shortcut === `Ctrl+${m[1]}`)
+        if (!model) return
+        e.preventDefault()
+        store.setModelConfig({ modelId: model.id, agentId: model.agentId })
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [store])
   const drawerOpen = (mobileDrawer === "nav" && !isDesktop) || (mobileDrawer === "right" && !floatStack)
   React.useEffect(() => {
     if (mobileDrawer && !drawerOpen) setMobileDrawer(null)
@@ -182,7 +203,9 @@ export default function NextApp() {
   const chats = snap.chats as ChatThread[]
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
-  const hasRightPanel = showMacros || showFiles || showArtifacts || showWorkspace
+  // One switch hides or restores the whole stack; the per-card flags keep what it holds
+  const [stackOpen, setStackOpen] = React.useState(true)
+  const hasRightPanel = stackOpen && (showMacros || showFiles || showArtifacts || showWorkspace)
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
@@ -276,7 +299,8 @@ export default function NextApp() {
     }, 240)
   }, [hasRightPanel, computeSteadyColumn])
 
-  const q = searchQuery.trim().toLowerCase()
+  // The search field shows from 64rem; below it no hidden filter may keep hiding chats
+  const q = isWide ? searchQuery.trim().toLowerCase() : ""
   const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
   const matchesProject = (c: ChatThread) =>
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
@@ -290,7 +314,7 @@ export default function NextApp() {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
     store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
-    setDraft("")
+    patchDraft(() => ({ text: "", chips: [] }))
     store.sendMessage(
       activeChat.id,
       "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
@@ -784,6 +808,7 @@ export default function NextApp() {
                     aria-label="Attach file"
                     onClick={() => {
                       setShowFiles(true)
+                      setStackOpen(true)
                       if (!floatStack) setMobileDrawer("right")
                     }}
                     className="size-7 text-muted-foreground hover:text-foreground"
@@ -853,7 +878,7 @@ export default function NextApp() {
           variant="ghost"
           size="icon-sm"
           aria-label="Toggle side cards"
-          aria-pressed={floatStack ? showMacros || showWorkspace : drawerOpen}
+          aria-pressed={floatStack ? hasRightPanel : drawerOpen}
           onClick={() => {
             if (!floatStack) {
               setShowMacros(true)
@@ -861,9 +886,12 @@ export default function NextApp() {
               setMobileDrawer((d) => (d === "right" ? null : "right"))
               return
             }
-            const next = !(showMacros || showWorkspace)
-            setShowMacros(next)
-            setShowWorkspace(next)
+            if (hasRightPanel) return setStackOpen(false)
+            setStackOpen(true)
+            if (!(showMacros || showFiles || showArtifacts || showWorkspace)) {
+              setShowMacros(true)
+              setShowWorkspace(true)
+            }
           }}
           className="hidden size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground md:inline-flex"
         >
@@ -881,7 +909,10 @@ export default function NextApp() {
               if (meta?.isUserInteraction) {
                 const panel = sidebarElRef.current?.closest('[data-slot="resizable-panel"]')
                 const w = panel?.getBoundingClientRect().width
-                if (w && w > 0) writeSavedSidebarWidth(w)
+                if (w && w > 0) {
+                  writeSavedSidebarWidth(w)
+                  setSidebarWidth(Math.round(w)) // the panel remounts after a phone-width trip; keep the dragged width
+                }
               }
               computeSteadyColumn()
             }}

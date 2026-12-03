@@ -543,3 +543,70 @@ test('review #683 r2 #14: no old fixture name left in the fake data', async () =
   const src = await (await import('node:fs/promises')).readFile(new URL('../apps/web/src/next/fake-store.mjs', import.meta.url), 'utf8');
   assert.equal(/launchbay/i.test(src), false);
 });
+
+test('review #683 r1b #1: sending clears the chips with the text', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  assert.ok(await page.locator('[data-slot="composer"] [data-slot="tag"]').count() > 0, 'seeded chips present');
+  await box.fill('first message');
+  await box.press('Enter');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="tag"]').count(), 0, 'chips go with the sent message');
+});
+
+test('review #683 r1b #2: the side-card toggle hides and restores the whole stack', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('button[aria-label="Attach file"]');
+  await page.waitForTimeout(200);
+  const toggle = page.locator('button[aria-label="Toggle side cards"]');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'no card left on the right after toggling off');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the stack comes back');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+});
+
+test('review #683 r1b #3: a hidden search field never keeps filtering chats', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const all = await page.locator('[data-slot="sidebar-thread-card"]').count();
+  await page.fill('input[aria-label="Search chats"]', 'Sandbox');
+  await page.waitForTimeout(150);
+  assert.ok(await page.locator('[data-slot="sidebar-thread-card"]').count() < all, 'search filters at 1440');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="sidebar-thread-card"]').count(), all, 'every chat is back once the field is gone');
+});
+
+test('review #683 r1b #4: a dragged sidebar width survives a trip below phone width', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const handle = page.locator('[aria-label="Resize sidebar"]');
+  const hb = await handle.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + 80, hb.y + hb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const dragged = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  const back = (await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width;
+  assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
+});
+
+test('review #683 r1b #5: the advertised Ctrl+N and Alt+N shortcuts work', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const trigger = page.locator('[data-slot="model-menu-trigger"]');
+  const before = await trigger.textContent();
+  await page.keyboard.press('Control+Digit2');
+  await page.waitForTimeout(150);
+  assert.notEqual(await trigger.textContent(), before, 'Ctrl+2 picks Model Balanced');
+  assert.match(await trigger.textContent(), /Balanced/);
+  await page.keyboard.press('Alt+Digit1');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 1, 'Alt+1 runs the first macro');
+});
