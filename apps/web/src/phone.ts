@@ -1078,6 +1078,7 @@ one('#sheetBody').addEventListener('click', async (event) => {
   if (make) {
     if (!navigator.onLine) return;
     const view = document.body.dataset.view, from = openId;
+    linked = true; // the user chose a new chat, so a still-loading initial hash link must not hijack openId
     sheet.close();
     const extra: Json = {
       ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
@@ -1092,6 +1093,7 @@ one('#sheetBody').addEventListener('click', async (event) => {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);
     if (!navigator.onLine) return;
     const view = document.body.dataset.view, from = openId;
+    linked = true;
     sheet.close();
     const existing = askingChat(state.conversations, open.id, open.sprints);
     const made = existing ? { id: existing, error: '' } : await madeChat('claude', { project: open.id });
