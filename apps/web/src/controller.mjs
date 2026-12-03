@@ -28,6 +28,30 @@ import { written, morph, addHalos, sync, attrs, setHTML } from './morph.mjs'; //
 // The admin password window (shell-start.ts, row I2), for row 61 on a remote.
 let adminAsk = null;
 export function mountShell({ askAdmin } = {}) {
+// The sample data lives in the test folder and never ships (sample data is never part of the app).
+// Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
+// empty and fill from the daemon (GitHub issue #4: a fresh Windows install showed the sample items, and so did a dead daemon).
+const sampleView = !!window.p9?.sample;
+const M = sampleView ? structuredClone(window.p9.sample) : { sessions: [], history: [], files: [], fileBody: {}, queue: [], notifications: [],
+  apps: [], tools: [], pages: [], scripts: {}, terminal: [], outputs: {}, space: [] };
+// The sample's GET /agents answer, or (review 12) this computer's own catalog over the preload (main.mjs p9:agents), so history
+// replays, a new chat and its first send, and Settings have every agent's modes before GET /agents answers (chat-view.mjs
+// loadAgents replaces them). ponytail: only the modes; a third local agent's name waits for GET /agents (two ship today).
+// Review 13: it counts as the daemon's own catalog (security.mjs CATALOG) only when that daemon is this computer's.
+fillAgents(sampleView ? M.agents : window.p9?.agents?.agents ?? [], sampleView || window.p9?.agents?.local === true);
+const lifetime = new AbortController(), timers = new Set(), observers = [];
+// The Sprint tracker's state (loadSprint): declared up here, as renderMission reads it.
+const SP = { on: false, data: null, error: '', waiting: 0, timer: 0 };
+const addEventListener = (type, listener) => window.addEventListener(type, listener, { signal: lifetime.signal });
+const removeEventListener = (type, listener) => window.removeEventListener(type, listener);
+const setTimeout = (fn, delay) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, delay); timers.add(id); return id; };
+const setInterval = (fn, delay) => { const id = window.setInterval(fn, delay); lifetime.signal.addEventListener('abort', () => window.clearInterval(id)); return id; }; // F7: ends with the view
+const observe = fn => { const observer = new ResizeObserver(fn); observers.push(observer); return observer; };
+const popover = (...args) => createPopover(args[0], args[1], args[2], lifetime.signal);
+DUWOP.init(); shareLook(lifetime.signal);
+
+const $ = s => document.querySelector(s);
+
   // outer: mountShell's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
     get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; }, get cmds() { return cmds; },
@@ -103,29 +127,7 @@ export function mountShell({ askAdmin } = {}) {
   // ~/.ssh/config hosts never saved or used are not asked.
   const SERVER_STATE = { ok: ['ok', 'Connected'], 'server-no-p9': ['warn', 'P9 not running'], 'server-connecting': ['wait', 'Connecting…'], 'server-dropped': ['wait', 'Connecting…'] };
   adminAsk = askAdmin ?? null;
-// The sample data lives in the test folder and never ships (sample data is never part of the app).
-// Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
-// empty and fill from the daemon (GitHub issue #4: a fresh Windows install showed the sample items, and so did a dead daemon).
-const sampleView = !!window.p9?.sample;
-const M = sampleView ? structuredClone(window.p9.sample) : { sessions: [], history: [], files: [], fileBody: {}, queue: [], notifications: [],
-  apps: [], tools: [], pages: [], scripts: {}, terminal: [], outputs: {}, space: [] };
-// The sample's GET /agents answer, or (review 12) this computer's own catalog over the preload (main.mjs p9:agents), so history
-// replays, a new chat and its first send, and Settings have every agent's modes before GET /agents answers (chat-view.mjs
-// loadAgents replaces them). ponytail: only the modes; a third local agent's name waits for GET /agents (two ship today).
-// Review 13: it counts as the daemon's own catalog (security.mjs CATALOG) only when that daemon is this computer's.
-fillAgents(sampleView ? M.agents : window.p9?.agents?.agents ?? [], sampleView || window.p9?.agents?.local === true);
-const lifetime = new AbortController(), timers = new Set(), observers = [];
-// The Sprint tracker's state (loadSprint): declared up here, as renderMission reads it.
-const SP = { on: false, data: null, error: '', waiting: 0, timer: 0 };
-const addEventListener = (type, listener) => window.addEventListener(type, listener, { signal: lifetime.signal });
-const removeEventListener = (type, listener) => window.removeEventListener(type, listener);
-const setTimeout = (fn, delay) => { const id = window.setTimeout(() => { timers.delete(id); fn(); }, delay); timers.add(id); return id; };
-const setInterval = (fn, delay) => { const id = window.setInterval(fn, delay); lifetime.signal.addEventListener('abort', () => window.clearInterval(id)); return id; }; // F7: ends with the view
-const observe = fn => { const observer = new ResizeObserver(fn); observers.push(observer); return observer; };
-const popover = (...args) => createPopover(args[0], args[1], args[2], lifetime.signal);
-DUWOP.init(); shareLook(lifetime.signal);
 
-const $ = s => document.querySelector(s);
 // note 7: every chat starts in Auto mode
 // Each agent's last model, picker and command lists, so a new chat has them before its own session starts.
 // O47: the model and picker lists are the daemon's (GET /chat's lists: what a running agent last reported there, read
