@@ -1024,9 +1024,9 @@ function newChatRows(project?: string) {
 function openNewChatSheet(project?: string, both = false) {
   const name = project ? projectName(project) : '';
   const title = project && !both ? `New chat in ${name || 'Project'}` : 'New chat';
-  openSheet(title, project && both
+  openSheet(title, '<p class="muted" id="newChatNote" role="status" hidden></p>' + (project && both
     ? `<h3 class="sheet-h">In ${escape(name)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
-    : newChatRows(project));
+    : newChatRows(project)));
   const gen = sheetGen;
   if (navigator.onLine) request('/profiles/names').then((body) => {
     if (!sheet.open || gen !== sheetGen) return;
@@ -1064,41 +1064,49 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
     one('#sheetBody').insertAdjacentHTML('beforeend', '<p class="empty">Send to remote is in the desktop app, on a chat that runs on that computer. A chat here is already on the remote.</p>');
   }
 });
+let makingChat = false;
 one('#sheetBody').addEventListener('click', async (event) => {
   const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), projectNew = target.closest<HTMLElement>('[data-project-new]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
   if (pick) { const model = one<HTMLSelectElement>('#model'); model.value = pick.dataset.model!; model.dispatchEvent(new Event('change')); barSig = ''; sheet.close(); render(); }
   if (projectNew?.dataset.projectNew) { openNewChatSheet(projectNew.dataset.projectNew); return; }
   if (make) {
-    if (!navigator.onLine) return;
-    sheet.close();
-    const extra: Json = {
-      ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
-      ...(make.dataset.project ? { project: make.dataset.project } : {}),
-    };
-    const made = await madeChat(agent, extra);
-    if (made) openChat(made);
+    if (!navigator.onLine || makingChat) return;
+    const gen = sheetGen, status = document.getElementById('newChatNote');
+    if (status) { status.textContent = ''; status.hidden = true; }
+    makingChat = true;
+    try {
+      const extra: Json = {
+        ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
+        ...(make.dataset.project ? { project: make.dataset.project } : {}),
+      };
+      const made = await madeChat(agent, extra);
+      if (made.id) { sheet.close(); openChat(made.id); }
+      else if (gen === sheetGen && status) { status.textContent = made.error; status.hidden = false; }
+    } finally { makingChat = false; }
   }
   const ask = target.closest<HTMLElement>('[data-sprint-ask]'), open = projectOpen;
   if (ask && open) {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);
     if (!navigator.onLine) return;
     sheet.close();
-    const chat = askingChat(state.conversations, open.id, open.sprints) ?? await madeChat('claude', { project: open.id });
+    const chat = askingChat(state.conversations, open.id, open.sprints) ?? (await madeChat('claude', { project: open.id })).id;
     if (!chat) return;
     editDraft(chat, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text);
     openChat(chat);
   }
 });
-// A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else null.
-async function madeChat(agent: string, extra: Json) {
-  const result = await mutate('/chat', { provider: agent, ...extra });
-  if (result.status !== 201) return null;
-  // A loosened last pick carries to a new chat only after "don't show again": a plain "Turn on" was for that chat (review #2).
+// A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else the failure reason.
+async function madeChat(agent: string, extra: Json): Promise<{ id?: string; error: string }> {
+  let result: { status: number; body: Record<string, unknown> };
+  try { result = await mutate('/chat', { provider: agent, ...extra }); }
+  catch (error) { return { error: 'Could not start chat: ' + ((error as Error).message || 'network error') }; }
+  if (result.status !== 201) return { error: chatFailed('create', result.body, 0) ?? 'Could not start chat: ' + String(result.body?.detail ?? result.body?.error ?? result.status) };
+  // A loosened last pick carries to a new chat only after "don't show again": a plain "Turn on" was for that chat.
   const last = localStorage.getItem('p9-mode:' + agent);
-  // A mode the catalog does not list (or not read yet) is not carried: it cannot be checked for a warning (CAT-2).
+  // A mode the catalog does not list (or not read yet) is not carried: it cannot be checked for a warning.
   if (last && (modes as Record<string, string[]>)[agent]?.includes(last) && (!(last in LOOSE) || localStorage.getItem('p9-mode-ok:' + last))) startPick.set(String(result.body.conversation), last);
   await loadChat();
-  return String(result.body.conversation);
+  return { id: String(result.body.conversation), error: '' };
 }
 // Mode and Model for the picked chat (the phone could change neither; threat model row 15). An open
 // chat starts at "as set", which sends the mode the daemon last set (its 'mode' event, the lock's too; O246), so a Plan picked

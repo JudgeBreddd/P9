@@ -491,10 +491,20 @@ test('phone: new chat inside a project from the project sheet and from the + she
   // 2. From inside a project chat, the + sheet offers "In <project>" first; its first choice makes a chat in that project.
   await page.click(`#chatList [data-chat="${fromSheet.id}"]`);
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromSheet.id, { timeout: 10000 });
+  if (!process.env.GITHUB_ACTIONS) {
+    console.log('P9_SHOT phone-chat-bar-390 ' + (await page.screenshot()).toString('base64'));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.waitForTimeout(150);
+    console.log('P9_SHOT phone-chat-bar-320 ' + (await page.screenshot()).toString('base64'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+  }
   await page.click('[data-bar="chat"] #newChat');
   await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Site' }).waitFor({ timeout: 5000 });
   await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });
   await page.locator('#sheet[open] [data-profile="custom-a"]:not([data-project])').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-plus-sheet-in-project ' + (await page.screenshot()).toString('base64'));
   await page.locator('#sheet[open] .opt').first().click();
   await until(async () => (await call(server, '/chat')).conversations.length === 2, 'second chat created from + inside project chat');
   const fromPlusInProject = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id);
@@ -526,4 +536,16 @@ test('phone: new chat inside a project from the project sheet and from the + she
     ['Garden', []],
     ['Chats', [plainFromInside.id, plainFromList.id]],
   ])), 'chats grouped under Site and Chats: ' + JSON.stringify(await groups(page)));
+
+  // 4. When POST /chat fails (linked project folder missing), the sheet stays open, shows the daemon reason, and opens no chat.
+  await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-gone'));
+  await page.click(`#chatList [data-project="${site}"]`);
+  await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
+  await page.click(`#sheet[open] [data-project-new="${site}"]`);
+  await page.click(`#sheet[open] [data-new="claude"][data-project="${site}"]`);
+  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder-unavailable/, 'sheet shows the daemon refusal reason');
+  assert.equal(await page.locator('#sheet[open]').count(), 1, 'sheet stays open after failure so the user can pick again');
+  assert.equal(await page.evaluate(() => location.hash), '', 'no chat opened after failure');
+  assert.equal((await call(server, '/chat')).conversations.length, 4, 'no chat was created after failure');
 });
