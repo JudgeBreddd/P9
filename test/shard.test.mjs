@@ -12,7 +12,6 @@ import { root } from './helpers.mjs';
 const BUNDLE = 'test/shell-bundle.test.mjs';
 
 // The `run: |` block of the Linux job's "Tests" step, unindented.
-const QPAT = execFileSync(process.execPath, ['test/shard.mjs', 'pattern'], { cwd: root, encoding: 'utf8' }).trim();
 // C1 (O286), #573 r1 blockers 2 and 3: the quarantined files run one per call, and only those calls skip, by their own entries.
 const QFILES = execFileSync(process.execPath, ['test/shard.mjs', 'quarantine'], { cwd: root, encoding: 'utf8' }).trim().split(' ').filter(Boolean);
 const skipOf = (a) => /--test-skip-pattern=(\S.*?)(?= test\/| --|$)/.exec(a)?.[1] ?? null;
@@ -81,7 +80,8 @@ test('CI runs shell-bundle alone after its shard, and a failure in either part f
   const qfiles = execFileSync(process.execPath, ['test/shard.mjs', 'quarantine'], { cwd: root, encoding: 'utf8' }).trim();
   const q = step({ SHARD: 'quarantine', FAIL: qfiles.split(' ')[0] || BUNDLE, GITHUB_STEP_SUMMARY: summary });
   assert.equal(q.code, 0, `the quarantine shard exits 0 when a quarantined test fails: ${q.out}`);
-  assert.deepEqual(q.calls, qfiles ? [BUNDLE, qfiles] : [BUNDLE]);
-  if (qfiles) assert.ok(q.args[1].includes(`--test-name-pattern=${QPAT}`), q.args[1]);
+  // One call per quarantined file, each with only its own entries' pattern (the workflow's loop), so two or more files work.
+  assert.deepEqual(q.calls, [BUNDLE, ...QFILES]);
+  QFILES.forEach((f, i) => assert.ok(q.args[i + 1].includes(`--test-name-pattern=${execFileSync(process.execPath, ['test/shard.mjs', 'pattern', f], { cwd: root, encoding: 'utf8' }).trim()}`), q.args[i + 1]));
   assert.match(await readFile(summary, 'utf8'), /Quarantined tests \(not blocking\)/);
 });

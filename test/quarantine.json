@@ -4,5 +4,131 @@
     "name": "Floating terminal: dragging the title bar moves it with the cursor and selects nothing; the corner resizes it",
     "row": "O278",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/commands.test.mjs",
+    "name": "Commands in the window: Ctrl K rows show their keys; each key and its row do the same thing; when() hides a row and its key",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/chat.test.mjs",
+    "name": "Stop ends everything the session started, setsid children included, inside 5 s",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/telemetry.test.mjs",
+    "name": "replay after a restart never records a turn twice: in process, and through the daemon's own start (main.mjs)",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/remote.test.mjs",
+    "name": "Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/auto-archive.test.mjs",
+    "name": "O302: a paused sprint and a report with no verdict keep their chats; the owner's message brings a chat the check archived back; the daemon keeps the last check for a window that was closed",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/remote-switcher.test.mjs",
+    "name": "O248 the switcher opens at once on a remote over a slow link",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/settings-chats.test.mjs",
+    "name": "Settings > Chats (O302): Archive unused chats after is read from P9 and saved to it; a check the window missed and the save's own each get one Notification Center line, no toast, and neither is said again",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/settings-chats.test.mjs",
+    "name": "Models and slash commands: the Model pill lists the agent's own models, typing / lists its commands, a picked model reaches the agent",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/daemon-version.test.mjs",
+    "name": "O135: a daemon of another version is named in the status bar, with where it runs from",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/next-chat-layout.test.mjs",
+    "name": "review #683 r1 #10: phone drawer traps focus and closes on Escape",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/next-chat-layout.test.mjs",
+    "name": "review #683 r2 #18: widening the window closes the drawer its floating twin replaces",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/next-chat-layout.test.mjs",
+    "name": "/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, red stop, and 390px bounds",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/macro-card.test.mjs",
+    "name": "U11 card: a failed card load on an empty chat with no project is a toast once and keeps the folder picker",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/composer-o267.test.mjs",
+    "name": "O267: a send with an unknown outcome asks again with its own operation ID, then goes back in the box unsure",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/shell-regressions.test.mjs",
+    "name": "Phase 4 round 1 shell regressions in actual Electron",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/artifacts.test.mjs",
+    "name": "artifacts (O27): a panel artifact stays open while its chat is in view; the user's Pin button pins it",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/profiles.test.mjs",
+    "name": "window: a profile typed in Settings puts its models in the New chat menu; its chat runs on that one model and leaves Claude's list alone; the page never holds the key after Save; a removed profile says so",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/chat-finished-held.test.mjs",
+    "name": "O260: a chat that ends twice in one poll (its held message ran a whole turn there) makes one finished notice",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/delegate.test.mjs",
+    "name": "Delegate peer help: ask_chat asks a chat the user opened to questions; its turn is alone, read-only and its own; the helper's mode comes back; no chains, no parent or worker",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/projects-page.test.mjs",
+    "name": "projects: New project (three places, adopt offer, shared folder), the page, MC-18",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/composer.test.mjs",
+    "name": "CP9: answering a question with Enter in its text box leaves the chat updating",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
