@@ -97,6 +97,8 @@ type ChatThread = {
   more?: boolean
   earlierError?: string | null
   pages?: number
+  sending?: boolean
+  sendError?: string | null
 }
 
 function readSavedSidebarWidth(): number {
@@ -370,9 +372,18 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
-    // A live chat takes no message from /next yet (PR 3): the draft stays in the box.
-    if (!store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })) return
+    // A live chat's send answers with a promise: null once the daemon took it (its own event draws it), else the reason,
+    // and the text goes back in front of whatever was typed since, in the chat it was sent from.
+    const id = activeChat.id
+    const sent = store.sendMessage(id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    if (!sent) return
     patchDraft(() => ({ text: "", chips: [] }))
+    if (isLive) {
+      Promise.resolve(sent).then((why) => {
+        if (why) setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: trimmed + (d.text ? "\n" + d.text : "") } } })
+      })
+      return
+    }
     store.sendMessage(
       activeChat.id,
       "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
@@ -662,7 +673,7 @@ export default function NextApp() {
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
-              {activeChat?.state === "stopped" && (
+              {activeChat?.state === "stopped" && !isLive && (
                 <Button
                   type="button"
                   variant="default"
@@ -848,10 +859,10 @@ export default function NextApp() {
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, or Show earlier's read failed. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? "Loading this chat…"}
+                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? activeChat?.sendError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
               {activeChat?.goal && (

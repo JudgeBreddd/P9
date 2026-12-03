@@ -1,9 +1,10 @@
 // /next's live chats: the daemon's chat list, its projects, and each opened chat's newest events, read through the
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
-// not wired yet (send, Stop, approve, macros, models, usage, the Workspace card) still comes from base, the seeded fake
+// not wired yet (macros, models, usage, the Workspace card, question forms) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
+import { chatFailed } from '../helpers.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
@@ -54,8 +55,13 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
   : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
+// sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000) {
   const chats = new Map(), listeners = new Set();
+  // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
+  // send's promise (a chat's sends go one at a time, in order: the old screen's O255 line), a mark that changes on
+  // each Stop (a send still waiting in the line goes back to the box), the last refusal, and the asks answered.
+  const sending = new Map(), lines = new Map(), stops = new Map(), refused = new Map(), answered = new Set();
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -66,7 +72,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
   const show = id => { active = id; emit(); if (id) load(chats.get(id)); };
   // Live events only (a history replay never deletes the chat it is reading).
   const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); } };
-  const state = s => s.pending ? 'needs-review' : s.working ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
+  const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
@@ -75,6 +81,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
+    sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
   });
   const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error } });
   const emit = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
@@ -172,6 +179,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     }
   };
 
+  // A send: one operation ID for as long as it keeps asking (liveCall), so a slow or dropped answer never sends it twice.
+  // While a run goes it waits in the daemon behind it ('queue', as the box says). Resolves to null once the daemon took
+  // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
+  const send = (id, text) => {
+    // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
+    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined, stop = stops.get(id);
+    refused.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    const go = async () => {
+      if (stops.get(id) !== stop) return 'Not sent: the chat was stopped. It is back in the box.';
+      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      return r.status === 200 || r.status === 202 ? null
+        : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
+    };
+    const mine = (lines.get(id) ?? Promise.resolve()).then(go);
+    lines.set(id, mine);
+    return mine.then(why => {
+      sending.set(id, sending.get(id) - 1);
+      if (why) refused.set(id, why);
+      if (!stopped) emit();
+      return why;
+    });
+  };
+
   return {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
@@ -179,10 +209,30 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     selectChat(chatId) { if (!chats.has(chatId)) return false; show(chatId); return true; },
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
-    // Not wired yet (PR 3): nothing is sent, stopped or answered from /next's live chats.
-    sendMessage: () => null,
-    toggleThreadState: () => false,
-    answerApproval: () => false,
+    // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
+    sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
+    // The box's Stop, as the old box's: the running turn ends (cancel), the chat stays open for the next message, and a
+    // send still waiting in this chat's line goes back to the box. A turn already over (no-turn) is nothing to say.
+    toggleThreadState(chatId) {
+      const s = chats.get(chatId); if (!s || !['running', 'needs-review'].includes(state(s))) return false;
+      stops.set(chatId, {}); refused.delete(chatId); emit();
+      call('cancel', { id: chatId }).then(r => { if (r?.status >= 400 && r.body?.error !== 'no-turn') { refused.set(chatId, chatFailed('cancel', r.body, 0) ?? `Could not stop the turn (${r.body?.error || 'HTTP ' + r.status}).`); emit(); } });
+      return true;
+    },
+    // An approval, by the option the card shows; each request answered once (a second click sends nothing). The
+    // daemon's answer event closes the card. ponytail: question forms are not drawn as forms yet, so not answered here.
+    answerApproval(chatId, messageId, choice) {
+      const s = chats.get(chatId), e = s?.events[Number(String(messageId).split(':').pop())];
+      const option = e?.t === 'approval' && e.options.find(o => o[1] === choice);
+      const key = chatId + ':' + e?.request;
+      if (!option || answered.has(key)) return false;
+      answered.add(key);
+      call('answer', { id: chatId, request: e.request, answer: { optionId: option[0] } }).then(r => {
+        if (r?.status < 400) return;
+        answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`); emit();
+      });
+      return true;
+    },
     start() { run(); return this; },
     stop() { stopped = true; },
   };

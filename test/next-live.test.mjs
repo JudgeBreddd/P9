@@ -34,7 +34,8 @@ const LIST = [
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
 // with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
-function bridge({ history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+// act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
+function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
@@ -55,7 +56,7 @@ function bridge({ history = HISTORY, slowHistory = null, list = LIST, projects =
       const events = queued; queued = [];
       return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
     }
-    return { status: 404, body: { error: 'not-found' } };
+    return (act && await act(action, body)) || { status: 404, body: { error: 'not-found' } };
   };
   // polled(n): the store asked for events after n, so everything up to n was applied (no timing guess).
   const polled = n => waitFor(() => calls.some(([a, b]) => a === 'events' && !b.only && b.after >= n), 'a poll after ' + n);
@@ -89,7 +90,6 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   assert.equal(a.messages[2].steps[0].output, 'deployed 4b33af2a');
   assert.equal(a.messages[1].author, 'Claude');
   assert.equal(b.calls.find(([act, body]) => act === 'events' && body.only?.[0] === A)[1].tail, 200, 'loads the newest 200 events');
-  assert.equal(store.sendMessage(A, 'hi'), null, 'nothing is sent from /next yet (PR 3)');
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {
@@ -201,6 +201,79 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
 });
 
+// MIGRATION-PLAN Part 2 PR 3: send, Stop and approve through liveCall, each under its own operation ID.
+const sends = b => b.calls.filter(([a]) => a === 'prompt').map(([, body]) => body);
+const opened = async (b, id = A) => { const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start(); await until(store, s => s.chats.find(c => c.id === id)?.messages.length); return store; };
+
+test('live store: a send goes once under one operation ID, and the daemon\'s user event draws it once', async (t) => {
+  let n = 0;
+  const b = bridge({ act: a => a === 'prompt' && (++n === 1 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 202, body: {} }) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const sent = store.sendMessage(A, 'Ship it', 'user');
+  assert.equal(store.getState().chats.find(c => c.id === A).sending, true, 'Sending… while it waits');
+  assert.equal(await sent, null, 'taken');
+  const [first, again] = sends(b);
+  assert.deepEqual([first.id, first.text, first.when, typeof first.op], [A, 'Ship it', undefined, 'string'], 'an idle chat sends it bare');
+  assert.equal(again.op, first.op, 'the retry after no answer asks under the same operation ID');
+  assert.equal(sends(b).length, 2);
+  assert.equal(store.getState().chats.find(c => c.id === A).sending, false);
+  assert.equal(store.sendMessage(A, 'x', 'assistant'), null, 'only the user sends');
+  // Two quick sends on an idle chat: the second goes 'queue' behind the first's run, not bare into a busy refusal.
+  await Promise.all([store.sendMessage(A, 'a'), store.sendMessage(A, 'b')]);
+  assert.deepEqual(sends(b).slice(2).map(x => [x.text, x.when]), [['a', undefined], ['b', 'queue']]);
+  assert.equal(store.sendMessage(B, 'x', 'user'), null, 'a chat not read yet takes no message');
+  b.push(ev(9, A, 'user', { text: 'Ship it' }));
+  const s = await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'Ship it'));
+  assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
+});
+
+test('live store: during a run sends queue one at a time; Stop cancels the turn and a send still waiting goes back', async (t) => {
+  let release; const first = new Promise(r => { release = r; });
+  // A's run is still going: listed as a turn, its history before the turn ended.
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : a === 'cancel' ? { status: 200, body: {} } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(store.getState().chats.find(c => c.id === A).state, 'running');
+  const one = store.sendMessage(A, 'one'), two = store.sendMessage(A, 'two');
+  await waitFor(() => sends(b).length === 1, 'the first send');
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue']], 'the second waits for the first one\'s answer');
+  assert.equal(store.toggleThreadState(A), true);
+  await waitFor(() => b.calls.some(([a, body]) => a === 'cancel' && body.id === A), 'cancel');
+  release({ status: 202, body: {} });
+  assert.equal(await one, null);
+  assert.equal(await two, 'Not sent: the chat was stopped. It is back in the box.');
+  assert.equal(sends(b).length, 1, 'the waiting send never went out');
+  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the chat was stopped. It is back in the box.');
+  assert.equal(store.toggleThreadState(B), false, 'a chat with no run has nothing to stop');
+});
+
+test('live store: a refused send comes back with the old screen\'s words', async (t) => {
+  const b = bridge({ act: a => a === 'prompt' && { status: 409, body: { error: 'turn-running' } } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(await store.sendMessage(A, 'busy?'), 'Not sent: the agent is busy; it is back in the box.');
+  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the agent is busy; it is back in the box.');
+  assert.equal(sends(b).length, 1);
+});
+
+test('live store: an approval is answered once, by the option clicked', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 7, toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+  const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const a = store.getState().chats.find(c => c.id === A), card = a.messages.find(m => m.ask);
+  assert.equal(a.state, 'needs-review');
+  assert.equal(store.answerApproval(A, card.id, 'Nope'), false, 'an option the card does not have');
+  assert.equal(store.answerApproval(A, card.id, 'Reject'), true);
+  assert.equal(store.answerApproval(A, card.id, 'Allow'), false, 'a second click sends nothing');
+  await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
+  const answers = b.calls.filter(([act]) => act === 'answer').map(([, body]) => body);
+  assert.deepEqual(answers.map(({ op, ...x }) => [typeof op, x]), [['string', { id: A, request: 7, answer: { optionId: 'reject' } }]]);
+  assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
+});
+
 test('toMessages: asks, attachments and ages', () => {
   const m = toMessages({ id: 'x', agent: 'codex', events: [
     { t: 'user', text: 'see', files: [{ name: 'a.txt' }], images: ['data:'] },
@@ -238,6 +311,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'prompt') return body.text === 'refuse me' ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -246,17 +320,25 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   for (const text of ['Read the deploy log', 'Reading it now.', 'Ran 2 steps', 'Turn ended: refusal', 'Deploy check', 'Old chat'])
     assert.ok(await page.getByText(text, { exact: true }).first().isVisible(), `shows ${text}`);
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake chat is drawn');
-  // Typed text stays in the box: nothing is sent from /next yet.
-  const box = page.locator('[data-slot="chat-dock"] textarea').first();
-  await box.fill('keep me');
+  // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
+  await box.fill('send me');
   await box.press('Enter');
-  assert.equal(await box.inputValue(), 'keep me');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  assert.equal(await box.inputValue(), '');
+  assert.deepEqual(await prompts(), ['send me']);
+  assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake reply');
+  await box.fill('refuse me');
+  await box.press('Enter');
+  await page.getByText('Not sent: the agent is busy; it is back in the box.').waitFor();
+  assert.equal(await box.inputValue(), 'refuse me');
+  assert.deepEqual(await prompts(), ['send me', 'refuse me']);
   assert.deepEqual(errors, []);
 });
 
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
 // ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
-// draws a real chat's transcript; it may only read (list, events, projects) for now. A packaged build ignores the switch.
+// draws a real chat's transcript; since PR 3 it also sends, stops a turn and answers (prompt, cancel, answer). A packaged build ignores the switch.
 test('/next in the desktop app reads the real daemon when started with P9_NEXT=1', { timeout: 120000 }, async t => {
   const { _electron } = await import('@playwright/test');
   const { daemon, http, authenticated } = await import('./helpers.mjs');
@@ -297,7 +379,12 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
-  assert.equal(await page.evaluate(() => window.p9.chat('prompt', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', '/next only reads for now');
+  // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('second from next');
+  await box.press('Enter');
+  await page.getByText('echo:second from next', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.p9.chat('create', { provider: 'claude' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
