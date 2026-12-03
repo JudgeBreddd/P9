@@ -164,9 +164,10 @@ test('a reply the agent sends a second time in one piece is recorded once', asyn
   const { seen } = await until(instance, (event) => event.type === 'turn-end');
   const long = 'x'.repeat(150), tail = 'y'.repeat(150);
   // The three whole copies are gone. Kept: a reply said in one piece and said again ('end'), a short piece that equals
-  // an earlier reply ('alpha'), and a reply that repeats itself while it streams.
+  // an earlier reply ('alpha'), and a reply that repeats itself while it streams. O335: a run of one message's pieces is
+  // stored as one event.
   assert.deepEqual(seen.filter(said(id, '')).map((event) => event.data.content.text),
-    ['one ', 'two', long, tail, long + tail, 'more', long + tail, 'end', 'end', 'al', 'pha', 'so ', 'alpha', long, tail, long + tail, 'sh', 'ort']);
+    ['one two', long + tail, long + tail + 'more', long + tail, 'end', 'end', 'alpha', 'so alpha', long + tail + long + tail, 'short']);
   // The chat takes its next message as before.
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
   const next = await until(instance, said(id, 'mode:'));
@@ -183,7 +184,7 @@ test('a reply the agent sends again after its turn ended is recorded once', asyn
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
   const next = await until(instance, said(id, 'mode:'), end.cursor);
   const long = 'p'.repeat(150), tail = 'q'.repeat(150);
-  assert.deepEqual(end.seen.filter(said(id, '')).map((event) => event.data.content.text), [long, tail]);
+  assert.deepEqual(end.seen.filter(said(id, '')).map((event) => event.data.content.text), [long + tail]); // O335: one run, one event
   assert.deepEqual(next.seen.filter(said(id, '')).map((event) => event.data.content.text).filter((text) => !text.startsWith('mode:')), [], 'a copy after the turn-end was recorded');
 });
 
@@ -201,20 +202,20 @@ test('a short reply the adapter sends again is recorded once; the same words sai
   for (const mode of ['twice short', 'twice early']) {
     await call(instance, `/chat/${id}/prompt`, 'POST', { text: mode });
     const end = await until(instance, said(id, 'twice: end'), from);
-    assert.deepEqual(ids(end.seen), [['S1', 'Done, '], ['S1', 'merged.'], ['S2', 'Done, merged.'], ['M', 'twice: end']], mode + ': the copy was recorded, or S2 was not');
+    assert.deepEqual(ids(end.seen), [['S1', 'Done, merged.'], ['S2', 'Done, merged.'], ['M', 'twice: end']], mode + ': the copy was recorded, or S2 was not');
     from = end.cursor;
   }
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'said again' });
   const again = await until(instance, said(id, 'twice: end'), from);
-  assert.deepEqual(ids(again.seen), [['S1', 'Done, '], ['S1', 'merged.'], ['R1', 'Done, merged.'], ['M2', 'twice: end']], 'a reply that said the same words at once was taken for a copy');
+  assert.deepEqual(ids(again.seen), [['S1', 'Done, merged.'], ['R1', 'Done, merged.'], ['M2', 'twice: end']], 'a reply that said the same words at once was taken for a copy');
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'command result' });
   const result = await until(instance, said(id, 'twice: end'), again.cursor);
-  assert.deepEqual(ids(result.seen).map(([, text]) => text), ['Done, merged.', 'twice: end'], 'the next prompt\'s own output was taken for a copy of the reply before it');
+  assert.equal(ids(result.seen).map(([, text]) => text).join(''), 'Done, merged.twice: end', 'the next prompt\'s own output was taken for a copy of the reply before it');
   // Review 7: the uuid rule is only the Claude adapter's; another agent's reply under a uuid with the same words is kept.
   const codex = await create(instance, 'codex');
   await call(instance, `/chat/${codex}/prompt`, 'POST', { text: 'twice short' });
   const other = await until(instance, said(codex, 'twice: end'));
-  assert.deepEqual(other.seen.filter(said(codex, '')).map((event) => event.data.content.text), ['Done, ', 'merged.', 'Done, merged.', 'Done, merged.', 'twice: end'], 'another agent\'s uuid reply was taken for a copy');
+  assert.equal(other.seen.filter(said(codex, '')).map((event) => event.data.content.text).join(''), 'Done, merged.Done, merged.Done, merged.twice: end', 'another agent\'s uuid reply was taken for a copy');
 });
 
 // phone-1: "No, keep planning" on Claude's plan approval ended the turn as an internal error on the phone and the
