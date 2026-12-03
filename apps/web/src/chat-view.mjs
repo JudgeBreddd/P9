@@ -8,6 +8,22 @@ import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './secu
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
+// Every message shows its time: HH:MM when from today, short date + HH:MM when earlier; hover carries the full date and time.
+const msgWhen = (at) => {
+  if (!Number.isFinite(at)) return null;
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  const time = d.toTimeString().slice(0, 5);
+  return {
+    when: d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time,
+    full: d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) + ' ' + d.toTimeString().slice(0, 8),
+  };
+};
+const atHtml = (e, pre = '', cls = '') => {
+  const w = e.at != null ? msgWhen(e.at) : e.when ? { when: e.when, full: e.whenFull || e.when } : null;
+  return w ? `${pre}<span${cls ? ` class="${cls}"` : ''} data-time title="${esc(w.full)}">${esc(w.when)}</span>` : '';
+};
+
 // The ask a chat waits on, by its request (bell-notice.mjs: one its history loaded is old).
 export const askId = s => s.events.findLast(e => e.request !== undefined && (e.t === 'approval' || e.t === 'question'))?.request;
 // The bell's key for a chat's ask (controller.mjs cardList, bell-notice.mjs): by request, so a new ask of the same kind is new.
@@ -292,14 +308,14 @@ const sentBy = (id, title) => esc(title || (id === 'p9' ? 'P9' : sess(id)?.title
 function event(e, s) {
   switch (e.t) {
     // O109-repeat-visible: a message P9 resent after a restart (repeat: true) says so on its row, as the agent was told.
-    case 'user': return `${Array.isArray(e.images) ? `<div class="user-imgs">${e.images.map(i => `<img data-chat-img="${esc(i.hash)}"${outer.chatImgs.get(i.hash) ? ` src="${outer.chatImgs.get(i.hash)}"` : ''} alt="Sent image">`).join('')}</div>` : ''}<div class="msg user"${e.ask ? ' data-ask-msg' : ''}${e.ask || e.info || e.from ? ' data-from' : ''}><div class="who"${e.repeat ? ' data-repeat' : ''}>${e.ask ? 'Question from ' + sentBy(e.ask, e.fromTitle) + ' · answered read-only' : e.info ? 'Note from ' + sentBy(e.info, e.fromTitle) + ' · information only' : e.from ? 'Message from ' + sentBy(e.from, e.fromTitle) : 'You'}${e.when ? ' · ' + esc(e.when) : ''}${e.repeat ? ' · sent again after a restart, may be a repeat' : ''}</div>${esc(e.text)}${e.images ? `<div class="xs muted" style="margin-top:6px">📎 ${esc(e.images.length ?? e.images)} image${(e.images.length ?? e.images) > 1 ? 's' : ''}</div>` : ''}${Array.isArray(e.files) && e.files.length ? `<div class="xs muted" data-sent-files>📎 ${e.files.map(f => esc(f?.name)).join(', ')}</div>` : ''}</div>`;
+    case 'user': return `${Array.isArray(e.images) ? `<div class="user-imgs">${e.images.map(i => `<img data-chat-img="${esc(i.hash)}"${outer.chatImgs.get(i.hash) ? ` src="${outer.chatImgs.get(i.hash)}"` : ''} alt="Sent image">`).join('')}</div>` : ''}<div class="msg user"${e.ask ? ' data-ask-msg' : ''}${e.ask || e.info || e.from ? ' data-from' : ''}><div class="who"${e.repeat ? ' data-repeat' : ''}>${e.ask ? 'Question from ' + sentBy(e.ask, e.fromTitle) + ' · answered read-only' : e.info ? 'Note from ' + sentBy(e.info, e.fromTitle) + ' · information only' : e.from ? 'Message from ' + sentBy(e.from, e.fromTitle) : 'You'}${atHtml(e, ' · ')}${e.repeat ? ' · sent again after a restart, may be a repeat' : ''}</div>${esc(e.text)}${e.images ? `<div class="xs muted" style="margin-top:6px">📎 ${esc(e.images.length ?? e.images)} image${(e.images.length ?? e.images) > 1 ? 's' : ''}</div>` : ''}${Array.isArray(e.files) && e.files.length ? `<div class="xs muted" data-sent-files>📎 ${e.files.map(f => esc(f?.name)).join(', ')}</div>` : ''}</div>`;
     // O109: a worker report scrolls with the chat once it is not the one pinned above the box (closed, or a newer one came).
     case 'report': { const c = s.cards?.get(e.id), on = c && c.text === e.text && s.events.findLast(x => x.t === 'report') === e && !SHUT.get().has(reportKey(s, c)) && !shelved(e.id);
       return on ? '' : `<div class="report" data-report="${esc(e.id)}"><div class="eyebrow">Worker report</div><div class="msg agent">${outer.mdOf(e)}</div></div>`; }
-    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who">${esc(outer.names[s.agent])}${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${outer.mdOf(e)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
+    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who">${esc(outer.names[s.agent])}${atHtml(e, ' · ')}${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${outer.mdOf(e)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
     case 'warn': return warnHtml(e.text, ' data-ev="' + s.events.lastIndexOf(e) + '"' + (e.open ? ' open' : ''));
     case 'thought': return `<details class="thought" data-ev="${s.events.lastIndexOf(e)}"${e.open ? ' open' : ''}><summary>Thinking</summary><p>${esc(e.text)}</p></details>`;
-    case 'tool': return `<details class="tool" data-ev="${s.events.lastIndexOf(e)}"${(e.open ?? e.status === 'in_progress') ? ' open' : ''}><summary><span class="chev">${svg.chev}</span><span data-slot="badge" data-variant="${e.status === 'completed' ? 'ok' : e.status === 'failed' ? 'bad' : 'primary'}">${esc(e.status.replace('_',' '))}</span>${e.exit ? `<span data-slot="badge" data-variant="bad" data-exit>${esc(e.exit)}</span>` : ''}<span class="ttl truncate">${esc(e.title)}</span></summary>${e.diff ? diff(e.diff) : ''}${e.output ? `<pre>${esc(e.output)}</pre>` : e.status === 'in_progress' ? '<pre class="caret"></pre>' : ''}</details>${e.plan ? `<button ${OL} class="open-plan" data-open-plan="${s.events.lastIndexOf(e)}">Open plan</button>` : ''}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}`;
+    case 'tool': return `<details class="tool" data-ev="${s.events.lastIndexOf(e)}"${(e.open ?? e.status === 'in_progress') ? ' open' : ''}><summary><span class="chev">${svg.chev}</span><span data-slot="badge" data-variant="${e.status === 'completed' ? 'ok' : e.status === 'failed' ? 'bad' : 'primary'}">${esc(e.status.replace('_',' '))}</span>${e.exit ? `<span data-slot="badge" data-variant="bad" data-exit>${esc(e.exit)}</span>` : ''}<span class="ttl truncate">${esc(e.title)}</span>${atHtml(e, '', 'xs muted')}</summary>${e.diff ? diff(e.diff) : ''}${e.output ? `<pre>${esc(e.output)}</pre>` : e.status === 'in_progress' ? '<pre class="caret"></pre>' : ''}</details>${e.plan ? `<button ${OL} class="open-plan" data-open-plan="${s.events.lastIndexOf(e)}">Open plan</button>` : ''}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}`;
     case 'notice': return `<div class="notice">${esc(e.text)}${e.restart && window.p9?.restartService ? ' <button ' + OL + ' data-restart-p9>Restart P9</button>' : ''}</div>`;
     case 'error': return `<div class="notice" style="color:var(--destructive)">${esc(e.text)}${/ is not signed in on this computer\./.test(e.text) && window.p9?.agentLogin ? ' <button ' + OL + ' data-signin>Sign in</button>' : ''}</div>`;
   }
@@ -1055,7 +1071,7 @@ function turnEnd(s, send = true) {
 }
 function reply(s, text) {
   const turn = s.turn = (s.turn || 0) + 1; s.streaming = true;
-  outer.setTimeout(() => { if (s.turn !== turn) return; s.events.push({t:'agent', text:''}); const ev = s.events[s.events.length - 1]; let i = 0;
+  outer.setTimeout(() => { if (s.turn !== turn) return; s.events.push({t:'agent', text:'', ...msgWhen(Date.now())}); const ev = s.events[s.events.length - 1]; let i = 0;
     const tick = () => { if (s.turn !== turn) return; i += 3; ev.text = text.slice(0, i); if (i < text.length) { renderChats(); outer.setTimeout(tick, 18); } else { s.streaming = false; turnEnd(s); } }; tick(); }, 500);
 }
 const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && 'Mission Control live', outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
@@ -1239,7 +1255,7 @@ function applyChat(ev, into) {
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
   const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
-    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, when: new Date(ev.at).toTimeString().slice(0, 5), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) turnsOf.set(s.id, (turnsOf.get(s.id) || 0) + 1);
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) turnsOf.set(s.id, (turnsOf.get(s.id) || 0) + 1);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') CARD?.reloadList?.(s, d.macroProject); break; // U11: a macro's message recorded marks the last run
     // CP1: a message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
@@ -1247,7 +1263,7 @@ function applyChat(ev, into) {
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') CARD?.reloadList?.(s); } break; // U11: a run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
-    case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, when: new Date(ev.at).toTimeString().slice(0, 5), info: d.from ?? true, fromTitle: d.fromTitle }); break;
+    case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
     case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
     // O32: the model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
@@ -1282,9 +1298,9 @@ function applyChat(ev, into) {
       if (d.sessionUpdate === 'agent_message_chunk' || d.sessionUpdate === 'agent_thought_chunk') {
         const t = d.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text = d.content?.type === 'text' ? d.content.text : '', img = t === 'agent' && imgSrc(d.content), warn = t === 'agent' && agentWarning(text);
         if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
-        else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
+        else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
       } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && s.events.some(e => e.t === 'tool' && e.id === d.toolCallId)) { /* O266: after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
-      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
+      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
         const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
       // O219: a command's streamed output comes as pieces to add; O220: a failed or killed one's exit, a tag. O267b: one whose
       // call is not loaded (above the chat's newest blocks, or not drawn yet) is kept (s.loose) for when its row is drawn:

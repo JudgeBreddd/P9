@@ -76,3 +76,53 @@ test('O270: another agent\'s rows inside one reply leave its fenced artifact who
   assert.deepEqual(errors, []);
   console.log('PASS O270: one artifact chip, no raw HTML, 3 replies, rows after the reply (live and from history)');
 });
+
+test('every message shows its time: the hour and minute from today, the date too once it is not, the full moment on hover', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-rows-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  const waker = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await page.locator('#nav .row[data-chat="' + id + '"]').click();
+  const pane = page.locator('#chats .pane[data-id="' + id + '"]');
+  await pane.waitFor({ timeout: 15000 });
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  t.after(() => db.close());
+  const add = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  const today = Date.now() - 1000, yesterday = today - 24 * 60 * 60 * 1000;
+  const hhmm = (at) => new Date(at).toTimeString().slice(0, 5);
+  // A day-old turn and a fresh one in the same chat: the user line, a reply, a tool row, then a reply from now.
+  db.exec('BEGIN');
+  add.run(id, 'user', JSON.stringify({ text: 'What happened yesterday?' }), yesterday);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'old', content: { type: 'text', text: 'The reply from the day before.' } }), yesterday);
+  add.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), yesterday);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'clock', title: 'check the clock', kind: 'execute', status: 'pending' }), today);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call_update', toolCallId: 'clock', status: 'completed' }), today);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'now', content: { type: 'text', text: 'The reply from today.' } }), today);
+  add.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), today);
+  db.exec('COMMIT');
+  await call(instance, '/chat/' + waker + '/rename', 'POST', { title: 'wake' });
+  await pane.locator('.msg.agent', { hasText: 'The reply from today.' }).waitFor({ timeout: 20000 });
+  const shown = await pane.locator('[data-time]').evaluateAll((nodes) => nodes.map((n) => [n.textContent, n.getAttribute('title')]));
+  assert.equal(shown.length, 4, 'every kind shows its time: ' + JSON.stringify(shown));
+  const [user, oldReply, toolRow, newReply] = shown;
+  for (const [text, title] of [user, oldReply]) {
+    assert.match(text, new RegExp(hhmm(yesterday) + '$'), 'a day-old message keeps its time: ' + text);
+    assert.doesNotMatch(text, /^\d\d:\d\d$/, 'a day-old message names its day too: ' + text);
+    assert.ok(title.includes(hhmm(yesterday)) && title.includes(String(new Date(yesterday).getFullYear())), 'hover carries the full moment: ' + title);
+  }
+  for (const [text, title] of [toolRow, newReply]) {
+    assert.equal(text, hhmm(today), 'a message from today shows only the time: ' + text);
+    assert.ok(title.includes(hhmm(today)) && title.includes(String(new Date(today).getFullYear())), 'hover carries the full moment: ' + title);
+  }
+  assert.deepEqual(errors, []);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT message-time ' + (await pane.locator('.hist').first().screenshot({ type: 'png' })).toString('base64'));
+  console.log('PASS message times: yesterday says its day, today only the hour and minute, hover the full moment');
+});
