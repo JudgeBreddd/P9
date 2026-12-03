@@ -803,6 +803,10 @@ test('worker-account: credential identity, mid-initialize switch, hit-only edite
   // Give profKeyless the same key as the polled OpenRouter profile and confirm stopped chat picks up the plan.
   assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-1' })).status, 200);
   assert.equal((await listChats()).find((c) => c.id === chatKeyless)?.plan, 'openrouter', 'keyed stopped chat matching polled key reports pool');
+  // A key from a command is unknown until launch: the stopped chat claims no plan.
+  assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], command: 'echo tok-or-1' })).status, 200);
+  assert.equal((await listChats()).find((c) => c.id === chatKeyless)?.plan, null, 'stopped chat on a command profile gets plan null');
+  assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-1' })).status, 200);
 
   // Prime /usage/plan with non-429 loopback fixtures and verify no hits exist yet, and no Ollama poll runs after edit-away.
   let planBefore;
@@ -817,13 +821,23 @@ test('worker-account: credential identity, mid-initialize switch, hit-only edite
   assert.equal(planBefore.providers?.ollama?.lastLimitHit ?? null, null, 'no Ollama hit before prompt');
 
   // Non-quota error with bare 429 in text must leave ollama lastLimitHit null.
+  const errAt = (await call('/chat/events?after=0&wait=0')).body.cursor;
+  const failed = async (chat, from) => {
+    for (let i = 0, at = from; i < 40; i += 1) {
+      const body = (await call(`/chat/events?after=${at}&wait=2000`)).body;
+      at = body.cursor;
+      if (body.events.some((e) => e.conversation === chat && e.type === 'error')) return;
+    }
+    assert.fail('the prompt never ended in an error');
+  };
   assert.equal((await call(`/chat/${chatA}/prompt`, 'POST', { text: 'context-429' })).status, 202);
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await failed(chatA, errAt);
   assert.equal((await call('/usage/plan')).body.providers?.ollama?.lastLimitHit ?? null, null, 'bare 429 message does not record a limit hit');
 
   // Second OpenRouter key hits Claude-shaped rate_limit: must NOT attach to the polled OpenRouter row (tok-or-1).
+  const or2At = (await call('/chat/events?after=0&wait=0')).body.cursor;
   assert.equal((await call(`/chat/${chatOr2}/prompt`, 'POST', { text: 'rate-limit' })).status, 202);
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await failed(chatOr2, or2At);
   const planAfterOr2 = (await call('/usage/plan')).body;
   assert.equal(planAfterOr2.providers?.openrouter?.lastLimitHit ?? null, null, 'second OpenRouter key hit never attaches to polled first-key row');
   assert.equal(planAfterOr2.providers?.openrouter?.sevenDay?.usedPercent, 20, 'polled OpenRouter row stays on first key balance');
@@ -863,4 +877,8 @@ test('worker-account: credential identity, mid-initialize switch, hit-only edite
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   assert.ok((planNested.providers?.ollama?.lastLimitHit ?? 0) > secondHit, 'nested data.code rate_limit_exceeded advances lastLimitHit through ACP');
+
+  // A key change hides the old key's reading at once: the row never shows the first key's 20% for the new key.
+  for (const id of [profA.id, profKeyless.id]) assert.equal((await call('/profiles', 'POST', { id, name: 'Moved', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-2' })).status, 200);
+  assert.notEqual((await call('/usage/plan')).body.providers?.openrouter?.sevenDay?.usedPercent, 20, 'the first key reading is not shown for the new key');
 });

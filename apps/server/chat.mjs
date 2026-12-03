@@ -740,7 +740,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const hash = credentialHash(saved(cur.id));
       return hash && hash === polled ? pool : null;
     }
-    return polled === null ? pool : null;
+    return null; // a key from a command is known only once a chat starts, so a stopped one claims no plan
   };
   // Agent lock (threat model row 15): kept in the ledger so a restart keeps it. While on, sessions run in the provider's
   // no-write mode and the daemon answers every permission request Reject itself.

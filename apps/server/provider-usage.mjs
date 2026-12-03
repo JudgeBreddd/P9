@@ -301,7 +301,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           const result = await pending;
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
           known.set(account.id, result.windows
-            ? { kind: 'ok', windows: result.windows, at: now() }
+            ? { kind: 'ok', windows: result.windows, at: now(), keyHash: credentialHash(key) }
             : { kind: 'notReported', reason: result.reason ?? 'not reported', at: now() });
           return result;
         } catch (err) {
@@ -343,7 +343,8 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
         const kHash = rowKeyHash(account.id, allProfiles, liveList);
         const hitKey = kHash ? hitKeyOf(account.id, kHash) : null;
         const hit = hitKey && Number.isFinite(hits[hitKey]) ? hits[hitKey] : null;
-        if (latest?.kind === 'ok') {
+        // A reading counts only for the key it was read with: after a key change the row waits for the new key's poll.
+        if (latest?.kind === 'ok' && latest.keyHash === polledKeyHash(account.id, allProfiles, savedKey)) {
           out[account.id] = {
             name: account.name,
             ...latest.windows,
