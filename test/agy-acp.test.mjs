@@ -173,14 +173,22 @@ test('agy: Bypass permissions launches with flag in Unrestricted mode, retires o
   assert.deepEqual([late.status, late.body.error], [409, 'bypass-refused']);
   assert.match(await errorOf(later), /only before a chat's first message/);
 
-  // A failed first start does not use up the one chance to pick Bypass permissions.
+  // A failed first start does not use up the one chance to pick Bypass permissions, and list.started stays false so the mode menu still offers it.
+  const { fillAgents, modeAllowed } = await import('../apps/web/src/security.mjs');
+  fillAgents((await call(instance, '/agents')).body.agents);
   await writeFile(path.join(instance.workspace, 'fail-new'), '');
   const retried = await chat();
   const failed = await call(instance, `/chat/${retried}/prompt`, 'POST', { text: 'first fail', mode: 'Default' });
   assert.equal(failed.status, 502, failed.text);
+  const afterFail = (await call(instance, '/chat')).body.conversations.find((c) => c.id === retried);
+  assert.equal(afterFail?.started, false, 'failed first start keeps started=false on chat list');
+  assert.equal(modeAllowed('agy', 'Bypass permissions', { unrestricted: true, started: afterFail.started }), true, 'mode menu still offers Bypass after failed first start');
   await rm(path.join(instance.workspace, 'fail-new'));
   assert.equal((await call(instance, `/chat/${retried}/prompt`, 'POST', { text: 'now bypass works', mode: 'Bypass permissions' })).status, 202);
   await until(instance, (e) => e.conversation === retried && e.type === 'turn-end');
+  const afterOk = (await call(instance, '/chat')).body.conversations.find((c) => c.id === retried);
+  assert.equal(afterOk?.started, true, 'successful start sets started=true on chat list');
+  assert.equal(modeAllowed('agy', 'Bypass permissions', { unrestricted: true, started: afterOk.started }), false, 'mode menu hides Bypass after successful start');
   const retriedEvents = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === retried);
   assert.ok(says(retriedEvents).some((s) => s.includes('mode=skip:') && s.endsWith(':now bypass works')), JSON.stringify(says(retriedEvents)));
 });
