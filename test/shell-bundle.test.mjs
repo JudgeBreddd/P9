@@ -33,7 +33,8 @@ const dist = path.join(root, 'apps/web/dist');
 // 474726: no new jump while a shown chat still loads from the last one (O335, +67 on 474659).
 // 474800: the jump guard also counts the side pane's chat and skips a retrying load (O335 r1, +74 on 474726).
 // 474910: the jump guard waits only on a drawn chat's history request in flight (O335 r2, +110 on 474800).
-const BUDGET = 474910;
+// 474917: the jump guard is checked again when a jump lands (O335 r1b, +7 on 474910).
+const BUDGET = 474917;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
