@@ -377,7 +377,8 @@ export default function NextApp() {
     const id = activeChat.id
     const sent = store.sendMessage(id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
     if (!sent) return
-    patchDraft(() => ({ text: "", chips: [] }))
+    // ponytail: a live send carries text only until PR 3b, so its chips stay in the box rather than vanish unsent.
+    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [] }))
     if (isLive) {
       Promise.resolve(sent).then((why) => {
         if (why) setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: trimmed + (d.text ? "\n" + d.text : "") } } })
