@@ -237,6 +237,30 @@ test('MCP run_script and answer_needs_you run only after Allow in the chat; Reje
   console.log('PASS MCP approvals: Reject ran nothing, a cancel withdrew the prompt, the lock refused, Allow ran and answered; restart only asked');
 });
 
+// A bidi control (U+202E) in an argument or an answer would reorder the approval text the user reads; quote() shows it as \u202e.
+test('MCP: run_script and answer_needs_you approval titles show a bidi character escaped, not raw', async (t) => {
+  const instance = await start(t);
+  const { conversation, tool, cursor } = await agent(t, instance);
+  const approval = (after) => until(instance, (event) => event.conversation === conversation && event.type === 'approval', after);
+  const reject = (request) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+
+  let pending = tool('run_script', { id: 'hello', args: ['ab\u202edc'] });
+  let asked = await approval(cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith('"ab\\u202edc"'), asked.hit.data.toolCall.title);
+  assert.doesNotMatch(asked.hit.data.toolCall.title, /\u202e/);
+  await reject(asked.hit.data.request);
+  assert.equal((await pending).error, 'not-allowed');
+
+  const { items: [item] } = await tool('list_needs_you');
+  pending = tool('answer_needs_you', { name: item.name, hash: item.hash, answer: 'ab\u202edc' });
+  asked = await approval(asked.cursor);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' with "ab\\u202edc"'), asked.hit.data.toolCall.title);
+  assert.doesNotMatch(asked.hit.data.toolCall.title, /\u202e/);
+  await reject(asked.hit.data.request);
+  assert.equal((await pending).error, 'not-allowed');
+  console.log('PASS MCP bidi: run_script and answer_needs_you titles escape U+202E');
+});
+
 test('MCP: the phone listener has no MCP server, even for an enrolled phone holding a live chat\'s token', async (t) => {
   const server = await remoteDaemon(t, { args: ['--acp-override', fake] });
   const browser = await chromium.launch();
