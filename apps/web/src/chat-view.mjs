@@ -603,7 +603,7 @@ function pane(s, i, bare) {
   // D14: a chat on its way to the server, or gone there, takes no messages here.
   const away = s.state === 'moving' || s.state === 'moved', frozen = s.readonly || away || !!s.leaving;
   const stateLabel = { running: 'Running', stopped: s.readonly ? 'Read-only · history' : 'Stopped', idle: 'Not started', stopping: 'Stopping…', moving: 'Moving to the remote…', moved: 'Moved to ' + (s.movedTo || 'the remote') }[s.state];
-  const body = s.stub ? '<div class="welcome"><p>Loading this chat…</p></div>' : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
+  const body = s.stub ? `<div class="welcome"><p>${esc(s.loadError || 'Loading this chat…')}</p></div>` : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
     : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
   return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">
     ${(sprintDoor(), macroCard(s, bare))}
@@ -1151,37 +1151,71 @@ const oldQueue = id => { try { const draft = JSON.parse(localStorage.getItem('p9
 const liveSession = (id, provider, title, folder, created, project = null, profile = null) => ({ id, agent: provider, title, project, profile, model: profile?.model || chatModel[provider], mode: outer.startMode(provider), queue: [], effort: 'Medium', state: 'idle', pending: null, context: null, limits: { h5: 0, d7: 0 }, cacheMin: null, cwd: folder || 'P9 workspace', folder: folder || '', events: [], live: true, created, ...oldQueue(id) });
 // E2, O249: a chat at launch is only listed (stub); its events load the first time it is shown (or by late() in loadChat), or before
 // the next event for it is applied. Up to until, so nothing the main loop applies comes twice; retried until it loads.
+let jumps = 0;
+// Wait ms before retrying a failed daemon call, waking early on p9:remote-up or window unload.
+const waitRetry = (ms) => new Promise(res => {
+  let t;
+  const done = () => { clearTimeout(t); removeEventListener('p9:remote-up', done); outer.lifetime.signal.removeEventListener('abort', done); res(); };
+  t = outer.setTimeout(done, ms);
+  addEventListener('p9:remote-up', done, { once: true });
+  outer.lifetime.signal.addEventListener('abort', done, { once: true });
+});
 function history(s, until = outer.liveChat.cursor) {
-  return s.loading ||= (async () => {
-    for (let after = 0; !outer.lifetime.signal.aborted;) {
-      // A call that throws (the window's bridge dropped it) is retried like a refused one; a load that rejected would stay stuck.
-      const r = await window.p9.chat('events', { after, only: [s.id], until, ...(after ? {} : { tail: TAIL }) }).catch(() => ({}));
-      // ponytail: refused (an ID that is not a UUID, which only a seeded test ledger has) leaves the chat empty, not stuck.
-      if (r.status === 400) break;
-      if (r.status !== 200) { await new Promise(res => outer.setTimeout(res, 2000)); continue; }
-      const was = s.state; // review round 9: a Stop clicked while this loads stays; history is older than it
-      // A2 step 5: so does the goal the list gave (read after this history's cursor): an older goal in it is not drawn again.
-      // A daemon from before the list's goal (undefined, not null) leaves it to the history.
-      const goal = s.goal;
-      // A2 step 3: the open edit's own save (its op) in the replay settles it, as live; a replay's other events do not (carry).
-      for (const ev of r.body.events) { try { applyChat(ev); } catch {} if (ev.type === 'held-text' && ev.data?.op && ev.data.op === s.hedit?.op) editSeen(s, ev); }
-      if (was === 'stopping') s.state = was;
-      if (goal !== undefined) s.goal = goal;
-      // An ask loaded from history was there before: it goes to the bell without its notice (bell-notice.mjs). Review round
-      // 8: by its request, so a new ask of the same kind after it was answered is new.
-      s.pendingOld = askId(s);
-      if (r.body.more) { tailed(s, r.body); break; }
-      after = r.body.cursor;
-      if (r.body.events.length < 500) break;
+  const gen = jumps;
+  if (s.loading) return s.loading;
+  const job = (async () => {
+    try {
+      for (let after = 0; !outer.lifetime.signal.aborted && gen === jumps;) {
+        // A call that throws (the window's bridge dropped it) is retried like a refused one; a load that rejected would stay stuck.
+        const r = await window.p9.chat('events', { after, only: [s.id], until, ...(after ? {} : { tail: TAIL }) }).catch(() => ({}));
+        if (outer.lifetime.signal.aborted || gen !== jumps) return false;
+        // ponytail: refused (an ID that is not a UUID, which only a seeded test ledger has) leaves the chat empty, not stuck.
+        if (r?.status === 400) break;
+        if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
+          // Every refusal is retried: a 401 or 404 can come from a daemon restarting under a live tunnel, and clears on its own.
+          const where = r?.body?.host || 'this computer';
+          const msg = r?.body?.error === 'daemon-outdated' ? `P9 on ${where} is out of date. Update or restart it to open this chat. Retrying…`
+            : r?.status === 401 || r?.status === 403 ? `P9 on ${where} refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
+            : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…` : 'Cannot reach P9. Retrying…';
+          if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
+          await waitRetry(2000);
+          continue;
+        }
+        if (s.loadError) s.loadError = null;
+        const was = s.state; // review round 9: a Stop clicked while this loads stays; history is older than it
+        // A2 step 5: so does the goal the list gave (read after this history's cursor): an older goal in it is not drawn again.
+        // A daemon from before the list's goal (undefined, not null) leaves it to the history.
+        const goal = s.goal;
+        // A2 step 3: the open edit's own save (its op) in the replay settles it, as live; a replay's other events do not (carry).
+        for (const ev of r.body.events) { try { applyChat(ev); } catch {} if (ev.type === 'held-text' && ev.data?.op && ev.data.op === s.hedit?.op) editSeen(s, ev); }
+        if (was === 'stopping') s.state = was;
+        if (goal !== undefined) s.goal = goal;
+        // An ask loaded from history was there before: it goes to the bell without its notice (bell-notice.mjs). Review round
+        // 8: by its request, so a new ask of the same kind after it was answered is new.
+        s.pendingOld = askId(s);
+        if (r.body.more) { tailed(s, r.body); break; }
+        after = r.body.cursor;
+        if (r.body.events.length < 500) break;
+      }
+      if (outer.lifetime.signal.aborted || gen !== jumps) return false;
+      // A2 step 3: an open edit whose message left in events no carry saw (a catch-up skips them, O251). A save in flight is
+      // settled by its answer instead (heldText below).
+      // One still waiting meets its newest words (an untouched editor moves to them), as its held-text event would.
+      const h = s.hedit && s.held?.find(h => h.id === s.hedit.id);
+      if (h) editSeen(s, { type: 'held-text', data: { id: h.id, text: h.text } });
+      else if (s.hedit && s.hedit.saving == null) editGone(s, false);
+      s.loadError = null;
+      s.stub = false;
+      try { outer.renderTabs(); renderChats(); } catch (e) { console.error('chat paint', e); }
+      return true;
+    } catch (e) {
+      console.error('chat history', e);
+      return false;
     }
-    // A2 step 3: an open edit whose message left in events no carry saw (a catch-up skips them, O251). A save in flight is
-    // settled by its answer instead (heldText below).
-    // One still waiting meets its newest words (an untouched editor moves to them), as its held-text event would.
-    const h = s.hedit && s.held?.find(h => h.id === s.hedit.id);
-    if (h) editSeen(s, { type: 'held-text', data: { id: h.id, text: h.text } });
-    else if (s.hedit && s.hedit.saving == null) editGone(s, false);
-    s.stub = false; outer.renderTabs(); renderChats();
   })();
+  // A failed load lets the next call try again; a finished one stays, so a chat already loaded is never replayed (late()).
+  job.then((ok) => { if (!ok && s.loading === job) s.loading = null; });
+  return (s.loading = job);
 }
 // P20 on the desktop: a chat loads with its newest TAIL blocks (the daemon's ledger.tail), not its whole history, which
 // over a remote's ssh link took minutes. s.more is the first cursor loaded when older events were left out; s.early, the
@@ -1382,7 +1416,7 @@ async function loadChat() {
     if (outer.$('#setDlg')?.open) outer.refreshDefaults();
   };
   // O259: the remote answering for the first time (shell-start.ts p9:remote-up) asks again at once, not at the next 2 s.
-  const list = async () => { let l; while ((l = await window.p9.chat('list', {})).status !== 200 && !outer.lifetime.signal.aborted) await new Promise(res => { outer.setTimeout(res, 2000); addEventListener('p9:remote-up', res, { once: true, signal: AbortSignal.timeout(2000) }); }); await loadAgents(); lists(l.body); await outer.loadProfiles(); await outer.loadStarts(); return l.body?.conversations || []; };
+  const list = async () => { let l; while ((l = await window.p9.chat('list', {}).catch(() => ({}))).status !== 200 && !outer.lifetime.signal.aborted) await waitRetry(2000); await loadAgents(); lists(l.body); await outer.loadProfiles(); await outer.loadStarts(); return l.body?.conversations || []; };
   let sprintStale = false, sprintAt = 0;
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
@@ -1412,15 +1446,10 @@ async function loadChat() {
   // the box, the queue, an unseen mark; tabs follow the list as at launch (caughtUp: a stopped chat's is closed). The gap's finishes are summed: a chat not shown that was used in the
   // gap gets one unseen mark, not a notice per turn. False when the daemon did not answer, so the page is drawn as before.
   const jumpNow = async (page) => {
-    const head = await window.p9.chat('events', { after: 0, only: [], tail: TAIL }), l = await window.p9.chat('list', {});
-    if (head.status !== 200 || l.status !== 200) return false;
-    // A late() still loading stops at its next chat (it would take the gate below and skip that chat) and starts over at the end.
+    const head = await window.p9.chat('events', { after: 0, only: [], tail: TAIL }).catch(() => ({})), l = await window.p9.chat('list', {}).catch(() => ({}));
+    if (head?.status !== 200 || l?.status !== 200) return false;
+    // A late() still loading stops at its next chat and starts over at the end. Incrementing jumps cancels any in-flight history() without blocking on a dropped link.
     const again = lateBusy; lateRun += 1;
-    // A chat's load still in flight ends first: it marks its chat loaded when done, which would land on the emptied stub. One
-    // asked for meanwhile (a chat opened) gets the gate instead, so none reads up to the old cursor; the reset clears it.
-    let open; const gate = new Promise(res => { open = res; }), flying = outer.S.sessions.map(s => s.loading).filter(Boolean);
-    for (const s of outer.S.sessions) s.loading = gate;
-    try { await Promise.all(flying.map(p => p.catch(() => {}))); } finally { outer.setTimeout(open, 0); }
     jumps += 1;
     // Review round 7: what the skipped events do in this window only (a take-back's text to the box, a failure's mark) is
     // kept: the buffered ones, then the page's. The list cannot carry them.
@@ -1449,9 +1478,9 @@ async function loadChat() {
   // The page that set off the jump is not applied yet (a stop in it), so the callback would see the old state and send a
   // queued message into a chat stopped meanwhile. A jump that rebuilt the chats drops the callback (its caughtUp sends kept
   // messages from the list's state); one that did not runs it after the page is applied.
-  let jumps = 0, jumping = null;
+  let jumping = null;
   const jump = (page) => (jumping ||= jumpNow(page).finally(() => { jumping = null; }));
-  const unlessJumped = (f) => { const g = jumps; return () => { const go = () => { if (g === jumps) f(); }; return jumping ? jumping.then(go) : go(); }; };
+  const unlessJumped = (f) => { const g = jumps; return (...a) => { const go = () => { if (g === jumps) f(...a); }; return jumping ? jumping.then(go) : go(); }; };
   // O249: the open chats not shown load after the list draws, shown ones first, one read at a time so the shown chat's
   // read is not shared with the rest over a slow link. Their asks were there before launch: history marks them old, so
   // they go to the bell with no notice, while an ask that comes in meanwhile still shows its notice (self-review).
@@ -1484,16 +1513,18 @@ async function loadChat() {
     const created = ev.type === 'created' && !replaying;
     // A malformed stored event is skipped, never thrown: it would fail again on every replay.
     let end = null; try { end = applyChat(ev); } catch { end = null; } if (end) ended.push(end);
-    // A7: a worker an agent started never takes the screen from the chat being read; it is listed under its parent.
-    // window-10: nor does the lead chat this window's Start sprint makes; the project page keeps the press's answer.
-    if (created && !ev.data?.parent && !outer.pressedStart?.(ev.conversation) && !swapIn(ev.conversation)) show(ev.conversation, true); // not a navigation: a project click waiting for its code (O261) still runs
-    if (!replaying) carry(ev);
-    if (!replaying && ev.type === 'archived' && ev.data?.archived && ev.data.auto) outer.autoArchived?.({ ...ev.data.auto, ids: [ev.conversation] }); // O302
-    if (!replaying && (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project))) outer.loadProjects?.();
-    if (ev.type === 'answered') answered_.push(ev.conversation);
-    // Its x in any window takes the tab out of this one too (not on replay, which hides every stopped chat).
-    const closed = !replaying && ev.type === 'closed' && outer.S.sessions.find(s => s.id === ev.conversation && !s.hidden);
-    if (closed) { closed.hidden = true; untab(closed.id); }
+    try {
+      // A7: a worker an agent started never takes the screen from the chat being read; it is listed under its parent.
+      // window-10: nor does the lead chat this window's Start sprint makes; the project page keeps the press's answer.
+      if (created && !ev.data?.parent && !outer.pressedStart?.(ev.conversation) && !swapIn(ev.conversation)) show(ev.conversation, true); // not a navigation: a project click waiting for its code (O261) still runs
+      if (!replaying) carry(ev);
+      if (!replaying && ev.type === 'archived' && ev.data?.archived && ev.data.auto) outer.autoArchived?.({ ...ev.data.auto, ids: [ev.conversation] }); // O302
+      if (!replaying && (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project))) outer.loadProjects?.();
+      if (ev.type === 'answered') answered_.push(ev.conversation);
+      // Its x in any window takes the tab out of this one too (not on replay, which hides every stopped chat).
+      const closed = !replaying && ev.type === 'closed' && outer.S.sessions.find(s => s.id === ev.conversation && !s.hidden);
+      if (closed) { closed.hidden = true; untab(closed.id); }
+    } catch (e) { console.error('chat event', e); }
   };
   // CP9: a throw here (a paint) used to end this loop, so the chat froze until a restart; log it and keep polling.
   // Review rounds 4-8: a turn end applied after a newer turn started (both in one poll, or buffered by behind()) sends as
@@ -1508,44 +1539,51 @@ async function loadChat() {
   const behind = (s, evs) => {
     if (s.behind) return void s.behind.push(...evs);
     s.behind = [...evs];
-    history(s, evs[0].cursor - 1).then(unlessJumped(() => {
+    // A load that failed (an unexpected throw) tries again up to the same cutoff, so the buffer is not left waiting.
+    const load = () => history(s, evs[0].cursor - 1).then(unlessJumped((ok) => {
+      if (!ok) { if (s.behind && !outer.lifetime.signal.aborted) waitRetry(2000).then(load); return; }
       const buffered = s.behind || [], ended = [], answered_ = []; s.behind = null;
       for (const e of buffered) take(e, ended, answered_);
       const end = ended.length ? [ended.at(-1)] : [];
       settle(end, answered_);
       try { outer.renderTabs(); renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); }
     }), (e) => console.error('chat history', e));
+    load();
   };
   while (!outer.lifetime.signal.aborted) {
-    if (!replaying && sprintStale && Date.now() - sprintAt > 1000) { sprintStale = false; sprintAt = Date.now(); const f = await window.p9.chat('list', {}); if (f.status === 200 && sprintSync(f.body.conversations || [])) renderChats(); }
-    const l = scope ? null : await window.p9.chat('list', {});
-    if (l?.status === 200) { lists(l.body); scope = { only: [] }; }
-    const tail = replaying && scope?.only && !outer.liveChat.cursor ? { tail: TAIL } : {};
-    const r = scope ? await window.p9.chat('events', { after: outer.liveChat.cursor, ...(replaying ? { ...scope, ...tail } : { wait: 8000 }) }) : l;
-    // A refused narrowed replay (a listed ID the bridge or daemon will not take) replays everything, as before E2.
-    if (r.status === 400 && replaying && scope?.only) { scope = {}; continue; }
-    // O259: the remote answering for the first time (p9:remote-up) asks again at once, not at the end of the wait.
-    if (r.status !== 200) { if (!outer.liveChat.on && outer.sampleView) return; const ms = outer.liveChat.on ? 2000 : 5000; await new Promise(res => { outer.setTimeout(res, ms); addEventListener('p9:remote-up', res, { once: true, signal: AbortSignal.timeout(ms) }); }); continue; }
-    if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); outer.readArchived?.(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
-    // O251: a full page while live means this window fell behind (a sleep, a dropped link), and drawing every update since,
-    // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
-    if (!replaying && r.body.events.length >= 500 && await jump(r.body.events)) continue;
-    const ended = [], answered_ = [], held = new Map();
-    for (const ev of r.body.events) {
-      // Review round 7: and while its buffer waits (a jump in flight), so nothing newer applies before it.
-      const stub = outer.S.sessions.find(s => s.id === ev.conversation && (s.stub || s.behind));
-      if (stub) { if (!held.has(stub)) held.set(stub, []); held.get(stub).push(ev); } else take(ev, ended, answered_);
+    try {
+      if (!replaying && sprintStale && Date.now() - sprintAt > 1000) { sprintStale = false; sprintAt = Date.now(); const f = await window.p9.chat('list', {}); if (f?.status === 200 && sprintSync(f.body.conversations || [])) renderChats(); }
+      const l = scope ? null : await window.p9.chat('list', {});
+      if (l?.status === 200) { lists(l.body); scope = { only: [] }; }
+      const tail = replaying && scope?.only && !outer.liveChat.cursor ? { tail: TAIL } : {};
+      const r = scope ? await window.p9.chat('events', { after: outer.liveChat.cursor, ...(replaying ? { ...scope, ...tail } : { wait: 8000 }) }) : l;
+      // A refused narrowed replay (a listed ID the bridge or daemon will not take) replays everything, as before E2.
+      if (r?.status === 400 && replaying && scope?.only) { scope = {}; continue; }
+      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (!outer.liveChat.on && outer.sampleView) return; await waitRetry(outer.liveChat.on ? 2000 : 5000); continue; }
+      if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); outer.readArchived?.(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
+      // O251: a full page while live means this window fell behind (a sleep, a dropped link), and drawing every update since,
+      // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
+      if (!replaying && r.body.events.length >= 500 && await jump(r.body.events)) continue;
+      const ended = [], answered_ = [], held = new Map();
+      for (const ev of r.body.events) {
+        // Review round 7: and while its buffer waits (a jump in flight), so nothing newer applies before it.
+        const stub = outer.S.sessions.find(s => s.id === ev.conversation && (s.stub || s.behind));
+        if (stub) { if (!held.has(stub)) held.set(stub, []); held.get(stub).push(ev); } else take(ev, ended, answered_);
+      }
+      for (const [s, evs] of held) behind(s, evs);
+      outer.liveChat.cursor = r.body.cursor; if (!replaying && r.body.events.length) sprintStale = true;
+      if (replaying && (r.body.more || r.body.events.length < 500)) {
+        replaying = false;
+        caughtUp(await list());
+        outer.moveReloaded();
+        late();
+      }
+      else if (!replaying) settle(ended, answered_);
+      try { outer.renderTabs(); renderChats(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
+    } catch (e) {
+      console.error('chat loop', e);
+      await waitRetry(2000);
     }
-    for (const [s, evs] of held) behind(s, evs);
-    outer.liveChat.cursor = r.body.cursor; if (!replaying && r.body.events.length) sprintStale = true;
-    if (replaying && (r.body.more || r.body.events.length < 500)) {
-      replaying = false;
-      caughtUp(await list());
-      outer.moveReloaded();
-      late();
-    }
-    else if (!replaying) settle(ended, answered_);
-    try { outer.renderTabs(); renderChats(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
   }
 }
   return { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, loadChat, keepPlace, sentImgs, takenBack, turnsOf, wsChanged, toChat };

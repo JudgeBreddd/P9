@@ -77,6 +77,9 @@ test('O270: another agent\'s rows inside one reply leave its fenced artifact who
   console.log('PASS O270: one artifact chip, no raw HTML, 3 replies, rows after the reply (live and from history)');
 });
 
+// The pane as a PNG in the log, so the stamped rows can be looked at beside the assertions.
+const shot = async (target, name) => { const png = await target.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+
 test('every message shows its time: exact labels live and on replay, worker reports, chunk merge, and midnight rollover', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-rows-')), 'profile');
@@ -155,6 +158,7 @@ test('every message shows its time: exact labels live and on replay, worker repo
   // Live path: user, old reply, transcript worker report, tool row, and multi-chunk reply (keeping first chunk's time).
   const wantBefore = await expected(frozenNow);
   assert.deepEqual(await readShown(), wantBefore, 'live path matches exact labels and full hover titles');
+  await shot(pane, 'o333-every-message-time');
 
   // Replay path: reload the window, re-open the chat, and assert the exact same labels and titles.
   await page.reload();
