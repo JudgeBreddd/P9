@@ -213,6 +213,17 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
       assert.equal(await page.evaluate(() => navigator.clipboard.readText().then(() => 'read', () => 'refused')), 'refused');
       await page.click('#mdlX');
     } finally { await application.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved); }
+    // Title-bar drag stays blocking here; the corner resize sits in its own quarantined test below (same opening steps).
+    await focus('chat'); await page.waitForFunction(() => !document.querySelector('#nav').getAnimations().length, null, { timeout: 5000 }); // the panel widens back with a short animation, moving the page under the terminal
+    await page.keyboard.press('Control+Backquote');
+    const wasFloat = await page.locator('#dock.float').count(); if (!wasFloat) await page.click('#dFloat');
+    const dockBox = () => page.locator('#dock').boundingBox();
+    const d0 = await dockBox(), grab = [d0.x + 60, d0.y + 12];
+    await page.mouse.move(...grab); await page.mouse.down(); await page.mouse.move(grab[0] - 75, grab[1] + 40, { steps: 8 }); await page.mouse.move(grab[0] - 100, grab[1] + 60, { steps: 4 }); await page.mouse.up();
+    const d1 = await dockBox();
+    assert.deepEqual([Math.round(d1.x - d0.x), Math.round(d1.y - d0.y), await page.evaluate(() => getSelection().toString())], [-100, 60, ''], 'moves with the cursor, selects nothing');
+    if (!wasFloat) await page.click('#dFloat'); await page.keyboard.press('Control+Backquote');
+    console.log('PASS floating terminal: drag follows the cursor with no selection');
     console.log('PASS Copy output:script output on the clipboard, button says Copied; clipboard read refused');
     assert.deepEqual(errors, []);
     if (process.env.P9_SCREENSHOTS) {
@@ -252,14 +263,16 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
 
 // The floating terminal has its own test so its flaky corner resize can sit in test/quarantine.json without taking
 // the Phase 4 sandbox and bridge checks out of the blocking shards with it.
-test('Floating terminal: dragging the title bar moves it with the cursor and selects nothing; the corner resizes it', { timeout: 60000 }, async () => {
+test('Floating terminal: dragging the title bar moves it with the cursor and selects nothing; the corner resizes it', { timeout: 60000 }, async (t) => {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-desktop-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  t.after(() => rm(profile, { recursive: true, force: true })); // runs even when launch or close throws
   const application = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 15000 });
   try {
     const page = await application.firstWindow({ timeout: 15000 });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await shellReady(page);
+    await page.setViewportSize({ width: 1280, height: 720 }); // the size Phase 4 had when this lived there: the same room for the drag
     const focus = mode => page.click('#r' + ({ chat: 'Chat', dev: 'Dev', mission: 'Mission' })[mode]);
     // Floating terminal: dragging the title bar moves it exactly with the cursor and selects nothing; the corner resizes it.
     // The page is narrower beside the left panel, so the drag stays short of its left edge, where the terminal stops.
@@ -331,7 +344,7 @@ test('Floating terminal: dragging the title bar moves it with the cursor and sel
     if (!wasFloat) await page.click('#dFloat'); await page.keyboard.press('Control+Backquote');
     console.log('PASS floating terminal: drag follows the cursor with no selection, corner resize');
     assert.deepEqual(errors, []);
-  } finally { await application.close(); await rm(profile, { recursive: true, force: true }); }
+  } finally { await application.close(); }
 });
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
