@@ -159,3 +159,31 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.equal(await box.inputValue(), 'keep me');
   assert.deepEqual(errors, []);
 });
+
+// Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
+// ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon;
+// a packaged build ignores the switch and opens the shell.
+test('/next in the desktop app reads the real daemon when started with P9_NEXT=1', { timeout: 120000 }, async t => {
+  const { _electron } = await import('@playwright/test');
+  const { daemon } = await import('./helpers.mjs');
+  const { mkdtemp } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
+  const open = async extra => {
+    const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-next-')), 'profile');
+    const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
+    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, timeout: 20000 });
+    const proc = app.process();
+    t.after(async () => { await Promise.race([app.close(), new Promise(r => setTimeout(r, 15000))]); proc.kill(); });
+    return app.firstWindow();
+  };
+  const page = await open({});
+  await page.locator('[data-slot="chat-dock"]').waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
+  assert.equal(page.url(), 'p9://app/next/index.html');
+  const list = await page.evaluate(() => window.p9.chat('list', {}).then(r => r.status, e => e.message));
+  assert.equal(list, 200);
+  assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+  const packaged = await open({ P9_PACKAGED: '1' });
+  await packaged.waitForLoadState();
+  assert.equal(packaged.url(), 'p9://app/');
+});

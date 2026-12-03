@@ -41,6 +41,8 @@ import { localService } from './local-service.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
+// The new UI's hidden page (MIGRATION-PLAN.md): a source checkout started with P9_NEXT=1 opens it in place of the shell.
+export const NEXT_URL = 'p9://app/next/index.html';
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -158,7 +160,8 @@ export async function createDesktop({ state, open } = {}) {
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const files = await assets(webDist);
-    const html = files.get('/index.html').toString('utf8');
+    // /next's own inline scripts too (its island loader), so P9_NEXT=1 can open it; they are this build's, never a page's input.
+    const html = files.get('/index.html').toString('utf8') + (files.get('/next/index.html')?.toString('utf8') ?? '');
     return { files, csp: `default-src 'none'; script-src 'self' ${inlineHashes(html).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'` };
   };
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
@@ -424,6 +427,8 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
+  // ponytail: only chat calls are open to /next until it takes over the shell; the installed app never loads it.
+  const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;
   // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in shell.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
@@ -481,7 +486,7 @@ export async function createDesktop({ state, open } = {}) {
     const menu = windowMenu(window.webContents, clipboard, params);
     if (menu.length) Menu.buildFromTemplate(menu).popup({ window });
   });
-  window.webContents.on('will-navigate', (event, url) => { if (url !== APP_URL) event.preventDefault(); });
+  window.webContents.on('will-navigate', (event, url) => { if (url !== PAGE_URL) event.preventDefault(); });
   window.webContents.on('will-frame-navigate', event => { if (!event.isMainFrame && event.url !== FRAME_URL) event.preventDefault(); }); // item 19: only the artifact frame's page
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   // Freeze record (the window froze until the app was closed and reopened): when the window
@@ -809,7 +814,7 @@ export async function createDesktop({ state, open } = {}) {
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
         || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
@@ -1575,7 +1580,7 @@ export async function createDesktop({ state, open } = {}) {
   }
   // A reload that starts before this first load finishes (Ctrl+R, the hot reload above, a test) aborts it: the newer load
   // took over, the window is fine. Before, the rejection ended createDesktop and start.cjs quit the app (CI agent-setup :359).
-  await window.loadURL(APP_URL).catch((error) => { if (error.code !== 'ERR_ABORTED') throw error; });
+  await window.loadURL(PAGE_URL).catch((error) => { if (error.code !== 'ERR_ABORTED') throw error; });
   if (open) request(open);
   return window;
 }
