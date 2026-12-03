@@ -373,10 +373,16 @@ const busy = s => s.live ? s.state === 'running' && !s.pending && !!s.working : 
 // Only a chat's latest TAIL steps are drawn (the window lagged and froze; one redraw of a 25,000-event
 // chat built 31 MB of HTML in about 170 ms, and live chats redraw on every batch). "Show earlier" adds TAIL more.
 const TAIL = 200;
+// O313: each drawn block carries its event's own key, so paint()'s morph pairs old and new blocks by event, not by place.
+// Paired by place, a window sliding by one step (or a block added or removed above) rewrote every block with its
+// neighbour's content, which dropped the reader's selection or moved it to another paragraph. Not the index: it shifts
+// when an approval or question leaves s.events.
+const KEYS = new WeakMap(); let lastKey = 0;
+const keyOf = e => KEYS.get(e) ?? (KEYS.set(e, ++lastKey), lastKey);
 function shown(s) {
   const list = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'), from = Math.max(0, list.length - (s.tail || TAIL));
   return (from || s.more !== undefined ? `<button ${GH} class="earlier" data-earlier>Show earlier${from ? ` (${from.toLocaleString()} more)` : ''}</button>` : '')
-    + list.slice(from).map(e => event(e, s).replace(/^<([a-z]+)/, `<$1 data-at="${s.events.indexOf(e)}"`)).join(''); // O127: paint() keeps the reader's block by this
+    + list.slice(from).map(e => event(e, s).replace(/^<([a-z]+)/, `<$1 data-at="${s.events.indexOf(e)}" data-key="ev${keyOf(e)}"`)).join(''); // O127: paint() keeps the reader's block by this
 }
 /* ---------- the message bar's pills (0.1.8): Mode, Model and Effort, one menu kept outside the panes ----------
    Panes are rebuilt from S on every change (every 18 ms while a reply streams); morph keeps each pill button by position and
