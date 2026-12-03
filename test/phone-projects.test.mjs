@@ -452,6 +452,8 @@ test('phone: new chat inside a project from the project sheet and from the + she
   const project = async (name, work) => { const r = await call(server, '/projects', { name, work }); assert.equal(r.status, 201, JSON.stringify(r)); return r.project.id; };
   const site = await project('Site', { kind: 'linked', folder: 'site' });
   const garden = await project('Garden', { kind: 'p9' });
+  const { profile } = await call(server, '/profiles', { name: 'Custom', baseUrl: 'https://models.example.test/api/', models: ['fast-1'], key: 'sk-profile-test-0f3a9c71d2e84b56' });
+  assert.ok(profile?.id, 'saved real provider profile');
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -461,7 +463,6 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await page.setViewportSize({ width: 390, height: 844 });
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
-  await page.route('**/profiles/names', (route) => route.fulfill({ json: { profiles: [{ id: 'custom-a', name: 'Custom', models: ['fast-1'] }] } }));
   await page.goto(server.origin + '/phone/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.reload();
@@ -476,7 +477,7 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await page.waitForTimeout(300);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-project-sheet-new-chat ' + (await page.screenshot()).toString('base64'));
   await page.click(`#sheet[open] [data-project-new="${site}"]`);
-  await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-profile="${profile.id}"][data-profile-model="fast-1"][data-project="${site}"]`).waitFor({ timeout: 5000 });
   await page.click(`#sheet[open] [data-new="codex"][data-project="${site}"]`);
   await until(async () => (await call(server, '/chat')).conversations.length === 1, 'chat created from project sheet');
   const fromSheet = (await call(server, '/chat')).conversations[0];
@@ -485,8 +486,28 @@ test('phone: new chat inside a project from the project sheet and from the + she
   assert.equal(fromSheet.folder, 'site', 'linked project chat starts in the project work folder');
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromSheet.id, { timeout: 10000 });
 
+  // Clicking a real project-scoped provider profile row sends profile, model and project on POST /chat.
   await page.click('[data-bar="chat"] [data-back]');
   await until(async () => JSON.stringify(await groups(page)) === JSON.stringify([['Site', [fromSheet.id]], ['Garden', []]]), 'chat shows under Site section');
+  const profilePosts = [];
+  await page.route(/\/chat$/, async (route) => {
+    if (route.request().method() === 'POST') profilePosts.push(JSON.parse(route.request().postData() || '{}'));
+    return route.continue();
+  });
+  await page.click(`#chatList [data-project="${site}"]`);
+  await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
+  await page.click(`#sheet[open] [data-project-new="${site}"]`);
+  await page.locator(`#sheet[open] [data-profile="${profile.id}"][data-profile-model="fast-1"][data-project="${site}"]`).click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 2, 'profile chat created from project sheet');
+  await page.unroute(/\/chat$/);
+  const fromProfile = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id);
+  assert.deepEqual(profilePosts.at(-1), { provider: 'claude', profile: profile.id, model: 'fast-1', project: site }, 'POST /chat carries profile, model and project');
+  assert.equal(fromProfile.project, site, 'profile chat belongs to Site');
+  assert.deepEqual(fromProfile.profile, { id: profile.id, name: 'Custom', model: 'fast-1', gone: false }, 'daemon recorded the profile and model');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromProfile.id, { timeout: 10000 });
+
+  await page.click('[data-bar="chat"] [data-back]');
+  await page.waitForSelector('h1:text("Chats")');
 
   // 2. From inside a project chat, the + sheet offers "In <project>" first; its first choice makes a chat in that project.
   await page.click(`#chatList [data-chat="${fromSheet.id}"]`);
@@ -501,21 +522,21 @@ test('phone: new chat inside a project from the project sheet and from the + she
   }
   await page.click('[data-bar="chat"] #newChat');
   await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Site' }).waitFor({ timeout: 5000 });
-  await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });
-  await page.locator('#sheet[open] [data-profile="custom-a"]:not([data-project])').waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-profile="${profile.id}"][data-project="${site}"]`).waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-profile="${profile.id}"]:not([data-project])`).waitFor({ timeout: 5000 });
   await page.waitForTimeout(300);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-plus-sheet-in-project ' + (await page.screenshot()).toString('base64'));
   await page.locator('#sheet[open] .opt').first().click();
-  await until(async () => (await call(server, '/chat')).conversations.length === 2, 'second chat created from + inside project chat');
-  const fromPlusInProject = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id);
+  await until(async () => (await call(server, '/chat')).conversations.length === 3, 'third chat created from + inside project chat');
+  const fromPlusInProject = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id && c.id !== fromProfile.id);
   assert.equal(fromPlusInProject.project, site, 'first choice in + sheet inside a project chat makes a chat in that project');
 
   // Plain choice under Chats from inside a project chat still makes a general chat under Chats.
   await page.click('[data-bar="chat"] #newChat');
   await page.locator('#sheet[open] [data-new="codex"]:not([data-project])').waitFor({ timeout: 5000 });
   await page.click('#sheet[open] [data-new="codex"]:not([data-project])');
-  await until(async () => (await call(server, '/chat')).conversations.length === 3, 'plain chat created from + inside project chat');
-  const plainFromInside = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id && c.id !== fromPlusInProject.id);
+  await until(async () => (await call(server, '/chat')).conversations.length === 4, 'plain chat created from + inside project chat');
+  const plainFromInside = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromProfile.id, fromPlusInProject.id].includes(c.id));
   assert.equal(plainFromInside.project, null, 'plain choice inside a project chat creates a general chat');
 
   // 3. Plain + from the Chats list still makes a general chat under Chats.
@@ -525,27 +546,162 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await page.locator('#sheet[open] [data-new="claude"]:not([data-project])').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('#sheet[open] h3.sheet-h').count(), 0, 'plain + on the Chats list shows no project heading');
   await page.click('#sheet[open] [data-new="claude"]');
-  await until(async () => (await call(server, '/chat')).conversations.length === 4, 'plain chat created from Chats list +');
-  const plainFromList = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromPlusInProject.id, plainFromInside.id].includes(c.id));
+  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'plain chat created from Chats list +');
+  const plainFromList = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromProfile.id, fromPlusInProject.id, plainFromInside.id].includes(c.id));
   assert.equal(plainFromList.project, null, 'plain + makes a general chat with no project');
 
   await page.click('[data-bar="chat"] [data-back]');
   const sorted = (g) => g.map(([label, ids]) => [label, [...ids].sort()]);
   await until(async () => JSON.stringify(sorted(await groups(page))) === JSON.stringify(sorted([
-    ['Site', [fromSheet.id, fromPlusInProject.id]],
+    ['Site', [fromSheet.id, fromProfile.id, fromPlusInProject.id]],
     ['Garden', []],
     ['Chats', [plainFromInside.id, plainFromList.id]],
   ])), 'chats grouped under Site and Chats: ' + JSON.stringify(await groups(page)));
 
-  // 4. When POST /chat fails (linked project folder missing), the sheet stays open, shows the daemon reason, and opens no chat.
+  // 4. When POST /chat fails (linked project folder missing), the sheet stays open, shows folder advice, and opens no chat.
   await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-gone'));
   await page.click(`#chatList [data-project="${site}"]`);
   await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
   await page.click(`#sheet[open] [data-project-new="${site}"]`);
   await page.click(`#sheet[open] [data-new="claude"][data-project="${site}"]`);
   await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
-  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder-unavailable/, 'sheet shows the daemon refusal reason');
+  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder/i, 'sheet shows folder guidance for folder-unavailable');
   assert.equal(await page.locator('#sheet[open]').count(), 1, 'sheet stays open after failure so the user can pick again');
   assert.equal(await page.evaluate(() => location.hash), '', 'no chat opened after failure');
-  assert.equal((await call(server, '/chat')).conversations.length, 4, 'no chat was created after failure');
+  assert.equal((await call(server, '/chat')).conversations.length, 5, 'no chat was created after failure');
+
+  // Stale provider refusal (request-refused) stays neutral and does not blame folder permissions.
+  await page.route(/\/chat$/, (route) => route.request().method() === 'POST' ? route.fulfill({ status: 400, json: { error: 'request-refused' } }) : route.continue(), { times: 1 });
+  await page.click(`#sheet[open] [data-profile="${profile.id}"][data-project="${site}"]`);
+  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
+  const staleMsg = await page.locator('#sheet[open] #newChatNote').textContent();
+  assert.ok(staleMsg && !/folder|Unrestricted/i.test(staleMsg), 'stale profile refusal does not blame folder permissions: ' + staleMsg);
+});
+
+// Navigation, race, timeout, focus and refusal invariants for phone New chat: browser Back after A -> + -> B lands on
+// A, delayed creates do not hijack a newer sheet, stalled creates do not lock New chat, focus on + stays on + when a
+// turn starts, and Ask to start shows create refusals in the project sheet.
+test('phone: new chat back history, delayed/stalled creates, + focus stability, and sprint ask refusal', { timeout: 180000 }, async (t) => {
+  const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
+  await mkdir(path.join(server.workspace, 'site'), { recursive: true });
+  const site = (await call(server, '/projects', { name: 'Site', work: { kind: 'linked', folder: 'site' } })).project.id;
+  const chatA = (await call(server, '/chat', { provider: 'claude', project: site })).conversation;
+  const broken = (await call(server, '/projects', { name: 'Broken', work: { kind: 'linked', folder: 'site' } })).project.id;
+  await call(server, '/projects/' + broken + '/sprints', { title: 'S1' });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'phone-project-invariants');
+  const session = await enrollDevice(server, device);
+  const { page, context } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector(`#chatList [data-chat="${chatA}"]`);
+
+  // 1. Browser Back after A -> + -> B lands on A (from Chats list and from a deep link), while < Chats goes to Chats.
+  await page.click(`#chatList [data-chat="${chatA}"]`);
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 10000 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] .opt').first().click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 2, 'chat B created');
+  const chatB = (await call(server, '/chat')).conversations.find((c) => c.id !== chatA).id;
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatB, { timeout: 10000 });
+  await page.evaluate(() => history.back());
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 5000 });
+  await page.evaluate(() => history.back());
+  await page.waitForSelector('h1:text("Chats")');
+
+  await page.goto(server.origin + '/phone/#chat=' + encodeURIComponent(chatA));
+  await page.waitForSelector('[data-bar="chat"] #newChat');
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] .opt').first().click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 3, 'chat C created from deep link');
+  const chatC = (await call(server, '/chat')).conversations.find((c) => c.id !== chatA && c.id !== chatB).id;
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatC, { timeout: 10000 });
+  await page.evaluate(() => history.back());
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 5000 });
+  await page.click('[data-bar="chat"] [data-back]');
+  await page.waitForSelector('h1:text("Chats")');
+
+  // 2. A delayed create does not close a newer sheet or navigate away once the picker was dismissed.
+  let releaseDelayed;
+  const delayedHold = new Promise((r) => { releaseDelayed = r; });
+  await page.route(/\/chat$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await delayedHold;
+    return route.continue();
+  }, { times: 1 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.click('#sheet[open] [data-new="claude"]');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+  await page.click('[data-bar="chat"] #themeBtn');
+  await page.waitForSelector('#sheet[open] #themeMenu');
+  releaseDelayed();
+  await until(async () => (await call(server, '/chat')).conversations.length === 4, 'delayed create finished on server');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#sheet[open] #themeMenu').count(), 1, 'delayed create did not close Theme sheet');
+  assert.equal(await page.evaluate(() => location.hash), '', 'delayed create did not navigate away from Chats');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+
+  // 3a. Holding GET /chat after POST /chat still opens the new chat immediately and leaves New chat usable.
+  let releaseList;
+  const listHold = new Promise((r) => { releaseList = r; });
+  await page.route(/\/chat\?lists=fresh/, async (route) => { await listHold; return route.continue().catch(() => {}); }, { times: 1 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.click('#sheet[open] [data-new="claude"]');
+  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'chat created while list refresh held');
+  const fastChat = (await call(server, '/chat')).conversations.find((c) => ![chatA, chatB, chatC].includes(c.id) && c.project === null);
+  await page.waitForFunction(() => location.hash.startsWith('#chat='), null, { timeout: 5000 });
+  releaseList();
+  await page.click('[data-bar="chat"] [data-back]');
+  await page.waitForSelector('h1:text("Chats")');
+
+  // 3b. A stuck POST /chat times out on its deadline, releases the lock, and lets the user retry.
+  let releaseStuck;
+  const stuckHold = new Promise((r) => { releaseStuck = r; });
+  await page.route(/\/chat$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await stuckHold;
+    return route.abort().catch(() => {});
+  }, { times: 1 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.click('#sheet[open] [data-new="claude"]');
+  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 15000 });
+  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /timed out|timeout/i, 'stuck create reports timeout');
+  releaseStuck();
+  await page.click('#sheet[open] [data-new="claude"]');
+  await until(async () => (await call(server, '/chat')).conversations.length === 6, 'retry after timeout creates chat');
+  await page.waitForFunction(() => location.hash.startsWith('#chat='), null, { timeout: 5000 });
+
+  // 4. Keyboard focus on + stays on + when a turn starts, and pressing Enter opens New chat without cancelling.
+  const activeId = await page.evaluate(() => decodeURIComponent(location.hash.slice('#chat='.length)));
+  let cancelled = 0;
+  await page.route(/\/chat\/[^/]+\/cancel$/, (route) => { cancelled++; return route.continue(); });
+  await page.locator('[data-bar="chat"] #newChat').focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', '+ is focused');
+  await call(server, '/chat/' + activeId + '/prompt', { text: 'slow' });
+  await page.waitForSelector('[data-bar="chat"] #stopTurn', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', 'focus stayed on + when Stop appeared');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#sheet[open] [data-new]', { timeout: 5000 });
+  assert.equal(cancelled, 0, 'pressing Enter on focused + never sent /cancel');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+  await call(server, '/chat/' + activeId + '/cancel', {});
+
+  // 5. Ask to start keeps the project sheet open and shows the refusal when chat creation fails.
+  await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-missing'));
+  await page.click('[data-bar="chat"] [data-back]');
+  await page.waitForSelector('h1:text("Chats")');
+  await page.click(`#chatList [data-project="${broken}"]`);
+  await page.locator('#sheet[open] [data-sprint-ask="start"]').waitFor({ timeout: 5000 });
+  await page.click('#sheet[open] [data-sprint-ask="start"]');
+  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder/i, 'Ask to start shows folder refusal in project sheet');
+  assert.equal(await page.locator('#sheet[open]').count(), 1, 'project sheet stays open on Ask to start refusal');
+  assert.equal((await call(server, '/chat')).conversations.length, 6, 'no chat created on Ask to start refusal');
 });

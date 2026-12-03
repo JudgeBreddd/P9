@@ -288,7 +288,7 @@ function applyLink() {
   select.value = id;
   return true;
 }
-addEventListener('hashchange', () => { linkWaits = ''; if (applyLink()) { show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else { if (openId) route(''); linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } });
+addEventListener('hashchange', () => { linkWaits = ''; if (applyLink()) { if (fromList && depth > 1) depth--; show('chat'); route(one<HTMLSelectElement>('#conversation').value); } else { if (openId) route(''); linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } });
 // Reads every event after state.cursor into state.events (the daemon pages 500 at a time); wait > 0 long-polls for the
 // first. `extra` narrows it to some chats (the first read, PH3). The page holds what it has read, so a reload or a second
 // visit shows each chat in full.
@@ -755,7 +755,7 @@ function chatBar(id: string, run: string) {
   // user made is pending there (the browser selects the first option when none matches).
   const listed = [...model.options].find((option) => option.value === current)?.textContent, name = listed || current;
   const pending = model.value && model.value !== current && (listed || chosen.get(id)?.get('model')?.value === model.value) ? picked || model.value : '';
-  const html = `<button type="button" class="back" data-back aria-label="Back to Chats">${ICON.back}Chats</button><div class="title"><h1>${escape(item?.title || agent)}</h1><button type="button" class="sub" id="modelBtn" aria-label="${escape('Model: ' + (name || agent) + (pending ? ', ' + pending + ' pending' : ''))}"><span class="now">${escape(agent + (name ? ' · ' + name : ''))}</span>${pending ? ` <span class="pick-q">→ ${escape(pending)}</span>` : ''} ${ICON.chevron}</button></div>${run === 'idle' ? '' : `<span class="run" data-run="${run}" role="img" aria-label="${run === 'needs' ? 'Waiting on you' : 'Working'}"></span><button type="button" class="stop" id="stopTurn">${ICON.stop}Stop</button>`}<span class="sync" role="img" aria-label="Live"></span><button type="button" id="newChat" aria-label="New chat">${ICON.plus}</button>`;
+  const html = `<button type="button" class="back" data-back aria-label="Back to Chats">${ICON.back}Chats</button><div class="title"><h1>${escape(item?.title || agent)}</h1><button type="button" class="sub" id="modelBtn" aria-label="${escape('Model: ' + (name || agent) + (pending ? ', ' + pending + ' pending' : ''))}"><span class="now">${escape(agent + (name ? ' · ' + name : ''))}</span>${pending ? ` <span class="pick-q">→ ${escape(pending)}</span>` : ''} ${ICON.chevron}</button></div><span class="bar-run">${run === 'idle' ? '' : `<span class="run" data-run="${run}" role="img" aria-label="${run === 'needs' ? 'Waiting on you' : 'Working'}"></span><button type="button" class="stop" id="stopTurn">${ICON.stop}Stop</button>`}</span><span class="sync" role="img" aria-label="Live"></span><button type="button" id="newChat" aria-label="New chat">${ICON.plus}</button>`;
   if (html === barSig) return;
   barSig = html; const next = document.createElement('template'); next.innerHTML = html;
   patchBar(one('[data-bar="chat"]'), next.content); // O107, O108: a later draw (the folder answer, the model's name, the run state) keeps a focused button
@@ -763,7 +763,7 @@ function chatBar(id: string, run: string) {
 }
 // Where the reader is: the list ('') or a chat. Opening pushes a history entry (#chat=<id>, as "Continue on phone" links),
 // so the browser's own back, the iOS edge swipe included, returns to the list.
-let pushed = false, stuck = true, windowSize = 60, hiddenBlocks = 0, seenItems = 0;
+let fromList = false, depth = 0, stuck = true, windowSize = 60, hiddenBlocks = 0, seenItems = 0;
 const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
   const changed = id !== openId, was = openId; openId = id;
@@ -773,7 +773,7 @@ function route(id: string) {
   one<HTMLElement>('#chatList').hidden = !!id; one<HTMLElement>('#chatArea').hidden = !id; one<HTMLElement>('#composerSlot').hidden = !id;
   document.body.classList.toggle('inchat', !!id && document.body.dataset.view === 'chat');
   barSig = '';
-  if (!id) { pushed = false; mountBar('chat', chatsBar()); online(); renderList(); return; }
+  if (!id) { fromList = false; depth = 0; mountBar('chat', chatsBar()); online(); renderList(); return; }
   // L1, O61: the box holds this chat's own unsent text: the other chat's is kept for it, and this chat's (typed before, or
   // from before a sign-in or a reload) goes in; a chat with none opens empty.
   if (boxFor !== id) {
@@ -783,12 +783,15 @@ function route(id: string) {
   if (changed) { one('#events').replaceChildren(); windowSize = 60; seenItems = 0; stuck = true; one<HTMLElement>('#jump').hidden = true; }
   render();
 }
-function openChat(id: string) {
-  if (openId) window.history.replaceState(null, '', '#chat=' + encodeURIComponent(id));
-  else { window.history.pushState(null, '', '#chat=' + encodeURIComponent(id)); pushed = true; }
+function openChat(id: string, replace = false) {
+  if (replace) window.history.replaceState(null, '', '#chat=' + encodeURIComponent(id));
+  else {
+    if (!openId) { fromList = true; depth = 1; } else if (fromList) depth++;
+    window.history.pushState(null, '', '#chat=' + encodeURIComponent(id));
+  }
   route(id);
 }
-function back() { if (pushed) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
+function back() { if (fromList && depth === 1) window.history.back(); else { window.history.replaceState(null, '', location.pathname + location.search); route(''); } }
 onCodeColours(() => render()); // O37: a parser arrived; the version in each block's sig redraws its blocks once
 const phoneFolders = new Map<string, { folder: string; workspace: string; branch: string; after: number; unavailable?: boolean; stale?: boolean }>();
 // O12 piece 3: the daemon's newest 'folder' event for a chat (published by a folder read or a turn end that found a change).
@@ -965,7 +968,7 @@ one('#sheetBody').addEventListener('click', async event => {
   // saved while that read runs is the new chat's: none can land under the deleted id. The list entry is swapped here and
   // the read replaces it with the daemon's.
   state.conversations = state.conversations.map(entry => entry.id === id ? { ...entry, id: next, folder } : entry);
-  fillPicker(); openChat(next);
+  fillPicker(); openChat(next, true);
   try { await loadChat(); } finally { sheet.close(); }
 });
 // P20: the next TAIL blocks before the oldest read, drawn above; the reader stays where they were.
@@ -1001,16 +1004,16 @@ one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target a
 let projectOpen: { id: string; sprints: Json[] } | null = null;
 async function openProject(id: string) {
   projectOpen = null;
-  const newBtn = `<button type="button" class="opt" data-project-new="${escape(id)}">New chat</button>`;
-  openSheet(projectName(id) || 'Project', newBtn + '<p class="empty">Loading…</p>');
+  const head = `<p class="muted" id="newChatNote" role="status" hidden></p><button type="button" class="opt" data-project-new="${escape(id)}">New chat</button>`;
+  openSheet(projectName(id) || 'Project', head + '<p class="empty">Loading…</p>');
   const gen = sheetGen;
   let sprints: Json[];
   try { sprints = (((await request('/projects/' + encodeURIComponent(id))).project as Json)?.sprints ?? []) as Json[]; }
-  catch { if (gen === sheetGen) one('#sheetBody').innerHTML = newBtn + '<p class="empty">This project could not be read.</p>'; return; }
+  catch { if (gen === sheetGen) one('#sheetBody').innerHTML = head + '<p class="empty">This project could not be read.</p>'; return; }
   if (gen !== sheetGen) return; // the sheet was closed or opened for something else meanwhile
   projectOpen = { id, sprints };
   const said = (s: Json) => s.closed ? 'Closed ' + clock((s.closed as Json).at) : s.prep || !s.started ? 'Prepared, not started' : (s.paused ? 'Paused · ' : '') + 'Started ' + clock(s.started);
-  one('#sheetBody').innerHTML = newBtn + (sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
+  one('#sheetBody').innerHTML = head + (sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
     return `<div class="sprint-row" data-sprint="${escape(s.lead)}"><span class="t"><b>${escape(s.title)}</b><small>${escape(said(s))}</small></span>${ask ? `<button type="button" class="quiet" data-sprint-ask="${ask}" data-lead="${escape(s.lead)}">Ask to ${ask}</button>` : ''}</div>`; }).join('')
     + '<p class="muted">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>'
     : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>');
@@ -1064,49 +1067,61 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
     one('#sheetBody').insertAdjacentHTML('beforeend', '<p class="empty">Send to remote is in the desktop app, on a chat that runs on that computer. A chat here is already on the remote.</p>');
   }
 });
-let makingChat = false;
+const CREATE_DEADLINE = 10000;
+let makingGen = 0;
+const sheetOwns = (gen: number, view: string | undefined, from: string) => sheet.open && gen === sheetGen && document.body.dataset.view === view && openId === from;
+async function runCreate(agent: string, extra: Json, onMade: (id: string) => void) {
+  if (!navigator.onLine || makingGen === sheetGen) return;
+  const gen = sheetGen, view = document.body.dataset.view, from = openId, status = document.getElementById('newChatNote');
+  if (status) { status.textContent = ''; status.hidden = true; }
+  makingGen = gen;
+  try {
+    const made = await madeChat(agent, extra);
+    if (made.id) { if (sheetOwns(gen, view, from)) { sheet.close(); onMade(made.id); } }
+    else if (sheet.open && gen === sheetGen && status) { status.textContent = made.error; status.hidden = false; }
+  } finally { if (makingGen === gen) makingGen = 0; }
+}
 one('#sheetBody').addEventListener('click', async (event) => {
   const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), projectNew = target.closest<HTMLElement>('[data-project-new]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
   if (pick) { const model = one<HTMLSelectElement>('#model'); model.value = pick.dataset.model!; model.dispatchEvent(new Event('change')); barSig = ''; sheet.close(); render(); }
   if (projectNew?.dataset.projectNew) { openNewChatSheet(projectNew.dataset.projectNew); return; }
   if (make) {
-    if (!navigator.onLine || makingChat) return;
-    const gen = sheetGen, status = document.getElementById('newChatNote');
-    if (status) { status.textContent = ''; status.hidden = true; }
-    makingChat = true;
-    try {
-      const extra: Json = {
-        ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
-        ...(make.dataset.project ? { project: make.dataset.project } : {}),
-      };
-      const made = await madeChat(agent, extra);
-      if (made.id) { sheet.close(); openChat(made.id); }
-      else if (gen === sheetGen && status) { status.textContent = made.error; status.hidden = false; }
-    } finally { makingChat = false; }
+    const extra: Json = {
+      ...(make.dataset.profile ? { profile: make.dataset.profile, model: make.dataset.profileModel } : {}),
+      ...(make.dataset.project ? { project: make.dataset.project } : {}),
+    };
+    await runCreate(agent, extra, (id) => openChat(id));
   }
   const ask = target.closest<HTMLElement>('[data-sprint-ask]'), open = projectOpen;
   if (ask && open) {
     const sprint = open.sprints.find((s) => s.lead === ask.dataset.lead)!, text = askText(sprint, ask.dataset.sprintAsk);
-    if (!navigator.onLine) return;
-    sheet.close();
-    const chat = askingChat(state.conversations, open.id, open.sprints) ?? (await madeChat('claude', { project: open.id })).id;
-    if (!chat) return;
-    editDraft(chat, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text);
-    openChat(chat);
+    const openAsk = (id: string) => { editDraft(id, (now) => now.includes(text) ? now : (now ? now + '\n' : '') + text); openChat(id); };
+    const existing = askingChat(state.conversations, open.id, open.sprints);
+    if (existing) { if (!navigator.onLine) return; sheet.close(); openAsk(existing); return; }
+    await runCreate('claude', { project: open.id }, openAsk);
   }
 });
-// A chat made here (New chat, or a sprint ask in a project with no chat of its own): its id once the list has it, else the failure reason.
+// A chat made here (New chat, or a sprint ask in a project with no chat of its own): returns its id immediately without
+// waiting for the list refresh, or the failure reason. Bounded by CREATE_DEADLINE so a dropped request can be retried.
 async function madeChat(agent: string, extra: Json): Promise<{ id?: string; error: string }> {
   let result: { status: number; body: Record<string, unknown> };
-  try { result = await mutate('/chat', { provider: agent, ...extra }); }
-  catch (error) { return { error: 'Could not start chat: ' + ((error as Error).message || 'network error') }; }
+  try { result = await mutate('/chat', { provider: agent, ...extra }, CREATE_DEADLINE); }
+  catch (error) {
+    const message = (error as Error).message || 'network error';
+    return { error: message === 'timeout' ? 'Could not start chat: request timed out. Tap again to retry.' : 'Could not start chat: ' + message };
+  }
   if (result.status !== 201) return { error: chatFailed('create', result.body, 0) ?? 'Could not start chat: ' + String(result.body?.detail ?? result.body?.error ?? result.status) };
+  const id = String(result.body.conversation);
   // A loosened last pick carries to a new chat only after "don't show again": a plain "Turn on" was for that chat.
   const last = localStorage.getItem('p9-mode:' + agent);
   // A mode the catalog does not list (or not read yet) is not carried: it cannot be checked for a warning.
-  if (last && (modes as Record<string, string[]>)[agent]?.includes(last) && (!(last in LOOSE) || localStorage.getItem('p9-mode-ok:' + last))) startPick.set(String(result.body.conversation), last);
-  await loadChat();
-  return { id: String(result.body.conversation), error: '' };
+  if (last && (modes as Record<string, string[]>)[agent]?.includes(last) && (!(last in LOOSE) || localStorage.getItem('p9-mode-ok:' + last))) startPick.set(id, last);
+  if (!state.conversations.some((entry) => entry.id === id)) {
+    state.conversations = [{ id, provider: agent, title: '', state: 'idle', created: Date.now(), folder: '', project: typeof extra.project === 'string' ? extra.project : null, ...(typeof extra.profile === 'string' ? { profile: extra.profile } : {}) }, ...state.conversations];
+    fillPicker();
+  }
+  void loadChat();
+  return { id, error: '' };
 }
 // Mode and Model for the picked chat (the phone could change neither; threat model row 15). An open
 // chat starts at "as set", which sends the mode the daemon last set (its 'mode' event, the lock's too; O246), so a Plan picked
