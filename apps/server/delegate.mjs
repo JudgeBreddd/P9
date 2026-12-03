@@ -269,6 +269,8 @@ export function createDelegate({ chat, allowed, usage }) {
   const asleep = (id) => { for (let at = id, n = 0; at && n < 8; at = chat.info(at)?.parent, n += 1) if (closing.has(at) || chat.projects.closed(at)) return { error: 'sprint-closed', detail: 'That chat is in a closed sprint: nothing scheduled wakes it.', ...(!chat.projects.closed(at) && { again: true }) }; return null; };
   const shutFor = (caller) => { for (let id = caller, n = 0; id && n < 8; id = chat.info(id)?.parent, n += 1) if (chat.projects.closed(id)) return { error: 'sprint-closed', detail: 'This sprint is closed: it starts no more chats.' }; return null; };
   async function openChat(caller, args, signal, opts = {}) {
+    // An archived project starts no worker. Read first, so the sync checks below see the state after this await.
+    const away = chat.info(caller)?.project ? (await chat.projects.record(chat.info(caller).project))?.archived === true : false;
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
@@ -286,8 +288,8 @@ export function createDelegate({ chat, allowed, usage }) {
     const family = chat.family(), set = chat.delegation();
     const same = args.key !== undefined && family.find((c) => c.parent === caller && c.key === args.key);
     if (same) return { chat: same.id, existing: true, title: same.title, state: stateOf(chat.info(same.id)), folder: await chat.startFolder(same.id) };
-    // O308: an archived project starts no worker either: refused before anything is asked, hooked or made for it.
-    if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
+    // An archived project starts no worker either: refused before anything is asked, hooked or made for it.
+    if (away) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     // A sprint call: Start sprint's own (it passes the role's profile) or a sprint lead's (O174).
     const sprintCall = opts.profile !== undefined || sprintLead(caller);
     // Settings > Delegation, Who may start workers: Off refuses every new delegate worker; a sprint's chats are not Delegation's.
@@ -555,12 +557,14 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!chat.sprintFiles.exists(sprint) || (!prep && !lead)) return { error: 'unknown-sprint' };
     // A lead chat may have no project (SECURITY.md § Delegation's setup command); only then is prep's read.
     const project = lead ? lead.project ?? null : prep.project;
+    // Read first, so no await sits between the checks below and starting.add.
+    const away = project ? (await chat.projects.record(project))?.archived === true : false;
     if (caller && (chat.info(caller)?.project ?? null) !== project) return { error: 'unknown-sprint' };
     if (caller && chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.projects.closed(sprint)) return { error: 'sprint-closed', detail: 'This sprint is closed. Make a new sprint to go on.' };
     if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED; // S13: a paused sprint makes no chat
-    // O308: an archived project starts nothing, from any caller: refused before anything is asked, hooked, recorded or made.
-    if (project && (await chat.projects.record(project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
+    // An archived project starts nothing, from any caller: refused before anything is asked, hooked, recorded or made.
+    if (away) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
     if (starting.has(sprint)) return { error: 'sprint-starting', detail: 'This sprint is being started now.' };
     starting.add(sprint);
     let reserved = null;
@@ -648,10 +652,13 @@ export function createDelegate({ chat, allowed, usage }) {
       if (late) return late;
       // The press is the approval record: the plan's hash, when and by whom, and files (taken above, before the scripts).
       const started = { at: Date.now(), plan, by: caller ?? 'owner', scripts: file.scripts, files };
+      const before = chat.projects.started(sprint);
       chat.projects.recordStart(sprint, started);
       const L = roles.lead, chats = [];
       if (!lead) {
         const made = await chat.create({ provider: L.provider, title: prep.title, project, ...(L.profile && { profile: L.profile, model: L.model }) }, undefined, { id: sprint, ...(caller && { parent: caller }) });
+        // A refused lead (the project archived during the ask or a script, say) leaves the record as it was.
+        if (made.status !== 201) before ? chat.projects.recordStart(sprint, before) : chat.projects.clearStart(sprint);
         if (made.status !== 201) return { error: made.error ?? 'request-refused', role: 'lead', detail: 'The lead\'s chat was not made. Nothing was made.' };
       }
       if (!chat.delivered(sprint)) {
