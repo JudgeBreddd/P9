@@ -594,7 +594,7 @@ async function welcome(at, agent, stale) {
   Object.assign(W, { note: {}, code: '', name: null, busy: '', paths: null, have: null, remote: false, hosts: null, picked: null, stale: stale ? agent : null, began: null });
   // O324 review (round 1, #676): the dialog's close handling lives in the shell, not in the chunk, so it works with no
   // chunk loaded at all — the refresh timer stops, the Set up card re-checks, the pending tour runs. Registered on the
-  // first open (every open goes through here; W.close holds it, so once), not at install time: outer.$ is a controller
+  // first open: every open goes through here, and W.close holds it, so once, not at install time: outer.$ is a controller
   // module const that is still initializing while the shell mounts, and reading it from installSettings takes the whole
   // startup chunk down with it.
   if (!W.close) { W.close = () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); }; outer.$('#welDlg').addEventListener('close', W.close); }
