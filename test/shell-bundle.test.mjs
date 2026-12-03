@@ -136,7 +136,7 @@ test('Shell bundle: JS the desktop shell page loads, and its look', { timeout: 3
         assert.ok(cut > 0, `the reload's usable mark came ${cut < 0 ? 'never' : 'before any script'}: ${JSON.stringify(order)}`);
         const startup = sizes([...new Set(order.slice(0, cut))]), startupRaw = startup.reduce((n, f) => n + f.raw, 0);
         console.log('P9_STARTUP ' + JSON.stringify({ raw: startupRaw, files: startup.length, after: [...new Set(order.slice(cut + 1))], scripts: startup }));
-        assert.ok(startupRaw <= BUDGET, `the shell page parsed ${startupRaw} bytes of JS before it was usable, over the budget of ${BUDGET}`);
+        assert.ok(startupRaw <= BUDGET, `the shell page parsed ${startupRaw} bytes of JS before it was usable, over the budget of ${BUDGET} by ${startupRaw - BUDGET}. The budget only goes down: cut what grew, never raise BUDGET to pass.`);
         // O261: the project page's code (projects-view.mjs) is not on the startup path; it loads once the window is idle.
         assert.deepEqual(pages(startup.map((f) => f.file)), [], 'the project page\'s code was parsed before the shell was usable');
         assert.equal(pages([...new Set(order.slice(cut + 1))]).length, 1, 'the project page\'s code loaded once the window was idle');
