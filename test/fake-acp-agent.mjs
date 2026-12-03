@@ -372,6 +372,21 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // A long chat: 250 steps, then one reply.
+    // A reply, then (once 'go' is in the folder) three tool calls one by one while the turn runs; it ends after 'go2'.
+    if (text === 'reply then tools') {
+      await say('The first paragraph of the reply.\n\nThe second paragraph, the one being read.');
+      const wait = async (file) => { while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20)); };
+      await wait('go');
+      for (let i = 1; i <= 3; i++) {
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'read-' + i, title: 'Read part ' + i, kind: 'read', status: 'in_progress' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'read-' + i, status: 'completed' } });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      await wait('go2');
+      await say('tools read');
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'many steps') {
       for (let i = 1; i <= 250; i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'step-' + i, title: 'Step ' + i, kind: 'read', status: 'completed' } });
       await say('All steps done.');
