@@ -1,6 +1,6 @@
-// The first-run setup wizard's screens and the wiring of its dialog (v0.1.3 C1; threat model rows 17, 31, 32). O324
-// moved them here from controller.mjs so the shell's startup JS does not carry the wizard: this chunk loads on first
-// use, from settings-view's welcome (the one door every open goes through). O324 review (round 1, #676): the dialog's
+// The first-run setup wizard's screens and the wiring of its dialog (v0.1.3 C1; threat model rows 17, 31, 32), moved
+// here from controller.mjs so the shell's startup JS does not carry the wizard: this chunk loads on first
+// use, from settings-view's welcome (the one door every open goes through). The dialog's
 // close handling lives in the shell (settings-view), so it works with no chunk loaded at all. Everything it reads from the shell comes
 // in as arguments — outer (controller.mjs mountShell's live state) and api (settings-view's wizard state and helpers) —
 // and its render goes back through outer.wizRender, which settings-view's wizRefresh calls. No new globals.
@@ -10,7 +10,7 @@ import { PATH_KEYS } from './mission-files.mjs';
 export function install(outer, api) {
   const { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths } = api;
   const { $, files, live, liveChat, setFocus, renderMission, renderTree, loadMission, showTerminal, wsChanged, setTimeout } = outer;
-  // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; one line while it is missing.
+  // An agent P9 does not ship (sign-in kind external: AGY) is installed by hand, outside P9; one line while it is missing.
   const notInstalled = (name) => `<p class="warn sm" data-external-missing>${esc(name)} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>`;
   // Seven screens (approved before they shipped). It opens itself once, on the first start, before the walkthrough.
   // Skip, or the Set up card's x, moves the card into the Notification Center until all four checks pass ("4 auto and if its
@@ -50,9 +50,9 @@ export function install(outer, api) {
       title = all.map(x => x.short).join(', ') + (all.length > 2 ? ' or several?' : ' or both?');
       body = '<p data-why>P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.</p>'
         + all.map(({ id: a, short: name, pick: sub }) => row(name, sub, on.includes(a) ? yes(true, 'Picked') : '', btn('choose:' + a, on.includes(a) ? 'Remove' : 'Pick', on.includes(a) ? 'outline' : 'default'))).join('')
-        // Review 670 #2: only the agents P9 ships are set up from its own copy; an external one (AGY) is the owner's install.
+        // Only the agents P9 ships are set up from its own copy; an external one (AGY) is installed by hand, outside P9.
         + (shipped.length || !on.length ? `<p class="muted sm">Continue sets up ${shipped.length > 1 ? (shipped.length > 2 ? 'all ' + shipped.length : 'both') : shipped.length ? short(shipped[0]) : 'the one you pick'} from the copy that comes with P9: nothing is downloaded and no admin password is needed. You can add another later in Settings → Setup.</p>` : '')
-        // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; say so while it is missing.
+        // An agent P9 does not ship (sign-in kind external: AGY) is installed by hand, outside P9; say so while it is missing.
         + all.filter(({ id, signIn }) => signIn === 'external' && on.includes(id) && !s[id + 'Cli']).map(({ short: name }) => notInstalled(name)).join('')
         + (note?.error ? fail(note.error, note.detail) : '');
       next = on.length ? btn('install', note?.error ? 'Continue without it' : 'Continue', 'default') : '<span class="muted sm">Pick one to go on, or Skip.</span>' + btn('install', 'Continue', 'default').replace('<button', '<button disabled');
@@ -70,7 +70,7 @@ export function install(outer, api) {
             + (l.running && device && l.code ? `<div class="set-row" data-device-code><span class="muted sm">Your one-time code, for 15 minutes</span><span class="spacer"></span><code style="font:600 18px ui-monospace,monospace;letter-spacing:.08em;user-select:all">${esc(l.code)}</code></div>` : '')
             + (l.running && !device ? `<div class="set-row"><input data-slot="input" id="welCode" value="${esc(W.code)}" placeholder="Paste the code from the browser" maxlength="512" autocomplete="off" spellcheck="false" aria-label="Sign-in code">${btn('code:' + a, 'Send')}</div>` : '')
             // O71: the note goes below the code box: the redraw matches nodes by position, so a note above it replaced the box
-            // and lost what the owner was typing.
+            // and lost what was being typed.
             + (l.running && W.note[a]?.info ? `<p class="muted sm">${esc(W.note[a].info)}</p>` : '')
             + (l.unsupported && !l.running ? '<p class="warn sm">This Codex has no sign-in with a code (P9 was built with Codex 0.171.0, which has one). Use Sign in in a terminal below and follow what Codex prints there.</p>'
               : ended ? `<p class="warn sm">${name} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>` : '')
