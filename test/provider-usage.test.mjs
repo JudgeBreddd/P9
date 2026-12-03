@@ -186,7 +186,9 @@ test('UI helpers: render Ollama, OpenRouter monthly/credits, and not-reported + 
 test('limitLine: spentUsd appends $ this week and this month; without it the text is byte-for-byte the old one', () => {
   const row = { name: 'OpenRouter', monthly: { usedPercent: 35, windowMins: 43200 }, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
   assert.equal(limitLine('openrouter', row, NOW).text, 'monthly 35% · just now', 'no spentUsd: the exact old text');
-  assert.equal(limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW).text, 'monthly 35% · just now · $1.23 this week · $9.50 this month');
+  const withSpent = limitLine('openrouter', { ...row, spentUsd: { week: 1.234, month: 9.5 } }, NOW);
+  assert.equal(withSpent.text, 'monthly 35% · $1.23 this week · $9.50 this month · just now');
+  assert.ok(withSpent.text.endsWith('just now'), 'the windows-row text ends with the age, which the phone reads as Last read');
   const nr = { name: 'OpenRouter', notReported: true, reason: 'no spending limit set', lastLimitHit: null, asOf: NOW, stale: false, pool: 'openrouter', sharedWith: [] };
   assert.equal(limitLine('openrouter', nr, NOW).text, 'not reported (no spending limit set) · no limit hit recorded', 'no spentUsd: the exact old not-reported text');
   assert.equal(limitLine('openrouter', { ...nr, spentUsd: { week: 1.234, month: 9.5 } }, NOW).text, 'not reported (no spending limit set) · no limit hit recorded · $1.23 this week · $9.50 this month');

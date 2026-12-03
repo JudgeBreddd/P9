@@ -27,7 +27,7 @@ export const limitLine = (name, limits, now = Date.now(), signedOut = false, sha
   const body = limits.fiveHour || limits.sevenDay || !extras.length
     ? [part('5 h', limits.fiveHour), part('week', limits.sevenDay), ...extras].join(' · ')
     : extras.join(' · ');
-  return { name: labelName, text: (limits.group ? limits.group + ': ' : '') + body + (shared ? ' · shared plan with ' + shared : '') + ' · ' + old + spent,
+  return { name: labelName, text: (limits.group ? limits.group + ': ' : '') + body + (shared ? ' · shared plan with ' + shared : '') + spent + ' · ' + old,
     stale: typeof limits.stale === 'boolean' ? limits.stale : hours >= 1 };
 };
 
