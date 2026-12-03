@@ -23,15 +23,16 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   // File protection is on in a new install, so P9 asks in the parent's chat. Reject: nothing is made.
   let pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
   let asked = await approval(a.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode Plan\. Its task: mode$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode Plan\. Its task: "mode"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await rows(instance)).length, 1, 'a rejected open_chat made no chat');
   // Review 670 #1: the approval names the agent the worker runs on, AGY too (it said Codex for every agent but Claude).
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five({ agent: 'agy', model: '', effort: '' }) })).status, 200);
-  pending = a.tool('open_chat', { text: 'mode', title: 'Kid', provider: 'agy', mode: 'Plan' });
+  // The worker's name and task are quoted like every P9 approval: nothing outside printable ASCII reaches the user raw.
+  pending = a.tool('open_chat', { text: 'mode\n\u2066x', title: 'K\u202eid', provider: 'agy', mode: 'Plan' });
   asked = await approval(asked.cursor);
-  assert.match(asked.hit.data.toolCall.title, /P9 Delegate: start a AGY worker "Kid" in mode Plan\./);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' P9 Delegate: start a AGY worker "K\\u{202e}id" in mode Plan. Its task: "mode\\n\\u{2066}x"'), asked.hit.data.toolCall.title);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
@@ -100,7 +101,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   console.log('PASS Delegate daemon-9');
   pending = a.tool('answer_chat', { chat: made.chat, request: waits.request, answer: { optionId: 'allow' } });
   asked = await approval(asked.cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: Write marker$/);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: answer "allow" to the approval "Kid" waits on: "Write marker"$/);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   await pause(300);

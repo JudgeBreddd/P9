@@ -1766,8 +1766,9 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   one over 5000 characters is refused, never cut. Each value is JSON-quoted and every character outside printable ASCII
   (0x20 to 0x7E) is shown as a `\u{hex}` escape: an allowlist, so no control, format, joining or right-to-left
   character can hide or reorder what the user reads. Non-English names and paths show escaped; only the display
-  changes, never what runs. `run_script` (its id, title and arguments) and `answer_needs_you` (the item name and the
-  answer) approvals use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
+  changes, never what runs. `run_script` (its id, title and arguments), `answer_needs_you` (the item name and the
+  answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, folder and task) and `answer_chat`
+  (the answer, the chat and what its approval asks) approvals use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
   Unrestricted mode and never asks. It takes only the fields it lists, checks the macro with the store's own rules
   (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
   role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet

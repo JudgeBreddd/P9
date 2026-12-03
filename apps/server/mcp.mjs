@@ -662,7 +662,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (Object.keys(roots).length >= 16) return { error: 'request-refused', reason: 'settings.notes_roots already has 16 folders' };
     // Threat model row M4-a: a checklist can write review and mark lines in a notes root, so the question says so.
     // Review #659 2: and the two writes Mission added since, so a yes covers what the user was told.
-    const title = 'P9 Mission Control: let Mission list the folder ' + real + ', named ' + name + '. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
+    const title = 'P9 Mission Control: let Mission list the folder ' + quote(real) + ', named ' + quote(name) + '. Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
       + 'a Quick note can add new files of any type to it, and an Archive button can move a listed file into its archive subfolder and back. Nothing in it is replaced or deleted.';
     if (title.length > 5000) return { error: 'request-refused', reason: 'the folder is too long to show the user in full' };
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
