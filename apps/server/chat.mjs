@@ -28,7 +28,7 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE } from '../../packages/protocol/index.mjs';
+import { NOT_USE, TAIL_MAX } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
@@ -2977,7 +2977,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(waitMs) || waitMs < 0) return refused(400, 'request-refused');
       if (only !== undefined || until !== undefined || tail !== undefined) {
         if (!Array.isArray(only) || only.length > 100 || !only.every((id) => ID.test(id)) || (until !== undefined && (!Number.isSafeInteger(until) || until < after))
-          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > 200))) return refused(400, 'request-refused');
+          || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return refused(400, 'request-refused');
         return { status: 200, ...out(tail === undefined ? ledger.of(only, after, until) : ledger.tail(only, until, tail)) };
       }
       let events = ledger.after(after);

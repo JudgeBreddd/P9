@@ -95,6 +95,8 @@ type ChatThread = {
   loading?: boolean
   loadError?: string | null
   more?: boolean
+  earlierError?: string | null
+  pages?: number
 }
 
 function readSavedSidebarWidth(): number {
@@ -250,12 +252,19 @@ export default function NextApp() {
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
   // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
   const followRef = React.useRef(true)
+  // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
+  const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   React.useLayoutEffect(() => {
     followRef.current = true
+    earlierRef.current = null // a page still loading for the chat left behind does not move this one
   }, [activeChat?.id, snap.focus])
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (el && followRef.current) el.scrollTop = el.scrollHeight
+    // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
+    // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
+    const pressed = earlierRef.current
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
+    else if (el && followRef.current) el.scrollTop = el.scrollHeight
   }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
@@ -732,19 +741,17 @@ export default function NextApp() {
               </div>
             ) : (
               <>
-              {/* The live store's word: P9 not reached (what is drawn stays below it), or this chat still loading. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading) && (
-                <div data-slot="live-status" className="mt-4 text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? "Loading this chat…"}
-                </div>
-              )}
               {activeChat?.more && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="xs"
                   data-slot="show-earlier"
-                  onClick={() => (store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)}
+                  onClick={() => {
+                    const el = threadScrollRef.current
+                    if (el) earlierRef.current = { below: el.scrollHeight - el.scrollTop, pages: activeChat.pages }
+                    ;(store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)
+                  }}
                   className="self-center text-muted-foreground"
                 >
                   Show earlier
@@ -840,6 +847,13 @@ export default function NextApp() {
               data-slot="dock-column"
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
+              {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
+                  drawn stays), this chat still loading, or Show earlier's read failed. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError) && (
+                <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
+                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? "Loading this chat…"}
+                </div>
+              )}
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}

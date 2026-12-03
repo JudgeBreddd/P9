@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-store.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { TAIL_MAX } from '../packages/protocol/index.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
 const T0 = Date.UTC(2026, 11, 3, 15, 0);
@@ -31,7 +32,8 @@ const LIST = [
 ];
 
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
-// fail: actions answered 503 while set (b.fail.add / delete). History is cut to its tail, with more as the daemon sends it.
+// fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
+// with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
 function bridge({ history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
@@ -42,6 +44,8 @@ function bridge({ history = HISTORY, slowHistory = null, list = LIST, projects =
     if (action === 'projects') return { status: 200, body: { projects: typeof projects === 'function' ? projects() : projects } };
     if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: Math.max(8, ...history.map(e => e.cursor)) } };
     if (action === 'events' && body.only) {
+      if (!(body.tail >= 1 && body.tail <= TAIL_MAX)) return { status: 400, body: { error: 'invalid-tail' } };
+      if (fail.has('history')) return { status: 503, body: { error: 'daemon-unavailable' } };
       if (slowHistory) await slowHistory;
       const all = history.filter(e => body.only.includes(e.conversation) && e.cursor <= body.until), events = all.slice(-body.tail);
       return { status: 200, body: { events, cursor: body.until, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
@@ -121,14 +125,16 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   const list = [{ ...LIST[0], title: 'My name', named: true, waiting: true }, LIST[1], { id: D, provider: 'codex', title: 'Bg', folder: '/w', created: T0, used: T0, state: 'running', unprompted: true },
     { id: E, provider: 'codex', title: 'Turning', folder: '/w', created: T0, used: T0 - 1, state: 'turn' }];
   const history = [ev(1, A, 'update', { sessionUpdate: 'session_info_update', title: 'Agent title' }), ev(2, A, 'user', { text: 'from B', from: B, fromTitle: 'Old chat' }),
-    ev(3, A, 'note', { text: 'a P9 note' }), ev(4, A, 'approval', { request: 'r1', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })];
+    ev(3, A, 'note', { text: 'a P9 note', from: 'p9' }), ev(4, A, 'note', { text: 'a note', from: B }), ev(5, A, 'user', { text: 'from a gone chat', from: 'gone-id' }), ev(6, A, 'approval', { request: 'r1', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })];
   const b = bridge({ list, history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   let s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
   assert.equal(a.state, 'needs-review');
-  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note']]);
+  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note'], ['Old chat', 'a note'], ['a deleted chat', 'from a gone chat']],
+    "P9's notes say P9 (its from is 'p9', not a chat), another chat's say its title (the old screen's senderName)");
+  assert.equal(new Set(a.messages.map(m => m.id)).size, a.messages.length, 'each message keeps its own id, not its sender\'s');
   assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
   assert.equal(s.chats.find(c => c.id === E).state, 'running', "the daemon's turn state is Working");
   assert.equal(s.chats.find(c => c.id === B).state, 'stopped');
@@ -157,23 +163,33 @@ test('live store: deleting the open chat opens the next one not archived; projec
   await until(store, s => s.live.error === null);
 });
 
-test('live store: Show earlier reads TAIL more of the open chat, keeping what is drawn until they come', async (t) => {
-  const many = Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+test('live store: Show earlier puts the TAIL events before the oldest drawn in front; a failed read keeps the transcript', async (t) => {
+  const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
   let release = () => {}; let slow = null;
   const b = bridge({ history: many, slowHistory: { then: (r, j) => (slow ?? Promise.resolve()).then(r, j) } }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); release(); });
-  let s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
-  let a = s.chats.find(c => c.id === A);
-  assert.deepEqual([a.messages.length, a.messages[0].text, a.more], [200, 'm51', true]);
+  const a = () => store.getState().chats.find(c => c.id === A);
+  const shown = () => [a().messages.length, a().messages[0]?.text, a().messages.at(-1)?.text, a().more];
+  await until(store, () => a()?.messages.length);
+  assert.deepEqual(shown(), [200, 'm251', 'm450', true]);
   slow = new Promise(r => { release = r; });
   store.showEarlier(A);
-  await waitFor(() => b.calls.some(([act, body]) => act === 'events' && body.tail === 400), 'the longer read');
-  a = store.getState().chats.find(c => c.id === A);
-  assert.deepEqual([a.messages.length, a.loading], [200, false], 'the drawn messages stay while it reads');
-  release();
-  s = await until(store, s => s.chats.find(c => c.id === A).messages.length === 250);
-  a = s.chats.find(c => c.id === A);
-  assert.deepEqual([a.messages[0].text, a.more], ['m1', false]);
+  await waitFor(() => b.calls.some(([act, body]) => act === 'events' && body.until === 250), 'the older page');
+  assert.deepEqual(b.calls.at(-1)[1], { after: 0, only: [A], until: 250, tail: TAIL_MAX }, 'one page of TAIL_MAX before the oldest drawn');
+  assert.deepEqual([...shown(), a().loading], [200, 'm251', 'm450', true, false], 'the drawn messages stay while it reads');
+  release(); slow = null;
+  await until(store, () => a().messages.length === 400);
+  assert.deepEqual(shown(), [400, 'm51', 'm450', true], 'the page goes in front, nothing twice');
+  b.fail.add('history');
+  store.showEarlier(A);
+  await until(store, () => a().earlierError);
+  assert.equal(a().earlierError, 'Cannot load chats (daemon-unavailable). Press Show earlier to try again.');
+  assert.deepEqual(shown(), [400, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
+  b.fail.delete('history');
+  store.showEarlier(A);
+  await until(store, () => a().messages.length === 450);
+  assert.deepEqual([...shown(), a().earlierError], [450, 'm1', 'm450', false, null], 'the last page ends Show earlier');
+  assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
 });
 
 test('toMessages: asks, attachments and ages', () => {
@@ -252,18 +268,19 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     ended = r.body.events.some(e => e.conversation === id && e.type === 'turn-end'); after = r.body.cursor;
   }
   const open = async extra => {
-    // Cleanup is registered before launch, so a launch that fails leaves no profile behind.
+    // One cleanup, registered before launch (a launch that fails leaves no profile behind): the app is closed, killed if
+    // it has not exited in 15 s, and only then its profile removed (node runs t.after hooks in the order they were added).
     const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
-    t.after(() => rm(dir, { recursive: true, force: true }));
-    const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
-    const proc = app.process();
+    let app;
+    const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
     t.after(async () => {
-      let timer;
-      await Promise.race([app.close().catch(() => {}), new Promise(r => { timer = setTimeout(r, 15000); })]);
-      clearTimeout(timer);
-      if (proc.exitCode === null && proc.signalCode === null) { proc.kill('SIGKILL'); await new Promise(r => proc.once('exit', r)); }
+      const proc = app?.process();
+      if (app) await within(app.close().catch(() => {}), 15000);
+      if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
+      await rm(dir, { recursive: true, force: true });
     });
+    const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
+    app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
     return app.firstWindow();
   };
   const page = await open({});

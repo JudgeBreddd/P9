@@ -6,7 +6,49 @@
 import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { NOT_USE } from '../../../packages/protocol/index.mjs';
+import { NOT_USE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
+
+// P20: a chat loads its newest TAIL events, and each Show earlier reads the TAIL before the oldest one loaded: one read
+// each, the most the daemon gives (TAIL_MAX). Every screen pages a chat with these, so the old Chat screen and /next agree.
+export const TAIL = TAIL_MAX;
+// A history read's answer: s.more is the first cursor loaded when older events were left out (undefined: the chat is whole);
+// s.early, the older events that came along anyway (cards, the latest mode, plan and commands), so Show earlier does not add
+// them twice. A daemon without tail sends no more, and the chat loads whole.
+export function tailed(s, body) {
+  const from = body.more?.[s.id];
+  s.more = from;
+  s.early = new Set([...(s.early ?? []), ...(from === undefined ? [] : body.events.filter(e => e.conversation === s.id && e.cursor < from).map(e => e.cursor))]);
+}
+// Show earlier's read: the TAIL events before the oldest one loaded.
+export const earlierAsk = s => ({ after: 0, only: [s.id], until: s.more - 1, tail: TAIL });
+// The page's events not loaded already (s.early).
+export const earlierEvents = (s, body) => body.events.filter(ev => !s.early?.has(ev.cursor));
+// One older page goes in front of s's events. old: a fresh state the page's events were applied to (each screen rebuilds it
+// with its own applyEvent hooks). Then tailed(s, body) with the page's answer.
+export function prependPage(s, old) {
+  // O267b: updates whose call was not loaded yet (s.loose, oldest first: this page's, then the newer ones) go on the
+  // call's row here, before the repeat's below, so they apply in the order they came; the rest wait for an older page.
+  const loose = new Map(old.loose ?? []);
+  for (const [id, l] of s.loose ?? []) loose.set(id, [...(loose.get(id) ?? []), ...l]);
+  for (const e of old.events) { const l = e.t === 'tool' && loose.get(e.id); if (!l) continue; loose.delete(e.id); putLoose(e, l); }
+  s.loose = loose;
+  // O266: a call sent again after a compaction can have its first on this page and its second below: one row, where it
+  // first ran. The newer row came from the repeated call, which the live rules skip, so only its own updates (ups) go on
+  // the older row, by the live rule (toolUpdate); what the repeated call alone carried is not added.
+  const below = new Map(s.events.filter(e => e.t === 'tool' && e.id != null).map(e => [e.id, e]));
+  old.events = old.events.map(e => {
+    const n = e.t === 'tool' && below.get(e.id); if (!n) return e;
+    s.events.splice(s.events.indexOf(n), 1);
+    const row = { ...e, ups: [...(e.ups ?? []), ...(n.ups ?? [])] };
+    for (const d of n.ups ?? []) toolUpdate(row, d);
+    return row;
+  });
+  s.events = [...old.events, ...s.events];
+}
+// O73: who a message not typed by the user came from (a user event's info: the sending chat's ID, 'p9', or true): its
+// title when it sent (fromTitle), else titleOf(id) (its title now), else "a deleted chat"; P9's own notes say P9.
+export const senderName = (id, title, titleOf = () => null) =>
+  title || (id === 'p9' ? 'P9' : titleOf(id)) || (typeof id === 'string' ? 'a deleted chat' : 'another chat');
 
 export const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
 const toolDiff = content => { const rows = diffRows(content, 200); return rows.length ? rows : null; };

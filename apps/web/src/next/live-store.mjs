@@ -2,11 +2,9 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (send, Stop, approve, macros, models, usage, the Workspace card) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent } from '../chat-events.mjs';
+import { applyEvent, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 
-// The newest events an opened chat loads (the old screen's TAIL); each Show earlier reads TAIL more.
-export const TAIL = 200;
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -20,7 +18,8 @@ const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). ponytail: thoughts and the plan
 // are not drawn yet.
-export function toMessages(s) {
+// titleOf(id): a chat's title now, for a sender that left no title.
+export function toMessages(s, titleOf = () => null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   let steps = null;
   s.events.forEach((e, i) => {
@@ -34,8 +33,8 @@ export function toMessages(s) {
     steps = null;
     if (e.t === 'user') {
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(e.images ?? []).map((_, k) => `picture ${k + 1}`)];
-      // Not the user's own words: a note or a message from another chat (its title) or from P9 (the reducer's info and from).
-      const by = e.from || e.info ? e.fromTitle || (typeof e.from === 'string' || typeof e.info === 'string' ? 'Another chat' : 'P9') : null;
+      // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
+      const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
@@ -73,8 +72,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived,
     goal: s.goal?.objective ? { title: s.goal.objective, steps: [] } : null,
-    messages: s.id === active && s.loaded ? toMessages(s) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
+    earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
   });
   const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error } });
   const emit = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
@@ -90,17 +90,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     try { applyEvent(s, ev, null, on); } catch {}
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
-  // A chat's newest `tail` events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
+  // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
   // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
-  // events after it update them). Show earlier reads again with a longer tail; what is drawn stays until it is back.
-  // more: the daemon left older events out. A failed read keeps trying and says why.
-  const load = async (s, tail = TAIL) => {
-    if (!s || s.reading || (s.loaded && tail === (s.tail ?? TAIL))) return;
+  // events after it update them). more: the daemon left older events out (tailed). A failed read keeps trying and says why.
+  const load = async s => {
+    if (!s || s.reading || s.loaded) return;
     s.reading = true; s.buf = [];
     const until = cursor;
     let r;
     for (;;) {
-      r = await call('events', { after: 0, only: [s.id], until, tail });
+      r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
       if (chats.get(s.id) !== s || stopped) return;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
@@ -108,11 +107,28 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
       await pause(2000);
       if (chats.get(s.id) !== s || stopped) return;
     }
-    const f = { ...s, events: [], held: [], loose: undefined, buf: undefined, reading: false, loadError: null, loaded: true, tail, more: r?.body.more?.[s.id] };
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
+    tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, {}); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
     for (const ev of s.buf) try { applyEvent(f, ev, null, {}); } catch {}
     if (chats.get(s.id) === s) chats.set(s.id, f);
+    emit();
+  };
+  // Show earlier (the old screen's, chat-events.mjs): the TAIL events before the oldest one loaded go in front of what is
+  // drawn. A failed read keeps the transcript and the button and says why; a reload meanwhile drops the page.
+  const earlier = async s => {
+    if (s.fetching) return;
+    s.fetching = true; s.earlierError = null; const from = s.more;
+    const r = await call('events', earlierAsk(s));
+    s.fetching = false;
+    if (chats.get(s.id) !== s || stopped || s.more !== from) return;
+    if (r?.status !== 200 || !Array.isArray(r.body?.events)) { s.earlierError = why(r).replace('Retrying…', 'Press Show earlier to try again.'); emit(); return; }
+    const old = { ...stubOf({ id: s.id, provider: s.agent }), loaded: true };
+    for (const ev of earlierEvents(s, r.body)) try { applyEvent(old, ev, old, {}); } catch {}
+    prependPage(s, old);
+    tailed(s, r.body);
+    s.pages = (s.pages ?? 0) + 1;
     emit();
   };
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
@@ -158,8 +174,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
     getState,
     selectChat(chatId) { if (!chats.has(chatId)) return false; show(chatId); return true; },
-    // Show earlier: the open chat read again with TAIL more of its older events.
-    showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) load(s, (s.tail ?? TAIL) + TAIL); },
+    showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
     // Not wired yet (PR 3): nothing is sent, stopped or answered from /next's live chats.
     sendMessage: () => null,
