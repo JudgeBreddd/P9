@@ -451,6 +451,7 @@ test('an archived project takes no new chats', { timeout: 180000 }, async (t) =>
   assert.equal(press.body.error, 'project-archived', 'a Start sprint press in an archived project was not refused');
   assert.equal((await me.tool('open_chat', { text: 'work', key: 'w-1' })).error, 'project-archived');
   assert.equal((await me.tool('open_chat', { text: 'work', key: 'w-2', worktree: true })).error, 'project-archived', 'a worktree worker was not refused');
+  assert.equal(existsSync(path.join(path.dirname(made.folder), me.conversation, 'workers')), false, 'a refused open_chat made a worker folder');
   assert.equal((await drows(instance)).length, base, 'the refusals made a chat');
   assert.equal((await dcall(instance, '/projects/' + away)).body.project.sprints.find((s) => s.lead === made.sprint).started, undefined, 'the start was recorded');
 
