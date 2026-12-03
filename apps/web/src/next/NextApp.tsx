@@ -77,6 +77,9 @@ type ChatMessage = {
   }
 }
 
+// back: the text a live chat put back at the top of the box (onPutBack), so the next put-back goes after it.
+type Draft = { text: string; chips: string[]; back?: string }
+
 type ChatThread = {
   id: string
   title: string
@@ -212,7 +215,7 @@ export default function NextApp() {
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
-  const [drafts, setDrafts] = React.useState<Record<string, { text: string; chips: string[] }>>(() => ({
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
 
@@ -246,9 +249,17 @@ export default function NextApp() {
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
-  const patchDraft = (fn: (d: { text: string; chips: string[] }) => { text: string; chips: string[] }) =>
+  const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
+  // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
+  React.useEffect(() => store.onPutBack?.((id: string, text: string) => setDrafts((all) => {
+    const d = all[id] ?? { text: "", chips: [] }, keep = !!d.back && d.text.startsWith(d.back)
+    const back = keep ? `${d.back}\n${text}` : text
+    const rest = keep ? d.text.slice(d.back!.length) : d.text ? `\n${d.text}` : ""
+    return { ...all, [id]: { ...d, text: back + rest, back } }
+  })), [store])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
 
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
@@ -372,19 +383,13 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
-    // A live chat's send answers with a promise: null once the daemon took it (its own event draws it), else the reason,
-    // and the text goes back in front of whatever was typed since, in the chat it was sent from.
-    const id = activeChat.id
-    const sent = store.sendMessage(id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
+    const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
     if (!sent) return
     // ponytail: a live send carries text only until PR 3b, so its chips stay in the box rather than vanish unsent.
     patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [] }))
-    if (isLive) {
-      Promise.resolve(sent).then((why) => {
-        if (why) setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: trimmed + (d.text ? "\n" + d.text : "") } } })
-      })
-      return
-    }
+    if (isLive) return // a refusal comes back through onPutBack
+
     store.sendMessage(
       activeChat.id,
       "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
@@ -827,8 +832,8 @@ export default function NextApp() {
                             eyebrow="Needs your decision"
                             question={msg.ask.question}
                             options={msg.ask.options}
-                            onAnswer={(choice: string) =>
-                              activeChat && store.answerApproval(activeChat.id, msg.id, choice)
+                            onAnswer={(choice: string, index: number) =>
+                              activeChat && store.answerApproval(activeChat.id, msg.id, choice, index)
                             }
                           />
                         )}
@@ -874,7 +879,7 @@ export default function NextApp() {
                 value={draft}
                 onValueChange={setDraft}
                 onSubmit={handleSend}
-                running={activeChat?.state === "running"}
+                running={!!activeChat && busy(activeChat)}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
                   isDesktop

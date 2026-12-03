@@ -1,7 +1,8 @@
 // The live-chat transport: one daemon chat call with its operation ID (the idempotency key) and retry rules.
 // Pure: no page, no toasts. controller.mjs wraps it with its error toast; /next uses it directly.
 // chat(action, body) is window.p9.chat; sendCap is how long a prompt keeps asking under its one ID.
-export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
+// wanted(): false once the user stopped the chat; a retry of a try that surely never went out is then not made.
+export async function liveCall(chat, action, payload = {}, sendCap = 600000, wanted = () => true) {
   const body = ['list', 'events', 'lock'].includes(action) ? payload : { op: crypto.randomUUID(), ...payload }, start = Date.now();
   // outcome-unknown is the daemon still running the first try of this ID. The same ID again gets that try's own
   // answer once it ends (a prompt answers when its turn starts), never a second copy. Once unsure, a dropped connection (503)
@@ -22,7 +23,7 @@ export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
     // before any retry: a plain 503 after it must not send it back to the box, since the daemon may have taken it.
     let unsure = r.status === 503 && !!r.body?.unsure;
     // ponytail: one retry with the same operation ID after an unanswered request; the daemon replays it or says outcome-unknown.
-    if (r.status === 503 && body.op && !unsure) { await pause(); if (Date.now() < end) r = await ask(); }
+    if (r.status === 503 && body.op && !unsure && wanted()) { await pause(); if (Date.now() < end && wanted()) r = await ask(); }
     // A link that dropped after the request went out (main says unsure: teh.mjs failedReply) is unsure too, even
     // before any outcome-unknown: the daemon may have taken it, so it keeps asking under its ID rather than coming back to be
     // sent again. One that never went out (nothing listening) is not, and comes back at once.

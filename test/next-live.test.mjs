@@ -274,6 +274,49 @@ test('live store: an approval is answered once, by the option clicked', async (t
   assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
 });
 
+// Review #707 r1.
+test('live store: a held send is drawn as waiting, and one Stop hands back goes back in the box once', async (t) => {
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)] });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push([id, text]));
+  t.after(() => { store.stop(); b.push(); });
+  b.push(ev(20, A, 'held', { id: 'h1', text: 'after this', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'from a worker', when: 'queue', from: B }));
+  const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'after this'))).chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:'));
+  assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Waiting for this turn to end']]);
+  b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }));
+  await b.polled(23);
+  assert.deepEqual(back, [[A, 'after this']], 'only the user\'s own goes back, once');
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
+});
+
+test('live store: a send that never reached the daemon is not tried again after Stop', async (t) => {
+  const b = bridge({ act: a => a === 'prompt' ? { status: 503, body: { error: 'daemon-unavailable' } } : a === 'cancel' && { status: 409, body: { error: 'no-turn' } } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push(text));
+  t.after(() => { store.stop(); b.push(); });
+  const sent = store.sendMessage(A, 'too late');
+  await waitFor(() => sends(b).length === 1, 'the first try');
+  assert.equal(store.toggleThreadState(A), true, 'Sending… can be stopped');
+  assert.equal(await sent, 'Not sent: the chat was stopped. It is back in the box.');
+  assert.equal(sends(b).length, 1, 'no retry after Stop');
+  assert.deepEqual(back, ['too late']);
+  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the chat was stopped. It is back in the box.', 'no-turn adds nothing');
+});
+
+test('live store: two options with one label answer by the one clicked; a Stop nobody answered says so', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Allow', kind: 'allow_always' }] });
+  const b = bridge({ history: [...HISTORY, ask], act: a => { if (a === 'cancel') throw new Error('ipc gone'); return a === 'answer' && { status: 200, body: {} }; } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const card = store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
+  assert.equal(store.answerApproval(A, card.id, 'Allow', 1), true);
+  await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
+  assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'always');
+  assert.equal(store.toggleThreadState(A), true, 'Stop while it waits for a decision');
+  const s = await until(store, s => s.chats.find(c => c.id === A).sendError);
+  assert.equal(s.chats.find(c => c.id === A).sendError, 'Could not confirm the stop: P9 did not answer. The turn may still be running.');
+});
+
 test('toMessages: asks, attachments and ages', () => {
   const m = toMessages({ id: 'x', agent: 'codex', events: [
     { t: 'user', text: 'see', files: [{ name: 'a.txt' }], images: ['data:'] },
@@ -311,7 +354,8 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'prompt') return body.text === 'refuse me' ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} };
+      if (action === 'prompt' && !body.text.startsWith('refuse')) return { status: 202, body: {} };
+      if (action === 'prompt') { await (window.__hold ||= new Promise(r => { window.__release = r; })); return { status: 409, body: { error: 'turn-running' } }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -328,11 +372,18 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.equal(await box.inputValue(), '');
   assert.deepEqual(await prompts(), ['send me']);
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake reply');
-  await box.fill('refuse me');
+  // Review #707 r1: two refused sends come back in the order sent, ahead of what was typed since.
+  await box.fill('refuse a');
   await box.press('Enter');
+  await box.fill('refuse b');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__release);
+  await box.fill('new');
+  await page.evaluate(() => window.__release());
   await page.getByText('Not sent: the agent is busy; it is back in the box.').waitFor();
-  assert.equal(await box.inputValue(), 'refuse me');
-  assert.deepEqual(await prompts(), ['send me', 'refuse me']);
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value.includes('refuse b'));
+  assert.equal(await box.inputValue(), 'refuse a\nrefuse b\nnew');
+  assert.deepEqual(await prompts(), ['send me', 'refuse a', 'refuse b']);
   assert.deepEqual(errors, []);
 });
 

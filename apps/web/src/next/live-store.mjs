@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (macros, models, usage, the Workspace card, question forms) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
+import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed } from '../helpers.mjs';
 
@@ -41,6 +41,8 @@ export function toMessages(s, titleOf = () => null) {
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: (e.options ?? []).map(o => o[1]) } });
   });
+  // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : 'Waiting for this turn to end' });
   return out;
 }
 
@@ -61,7 +63,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order: the old screen's O255 line), a mark that changes on
   // each Stop (a send still waiting in the line goes back to the box), the last refusal, and the asks answered.
-  const sending = new Map(), lines = new Map(), stops = new Map(), refused = new Map(), answered = new Set();
+  const sending = new Map(), lines = new Map(), stops = new Map(), refused = new Map(), answered = new Set(), backs = new Set();
+  // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
+  const back = (id, text) => { for (const fn of backs) fn(id, text); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -95,6 +99,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
+    // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
+    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
@@ -186,17 +192,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined, stop = stops.get(id);
     refused.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    const live = () => stops.get(id) === stop, halted = 'Not sent: the chat was stopped. It is back in the box.';
     const go = async () => {
-      if (stops.get(id) !== stop) return 'Not sent: the chat was stopped. It is back in the box.';
-      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
-      return r.status === 200 || r.status === 202 ? null
+      if (!live()) return halted;
+      // A retry of a try that surely never reached the daemon is skipped after a Stop (live); an unsure one still asks.
+      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap, live).catch(() => ({ r: {}, start: Date.now() }));
+      return r.status === 200 || r.status === 202 ? null : !live() ? halted
         : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
-      if (why) refused.set(id, why);
+      if (why) { refused.set(id, why); if (!stopped) back(id, text); }
       if (!stopped) emit();
       return why;
     });
@@ -216,14 +224,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     toggleThreadState(chatId) {
       const s = chats.get(chatId); if (!s || !['running', 'needs-review'].includes(state(s))) return false;
       stops.set(chatId, {}); refused.delete(chatId); emit();
-      call('cancel', { id: chatId }).then(r => { if (r?.status >= 400 && r.body?.error !== 'no-turn') { refused.set(chatId, chatFailed('cancel', r.body, 0) ?? `Could not stop the turn (${r.body?.error || 'HTTP ' + r.status}).`); emit(); } });
+      call('cancel', { id: chatId }).then(r => {
+        if (stopped || (r?.status < 400) || r?.body?.error === 'no-turn') return;
+        refused.set(chatId, !r?.status ? 'Could not confirm the stop: P9 did not answer. The turn may still be running.' : chatFailed('cancel', r.body, 0) ?? `Could not stop the turn (${r.body?.error || 'HTTP ' + r.status}).`); emit();
+      });
       return true;
     },
-    // An approval, by the option the card shows; each request answered once (a second click sends nothing). The
-    // daemon's answer event closes the card. ponytail: question forms are not drawn as forms yet, so not answered here.
-    answerApproval(chatId, messageId, choice) {
+    // An approval, by the option clicked (its place on the card: two options may share a label); each request answered
+    // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
+    // drawn as forms yet, so not answered here.
+    answerApproval(chatId, messageId, choice, index) {
       const s = chats.get(chatId), e = s?.events[Number(String(messageId).split(':').pop())];
-      const option = e?.t === 'approval' && e.options.find(o => o[1] === choice);
+      const option = e?.t === 'approval' && (Number.isInteger(index) ? e.options[index] : e.options.find(o => o[1] === choice));
       const key = chatId + ':' + e?.request;
       if (!option || answered.has(key)) return false;
       answered.add(key);
@@ -233,6 +245,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
       return true;
     },
+    onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     start() { run(); return this; },
     stop() { stopped = true; },
   };
