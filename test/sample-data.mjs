@@ -4,35 +4,36 @@
 import { publicAgents } from '../apps/server/agents.mjs';
 export const M = (() => {
 const now = new Date('2026-10-11T19:52:00');
+const t0 = Date.now(), mins = (n) => t0 - n * 60_000;
 const sessions = [
  { id:'s-claude-1', agent:'claude', title:'Refactor provider lease', model:'Opus 5.5', mode:'Manual', effort:'Medium', state:'running', pending:'approval', context:{used:118400,size:200000}, limits:{h5:0.31,d7:0.58}, cacheMin:14, cwd:'~/workspace/personal-projects/agent-first-workspace',
    events:[
-    {t:'user', text:'The tab lease in provider-service.ts has a 60 s grace. Make the grace configurable from the bootstrap payload and keep the default at 60.', when:'19:31'},
+    {t:'user', text:'The tab lease in provider-service.ts has a 60 s grace. Make the grace configurable from the bootstrap payload and keep the default at 60.', at: mins(21)},
     {t:'thought', text:'Need to find where the grace constant lives, who reads it, and whether the UI hardcodes the 60 s copy.'},
-    {t:'tool', status:'completed', title:'Grep "60_000" in _engine', output:'_engine/provider-service.ts:48:const LEASE_GRACE_MS = 60_000;\n_engine/provider-service.ts:212:    setTimeout(() => this.expire(id), LEASE_GRACE_MS);\napp/chat-pane.tsx:591:  Closing this browser tab keeps the agent for 60 s, then stops it.'},
-    {t:'tool', status:'completed', title:'Read _engine/provider-service.ts', output:'220 lines read.'},
-    {t:'agent', text:'Two readers of the constant and one hardcoded copy string. I will thread leaseGraceMs through /api/bootstrap and read it in the pane footer.'},
-    {t:'tool', status:'completed', title:'Edit _engine/provider-service.ts', diff:[['ctx','  constructor(opts: ProviderOptions) {'],['del','    const LEASE_GRACE_MS = 60_000;'],['add','    this.graceMs = opts.leaseGraceMs ?? 60_000;'],['ctx','    this.store = opts.store;'],['ctx','  }'],['ctx','  …'],['del','    setTimeout(() => this.expire(id), LEASE_GRACE_MS);'],['add','    setTimeout(() => this.expire(id), this.graceMs);']]},
+    {t:'tool', status:'completed', title:'Grep "60_000" in _engine', at: mins(20), output:'_engine/provider-service.ts:48:const LEASE_GRACE_MS = 60_000;\n_engine/provider-service.ts:212:    setTimeout(() => this.expire(id), LEASE_GRACE_MS);\napp/chat-pane.tsx:591:  Closing this browser tab keeps the agent for 60 s, then stops it.'},
+    {t:'tool', status:'completed', title:'Read _engine/provider-service.ts', at: mins(19), output:'220 lines read.'},
+    {t:'agent', text:'Two readers of the constant and one hardcoded copy string. I will thread leaseGraceMs through /api/bootstrap and read it in the pane footer.', at: mins(18)},
+    {t:'tool', status:'completed', title:'Edit _engine/provider-service.ts', at: mins(17), diff:[['ctx','  constructor(opts: ProviderOptions) {'],['del','    const LEASE_GRACE_MS = 60_000;'],['add','    this.graceMs = opts.leaseGraceMs ?? 60_000;'],['ctx','    this.store = opts.store;'],['ctx','  }'],['ctx','  …'],['del','    setTimeout(() => this.expire(id), LEASE_GRACE_MS);'],['add','    setTimeout(() => this.expire(id), this.graceMs);']]},
     {t:'plan', entries:[['completed','Find every reader of the grace constant'],['completed','Make it an option on ProviderService'],['in_progress','Expose it on /api/bootstrap'],['pending','Read it in chat-pane footer copy'],['pending','Add a unit test for a 5 s grace']]},
     {t:'approval', title:'Edit _engine/server.ts', diff:[['ctx','  app.get("/api/bootstrap", (c) => c.json({'],['ctx','    compactWindow,'],['add','    leaseGraceMs: service.graceMs,'],['ctx','  }));']], options:[['allow_once','Allow once'],['allow_always','Always allow'],['reject','Deny']]},
    ]},
  { id:'s-codex-1', agent:'codex', title:'Unit tests for codex-limits', model:'gpt-5.1-codex', mode:'workspace-write', effort:'High', state:'running', pending:null, context:null, limits:{h5:0.05,d7:0.39}, cacheMin:null, cwd:'~/workspace/personal-projects/agent-first-workspace',
    events:[
-    {t:'user', text:'Write tests for _engine/codex-limits.ts covering a renamed window key and an unreadable sessions dir.', when:'19:40'},
-    {t:'tool', status:'completed', title:'Read _engine/codex-limits.ts', output:'96 lines read.'},
-    {t:'tool', status:'in_progress', title:'Write _engine/codex-limits.test.ts', output:''},
-    {t:'agent', text:'Writing three cases: canonical keys, primary_window renamed to windows[0], and a missing directory that must yield {} without throwing.'},
+    {t:'user', text:'Write tests for _engine/codex-limits.ts covering a renamed window key and an unreadable sessions dir.', at: mins(12)},
+    {t:'tool', status:'completed', title:'Read _engine/codex-limits.ts', at: mins(11), output:'96 lines read.'},
+    {t:'tool', status:'in_progress', title:'Write _engine/codex-limits.test.ts', at: mins(10), output:''},
+    {t:'agent', text:'Writing three cases: canonical keys, primary_window renamed to windows[0], and a missing directory that must yield {} without throwing.', at: mins(9)},
    ]},
  { id:'s-claude-2', agent:'claude', title:'Pick a colour', model:'Sonnet 5.5', mode:'Default', effort:'Low', state:'running', pending:'question', context:{used:21000,size:200000}, limits:{h5:0.31,d7:0.58}, cacheMin:52, cwd:'~/workspace/personal-projects/agent-first-workspace/protected/acp-probe-fixture',
    events:[
-    {t:'user', text:'Use your AskUserQuestion tool to ask me one question: pick a colour, options red or blue. Then reply with the colour I picked.', when:'19:47'},
+    {t:'user', text:'Use your AskUserQuestion tool to ask me one question: pick a colour, options red or blue. Then reply with the colour I picked.', at: mins(5)},
     {t:'question', title:'Pick a colour?', fields:[{kind:'radio', label:'Colour', options:['red','blue']},{kind:'text', label:'Why (optional)'}]},
    ]},
  { id:'s-codex-2', agent:'codex', title:'Probe fixture cleanup', model:'gpt-5.1-codex-mini', mode:'read-only', effort:'Low', state:'stopped', pending:null, context:null, limits:{h5:0.05,d7:0.39}, cacheMin:null, cwd:'~/workspace/personal-projects/agent-first-workspace',
    events:[
-    {t:'user', text:'List the fixture files older than a week.', when:'18:02'},
-    {t:'tool', status:'completed', title:'Shell: find protected/acp-probe-fixture -mtime +7', output:'protected/acp-probe-fixture/edit-20b7fac1.txt\nprotected/acp-probe-fixture/edit-3c1a9d2e.txt'},
-    {t:'agent', text:'Two files. I have not deleted anything; say the word and I will move them to recommended-delete.'},
+    {t:'user', text:'List the fixture files older than a week.', at: mins(110)},
+    {t:'tool', status:'completed', title:'Shell: find protected/acp-probe-fixture -mtime +7', at: mins(109), output:'protected/acp-probe-fixture/edit-20b7fac1.txt\nprotected/acp-probe-fixture/edit-3c1a9d2e.txt'},
+    {t:'agent', text:'Two files. I have not deleted anything; say the word and I will move them to recommended-delete.', at: mins(108)},
     {t:'notice', text:'Session stopped by Stop All at 18:40. Resume continues the native session.'},
    ]},
 ];

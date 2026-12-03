@@ -26,7 +26,7 @@ const until = async (check, what, ms = 15000) => {
 };
 // What the chat shows: the reply bubbles' text, and each warning line with what its "i" opens (after a click).
 const read = (page, bubble) => page.evaluate((bubble) => ({
-  replies: [...document.querySelectorAll(bubble)].map((b) => b.innerText.replace(/^Codex\n/, '').trim()),
+  replies: [...document.querySelectorAll(bubble)].map((b) => b.innerText.replace(/^Codex( · [^\n]*)?\n/, '').trim()),
   warns: [...document.querySelectorAll('details.agent-warn')].map((d) => ({ line: d.querySelector('summary').innerText.replace(/\s+/g, ' ').trim(), open: d.open,
     say: d.open ? d.querySelector('p').innerText : null, raw: d.open ? d.querySelector('code')?.innerText ?? null : null })),
   above: (() => { const w = document.querySelector('details.agent-warn'), b = [...document.querySelectorAll(bubble)].at(-1); return !!w && !!b && !!(w.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); })(),
