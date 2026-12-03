@@ -5,7 +5,7 @@
 import { applyEvent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 
-// The newest events an opened chat loads (the old screen's TAIL). ponytail: no Show earlier on /next yet.
+// The newest events an opened chat loads (the old screen's TAIL); each Show earlier reads TAIL more.
 export const TAIL = 200;
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
@@ -34,7 +34,9 @@ export function toMessages(s) {
     steps = null;
     if (e.t === 'user') {
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(e.images ?? []).map((_, k) => `picture ${k + 1}`)];
-      out.push({ id, role: 'user', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
+      // Not the user's own words: a note or a message from another chat (its title) or from P9 (the reducer's info and from).
+      const by = e.from || e.info ? e.fromTitle || (typeof e.from === 'string' || typeof e.info === 'string' ? 'Another chat' : 'P9') : null;
+      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: (e.options ?? []).map(o => o[1]) } });
@@ -42,61 +44,87 @@ export function toMessages(s) {
   return out;
 }
 
-// A chat from the daemon's list, its events not read yet (the old screen's stubOf, the fields /next draws).
-const stubOf = c => ({ id: c.id, agent: c.provider, title: c.title, project: c.project ?? null, folder: c.folder ?? '', created: c.created,
-  state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, goal: c.goal ?? null, events: [], loaded: false });
+// A chat from the daemon's list, its events not read yet (the old screen's stubOf, the fields /next draws). named: the
+// title stays over the agent's. waiting: an ask not answered yet; turn or unprompted: a run is going (the daemon's state
+// 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
+const stubOf = c => ({ id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, goal: c.goal ?? null,
+  pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
+// The old screen's words for a read P9 refused or never answered.
+const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
+  : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
+  : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
 export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
   const chats = new Map(), listeners = new Set();
-  let projects = [], active = null, cursor = 0, error = null, stopped = false;
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
-  const on = { deleted: s => { chats.delete(s.id); if (active === s.id) active = order()[0]?.id ?? null; } };
   const order = () => [...chats.values()].sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
+  // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
+  // Picked for you: the newest chat not archived, else the newest.
+  const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
+  const show = id => { active = id; emit(); if (id) load(chats.get(id)); };
+  // Live events only (a history replay never deletes the chat it is reading).
+  const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); } };
   const state = s => s.pending ? 'needs-review' : s.working ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived,
     goal: s.goal?.objective ? { title: s.goal.objective, steps: [] } : null,
-    messages: s.id === active && s.loaded === true ? toMessages(s) : [], loading: s.id === active && s.loaded !== true,
+    messages: s.id === active && s.loaded ? toMessages(s) : [], loading: s.id === active && !s.loaded,
+    loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
   });
   const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error } });
   const emit = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
 
-  // One live event: a new chat comes in as loaded (it has no history); an event for a chat still loading is kept to
-  // apply again on top of its history. An unopened chat takes events too (title, pin, archive, working), trimmed to the tail.
+  // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
+  // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
+  // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
   const take = ev => {
+    if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     if (ev.type === 'created') { const d = ev.data ?? {}; if (!chats.has(ev.conversation)) chats.set(ev.conversation, { ...stubOf({ id: ev.conversation, ...d, created: ev.at }), loaded: true }); return; }
     const s = chats.get(ev.conversation); if (!s) return;
-    if (s.loaded === 'loading') s.buf.push(ev);
+    if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
-  // An opened chat's newest events up to the live cursor, then what came in while they loaded, on a fresh copy whose
-  // list fields (title, pin, archive) are the ones live events kept current.
-  const load = async s => {
-    if (s.loaded) return;
-    s.loaded = 'loading'; s.buf = [];
+  // A chat's newest `tail` events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
+  // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
+  // events after it update them). Show earlier reads again with a longer tail; what is drawn stays until it is back.
+  // more: the daemon left older events out. A failed read keeps trying and says why.
+  const load = async (s, tail = TAIL) => {
+    if (!s || s.reading || (s.loaded && tail === (s.tail ?? TAIL))) return;
+    s.reading = true; s.buf = [];
     const until = cursor;
     let r;
     for (;;) {
-      r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
+      r = await call('events', { after: 0, only: [s.id], until, tail });
       if (chats.get(s.id) !== s || stopped) return;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
+      if (s.loadError !== why(r)) { s.loadError = why(r); emit(); }
       await pause(2000);
+      if (chats.get(s.id) !== s || stopped) return;
     }
-    const f = { ...s, events: [], held: [], pending: null, working: false, prompted: false, loose: undefined, buf: undefined, loaded: true };
-    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, on); } catch {}
-    for (const ev of s.buf) try { applyEvent(f, ev, null, on); } catch {}
+    const f = { ...s, events: [], held: [], loose: undefined, buf: undefined, reading: false, loadError: null, loaded: true, tail, more: r?.body.more?.[s.id] };
+    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, {}); } catch {}
+    if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    for (const ev of s.buf) try { applyEvent(f, ev, null, {}); } catch {}
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
   };
-  const loadProjects = async () => {
-    const r = await call('projects', {});
-    if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder })); emit(); }
-  };
+  // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
+  const loadProjects = () => projectsRead ||= (async () => {
+    for (;;) {
+      const r = await call('projects', {});
+      if (stopped) break;
+      if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder })); emit(); break; }
+      await pause(2000);
+    }
+    projectsRead = null;
+  })();
   const run = async () => {
     // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
     for (;;) {
@@ -107,22 +135,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
         for (const c of l.body.conversations ?? []) chats.set(c.id, stubOf(c));
         break;
       }
-      const e = (head?.status === 200 ? l : head)?.body?.error;
-      error = e ? `Cannot load chats (${e}). Retrying…` : 'Cannot reach P9. Retrying…'; emit();
+      error = why(head?.status === 200 ? l : head); emit();
       await pause(2000);
     }
     error = null;
-    active = order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
-    emit();
     loadProjects();
-    if (active) load(chats.get(active));
+    show(pick());
+    // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       const r = await call('events', { after: cursor, wait: 8000 });
       if (stopped) return;
-      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { await pause(2000); continue; }
+      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (error !== why(r)) { error = why(r); emit(); } await pause(2000); continue; }
+      const was = error; error = null;
       for (const ev of r.body.events) take(ev);
       cursor = r.body.cursor;
-      if (r.body.events.length) emit();
+      if (r.body.events.length || was) emit();
     }
   };
 
@@ -130,7 +157,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
     getState,
-    selectChat(chatId) { const s = chats.get(chatId); if (!s) return false; active = chatId; emit(); load(s); return true; },
+    selectChat(chatId) { if (!chats.has(chatId)) return false; show(chatId); return true; },
+    // Show earlier: the open chat read again with TAIL more of its older events.
+    showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) load(s, (s.tail ?? TAIL) + TAIL); },
     listChats: () => order().map(thread),
     // Not wired yet (PR 3): nothing is sent, stopped or answered from /next's live chats.
     sendMessage: () => null,

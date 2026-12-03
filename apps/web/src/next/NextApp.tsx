@@ -93,6 +93,8 @@ type ChatThread = {
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   messages: ChatMessage[]
   loading?: boolean
+  loadError?: string | null
+  more?: boolean
 }
 
 function readSavedSidebarWidth(): number {
@@ -221,6 +223,8 @@ export default function NextApp() {
   const chats = snap.chats as ChatThread[]
   // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
+  // Live: chats come from the daemon, and what is not wired to it yet (New chat, Add project) is not offered.
+  const isLive = "live" in snap
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
@@ -243,10 +247,16 @@ export default function NextApp() {
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
 
+  // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
+  // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
+  const followRef = React.useRef(true)
+  React.useLayoutEffect(() => {
+    followRef.current = true
+  }, [activeChat?.id, snap.focus])
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [activeChat?.id, messageCount, snap.focus])
+    if (el && followRef.current) el.scrollTop = el.scrollHeight
+  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -335,8 +345,10 @@ export default function NextApp() {
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
   const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
-  const workingThreads = visibleChats.filter((c) => !c.archived && c.state === "running")
-  const settledThreads = visibleChats.filter((c) => !c.archived && c.state !== "running")
+  // Working: a run going, or an ask waiting for you.
+  const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
+  const workingThreads = visibleChats.filter((c) => !c.archived && busy(c))
+  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c))
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
   const replyAuthor = () => {
@@ -376,37 +388,43 @@ export default function NextApp() {
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
-      <Button
-        type="button"
-        variant="default"
-        size="sm"
-        onClick={() => {
-          const targetProject =
-            snap.selectedProjectId === "all"
-              ? snap.projects[0]
-              : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
-          store.addChat({
-            title: "New chat",
-            projectId: targetProject?.id ?? "proj-p9",
-            projectName: targetProject?.name ?? "P9 · Event Horizon",
-          })
-          setPage(null)
-          setMobileDrawer(null)
-        }}
-        className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-      >
-        <PlusIcon className="size-4" />
-        New chat
-      </Button>
+      {!isLive && (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          onClick={() => {
+            const targetProject =
+              snap.selectedProjectId === "all"
+                ? snap.projects[0]
+                : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+            store.addChat({
+              title: "New chat",
+              projectId: targetProject?.id ?? "proj-p9",
+              projectName: targetProject?.name ?? "P9 · Event Horizon",
+            })
+            setPage(null)
+            setMobileDrawer(null)
+          }}
+          className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          <PlusIcon className="size-4" />
+          New chat
+        </Button>
+      )}
 
       <ProjectSwitcher
         value={snap.selectedProjectId}
         projects={snap.projects}
         onValueChange={(id) => store.setSelectedProject(id)}
-        onAddProject={() => {
-          const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
-          store.setSelectedProject(created.id)
-        }}
+        onAddProject={
+          isLive
+            ? undefined
+            : () => {
+                const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
+                store.setSelectedProject(created.id)
+              }
+        }
       />
 
       <SidebarNav
@@ -673,6 +691,10 @@ export default function NextApp() {
           <div
             ref={threadScrollRef}
             data-slot="thread-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget
+              followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+            }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
           >
           <div
@@ -708,12 +730,27 @@ export default function NextApp() {
                   Back to Chat
                 </Button>
               </div>
-            ) : liveError || activeChat?.loading ? (
-              <div data-slot="live-status" className="mt-12 text-center text-[12.5px] text-muted-foreground">
-                {liveError ?? "Loading this chat…"}
-              </div>
             ) : (
-              (activeChat?.messages ?? []).map((msg) => {
+              <>
+              {/* The live store's word: P9 not reached (what is drawn stays below it), or this chat still loading. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading) && (
+                <div data-slot="live-status" className="mt-4 text-center text-[12.5px] text-muted-foreground">
+                  {liveError ?? activeChat?.loadError ?? "Loading this chat…"}
+                </div>
+              )}
+              {activeChat?.more && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-slot="show-earlier"
+                  onClick={() => (store as { showEarlier?: (id: string) => void }).showEarlier?.(activeChat.id)}
+                  className="self-center text-muted-foreground"
+                >
+                  Show earlier
+                </Button>
+              )}
+              {(activeChat?.messages ?? []).map((msg) => {
                 if (msg.role === "steps") {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
@@ -732,7 +769,7 @@ export default function NextApp() {
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
-                          You{msg.time ? ` · ${msg.time}` : ""}
+                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                         {msg.attached && msg.attached.length > 0 && (
@@ -780,7 +817,8 @@ export default function NextApp() {
                     )}
                   </div>
                 )
-              })
+              })}
+            </>
             )}
             </div>
           </div>

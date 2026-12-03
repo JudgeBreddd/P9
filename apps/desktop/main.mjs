@@ -160,9 +160,10 @@ export async function createDesktop({ state, open } = {}) {
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const files = await assets(webDist);
-    // /next's own inline scripts too (its island loader), so P9_NEXT=1 can open it; they are this build's, never a page's input.
-    const html = files.get('/index.html').toString('utf8') + (files.get('/next/index.html')?.toString('utf8') ?? '');
-    return { files, csp: `default-src 'none'; script-src 'self' ${inlineHashes(html).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'` };
+    const policy = key => `default-src 'none'; script-src 'self' ${inlineHashes(files.get(key).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'`;
+    // Each page allows only its own inline scripts: the shell's, and /next's island loader (so P9_NEXT=1 can open it).
+    const next = new URL(NEXT_URL).pathname;
+    return { files, csp: policy('/index.html'), pages: new Map(files.has(next) ? [[next, policy(next)]] : []) };
   };
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
     '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg',
@@ -177,7 +178,7 @@ export async function createDesktop({ state, open } = {}) {
     const key = url.pathname === '/' ? '/index.html' : url.pathname;
     const site = hosts.includes(url.host) && Object.hasOwn(sites, url.host) ? sites[url.host] : null, data = site?.files.get(key);
     if (request.method !== 'GET' || url.username || url.password || url.port || !data) return new Response('Not found', { status: 404 });
-    return new Response(data, { headers: { 'Content-Type': types[path.extname(key)] ?? 'application/octet-stream', 'Content-Security-Policy': site.csp, 'X-Content-Type-Options': 'nosniff', 'Document-Policy': 'include-js-call-stacks-in-crash-reports' } });
+    return new Response(data, { headers: { 'Content-Type': types[path.extname(key)] ?? 'application/octet-stream', 'Content-Security-Policy': site.pages?.get(key) ?? site.csp, 'X-Content-Type-Options': 'nosniff', 'Document-Policy': 'include-js-call-stacks-in-crash-reports' } });
   };
   protocol.handle('p9', serve('app', 'frame'));
   const name = await nameSoon;
@@ -811,11 +812,13 @@ export async function createDesktop({ state, open } = {}) {
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
+  // /next reads chats only for now (#698): its list, events and projects. Each later PR adds the actions it wires.
+  const NEXT_READS = ['list', 'events', 'projects'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && !NEXT_READS.includes(action)) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };

@@ -31,15 +31,21 @@ const LIST = [
 ];
 
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
-function bridge({ history = HISTORY, slowHistory = null } = {}) {
-  const waiting = [], calls = [];
+// fail: actions answered 503 while set (b.fail.add / delete). History is cut to its tail, with more as the daemon sends it.
+function bridge({ history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+  const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
     calls.push([action, body]);
-    if (action === 'list') return { status: 200, body: { conversations: LIST } };
-    if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } };
-    if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
-    if (action === 'events' && body.only) { if (slowHistory) await slowHistory; return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation) && e.cursor <= body.until), cursor: body.until } }; }
+    if (fail.has(action) || (action === 'events' && !body.only && fail.has('poll'))) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (action === 'list') return { status: 200, body: { conversations: list } };
+    if (action === 'projects') return { status: 200, body: { projects: typeof projects === 'function' ? projects() : projects } };
+    if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: Math.max(8, ...history.map(e => e.cursor)) } };
+    if (action === 'events' && body.only) {
+      if (slowHistory) await slowHistory;
+      const all = history.filter(e => body.only.includes(e.conversation) && e.cursor <= body.until), events = all.slice(-body.tail);
+      return { status: 200, body: { events, cursor: body.until, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
+    }
     if (action === 'events') {
       if (!queued.length) await new Promise(res => waiting.push(res));
       const events = queued; queued = [];
@@ -47,10 +53,13 @@ function bridge({ history = HISTORY, slowHistory = null } = {}) {
     }
     return { status: 404, body: { error: 'not-found' } };
   };
-  return { bridge, calls, push: (...e) => { queued.push(...e); waiting.splice(0).forEach(r => r()); } };
+  // polled(n): the store asked for events after n, so everything up to n was applied (no timing guess).
+  const polled = n => waitFor(() => calls.some(([a, b]) => a === 'events' && !b.only && b.after >= n), 'a poll after ' + n);
+  return { bridge, calls, fail, polled, push: (...e) => { queued.push(...e); waiting.splice(0).forEach(r => r()); } };
 }
+const waitFor = async (fn, what) => { for (const end = Date.now() + 3000; !fn(); await new Promise(r => setTimeout(r, 5))) if (Date.now() > end) throw new Error('timed out: ' + what); };
 const until = (store, fn) => new Promise((res, rej) => {
-  const t = setTimeout(() => rej(new Error('timed out: ' + fn)), 3000);
+  const t = setTimeout(() => rej(new Error('timed out: ' + fn)), 6000);
   const check = s => { if (fn(s)) { clearTimeout(t); off(); res(s); } };
   const off = store.subscribe(check); check(store.getState());
 });
@@ -100,11 +109,71 @@ test('live store: an event that lands while a chat loads applies once, on top of
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading);
   b.push(ev(9, A, 'user', { text: 'And the tag?' }));
-  await new Promise(r => setTimeout(r, 50));
+  await b.polled(9); // the live event was taken while the history read is still held
   release();
   const s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   const users = s.chats.find(c => c.id === A).messages.filter(m => m.role === 'user').map(m => m.text);
   assert.deepEqual(users, ['Read the deploy log', 'And the tag?']);
+});
+
+test('live store: a named title stays, a waiting or running chat is Working, notes say who sent them', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  const list = [{ ...LIST[0], title: 'My name', named: true, waiting: true }, LIST[1], { id: D, provider: 'codex', title: 'Bg', folder: '/w', created: T0, used: T0, state: 'running', unprompted: true },
+    { id: E, provider: 'codex', title: 'Turning', folder: '/w', created: T0, used: T0 - 1, state: 'turn' }];
+  const history = [ev(1, A, 'update', { sessionUpdate: 'session_info_update', title: 'Agent title' }), ev(2, A, 'user', { text: 'from B', from: B, fromTitle: 'Old chat' }),
+    ev(3, A, 'note', { text: 'a P9 note' }), ev(4, A, 'approval', { request: 'r1', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })];
+  const b = bridge({ list, history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  const a = s.chats.find(c => c.id === A);
+  assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
+  assert.equal(a.state, 'needs-review');
+  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note']]);
+  assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
+  assert.equal(s.chats.find(c => c.id === E).state, 'running', "the daemon's turn state is Working");
+  assert.equal(s.chats.find(c => c.id === B).state, 'stopped');
+  b.push(ev(9, A, 'answered', { request: 'r1' }), ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
+});
+
+test('live store: deleting the open chat opens the next one not archived; projects follow project events; a failed poll says so', async (t) => {
+  let names = 'first';
+  const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }] });
+  b.fail.add('projects');
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  b.fail.delete('projects'); // a refused first read is tried again
+  await until(store, s => s.projects[0]?.name === 'first');
+  names = 'second';
+  b.push(ev(9, A, 'project', { project: 'p1' }));
+  await until(store, s => s.projects[0]?.name === 'second' && s.chats.find(c => c.id === A).projectName === 'second');
+  b.push(ev(10, A, 'deleted'));
+  let s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
+  assert.ok(!s.chats.some(c => c.id === A));
+  b.fail.add('poll'); b.push();
+  s = await until(store, s => s.live.error === 'Cannot load chats (daemon-unavailable). Retrying…');
+  b.fail.delete('poll'); b.push(ev(11, B, 'renamed', { title: 'Back' }));
+  await until(store, s => s.live.error === null);
+});
+
+test('live store: Show earlier reads TAIL more of the open chat, keeping what is drawn until they come', async (t) => {
+  const many = Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  let release = () => {}; let slow = null;
+  const b = bridge({ history: many, slowHistory: { then: (r, j) => (slow ?? Promise.resolve()).then(r, j) } }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); release(); });
+  let s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  let a = s.chats.find(c => c.id === A);
+  assert.deepEqual([a.messages.length, a.messages[0].text, a.more], [200, 'm51', true]);
+  slow = new Promise(r => { release = r; });
+  store.showEarlier(A);
+  await waitFor(() => b.calls.some(([act, body]) => act === 'events' && body.tail === 400), 'the longer read');
+  a = store.getState().chats.find(c => c.id === A);
+  assert.deepEqual([a.messages.length, a.loading], [200, false], 'the drawn messages stay while it reads');
+  release();
+  s = await until(store, s => s.chats.find(c => c.id === A).messages.length === 250);
+  a = s.chats.find(c => c.id === A);
+  assert.deepEqual([a.messages[0].text, a.more], ['m1', false]);
 });
 
 test('toMessages: asks, attachments and ages', () => {
@@ -161,28 +230,48 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
 });
 
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
-// ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon;
-// a packaged build ignores the switch and opens the shell.
+// ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
+// draws a real chat's transcript; it may only read (list, events, projects) for now. A packaged build ignores the switch.
 test('/next in the desktop app reads the real daemon when started with P9_NEXT=1', { timeout: 120000 }, async t => {
   const { _electron } = await import('@playwright/test');
-  const { daemon } = await import('./helpers.mjs');
-  const { mkdtemp } = await import('node:fs/promises');
+  const { daemon, http, authenticated } = await import('./helpers.mjs');
+  const { mkdtemp, rm } = await import('node:fs/promises');
   const os = await import('node:os');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body) }).then(r => ({ ...r, body: JSON.parse(r.text) }));
+  // A real chat with one finished turn: the fake agent answers echo:<text>.
+  const created = await call('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await call(`/chat/${id}/prompt`, 'POST', { text: 'hello from next' })).status, 202);
+  for (let after = 0, ended = false, end = Date.now() + 30000; !ended; ) {
+    assert.ok(Date.now() < end, 'the seeded turn ends');
+    const r = await call(`/chat/events?after=${after}&wait=2000`);
+    ended = r.body.events.some(e => e.conversation === id && e.type === 'turn-end'); after = r.body.cursor;
+  }
   const open = async extra => {
-    const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-next-')), 'profile');
+    // Cleanup is registered before launch, so a launch that fails leaves no profile behind.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
     const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, timeout: 20000 });
+    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
     const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), new Promise(r => setTimeout(r, 15000))]); proc.kill(); });
+    t.after(async () => {
+      let timer;
+      await Promise.race([app.close().catch(() => {}), new Promise(r => { timer = setTimeout(r, 15000); })]);
+      clearTimeout(timer);
+      if (proc.exitCode === null && proc.signalCode === null) { proc.kill('SIGKILL'); await new Promise(r => proc.once('exit', r)); }
+    });
     return app.firstWindow();
   };
   const page = await open({});
-  await page.locator('[data-slot="chat-dock"]').waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
+  await page.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
   assert.equal(page.url(), 'p9://app/next/index.html');
-  const list = await page.evaluate(() => window.p9.chat('list', {}).then(r => r.status, e => e.message));
-  assert.equal(list, 200);
+  assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+  assert.equal(await page.evaluate(() => window.p9.chat('prompt', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', '/next only reads for now');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
