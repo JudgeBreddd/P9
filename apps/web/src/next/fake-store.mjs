@@ -618,10 +618,10 @@ export function createSeededFakeStore() {
       ],
     },
     macros: [
-      { id: 'm-tests', title: 'Run Test Suite', shortcut: 'Alt 1', running: false },
-      { id: 'm-preflight', title: 'Nightly Cut Preflight', shortcut: 'Alt 2', running: false },
-      { id: 'm-deploy', title: 'Deploy Server & Shot', shortcut: 'Alt 3', running: false },
-      { id: 'm-handoff', title: 'Morning Handoff Note', shortcut: 'Alt 4', running: false },
+      { id: 'm-tests', title: 'Run Test Suite', shortcut: '', running: false },
+      { id: 'm-preflight', title: 'Nightly Cut Preflight', shortcut: '', running: false },
+      { id: 'm-deploy', title: 'Deploy Server & Shot', shortcut: '', running: false },
+      { id: 'm-handoff', title: 'Morning Handoff Note', shortcut: '', running: false },
     ],
     files: [
       {

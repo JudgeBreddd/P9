@@ -100,11 +100,11 @@ export function MacroCard({
               >
                 <SquareIcon className="size-2.5 fill-current" />
               </Button>
-            ) : (
+            ) : macro.shortcut ? (
               <Kbd className="shrink-0 bg-secondary px-1.5 text-[11px] text-muted-foreground">
                 {macro.shortcut}
               </Kbd>
-            )}
+            ) : null}
           </div>
         ))}
       </div>

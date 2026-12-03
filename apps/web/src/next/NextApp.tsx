@@ -154,12 +154,9 @@ export default function NextApp() {
       const m = /^Digit([1-9])$/.exec(e.code)
       if (!m || e.shiftKey || (e.ctrlKey && e.altKey)) return
       const st = store.getState()
-      if (e.altKey && !e.metaKey) {
-        const macro = st.macros.find((x: { shortcut: string }) => x.shortcut.replace(/\s+/g, "") === `Alt${m[1]}`)
-        if (!macro) return
-        e.preventDefault()
-        store.toggleMacro(macro.id)
-      } else if (e.ctrlKey || e.metaKey) {
+      // ponytail: Alt+N macro keys are cut from the preview (main uses Alt+N for focus); real macro keys wire in Part 2
+      if (e.altKey) return
+      if (e.ctrlKey || e.metaKey) {
         const model = st.models.find((x: { shortcut: string }) => x.shortcut === `Ctrl+${m[1]}`)
         if (!model) return
         e.preventDefault()
@@ -472,7 +469,7 @@ export default function NextApp() {
                     onNew={() =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
-                        shortcut: `Alt ${snap.macros.length + 1}`,
+                        shortcut: "",
                       })
                     }
                     sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
@@ -881,6 +878,7 @@ export default function NextApp() {
           aria-pressed={floatStack ? hasRightPanel : drawerOpen}
           onClick={() => {
             if (!floatStack) {
+              setStackOpen(true)
               setShowMacros(true)
               setShowWorkspace(true)
               setMobileDrawer((d) => (d === "right" ? null : "right"))

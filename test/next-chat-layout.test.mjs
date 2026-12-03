@@ -598,7 +598,7 @@ test('review #683 r1b #4: a dragged sidebar width survives a trip below phone wi
   assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
 });
 
-test('review #683 r1b #5: the advertised Ctrl+N and Alt+N shortcuts work', { timeout: 30000 }, async (t) => {
+test('review #683 r1b #5 / r2b #11: Ctrl+N picks a model; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   const trigger = page.locator('[data-slot="model-menu-trigger"]');
   const before = await trigger.textContent();
@@ -608,5 +608,23 @@ test('review #683 r1b #5: the advertised Ctrl+N and Alt+N shortcuts work', { tim
   assert.match(await trigger.textContent(), /Balanced/);
   await page.keyboard.press('Alt+Digit1');
   await page.waitForTimeout(150);
-  assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 1, 'Alt+1 runs the first macro');
+  assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 0, 'Alt+1 is not a macro key in the preview');
+  assert.equal(await page.getByText(/^Alt \d+$/).count(), 0, 'no Alt hint on any macro');
+});
+
+test('review #683 r2b #10: cards reopened in the drawer stay open after widening', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const toggle = page.locator('button[aria-label="Toggle side cards"]');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'stack off at 1440');
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.waitForTimeout(300);
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer open at 800');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer gives way');
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the floating stack carries the reopened cards');
 });
