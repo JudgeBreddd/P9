@@ -87,9 +87,8 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 const CHAT_VERB = { prompt: 'send', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
 // macro: a prompt macro's send (#645 r6 4), which never took the box: nothing goes back into it, so it is not said to.
 export function chatFailed(action, body, ms, macro) {
-  // Folder guidance applies only to an explicit folder error; other create refusals (stale profile, model, or project) stay neutral.
-  if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder. It must exist on the server; a full path works only in Unrestricted mode.';
-  if (action === 'create' && body?.error === 'request-refused') return 'Could not start the chat. That project, agent, or profile is no longer available.';
+  // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
+  if (action === 'create' && body?.error === 'request-refused') return 'Could not start the chat in that folder. It must exist on the server; a full path works only in Unrestricted mode.';
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large): the daemon's message says which.
   if (action === 'prompt' && /too-large$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.

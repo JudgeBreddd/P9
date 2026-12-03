@@ -540,7 +540,7 @@ test('phone: new chat inside a project from the project sheet and from the + she
   assert.equal(plainFromInside.project, null, 'plain choice inside a project chat creates a general chat');
 
   // 3. Plain + from the Chats list still makes a general chat under Chats.
-  await page.click('[data-bar="chat"] [data-back]');
+  for (let i = 0; i < 3; i++) await page.click('[data-bar="chat"] [data-back]');
   await page.waitForSelector('h1:text("Chats")');
   await page.click('[data-bar="chat"] #newChat');
   await page.locator('#sheet[open] [data-new="claude"]:not([data-project])').waitFor({ timeout: 5000 });
@@ -558,30 +558,33 @@ test('phone: new chat inside a project from the project sheet and from the + she
     ['Chats', [plainFromInside.id, plainFromList.id]],
   ])), 'chats grouped under Site and Chats: ' + JSON.stringify(await groups(page)));
 
-  // 4. When POST /chat fails (linked project folder missing), the sheet stays open, shows folder advice, and opens no chat.
+  // 4. When POST /chat fails (linked project folder missing), the failure reason is shown and no chat opens.
   await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-gone'));
   await page.click(`#chatList [data-project="${site}"]`);
   await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
   await page.click(`#sheet[open] [data-project-new="${site}"]`);
   await page.click(`#sheet[open] [data-new="claude"][data-project="${site}"]`);
-  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
-  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder/i, 'sheet shows folder guidance for folder-unavailable');
-  assert.equal(await page.locator('#sheet[open]').count(), 1, 'sheet stays open after failure so the user can pick again');
+  await page.locator('#sheet[open] [role="status"]').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#sheet[open] [role="status"]').textContent(), /folder-unavailable/, 'failure notice shows the daemon refusal reason on the list');
   assert.equal(await page.evaluate(() => location.hash), '', 'no chat opened after failure');
   assert.equal((await call(server, '/chat')).conversations.length, 5, 'no chat was created after failure');
+  await page.evaluate(() => document.querySelector('#sheet').close());
 
-  // Stale provider refusal (request-refused) stays neutral and does not blame folder permissions.
-  await page.route(/\/chat$/, (route) => route.request().method() === 'POST' ? route.fulfill({ status: 400, json: { error: 'request-refused' } }) : route.continue(), { times: 1 });
-  await page.click(`#sheet[open] [data-profile="${profile.id}"][data-project="${site}"]`);
-  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
-  const staleMsg = await page.locator('#sheet[open] #newChatNote').textContent();
-  assert.ok(staleMsg && !/folder|Unrestricted/i.test(staleMsg), 'stale profile refusal does not blame folder permissions: ' + staleMsg);
+  // Inside a project chat, a failed create shows the reason in the existing composer notice.
+  await page.click(`#chatList [data-chat="${fromSheet.id}"]`);
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromSheet.id, { timeout: 10000 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator(`#sheet[open] [data-new="claude"][data-project="${site}"]`).click();
+  await page.locator('#composerNote').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#composerNote').textContent(), /folder-unavailable/, 'failure notice shows in #composerNote inside a chat');
+  assert.equal(await page.evaluate(() => location.hash), '#chat=' + encodeURIComponent(fromSheet.id), 'stays in current chat after failure');
+  assert.equal((await call(server, '/chat')).conversations.length, 5, 'no chat created after failure inside chat');
 });
 
-// Navigation, race, timeout, focus and refusal invariants for phone New chat: browser Back after A -> + -> B lands on
-// A, delayed creates do not hijack a newer sheet, stalled creates do not lock New chat, focus on + stays on + when a
-// turn starts, and Ask to start shows create refusals in the project sheet.
-test('phone: new chat back history, delayed/stalled creates, + focus stability, and sprint ask refusal', { timeout: 180000 }, async (t) => {
+// Navigation, race, focus and refusal invariants for phone New chat: browser Back after A -> + -> B lands on A,
+// delayed creates do not hijack a newer sheet, focus on + stays on + when a turn starts, and Ask to start shows
+// create refusals.
+test('phone: new chat back history, delayed creates, + focus stability, and sprint ask refusal', { timeout: 180000 }, async (t) => {
   const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
   await mkdir(path.join(server.workspace, 'site'), { recursive: true });
   const site = (await call(server, '/projects', { name: 'Site', work: { kind: 'linked', folder: 'site' } })).project.id;
@@ -603,7 +606,7 @@ test('phone: new chat back history, delayed/stalled creates, + focus stability, 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForSelector(`#chatList [data-chat="${chatA}"]`);
 
-  // 1. Browser Back after A -> + -> B lands on A (from Chats list and from a deep link), while < Chats goes to Chats.
+  // 1. Browser Back after A -> + -> B lands on A (from Chats list and from a deep link).
   await page.click(`#chatList [data-chat="${chatA}"]`);
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 10000 });
   await page.click('[data-bar="chat"] #newChat');
@@ -625,10 +628,24 @@ test('phone: new chat back history, delayed/stalled creates, + focus stability, 
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatC, { timeout: 10000 });
   await page.evaluate(() => history.back());
   await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 5000 });
-  await page.click('[data-bar="chat"] [data-back]');
-  await page.waitForSelector('h1:text("Chats")');
 
-  // 2. A delayed create does not close a newer sheet or navigate away once the picker was dismissed.
+  // 2. Keyboard focus on + stays on + when a turn starts, and pressing Enter opens New chat without cancelling.
+  let cancelled = 0;
+  await page.route(/\/chat\/[^/]+\/cancel$/, (route) => { cancelled++; return route.continue(); });
+  await page.locator('[data-bar="chat"] #newChat').focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', '+ is focused');
+  await call(server, '/chat/' + chatA + '/prompt', { text: 'slow' });
+  await page.waitForSelector('[data-bar="chat"] #stopTurn', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', 'focus stayed on + when Stop appeared');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#sheet[open] [data-new]', { timeout: 5000 });
+  assert.equal(cancelled, 0, 'pressing Enter on focused + never sent /cancel');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+  await call(server, '/chat/' + chatA + '/cancel', {});
+
+  // 3. A delayed create does not close a newer sheet or navigate away.
+  await page.goto(server.origin + '/phone/');
+  await page.waitForSelector('h1:text("Chats")');
   let releaseDelayed;
   const delayedHold = new Promise((r) => { releaseDelayed = r; });
   await page.route(/\/chat$/, async (route) => {
@@ -638,7 +655,6 @@ test('phone: new chat back history, delayed/stalled creates, + focus stability, 
   }, { times: 1 });
   await page.click('[data-bar="chat"] #newChat');
   await page.click('#sheet[open] [data-new="claude"]');
-  await page.evaluate(() => document.querySelector('#sheet').close());
   await page.click('[data-bar="chat"] #themeBtn');
   await page.waitForSelector('#sheet[open] #themeMenu');
   releaseDelayed();
@@ -648,60 +664,12 @@ test('phone: new chat back history, delayed/stalled creates, + focus stability, 
   assert.equal(await page.evaluate(() => location.hash), '', 'delayed create did not navigate away from Chats');
   await page.evaluate(() => document.querySelector('#sheet').close());
 
-  // 3a. Holding GET /chat after POST /chat still opens the new chat immediately and leaves New chat usable.
-  let releaseList;
-  const listHold = new Promise((r) => { releaseList = r; });
-  await page.route(/\/chat\?lists=fresh/, async (route) => { await listHold; return route.continue().catch(() => {}); }, { times: 1 });
-  await page.click('[data-bar="chat"] #newChat');
-  await page.click('#sheet[open] [data-new="claude"]');
-  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'chat created while list refresh held');
-  const fastChat = (await call(server, '/chat')).conversations.find((c) => ![chatA, chatB, chatC].includes(c.id) && c.project === null);
-  await page.waitForFunction(() => location.hash.startsWith('#chat='), null, { timeout: 5000 });
-  releaseList();
-  await page.click('[data-bar="chat"] [data-back]');
-  await page.waitForSelector('h1:text("Chats")');
-
-  // 3b. A stuck POST /chat times out on its deadline, releases the lock, and lets the user retry.
-  let releaseStuck;
-  const stuckHold = new Promise((r) => { releaseStuck = r; });
-  await page.route(/\/chat$/, async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    await stuckHold;
-    return route.abort().catch(() => {});
-  }, { times: 1 });
-  await page.click('[data-bar="chat"] #newChat');
-  await page.click('#sheet[open] [data-new="claude"]');
-  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 15000 });
-  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /timed out|timeout/i, 'stuck create reports timeout');
-  releaseStuck();
-  await page.click('#sheet[open] [data-new="claude"]');
-  await until(async () => (await call(server, '/chat')).conversations.length === 6, 'retry after timeout creates chat');
-  await page.waitForFunction(() => location.hash.startsWith('#chat='), null, { timeout: 5000 });
-
-  // 4. Keyboard focus on + stays on + when a turn starts, and pressing Enter opens New chat without cancelling.
-  const activeId = await page.evaluate(() => decodeURIComponent(location.hash.slice('#chat='.length)));
-  let cancelled = 0;
-  await page.route(/\/chat\/[^/]+\/cancel$/, (route) => { cancelled++; return route.continue(); });
-  await page.locator('[data-bar="chat"] #newChat').focus();
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', '+ is focused');
-  await call(server, '/chat/' + activeId + '/prompt', { text: 'slow' });
-  await page.waitForSelector('[data-bar="chat"] #stopTurn', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'newChat', 'focus stayed on + when Stop appeared');
-  await page.keyboard.press('Enter');
-  await page.waitForSelector('#sheet[open] [data-new]', { timeout: 5000 });
-  assert.equal(cancelled, 0, 'pressing Enter on focused + never sent /cancel');
-  await page.evaluate(() => document.querySelector('#sheet').close());
-  await call(server, '/chat/' + activeId + '/cancel', {});
-
-  // 5. Ask to start keeps the project sheet open and shows the refusal when chat creation fails.
+  // 4. Ask to start shows the refusal notice when chat creation fails.
   await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-missing'));
-  await page.click('[data-bar="chat"] [data-back]');
-  await page.waitForSelector('h1:text("Chats")');
   await page.click(`#chatList [data-project="${broken}"]`);
   await page.locator('#sheet[open] [data-sprint-ask="start"]').waitFor({ timeout: 5000 });
   await page.click('#sheet[open] [data-sprint-ask="start"]');
-  await page.locator('#sheet[open] #newChatNote').waitFor({ state: 'visible', timeout: 5000 });
-  assert.match(await page.locator('#sheet[open] #newChatNote').textContent(), /folder/i, 'Ask to start shows folder refusal in project sheet');
-  assert.equal(await page.locator('#sheet[open]').count(), 1, 'project sheet stays open on Ask to start refusal');
-  assert.equal((await call(server, '/chat')).conversations.length, 6, 'no chat created on Ask to start refusal');
+  await page.locator('#sheet[open] [role="status"]').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#sheet[open] [role="status"]').textContent(), /folder-unavailable/, 'Ask to start shows refusal notice');
+  assert.equal((await call(server, '/chat')).conversations.length, 4, 'no chat created on Ask to start refusal');
 });

@@ -12,9 +12,7 @@ test('chatFailed: a send nobody answered, in words', () => {
   assert.equal(chatFailed('cancel', gone, 500), 'Could not stop the turn. P9 on build-box is not answering. Try again in a moment.');
   assert.equal(chatFailed('prompt', { error: 'request-refused' }, 10), null);
   assert.equal(chatFailed('prompt', undefined, 10), null);
-  assert.match(chatFailed('create', { error: 'folder-unavailable' }, 10), /^Could not start the chat in that folder\. .*Unrestricted mode/);
-  const refused = chatFailed('create', { error: 'request-refused' }, 10);
-  assert.ok(refused && !/folder|Unrestricted/i.test(refused), 'ambiguous create refusal gives a neutral message: ' + refused);
+  assert.match(chatFailed('create', { error: 'request-refused' }, 10), /^Could not start the chat in that folder\. .*Unrestricted mode/);
 });
 
 test('#645 r6 4: an unsure prompt macro send does not say its text is back in the box (the box was never used)', () => {
