@@ -32,7 +32,7 @@ export function prependPage(s, old) {
   for (const [id, l] of s.loose ?? []) loose.set(id, [...(loose.get(id) ?? []), ...l]);
   for (const e of old.events) { const l = e.t === 'tool' && loose.get(e.id); if (!l) continue; loose.delete(e.id); putLoose(e, l); }
   s.loose = loose;
-  // O266: a call sent again after a compaction can have its first on this page and its second below: one row, where it
+  // A call sent again after a compaction can have its first on this page and its second below: one row, where it
   // first ran. The newer row came from the repeated call, which the live rules skip, so only its own updates (ups) go on
   // the older row, by the live rule (toolUpdate); what the repeated call alone carried is not added.
   const below = new Map(s.events.filter(e => e.t === 'tool' && e.id != null).map(e => [e.id, e]));

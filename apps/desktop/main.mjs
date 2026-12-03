@@ -812,7 +812,7 @@ export async function createDesktop({ state, open } = {}) {
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
-  // /next reads chats only for now (#698): its list, events and projects. Each later PR adds the actions it wires.
+  // /next reads chats only for now: its list, events and projects. Each later PR adds the actions it wires.
   const NEXT_READS = ['list', 'events', 'projects'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {

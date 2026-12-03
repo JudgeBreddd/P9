@@ -63,7 +63,7 @@ const ALLOW = {
   'apps/web/src/artifact.mjs': 2,
   'apps/web/src/cards-modal.mjs': 3,
   'apps/web/src/chat-files.mjs': 3,
-  'apps/web/src/chat-view.mjs': 62,
+  'apps/web/src/chat-view.mjs': 61,
   'apps/web/src/commands.mjs': 1,
   'apps/web/src/composer.mjs': 8,
   'apps/web/src/controller.mjs': 48,
