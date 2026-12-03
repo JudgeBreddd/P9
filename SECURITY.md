@@ -1757,8 +1757,43 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   times): its output tail is withheld, since command output can hold secrets, and so are its tmux session and pane. A
   chat moved to another project while the macros were read gets `project-changed` and no macros. It only reads, so it is
   allowed while the agent lock is on and during peer help.
-  Agents cannot add or run macros (that is PR6b's). An approval's text, on the desktop and the phone, is shown with its
+  An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
+- **Agent tools (S4, PR6b).** `add_macro` and `run_macro` act on the calling chat's project only and are refused while
+  the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: the user allows each run in the
+  chat first unless the chat is Unrestricted. The approval shows the name, the project, the folder it runs in (and the
+  project folder it gets as `P9_PROJECT_FOLDER` when that differs), the whole command, the preview URL and every switch;
+  one over 5000 characters is refused, never cut (in Unrestricted, where nothing is shown, it runs). Each value is JSON-quoted and every character outside printable ASCII
+  (0x20 to 0x7E) is shown as a `\u{hex}` escape: an allowlist, so no control, format, joining or right-to-left
+  character can hide or reorder what the user reads. Non-English names and paths show escaped; only the display
+  changes, never what runs. `run_script` (its id, title and arguments), `answer_needs_you` (the item name and the
+  answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, agent or profile, mode, folder and task), `answer_chat`
+  (the answer, the chat and the whole of what its approval asks: one too long to show in full, or longer than the 2000
+  characters P9 keeps of it, is refused unless the chat is Unrestricted, and the user answers it in the worker), sprint
+  Start and Close (the sprint's name, each role's name, profile, model and effort, each quoted on its own) and every
+  sprint script approval (each script's name, chat and command) use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
+  Unrestricted mode and never asks. It takes only the fields it lists, checks the macro with the store's own rules
+  (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
+  role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet
+  (that comes with the card's redesign), and trusted like any P9 save, so its settle hook runs (owner's choice,
+  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; P9 does not open a preview on a run
+  yet, and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
+  end of its output. Its run is stored with trigger `agent`.
+- **Where the checks run.** Every macro save and delete, the user's too, publishes in one synchronous step once its
+  file is staged: the request is still allowed (a revoked phone, a cancelled agent call), the add's checks, the file is
+  the one the save read (a hand edit since is kept and the save refused, 409 `macros-file-changed`), then the trust
+  revoke an edit or delete makes, the rename and the trust write, with nothing awaited between them, so a save or delete
+  refused before the revoke (not allowed, the add's checks, a changed file) leaves every approval as it was. A rename that
+  fails after the revoke (a filesystem error) leaves the old entry in place but untrusted: it fails closed: its settle
+  hook stops, and `run_macro`'s approval says it was changed outside P9, until it is saved in P9 again. The file check is a stat (device, inode, size and times): it catches a
+  change made up to that stat. Another program that writes `macros.json` between the stat and the rename is not caught
+  and its write is replaced; P9's own saves are one at a time, so this is only an outside writer racing the rename. A run is checked at its claim, after an async reread of
+  `macros.json` (a hand edit leaves the trust hash alone, so the file itself is read; a card run refuses one too, 409
+  `macro-changed`). For an agent the chat must still be in the project the user saw, run in the folders the approval
+  named (a Locate meanwhile refuses it) and the agent lock must be off; an add needs File protection still off, and a
+  run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it and acts on
+  nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
+  entry holds then.
 
 ## Repository checks
 

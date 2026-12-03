@@ -38,6 +38,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
       if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
       if (action === 'macros' && c.failRead) return { status: 500, body: {} };
       if (action === 'macros') return { status: 200, body: { macros: c.lists[body.id] ?? [], last: null } };
+      if ((action === 'saveMacro' || action === 'deleteMacro') && c.fileChanged) return { status: 409, body: { error: 'macros-file-changed' } };
       if (action === 'saveMacro' && c.stale) return { status: 409, body: { error: 'macro-changed' } };
       const ok = { status: 200, body: { macro: { ...body.fields, id: body.macro, rev: 'r9', trusted: true }, released: body.fields?.settle ? [{ name: 'Lint', roles: ['settle'] }] : [] } };
       if (action === 'saveMacro' && c.hold) return new Promise(res => { c.release = () => res(ok); });
@@ -55,7 +56,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
   const addForm = async () => { await openMenu(); await menu.locator('[data-pc-key="add"]').click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const capture = async combo => { await dlg.locator('[name=key]').focus(); await page.keyboard.press('Backspace'); await page.keyboard.press(combo); };
   const reset = () => page.evaluate(async m => { const c = window.__mf; if (c.release) { c.release(); await new Promise(r => setTimeout(r, 100)); }
-    Object.assign(c, { hold: false, stale: false, failRead: false, release: null, revs: null }); c.lists['p-shop'] = m; document.getElementById('mfDlg')?.close(); window.__sprint.macros('p-shop', { macros: m, last: null }); }, MACROS);
+    Object.assign(c, { hold: false, stale: false, fileChanged: false, failRead: false, release: null, revs: null }); c.lists['p-shop'] = m; document.getElementById('mfDlg')?.close(); window.__sprint.macros('p-shop', { macros: m, last: null }); }, MACROS);
   const editBuild = async () => { await openMenu(); await menu.locator(`[data-pc-edit="${BUILD}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 }); };
   const fill = async (name, body) => { await dlg.locator('[name=name]').fill(name); await dlg.locator('[name=body]').fill(body); };
 
@@ -171,6 +172,22 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'macros'), null, { timeout: 5000 });
     await dlg.locator('[data-mf-cancel]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
     await page.evaluate(() => { window.__mf.stale = false; });
+  });
+
+  await t.test('the macros file changed on disk during a save or a delete: the form says so in words, stays open, and a second try goes', async () => {
+    await reset(); await clear(); await page.evaluate(() => { window.__mf.fileChanged = true; });
+    await editBuild(); await dlg.locator('[type=submit]').click();
+    await page.waitForFunction(() => /macros file changed on disk/.test(document.querySelector('#mfDlg .err')?.textContent), null, { timeout: 5000 });
+    assert.doesNotMatch(await err.innerText(), /macros-file-changed/, 'the save showed the error code, not words');
+    assert.equal(await dlg.isVisible(), true, 'a refused save closed the form');
+    await dlg.locator('[data-mf-delete]').click(); await dlg.locator('[data-mf-confirm]').click();
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'deleteMacro'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('#mfDlg fieldset').disabled, null, { timeout: 5000 });
+    assert.match(await err.innerText(), /macros file changed on disk/);
+    assert.doesNotMatch(await err.innerText(), /macros-file-changed/, 'the delete showed the error code, not words');
+    await page.evaluate(() => { window.__mf.fileChanged = false; });
+    await dlg.locator('[type=submit]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
+    await reset();
   });
 
   await t.test('a macro key runs only in a chat of its project, like a click with its rev; Ctrl K lists the project\'s macros', async () => {

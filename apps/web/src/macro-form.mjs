@@ -20,6 +20,7 @@ const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prom
   'bad-url': 'The preview URL must be http or https on this computer (localhost, 127.0.0.1 or [::1]).',
   'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
   'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
+  'macros-file-changed': 'This project\'s macros file changed on disk while P9 wrote it, so nothing changed. Try again, or Cancel and open the form again to see the file as it is now.',
   'macro-changed': 'This macro changed since the form opened. Cancel and open it again to see the change.', 'unknown-macro': 'This macro is gone from the project.',
   'desktop-only': 'Macros are added and edited in the desktop app.', 'request-refused': 'P9 refused this macro. Check each field.' };
 

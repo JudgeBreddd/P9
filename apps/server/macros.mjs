@@ -3,7 +3,8 @@
 // session in P9's own tmux server (terminals.mjs), so a run outlives a daemon restart. A failed run parks the end of its
 // output in the chat once. Prompt macros are stored here; sending them is the ordinary send path.
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
@@ -45,6 +46,7 @@ export function macroError(m, stored = false) {
   // decision. Until then a save asking for them is refused, and an entry that has them (hand-written, or saved before)
   // lists, but none of them runs.
   if (!stored && (m.setup || m.wait || m.stopOnSettle || m.afterTurn)) return 'hook-unavailable';
+  if (!stored && m.openPreview && m.url === undefined) return 'request-refused'; // the form's rule too: it needs a preview URL
   if (m.wait && !m.setup) return 'request-refused';
   return null;
 }
@@ -64,14 +66,17 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
 
   // The entries P9 can use, and whether that is the whole file. An entry that would be refused on save (a hand edit) is
   // left out of the list, and then the file is never written over: a save or delete would lose what P9 could not read.
+  // stamp: the file as it was read (its identity, size and times), for write()'s check that nothing changed it since.
   async function read(project) {
-    let text, list;
-    try { text = await readFile(fileOf(project)); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true }; }
+    let text, list, stamp, handle;
+    try { handle = await open(fileOf(project), 'r'); } catch (error) { if (error.code !== 'ENOENT') throw error; return { macros: [], whole: true, stamp: null }; }
+    try { stamp = stampOf(await handle.stat({ bigint: true })); text = await handle.readFile(); } finally { await handle.close(); }
     try { list = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(text)); } catch {} // a byte that is not UTF-8 is damage, not U+FFFD
     const macros = Array.isArray(list) ? list.filter((m) => !macroError(m, true)) : [];
     // Two entries with one id: a save or delete by that id would change both.
-    return { macros, whole: Array.isArray(list) && macros.length === list.length && new Set(macros.map((m) => m.id)).size === macros.length };
+    return { macros, whole: Array.isArray(list) && macros.length === list.length && new Set(macros.map((m) => m.id)).size === macros.length, stamp };
   }
+  const stampOf = (st) => (st ? [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':') : null);
   const hashes = (project) => { try { return Object(JSON.parse(pref('macros-hash:' + project))); } catch { return {}; } };
   const listed = (project, macros) => { const kept = hashes(project); return macros.map((m) => ({ ...m, rev: revOf(m), trusted: kept[m.id] === revOf(m) })); };
   // Trust is added only after the file holds the entry, and removed before the file loses it, so a crash or a failed
@@ -85,9 +90,21 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       return false;
     }
   };
-  const write = (project, list) => replace(fileOf(project), JSON.stringify(list, null, 2) + '\n');
+  // One step once the file is staged, nothing awaited in it: the request is still allowed (a revoked phone, a cancelled
+  // agent call), the caller's check, the file is still the one read (a hand edit since is kept and the write refused,
+  // 409), then revoke (an approval the write ends, only once nothing can refuse it), the rename and then (what the file
+  // now holds is trusted with it). Returns why it wrote nothing, or null.
+  const write = (project, list, stamp, check, then, revoke) => replace(fileOf(project), JSON.stringify(list, null, 2) + '\n', (publish) => {
+    const no = check?.() ?? (stillAuthorized(), stampOf(statSync(fileOf(project), { bigint: true, throwIfNoEntry: false })) !== stamp ? 'macros-file-changed' : null);
+    if (no) return no;
+    if (revoke && !revoke()) return 'macros-trust-failed';
+    publish();
+    then?.();
+    return null;
+  });
   // Saves one at a time, so two edits never lose one another.
   let saving = Promise.resolve();
+  const failed = (no) => refused(no === 'macros-trust-failed' ? 500 : 409, no);
   const serial = (fn) => { const next = saving.then(fn); saving = next.catch(() => {}); return next; };
   const project = async (id) => (!home ? refused(503, 'projects-unavailable') : ID.test(id ?? '') && await record(id) ? null : refused(404, 'unknown-project'));
 
@@ -99,11 +116,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     // macro that had it, which keeps its trust if it had it (U11 PR3; the form says so before the save).
     // A key is stored in canonKey's one order and compared that way with every entry, hand-written ones too (#647 r1 6).
     // released: the macros a role was taken from, by name, for the form's notice.
-    save: async (id, mid, body, rev) => (await project(id)) ?? serial(async () => {
+    // by: 'agent' from add_macro (macro-tools.mjs), the mark only; an agent's save never takes a role (409 role-taken).
+    // check: add_macro's, asked as the file is published (replace): why the agent may no longer add (409), or null.
+    save: async (id, mid, body, rev, by = 'user', check) => (await project(id)) ?? serial(async () => {
       const error = macroError(body);
       if (!ID.test(mid ?? '') || error || (rev !== undefined && typeof rev !== 'string')) return refused(400, error ?? 'request-refused');
       if (body.key) body = { ...body, key: canonKey(body.key) };
-      const { macros, whole } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by: 'user' };
+      const { macros, whole, stamp } = await read(id), others = macros.filter((m) => m.id !== mid), macro = { id: mid, ...body, by };
       if (!whole) return refused(409, 'macros-file-invalid');
       const was = macros.find((m) => m.id === mid);
       if (rev !== undefined && !was) return refused(404, 'unknown-macro');
@@ -120,22 +139,24 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
         if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
         return r;
       }), ...(was ? [] : [macro])];
-      // An approval this save does not match goes first, as on delete, whatever the file holds now.
-      if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
-      await write(id, next);
-      trust(id, next, macro, ...released); // a failed hash write keeps the save: the entry lists untrusted until it is saved again
+      if (by === 'agent' && lost.length) return refused(409, 'role-taken');
+      // An approval this save does not match goes just before the rename, as on delete; a refused save keeps it.
+      // A failed hash write after the rename keeps the save: the entry lists untrusted until it is saved again.
+      const revoke = kept[mid] !== undefined && kept[mid] !== revOf(macro) ? () => trust(id, others) : undefined;
+      const no = await write(id, next, stamp, check, () => trust(id, next, macro, ...released), revoke);
+      if (no) return failed(no);
       return { status: 200, macro: listed(id, [macro])[0], released: lost };
     }),
     // rev: as on save, the entry as the form opened it; one changed since is refused and stays (#647 r1 5).
     remove: async (id, mid, rev) => (await project(id)) ?? serial(async () => {
       if (rev !== undefined && typeof rev !== 'string') return refused(400, 'request-refused');
-      const { macros, whole } = await read(id), was = macros.find((m) => m.id === mid);
+      const { macros, whole, stamp } = await read(id), was = macros.find((m) => m.id === mid);
       if (!whole) return refused(409, 'macros-file-invalid');
       if (!was) return refused(404, 'unknown-macro');
       if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
       const next = macros.filter((m) => m.id !== mid);
-      if (!trust(id, next)) return refused(500, 'macros-trust-failed');
-      await write(id, next);
+      const no = await write(id, next, stamp, undefined, undefined, () => trust(id, next));
+      if (no) return failed(no);
       return { status: 200, removed: mid };
     }),
   };
@@ -307,7 +328,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // (a hook needs it; a click or key the user saw untrusted does not, but loses one P9 changed since the file was read)
   // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it, as does
   // the daemon's shutdown (#648 r1c 2).
-  async function run(chat, mid, trigger, rev, hook) {
+  // check: run_macro's, asked at the claim: why the agent may no longer run it (409), or null.
+  async function run(chat, mid, trigger, rev, hook, check) {
     const release = lifecycle.begin();
     if (!release) return refused(503, lifecycle.refusal());
     let unlock = null;
@@ -333,10 +355,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       // still exists runs in its own folder or not at all (#648 r1 9).
       try { [cwd, folder] = await Promise.all([link.cwd(at).catch((error) => { if (!hook?.at || link.row(chat)) throw error; return null; }), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
       if (!(cwd ??= folder)) return refused(409, 'folder-unavailable');
+      // The entry as the file holds it now: a hand edit during the lookups runs nothing (the trust hash would not see it).
+      const fresh = await read(at.project).catch(() => null);
+      if (!fresh?.macros.some((m) => m.id === mid && revOf(m) === rev)) return refused(409, 'macro-changed');
       // Nothing is awaited from here to tx1. A chat deleted, moved or given another folder meanwhile is refused.
       const now = link.row(chat) ?? hook?.at;
       if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state)) return refused(409, 'chat-changed');
       stillAuthorized();
+      const no = check?.({ cwd, folder });
+      if (no) return refused(409, no);
       const kept = hashes(at.project)[mid];
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
       if (hook && link.closing()) return refused(503, 'shutting-down');
@@ -425,6 +452,14 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   return {
     ...store,
     run,
+    // Where a chat's run would run now, as run() works it out: { cwd, folder }, or null (run_macro's approval names it).
+    where: async (chat) => {
+      const at = link.row(chat);
+      if (!at?.project) return null;
+      try { const [cwd, folder] = await Promise.all([link.cwd(at), link.projectFolder(at.project)]); return cwd ?? folder ? { cwd: cwd ?? folder, folder } : null; } catch { return null; }
+    },
+    // One run as it is now, by its id (run_macro's wait).
+    runOf: (id) => { const row = get(id); return row ? view(row) : null; },
     stop,
     hooks,
     // refused: why no command can run here, known without starting anything (no tmux, off Linux, or no user bus, so P9's
