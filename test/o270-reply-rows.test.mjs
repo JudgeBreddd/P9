@@ -77,7 +77,7 @@ test('O270: another agent\'s rows inside one reply leave its fenced artifact who
   console.log('PASS O270: one artifact chip, no raw HTML, 3 replies, rows after the reply (live and from history)');
 });
 
-test('every message shows its time: the hour and minute from today, the date too once it is not, the full moment on hover', { timeout: 180000 }, async (t) => {
+test('every message shows its time: exact labels live and on replay, worker reports, chunk merge, and midnight rollover', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-rows-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
@@ -87,42 +87,109 @@ test('every message shows its time: the hour and minute from today, the date too
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+
+  const frozenNow = new Date(2026, 11, 2, 23, 59, 50).getTime();
+  const afterMidnight = new Date(2026, 11, 3, 0, 0, 10).getTime();
+  const yesterday = new Date(2026, 11, 1, 14, 5, 12).getTime();
+  const reportAt = new Date(2026, 11, 1, 15, 20, 30).getTime();
+  const toolAt = new Date(2026, 11, 2, 23, 57, 40).getTime();
+  const chunk1At = new Date(2026, 11, 2, 23, 58, 5).getTime();
+  const chunk2At = new Date(2026, 11, 2, 23, 59, 10).getTime();
+
+  // Freeze Date.now() / new Date() (0 args) to a fixed pre-midnight instant and capture the 15 s tick for midnight testing.
+  await page.addInitScript((startMs) => {
+    const RealDate = Date;
+    window.__now = startMs;
+    window.__ticks = [];
+    const realSetInterval = window.setInterval.bind(window);
+    window.setInterval = (fn, ms, ...rest) => {
+      if (ms === 15000) window.__ticks.push(fn);
+      return realSetInterval(fn, ms, ...rest);
+    };
+    class FakeDate extends RealDate {
+      constructor(...args) { super(...(args.length === 0 ? [window.__now] : args)); }
+      static now() { return window.__now; }
+    }
+    window.Date = FakeDate;
+  }, frozenNow);
+  await page.reload();
   await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   const waker = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   await page.locator('#nav .row[data-chat="' + id + '"]').click();
   const pane = page.locator('#chats .pane[data-id="' + id + '"]');
   await pane.waitFor({ timeout: 15000 });
+
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
   t.after(() => db.close());
   const add = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-  const today = Date.now() - 1000, yesterday = today - 24 * 60 * 60 * 1000;
-  const hhmm = (at) => new Date(at).toTimeString().slice(0, 5);
-  // A day-old turn and a fresh one in the same chat: the user line, a reply, a tool row, then a reply from now.
   db.exec('BEGIN');
   add.run(id, 'user', JSON.stringify({ text: 'What happened yesterday?' }), yesterday);
   add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'old', content: { type: 'text', text: 'The reply from the day before.' } }), yesterday);
   add.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), yesterday);
-  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'clock', title: 'check the clock', kind: 'execute', status: 'pending' }), today);
-  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call_update', toolCallId: 'clock', status: 'completed' }), today);
-  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'now', content: { type: 'text', text: 'The reply from today.' } }), today);
-  add.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), today);
+  add.run(id, 'card', JSON.stringify({ id: 'ready-11111111-1111-4111-8111-111111111111', kind: 'markdown', text: 'Worker summary body.' }), reportAt);
+  add.run(id, 'unpin', JSON.stringify({ id: 'ready-11111111-1111-4111-8111-111111111111' }), reportAt + 1000);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'clock', title: 'check the clock', kind: 'execute', status: 'pending' }), toolAt);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call_update', toolCallId: 'clock', status: 'completed' }), toolAt + 1000);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'now', content: { type: 'text', text: 'The reply ' } }), chunk1At);
+  add.run(id, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', messageId: 'now', content: { type: 'text', text: 'from today.' } }), chunk2At);
+  add.run(id, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), chunk2At);
   db.exec('COMMIT');
   await call(instance, '/chat/' + waker + '/rename', 'POST', { title: 'wake' });
   await pane.locator('.msg.agent', { hasText: 'The reply from today.' }).waitFor({ timeout: 20000 });
-  const shown = await pane.locator('[data-time]').evaluateAll((nodes) => nodes.map((n) => [n.textContent, n.getAttribute('title')]));
-  assert.equal(shown.length, 4, 'every kind shows its time: ' + JSON.stringify(shown));
-  const [user, oldReply, toolRow, newReply] = shown;
-  for (const [text, title] of [user, oldReply]) {
-    assert.match(text, new RegExp(hhmm(yesterday) + '$'), 'a day-old message keeps its time: ' + text);
-    assert.doesNotMatch(text, /^\d\d:\d\d$/, 'a day-old message names its day too: ' + text);
-    assert.ok(title.includes(hhmm(yesterday)) && title.includes(String(new Date(yesterday).getFullYear())), 'hover carries the full moment: ' + title);
-  }
-  for (const [text, title] of [toolRow, newReply]) {
-    assert.equal(text, hhmm(today), 'a message from today shows only the time: ' + text);
-    assert.ok(title.includes(hhmm(today)) && title.includes(String(new Date(today).getFullYear())), 'hover carries the full moment: ' + title);
-  }
+
+  const expected = (nowMs) => page.evaluate(([stamps, now]) => {
+    const fd = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+    const ff = new Intl.DateTimeFormat([], { year: 'numeric', month: 'short', day: 'numeric' });
+    const todayStr = new Date(now).toDateString();
+    return stamps.map((at) => {
+      const d = new Date(at);
+      const t = d.toTimeString().slice(0, 5);
+      return [d.toDateString() === todayStr ? t : fd.format(d) + ' ' + t, ff.format(d) + ' ' + d.toTimeString().slice(0, 8)];
+    });
+  }, [[yesterday, yesterday, reportAt, toolAt, chunk1At], nowMs]);
+
+  const readShown = () => pane.locator('[data-time]').evaluateAll((nodes) => nodes.map((n) => [n.textContent, n.getAttribute('title')]));
+
+  // Live path: user, old reply, transcript worker report, tool row, and multi-chunk reply (keeping first chunk's time).
+  const wantBefore = await expected(frozenNow);
+  assert.deepEqual(await readShown(), wantBefore, 'live path matches exact labels and full hover titles');
+
+  // Replay path: reload the window, re-open the chat, and assert the exact same labels and titles.
+  await page.reload();
+  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  await page.locator('#nav .row[data-chat="' + id + '"]').click();
+  await pane.locator('.msg.agent', { hasText: 'The reply from today.' }).waitFor({ timeout: 20000 });
+  assert.deepEqual(await readShown(), wantBefore, 'replay path matches exact labels and full hover titles');
+
+  // Midnight rollover: advance the renderer clock past local midnight with no new chat events and run the 15 s tick.
+  await page.evaluate((nextMs) => { window.__now = nextMs; for (const fn of window.__ticks) fn(); }, afterMidnight);
+  const wantAfter = await expected(afterMidnight);
+  assert.deepEqual(await readShown(), wantAfter, 'midnight tick adds the date to previously today-only rows');
+
   assert.deepEqual(errors, []);
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT message-time ' + (await pane.locator('.hist').first().screenshot({ type: 'png' })).toString('base64'));
-  console.log('PASS message times: yesterday says its day, today only the hour and minute, hover the full moment');
+  console.log('PASS message times: live, replay, worker report, chunk merge, and midnight rollover');
+});
+
+test('sample chat rows carry raw timestamps with full date and time on hover', { timeout: 60000 }, async (t) => {
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-sample-time-')), 'profile');
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', path.join(profile, 'no-daemon'), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#chats .pane .composer textarea').first().waitFor({ timeout: 20000 });
+  const pane = page.locator('#chats .pane').first();
+  await pane.locator('.composer textarea').fill('Check sample time');
+  await pane.locator('[data-send]').click();
+  // Simulated tool row appears immediately while thinking, then demo reply streams in.
+  await pane.locator('details.tool [data-time]').waitFor({ timeout: 10000 });
+  const toolTitle = await pane.locator('details.tool [data-time]').last().getAttribute('title');
+  assert.match(toolTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'sample tool row has full date and time in title: ' + toolTitle);
+  await pane.locator('.msg.agent', { hasText: /check the record|first write/i }).waitFor({ timeout: 15000 });
+  const userTitle = await pane.locator('.msg.user [data-time]').last().getAttribute('title');
+  const replyTitle = await pane.locator('.msg.agent [data-time]').last().getAttribute('title');
+  assert.match(userTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'sample user bubble has full date and time in title: ' + userTitle);
+  assert.match(replyTitle ?? '', /\b\d{4}\b.*\d\d:\d\d:\d\d/, 'sample reply has full date and time in title: ' + replyTitle);
 });

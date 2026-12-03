@@ -512,8 +512,9 @@ function startTurn(s, t, when, from) {
   const images = s.images || []; s.images = [];
   if (s.live) return liveChat.prompt(s, t, images, when, from);
   if (s.state === 'idle') s.state = 'running';
-  s.events.push({t:'user', text:t, when: new Date().toTimeString().slice(0,5), images: images.length || undefined}); view['chats:' + s.id] = view['mdlBody:' + s.id] = null;
-  s.events.push({t:'tool', status:'in_progress', title:'Thinking about: ' + t.slice(0, 40)});
+  const at = Date.now();
+  s.events.push({t:'user', text:t, at, images: images.length || undefined}); view['chats:' + s.id] = view['mdlBody:' + s.id] = null;
+  s.events.push({t:'tool', status:'in_progress', title:'Thinking about: ' + t.slice(0, 40), at});
   const turn = s.turn = (s.turn || 0) + 1;
   renderTabs(); renderChats();
   setTimeout(() => { if (s.turn !== turn) return; s.events = s.events.filter(e => !(e.t === 'tool' && e.status === 'in_progress' && e.title.startsWith('Thinking'))); reply(s, s.agent === 'claude' ? 'On it. I will check the record before changing anything, then show you the diff before it lands.' : 'Acknowledged. I will stop at the first write that needs you.'); }, 1200);
