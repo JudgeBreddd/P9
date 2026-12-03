@@ -150,7 +150,7 @@ const elapsed = (started?: number) => {
 export function startShell() {
   mountShell({ askAdmin });
   let keepAsked = false, adminAsked = '', sshAsked = 0, keyAsked = 0, keySaid = '', agentsAsked = false;
-  let waited = false, connected = false, timer: ReturnType<typeof setTimeout> | undefined;
+  let waited = false, timer: ReturnType<typeof setTimeout> | undefined;
   // D20: the remote this window has shown.
   let shown = '';
   // The title-bar badge (Remote · host or Local) and its machine menu: controller.mjs, serverMenu.
@@ -200,8 +200,8 @@ export function startShell() {
           // After the layer opens, so the password window sits on top of it.
           if (result.sshAsk && result.sshAsk.id !== sshAsked) { sshAsked = result.sshAsk.id; askSsh(host, result.sshAsk); }
         }
-        if (ok && waited && !connected) dispatchEvent(new Event('p9:remote-up'));
-        if (ok) { connected = true; shown = result.host ?? ''; if (layer?.open) layer.close(); } else waited = true;
+        if (ok && waited) { waited = false; dispatchEvent(new Event('p9:remote-up')); }
+        if (ok) { shown = result.host ?? ''; if (layer?.open) layer.close(); } else waited = true;
         if (label && (ok || !known)) {
           label.textContent = result.status === 'ok' ? 'Connected to ' + result.host : (REMOTE_WHY[result.error ?? ''] ?? 'Remote unavailable (' + result.error + ')');
           label.title = 'Remote mode: chats, Mission Control and the terminal run on ' + result.host + '. Disconnect switches back to this computer and turns P9 off there.';
