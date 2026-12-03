@@ -164,7 +164,7 @@ test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted an
   assert.ok(helpers.modes.claude.length, 'it still fills the pickers');
   security.fillAgents(agents);
   assert.deepEqual([security.modesKnown(), security.freeLocked(false, true)], [true, false], 'the daemon in use answered: unlocked');
-  const [settings, phone, chat] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts', 'apps/web/src/chat-view.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
+  const [settings, phone, chat] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts', 'apps/web/src/chat-events.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
   // The warning switch is disabled by the same test as Unrestricted, on both pages.
   assert.match(settings, /box\('setWarn', warn\[0\], warnsLoose\(\), modesKnown\(\) \? warn\[1\] : modesNote\(\), !modesKnown\(\),/, 'desktop: the warnings wait for the modes');
   assert.match(phone, /toggle\('setWarn', [^\n]*, warnsLoose\(\), !modesKnown\(\)\)/, 'phone: the warnings wait for the modes');

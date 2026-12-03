@@ -1,0 +1,167 @@
+// One daemon event applied to one chat's state: its blocks, tool rows, waiting messages, asks and settings. Shared by
+// every screen that draws a chat; what a screen does beyond the chat's own state comes in through on (all optional):
+// turn(s) a user turn counted, macroList(s, project) the macro card's list, modes(s, modes) the agent's mode list,
+// lists(agent, at, model, pickers) the newest model lists, commands(agent, list) its slash commands, usage() and
+// queue() after a turn, deleted(s) the chat removed.
+import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns } from './helpers.mjs';
+import { applyCard, isReport } from './pinned.mjs';
+import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
+import { NOT_USE } from '../../../packages/protocol/index.mjs';
+
+export const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
+const toolDiff = content => { const rows = diffRows(content, 200); return rows.length ? rows : null; };
+// Chat files: the files an edit call (Write, Edit, NotebookEdit; ACP kind edit, both adapters) wrote, from its rawInput, locations
+// and diffs, as the agent named them (absolute, or relative to the chat's folder). Created: a diff that made its file (diffCreated), else a Write.
+// Deleted: a v2 diff that removed it (diffDeleted); an update with no diff for it keeps the mark it had,
+// a later diff for it decides again; across calls the newest write's mark wins.
+// ponytail: a Write over a file that was already there, with no diff, reads as created.
+// Each file keeps its own line diff for the Changes tab (an update with no content keeps the one it had).
+// ponytail: up to 2,000 rows a file, against the chat's 200.
+const editFiles = (d, tool) => {
+  if (tool.kind !== 'edit') return tool.files;
+  const diffs = (Array.isArray(d.content) ? d.content : []).filter(c => c?.type === 'diff' && typeof c.path === 'string');
+  const rows = p => { const r = diffRows(diffs.filter(c => c.path === p), 2000); return r.length ? r : tool.files?.find(f => f.path === p)?.diff; };
+  const paths = [d.rawInput?.file_path, d.rawInput?.notebook_path, ...(Array.isArray(d.locations) ? d.locations.map(l => l?.path) : []), ...diffs.map(c => c.path), ...(tool.files ?? []).map(f => f.path)].filter(p => typeof p === 'string' && p);
+  const was = p => tool.files?.find(f => f.path === p), created = p => { const c = diffs.find(c => c.path === p); return c ? diffCreated(c) : was(p)?.created ?? /^Write\b/.test(tool.title); };
+  const deleted = p => { const c = diffs.find(c => c.path === p); return c ? diffDeleted(c) : !!was(p)?.deleted; };
+  // Create PR: a rename's old path (the diff's _meta.from: git's, absolute and unquoted by the daemon) goes with the file.
+  const from = p => { const c = diffs.find(c => c.path === p); return c ? c._meta?.from : was(p)?.from; };
+  // Where Changes > Open in Dev puts the cursor (diffLine): the file's first diff in the call, from the line the call's locations
+  // report for it. The reported line is kept (at), since it may come with the call and the diff with a later update.
+  const at = p => (Array.isArray(d.locations) ? d.locations : []).find(l => l?.path === p && Number.isSafeInteger(l.line))?.line ?? was(p)?.at;
+  const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
+  return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
+};
+const toolText = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(-4000);
+// Plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
+const planText = d => d?.kind === 'switch_mode' && (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
+// One tool_call_update on its row, the live rule. ups: the row's own updates, so Show earlier can put them on the row where
+// the call first ran, after a compaction sent it again. A run of streamed pieces is kept as one (its last 4,000 characters, all the row
+// shows), so a noisy command keeps one update, not thousands. ponytail: other updates are kept whole while the chat is open.
+export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.status = d.status; if (d.title) tool.title = String(d.title); if (typeof d.kind === 'string') tool.kind = d.kind; tool.files = editFiles(d, tool); if (d._meta?.['p9/append'] === true) { const piece = toolText(d.content); tool.output = ((tool.output ?? '') + piece).slice(-4000); } else if (d.content) { tool.diff = toolDiff(d.content); tool.output = toolText(d.content); tool.images = toolImages(d.content); } const exit = exitTag(d._meta?.['p9/exit']); if (exit) tool.exit = exit; }
+// Updates kept for a row not drawn yet (s.loose) go on it one by one, each under the guard every event
+// has (the caller's try), so a malformed one is skipped and the rest still apply, on this Show earlier and every later one.
+// Only one a row could take is kept (tried on a blank row), as a drawn row keeps only those (its ups, after toolUpdate).
+export function putLoose(tool, list) { for (const d of list) try { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } catch {} }
+const rowTakes = d => { try { toolUpdate({ t: 'tool' }, d); return true; } catch { return false; } };
+// Another agent's rows (a background Agent's commands, marked with the call that started it) can land between the
+// pieces of one reply. A piece of the same message (messageId) goes back onto that reply, so its rows sit after it and
+// a fenced block is never cut in two. The reply's own rows, or anything else between, still start a new block.
+const sameReply = (events, mid) => { if (mid == null) return null; for (let i = events.length - 1; i >= 0; i--) { const e = events[i]; if (e.t === 'agent') return e.mid === mid ? e : null; if (!(e.t === 'tool' && e.sub)) return null; } return null; };
+// Why a held message the daemon hands back unsent goes into the box with its files: taken back, cancelled by a Stop, or
+// stopped (the chat closed, stopped or exited before its turn). Anything else is told as not sent.
+// Only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
+const BACK = ['removed', 'cancelled', 'stopped'];
+export const toBox = (d) => BACK.includes(d?.why) && !d.from;
+// Applies one daemon event to the chat s; returns s when a turn ended (so queued messages can go). on: what the window
+// does beyond the chat. into: s holds Show earlier's older blocks; those count no turn, set no shared model list and
+// remove no chat (on.turn, on.lists, on.deleted), while the macro, mode, command, usage and queue hooks still run.
+// The user's own message: not one an agent or P9 sent (from), a note (info) or a command (the goal buttons). As chat.mjs list's said.
+const mine = d => !d.from && !d.info && !d.command;
+export function applyEvent(s, ev, into, on = {}) {
+  const d = ev.data;
+  // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
+  if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
+  const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
+  const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  switch (ev.type) {
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
+      if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
+    // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
+    // cancel (loadChat puts the text back in the box), or not sent at all.
+    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;
+    case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
+    case 'held-text': for (const h of s.held || []) if (h.id === d.id) h.text = d.text; break;
+    // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
+    case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
+    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
+    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
+    // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
+    case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
+    // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
+    // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
+    // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
+    // differs): the daemon only sets a mode from its own allowlist. Only what the user can pick comes from the catalog (modeMenu).
+    case 'mode': if (!into && !d.lock && typeof d.name === 'string' && d.name) s.mode = d.name; break;
+    case 'moving': settle(); s.state = 'moving'; notice('Moving to the remote: this chat is paused here.'); break;
+    case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: switch to Remote mode (the title-bar badge) and open it.'); break;
+    case 'move-failed': s.state = 'stopped'; notice('Not moved' + (d.message ? ': ' + d.message : '.') + ' Send a message to carry on here.'); break;
+    case 'moved-in': notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
+    case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
+    case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
+    // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
+    case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
+      s.modelsAt = ev.at; if (!into && !s.profile) on.lists?.(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
+      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current) s.modelPick = null; }
+      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const p of d.pickers) if (s.pick?.[p.id] === p.current) delete s.pick[p.id]; }
+      break;
+    case 'update':
+      // Claude Code also runs turns nobody prompted (the continuation after a compaction, a background task's report): no
+      // 'user' starts them and no 'turn-end' closes them. Agent output marks the chat working; that turn's closing
+      // usage_update (the one with a cost) marks it done.
+      if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) s.working = true;
+      else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false;
+      // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
+      // turn nobody prompted (a background task's wake-up left the clock at 57 min) and a long prompted
+      // turn alike (an agent working on its own for hours inside one turn left it cold); turn-end sets it once more.
+      if (['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(d.sessionUpdate)) s.lastEnd = ev.at;
+      if (d.sessionUpdate === 'agent_message_chunk' || d.sessionUpdate === 'agent_thought_chunk') {
+        const t = d.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text = d.content?.type === 'text' ? d.content.text : '', img = t === 'agent' && imgSrc(d.content), warn = t === 'agent' && agentWarning(text);
+        if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
+        else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
+      } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && s.events.some(e => e.t === 'tool' && e.id === d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
+      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
+        const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
+      // A command's streamed output comes as pieces to add; a failed or killed one's exit, a tag. One whose
+      // call is not loaded (above the chat's newest blocks, or not drawn yet) is kept (s.loose) for when its row is drawn:
+      // the row's own tool_call (a repeat after a compaction too, whose updates Show earlier carries up) or Show earlier.
+      // ponytail: kept while the chat is open, as a row's ups are; a call that never loads keeps its updates in memory.
+      else if (d.sessionUpdate === 'tool_call_update') { const tool = s.events.find(e => e.t === 'tool' && e.id === d.toolCallId); if (tool) { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } else if (d.toolCallId != null && rowTakes(d)) { const l = s.loose ??= new Map(); if (!l.has(d.toolCallId)) l.set(d.toolCallId, []); upKept(l.get(d.toolCallId), d); } }
+      else if (d.sessionUpdate === 'available_commands_update' && Array.isArray(d.availableCommands)) { s.commands = d.availableCommands.slice(0, 1000).map(c => ({ name: String(c?.name ?? ''), desc: String(c?.description ?? '') })).filter(c => c.name); on.commands?.(s.agent, s.commands); }
+      // The agent's own title only on a chat the user never named, nor on a sprint chat's role name (the list's named, sprintFields).
+      else if (d.sessionUpdate === 'session_info_update') { if (!s.named && typeof d.title === 'string' && d.title.trim()) s.title = d.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+        // The agent's goal, as the daemon reads it (chat.mjs goalOf): null clears it, junk leaves the last one. Its
+        // status shows when not active (the Claude adapter sends only active, and a met goal comes as a clear).
+        const air = d._meta?.jetbrains?.air, g = air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? air.goal : undefined;
+        if (g === null) s.goal = null; else if (typeof g?.objective === 'string' && g.objective.trim()) s.goal = { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active', ...(Number.isInteger(g.iterations) && g.iterations > 0 && { iterations: g.iterations }), ...(typeof g.lastReason === 'string' && g.lastReason.trim() && { lastReason: g.lastReason.trim().slice(0, 500) }) }; }
+      else if (d.sessionUpdate === 'usage_update' && d.size > 0) { s.context = { used: Number(d.used) || 0, size: Number(d.size) }; if (d._meta?.['_claude/rateLimit']) on.usage?.(); }
+      else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => [String(x?.status), String(x?.content ?? '')]), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
+      break;
+    case 'approval': s.events.push({ t: 'approval', at: ev.at, request: d.request, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
+    case 'question': {
+      // The daemon's form (formSpec in chat.mjs) is the one P9 renders and checks; null means P9 cannot show it faithfully.
+      // A required choice starts unpicked; an optional one starts on "No answer" (left out of the reply).
+      const field = f => {
+        const radio = options => f.required ? { kind: 'radio', options, def: null } : { kind: 'radio', options: [['', 'No answer'], ...options], def: '' };
+        const shape = f.kind === 'choice' ? radio(f.options) : f.kind === 'boolean' ? radio([['true', 'Yes'], ['false', 'No']]) : f.kind === 'multi' ? { kind: 'multi', options: f.options } : { kind: 'text' };
+        return { ...shape, key: f.key, label: f.label, hint: f.hint, required: f.required, type: f.kind };
+      };
+      s.events.push({ t: 'question', at: ev.at, request: d.request, title: d.message, unsupported: !d.form, fields: d.form ? d.form.fields.map(field) : [] }); s.pending = 'question'; break; }
+    case 'answered': {
+      // The button's own words, not its internal id (the id only when the approval is not in this replay).
+      const id = d.answer.outcome?.optionId, option = s.events.find(e => e.request === d.request)?.options?.find(o => o[0] === id);
+      s.events = s.events.filter(e => e.request !== d.request); s.pending = s.events.some(e => e.t === 'approval') ? 'approval' : s.events.some(e => e.t === 'question') ? 'question' : null;
+      notice(d.answer.outcome ? (d.answer.outcome.outcome === 'selected' ? 'You chose: ' + (option?.[1] || id) : 'Approval cancelled') : 'Question: ' + d.answer.action); break; }
+    case 'lock-rejected': notice((d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
+    case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // with a Restart button
+    case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;
+    case 'turn-end': settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice('Turn ended: ' + d.stopReason); return s;
+    // An error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
+    // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
+    // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.
+    case 'error': s.events.push({ t: 'error', text: d.message }); s.working = false; if (d.ends && s.prompted && !into) { settle(); return s; } break;
+    // The daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
+    case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
+    case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; } break;
+    case 'renamed': s.title = d.title; s.named = true; break;
+    case 'archived': s.archived = !!d.archived; break;
+    case 'askable': s.askable = !!d.on; break;
+    case 'pinned': s.pinned = !!d.on; break;
+    case 'deleted': if (!into) on.deleted?.(s); break;
+    case 'exited': settle(); s.state = 'stopped'; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
+    case 'stopped': settle(); s.state = 'stopped'; notice(d.result === 'stopped' ? 'Stopped. Everything this session started has ended.' : 'Stop could not confirm that everything ended.'); break;
+    case 'interrupted': settle(); s.state = 'stopped'; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
+      for (const h of s.held?.splice(0) ?? []) notice('Not sent (the daemon restarted): ' + h.text); break; // held only in the daemon's memory
+  }
+  return null;
+}
