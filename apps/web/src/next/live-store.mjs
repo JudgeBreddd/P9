@@ -126,6 +126,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     if (r?.status !== 200 || !Array.isArray(r.body?.events)) { s.earlierError = why(r).replace('Retrying…', 'Press Show earlier to try again.'); emit(); return; }
     const old = { ...stubOf({ id: s.id, provider: s.agent }), loaded: true };
     for (const ev of earlierEvents(s, r.body)) try { applyEvent(old, ev, old, {}); } catch {}
+    // An older page holds no open asks: one still open is in the newest events, and an answer below this page would
+    // never reach its approval here, which would come back as Needs your decision.
+    old.events = old.events.filter(e => e.t !== 'approval' && e.t !== 'question');
     prependPage(s, old);
     tailed(s, r.body);
     s.pages = (s.pages ?? 0) + 1;

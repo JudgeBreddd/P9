@@ -84,7 +84,7 @@ export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.sta
 // Updates kept for a row not drawn yet (s.loose) go on it one by one, each under the guard every event
 // has (the caller's try), so a malformed one is skipped and the rest still apply, on this Show earlier and every later one.
 // Only one a row could take is kept (tried on a blank row), as a drawn row keeps only those (its ups, after toolUpdate).
-export function putLoose(tool, list) { for (const d of list) try { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } catch {} }
+function putLoose(tool, list) { for (const d of list) try { toolUpdate(tool, d); upKept(tool.ups ??= [], d); } catch {} }
 const rowTakes = d => { try { toolUpdate({ t: 'tool' }, d); return true; } catch { return false; } };
 // Another agent's rows (a background Agent's commands, marked with the call that started it) can land between the
 // pieces of one reply. A piece of the same message (messageId) goes back onto that reply, so its rows sit after it and

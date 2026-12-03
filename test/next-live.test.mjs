@@ -138,7 +138,12 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
   assert.equal(s.chats.find(c => c.id === E).state, 'running', "the daemon's turn state is Working");
   assert.equal(s.chats.find(c => c.id === B).state, 'stopped');
-  b.push(ev(9, A, 'answered', { request: 'r1' }), ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
+  // The daemon's answer alone clears the ask, before any turn-end.
+  b.push(ev(9, A, 'answered', { request: 'r1', answer: { outcome: { outcome: 'selected', optionId: 'y' } } }));
+  s = await until(store, s => s.chats.find(c => c.id === A).state !== 'needs-review');
+  assert.ok(!s.chats.find(c => c.id === A).messages.some(m => m.ask), 'the answered approval is gone');
+  assert.equal(s.chats.find(c => c.id === A).messages.at(-1).divider, 'You chose: Allow');
+  b.push(ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
 });
 
@@ -165,6 +170,9 @@ test('live store: deleting the open chat opens the next one not archived; projec
 
 test('live store: Show earlier puts the TAIL events before the oldest drawn in front; a failed read keeps the transcript', async (t) => {
   const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  // An approval in the first older page, answered inside the drawn tail: Show earlier must not bring it back.
+  many[239] = ev(240, A, 'approval', { request: 'old', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
+  many[299] = ev(300, A, 'answered', { request: 'old', answer: { outcome: { outcome: 'selected', optionId: 'y' } } });
   let release = () => {}; let slow = null;
   const b = bridge({ history: many, slowHistory: { then: (r, j) => (slow ?? Promise.resolve()).then(r, j) } }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); release(); });
@@ -178,17 +186,18 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   assert.deepEqual(b.calls.at(-1)[1], { after: 0, only: [A], until: 250, tail: TAIL_MAX }, 'one page of TAIL_MAX before the oldest drawn');
   assert.deepEqual([...shown(), a().loading], [200, 'm251', 'm450', true, false], 'the drawn messages stay while it reads');
   release(); slow = null;
-  await until(store, () => a().messages.length === 400);
-  assert.deepEqual(shown(), [400, 'm51', 'm450', true], 'the page goes in front, nothing twice');
+  await until(store, () => a().messages.length === 399);
+  assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'the page goes in front, nothing twice, without its answered approval');
+  assert.ok(!a().messages.some(m => m.ask) && a().state !== 'needs-review', 'an approval answered below the page does not come back');
   b.fail.add('history');
   store.showEarlier(A);
   await until(store, () => a().earlierError);
   assert.equal(a().earlierError, 'Cannot load chats (daemon-unavailable). Press Show earlier to try again.');
-  assert.deepEqual(shown(), [400, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
+  assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
   b.fail.delete('history');
   store.showEarlier(A);
-  await until(store, () => a().messages.length === 450);
-  assert.deepEqual([...shown(), a().earlierError], [450, 'm1', 'm450', false, null], 'the last page ends Show earlier');
+  await until(store, () => a().messages.length === 449);
+  assert.deepEqual([...shown(), a().earlierError], [449, 'm1', 'm450', false, null], 'the last page ends Show earlier');
   assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
 });
 
