@@ -1763,12 +1763,14 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: the user allows each run in the
   chat first unless the chat is Unrestricted. The approval shows the name, the project, the folder it runs in (and the
   project folder it gets as `P9_PROJECT_FOLDER` when that differs), the whole command, the preview URL and every switch;
-  one over 5000 characters is refused, never cut. Each value is JSON-quoted and every character outside printable ASCII
+  one over 5000 characters is refused, never cut (in Unrestricted, where nothing is shown, it runs). Each value is JSON-quoted and every character outside printable ASCII
   (0x20 to 0x7E) is shown as a `\u{hex}` escape: an allowlist, so no control, format, joining or right-to-left
   character can hide or reorder what the user reads. Non-English names and paths show escaped; only the display
   changes, never what runs. `run_script` (its id, title and arguments), `answer_needs_you` (the item name and the
-  answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, folder and task), `answer_chat`
-  (the answer, the chat and what its approval asks), sprint Start and Close (the sprint's name, its roles) and every
+  answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, agent or profile, mode, folder and task), `answer_chat`
+  (the answer, the chat and the whole of what its approval asks: one too long to show in full, or longer than the 2000
+  characters P9 keeps of it, is refused unless the chat is Unrestricted, and the user answers it in the worker), sprint
+  Start and Close (the sprint's name, each role's name, profile, model and effort, each quoted on its own) and every
   sprint script approval (each script's name, chat and command) use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
   Unrestricted mode and never asks. It takes only the fields it lists, checks the macro with the store's own rules
   (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
@@ -1780,8 +1782,10 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 - **Where the checks run.** Every macro save and delete, the user's too, publishes in one synchronous step once its
   file is staged: the request is still allowed (a revoked phone, a cancelled agent call), the add's checks, the file is
   the one the save read (a hand edit since is kept and the save refused, 409 `macros-file-changed`), then the trust
-  revoke an edit or delete makes, the rename and the trust write, with nothing awaited between them, so a refused save
-  or delete leaves every approval as it was. The file check is a stat (device, inode, size and times): it catches a
+  revoke an edit or delete makes, the rename and the trust write, with nothing awaited between them, so a save or delete
+  refused before the revoke (not allowed, the add's checks, a changed file) leaves every approval as it was. A rename that
+  fails after the revoke (a filesystem error) leaves the old entry in place but untrusted: it fails closed: its settle
+  hook stops, and `run_macro`'s approval says it was changed outside P9, until it is saved in P9 again. The file check is a stat (device, inode, size and times): it catches a
   change made up to that stat. Another program that writes `macros.json` between the stat and the rename is not caught
   and its write is replaced; P9's own saves are one at a time, so this is only an outside writer racing the rename. A run is checked at its claim, after an async reread of
   `macros.json` (a hand edit leaves the trust hash alone, so the file itself is read; a card run refuses one too, 409

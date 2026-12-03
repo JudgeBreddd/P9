@@ -9,7 +9,7 @@ import { childEnv } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
-import { plain, quote } from './macro-tools.mjs';
+import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
 import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT } from './agents.mjs';
@@ -392,7 +392,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? (rowProfile && mine ? rowProfile.name : me.profile.name) : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + picked.mode
+    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(rowProfile && mine ? rowProfile.name : me.profile.name) : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
       + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
@@ -611,7 +611,8 @@ export function createDelegate({ chat, allowed, usage }) {
         holding.set(caller, [...(holding.get(caller) ?? []), reserved]);
       }
       const plan = createHash('sha256').update((chat.sprintFiles.read(sprint, 'sprint.md') ?? '') + '\0' + (chat.sprintFiles.read(sprint, 'roles.json') ?? '')).digest('hex');
-      const said = (r) => `${r.key} (${r.profile ? 'profile:' + r.profile : r.provider} ${r.model}${r.effort ? ' ' + r.effort : ''}${r.kept ? ', kept as it runs' : ''})`;
+      // Each field quoted on its own (the provider is one of P9's own ids), so no name can move the delimiters around it.
+      const said = (r) => `${quote(r.key)} (${r.profile ? 'profile:' + quote(r.profile) : r.provider} ${quote(r.model)}${r.effort ? ' ' + quote(r.effort) : ''}${r.kept ? ', kept as it runs' : ''})`;
       // The sprint's scripts: this approval is theirs too, so the user must have seen each command. The copy read here
       // is the one stored and run; the file is never run (an agent can write it).
       const hooksText = chat.sprintFiles.read(sprint, 'hooks.json'), file = parseScripts(hooksText);
@@ -631,7 +632,7 @@ export function createDelegate({ chat, allowed, usage }) {
       };
       if (caller) {
         const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute',
-          title: `P9: start the sprint ${quote((prep?.title ?? lead.title).slice(0, 120))}: ${plain([kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', '))}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
+          title: `P9: start the sprint ${quote((prep?.title ?? lead.title).slice(0, 120))}: ${[kept || roles.lead, ...roles.rest.map((r) => asRuns(r, lead && keyed(r)))].map(said).join(', ')}. This is your approval of its plan (sha256 ${plan.slice(0, 12)}).`
             + (file.scripts.length ? ` It also approves ${file.scripts.length === 1 ? 'this script' : `these ${file.scripts.length} scripts`}, which P9 will run as you, outside every agent's mode, one per line:\n${file.scripts.map(scriptSaid).join('\n')}` : '') };
         if (!await chat.approve(caller, request, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
         if (signal?.aborted) return { error: 'cancelled' };
@@ -1363,7 +1364,9 @@ export function createDelegate({ chat, allowed, usage }) {
       }
       // An approval (SECURITY.md § Delegate): the same check as every acting P9 tool. Unrestricted: no ask; otherwise the
       // user says yes in the caller's own chat. The request may have been answered meanwhile, so the lock and it are re-read.
-      const title = `P9 Delegate: answer ${quote(args.answer?.optionId ?? null)} to the approval ${quote(chat.info(args.chat).title)} waits on: ${quote(ask.text.slice(0, 400))}`;
+      // The worker's whole request, never cut: one too long to show in full is answered by the user in the worker.
+      const title = `P9 Delegate: answer ${quote(args.answer?.optionId ?? null)} to the approval ${quote(chat.info(args.chat).title)} waits on: ${quote(ask.text)}`;
+      if (!chat.loose?.(caller) && (ask.cut || title.length > TOO_LONG)) return { error: 'request-refused', guidance: CROSS_CHAT, detail: 'This approval is too long to show the user in full here; the user answers it in the worker.' };
       if (!await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     }

@@ -825,6 +825,9 @@ test('U11 PR6 approval text uncut: run_macro shows the whole command, URL and sw
   const lines = await saved(s, macros, { name: 'Lines', command: 'echo a' + '\n'.repeat(3000) + 'echo b' });
   assert.match((await call('run_macro', { id: lines.id })).reason, /too long to show the user in full/);
   assert.equal(asked.length, 1, 'it never reached the user');
+  // Review 695 r3 #3: in Unrestricted no approval is shown, so the same macro runs.
+  const ran = await agentTools(s, macros, { loose: true }).call('run_macro', { id: lines.id });
+  assert.equal(ran.run?.state, 'exited', JSON.stringify(ran));
 });
 
 test('U11 PR6 changed-since-allowed: a macro edited during the ask runs nothing; the next call asks again and runs what it holds then', async (t) => {

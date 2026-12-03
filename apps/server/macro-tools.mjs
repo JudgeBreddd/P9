@@ -34,8 +34,8 @@ export const MACRO_TOOLS = (input) => {
 
 // A value as an approval shows it, JSON-quoted. An allowlist, not a list of bad characters: only printable ASCII
 // (0x20-0x7E) shows as itself and every other character as \u{hex}, so nothing can hide, join or reorder what the user
-// reads. plain() is the same without the quotes, for text P9 builds around a value. Cost: non-English names and paths show escaped. ponytail: display only, never what runs; readable non-ASCII needs direction isolation.
-export const plain = (text) => text.replace(/[^\x20-\x7e]/gu, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
+// reads. Each value is quoted on its own, so none can move the text P9 puts around it. Cost: non-English names and paths show escaped. ponytail: display only, never what runs; readable non-ASCII needs direction isolation.
+const plain = (text) => text.replace(/[^\x20-\x7e]/gu, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
 export const quote = (value) => plain(JSON.stringify(value));
 // The macro as the user approves it: every field that changes what it does, each on its own line, nothing cut.
 const shown = (m) => [
@@ -43,8 +43,9 @@ const shown = (m) => [
   ...(m.url !== undefined ? ['Preview URL: ' + quote(m.url)] : []),
   'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off') + (k === 'openPreview' && m[k] ? ' (stored only: P9 does not open the preview on a run yet)' : '')).join('; '),
 ].join('\n');
-// The approval is refused rather than cut (run_script's rule): over this the user could not read it all.
-const TOO_LONG = 5000;
+// The approval is refused rather than cut (run_script's rule): over this the user could not read it all. Only an
+// approval that will be shown is held to it: in Unrestricted nothing is shown (answer_chat's relay too).
+export const TOO_LONG = 5000;
 const CHANGED = { error: 'changed-since-allowed', detail: 'The macro, the chat\'s project or its folder changed after it was allowed, or the chat left Unrestricted; nothing ran. Call again to ask with what it holds now.' };
 const ADDS = ['name', 'kind', 'command', 'text', 'icon', 'url', 'settle', 'openPreview'];
 
@@ -98,7 +99,7 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     const found = await projectOf(conversation);
     if (found.error) return found;
     const body = Object.fromEntries(Object.entries(Object(args)).filter(([, v]) => v !== undefined));
-    // The store's own checks before the user is asked: a macro the form would refuse never reaches the approval.
+    // The store's own checks first: a macro the form would refuse is refused here, with what the fields must be.
     const wrong = macroError(body);
     if (wrong) return { error: wrong, detail: 'Fields as the tool lists them; command for kind command, text for kind prompt; a prompt macro has no url or switches.' };
     const TAKEN = { error: 'role-taken', detail: 'Another macro runs when the chat settles; nothing was added. The user moves that switch in the macro form.' };
@@ -124,8 +125,8 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     const title = 'P9 macros: run ' + quote(macro.name) + ' from the project ' + quote(found.record.name) + ' in the folder ' + quote(place.cwd)
       + (place.folder && place.folder !== place.cwd ? ', with the project folder ' + quote(place.folder) + ' (P9_PROJECT_FOLDER)' : '') + '.'
       + (macro.trusted ? '' : ' It was changed outside P9 since it was last saved in P9.') + '\n' + shown(macro);
-    if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
-    const unasked = chat.loose(conversation);
+    const unasked = chat.loose(conversation); // the claim checks again that it still is
+    if (!unasked && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
     if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The entry the user saw (its rev): one changed or deleted since, or a chat moved to another project, runs nothing.
     const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false, unasked, place));
