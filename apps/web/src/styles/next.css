@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../solid-glass.css";
+
+/* P9 Monochrome + Starlight (v4) tokens mapped onto Solid Glass CSS variables. */
+.dark {
+  --bg-void: #090a0c;
+  --bg-shell: #0e1014;
+  --bg-card: #12141a;
+  --bg-elevated: #161921;
+  --bg-ctrl: #1a1e27;
+
+  --line-subtle: #1e222b;
+  --line-ctrl: #2b303d;
+  --line-rest: #2e3a54;
+  --accent-starlight: #8ca6ec;
+  --accent-tint: #141a29;
+
+  --ink-pure: #f4f5f7;
+  --ink-1: #f2f4f8;
+  --ink-2: #9aa2b2;
+  --ink-3: #667085;
+  --ink-dark: #090a0c;
+
+  --status-green: #34d399;
+  --status-amber: #fbbf24;
+  --status-amber-bg: #231b0e;
+  --status-amber-line: #5a4319;
+  --status-red: #f87171;
+  --status-red-bg: #241215;
+  --status-red-line: #5a242b;
+
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Liberation Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --background: var(--bg-void);
+  --foreground: var(--ink-1);
+
+  --panel: var(--bg-shell);
+  --card: var(--bg-card);
+  --card-foreground: var(--ink-1);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--ink-1);
+
+  --primary: var(--ink-pure);
+  --primary-foreground: var(--ink-dark);
+  --secondary: var(--bg-ctrl);
+  --secondary-foreground: var(--ink-1);
+  --muted: var(--bg-ctrl);
+  --muted-foreground: var(--ink-2);
+  --accent: var(--accent-tint);
+  --accent-foreground: var(--ink-1);
+  --destructive: var(--status-red);
+  --border: var(--line-subtle);
+  --input: var(--line-ctrl);
+  --ring: var(--accent-starlight);
+
+  --glass-rim: var(--line-rest);
+  --glass-inner: rgba(140, 166, 236, 0.05);
+  --glass-edge: var(--line-subtle);
+  --popover-edge: var(--line-rest);
+  --glass-control: var(--bg-ctrl);
+  --glass-control-rim: var(--line-ctrl);
+  --glass-state: var(--accent-tint);
+  --glass-state-rim: var(--line-rest);
+  --glass-state-edge: var(--line-ctrl);
+  --glass-state-armed: var(--accent-starlight);
+  --hover: var(--accent-tint);
+  --hover-faint: rgba(20, 26, 41, 0.55);
+  --field: var(--bg-card);
+  --field-rim: var(--line-ctrl);
+  --field-edge: var(--line-subtle);
+  --focus-line: var(--accent-starlight);
+
+  --brand: var(--accent-starlight);
+  --brand-foreground: var(--ink-dark);
+  --brand-muted: var(--accent-tint);
+  --link: var(--accent-starlight);
+
+  --status-running: var(--ink-3);
+  --status-done: var(--accent-starlight);
+  --success: var(--status-green);
+  --status-interrupted: var(--status-amber);
+
+  --sidebar: var(--bg-shell);
+  --sidebar-foreground: var(--ink-1);
+  --sidebar-primary: var(--ink-pure);
+  --sidebar-primary-foreground: var(--ink-dark);
+  --sidebar-accent: var(--accent-tint);
+  --sidebar-accent-foreground: var(--ink-1);
+  --sidebar-border: var(--line-subtle);
+  --sidebar-ring: var(--accent-starlight);
+}

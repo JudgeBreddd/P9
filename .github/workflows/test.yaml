@@ -118,6 +118,9 @@ jobs:
       - name: Scan
         if: ${{ !cancelled() }}
         run: node scripts/scan.mjs
+      - name: Next drift checks
+        if: ${{ !cancelled() }}
+        run: node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs
       # The shards' reporters: spec for people, test/file-limit.mjs's P9_PASS lines for the sprint gate (#574 r1: without
       # them a plan row naming one of these tests could never pass scripts/green-check.mjs).
       - name: Convention tests
