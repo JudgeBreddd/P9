@@ -37,7 +37,8 @@ const dist = path.join(root, 'apps/web/dist');
 // 475014: the live-chat transport moved into its own module, live-call.mjs (migration 3.2 PR 1, +97 on 474917).
 // 475201: O313, each drawn chat block keyed by its event so a redraw keeps its node, a tool call's screenshots and plan
 // button too (+187 on 475014; the lead's ask).
-const BUDGET = 475201;
+// 475319: an archived project's refused create named in words, in the shared chatFailed (+118 on 475201).
+const BUDGET = 475319;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
