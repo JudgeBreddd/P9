@@ -111,7 +111,7 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "462ef5c788b557dd2a4662e2bfbd5840263dde16b53fad8727a6a099b271da02"
+      "sha256": "48a0c0da67bc6cd91c2faf62cbde5956bcbeb0731cc1af1512dcf459ef515812"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",

@@ -131,10 +131,54 @@ test('/next v4 chat layout: resizable sidebar persistence + min/max, Macros stab
   const minSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
   assert.ok(minSidebar.width >= 170, `sidebar width (${minSidebar.width}) must respect min bound`);
 
-  // 5. Phone width (<48rem) uses drawer instead of fixed split sidebar
+  // 5. No thread element sits under the bottom dock, and AskCard is fully visible above the dock
+  const dockGeometry = await page.evaluate(() => {
+    const scroll = document.querySelector('[data-slot="thread-scroll"]')?.getBoundingClientRect();
+    const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect();
+    const ask = document.querySelector('[data-slot="ask-card"]')?.getBoundingClientRect();
+    const macros = document.querySelector('[data-slot="macros-panel"]')?.getBoundingClientRect();
+    const usage = document.querySelector('[data-slot="usage-pace"]')?.getBoundingClientRect();
+    return {
+      scrollBottom: scroll?.bottom ?? 0,
+      scrollTop: scroll?.top ?? 0,
+      dockTop: dock?.top ?? 0,
+      askTop: ask?.top ?? 0,
+      askBottom: ask?.bottom ?? 0,
+      usageLeftInset: macros && usage ? usage.left - macros.left : 0,
+      usageRightInset: macros && usage ? macros.right - usage.right : 0,
+    };
+  });
+  assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1,
+    `thread scroll bottom (${dockGeometry.scrollBottom}) must not sit under dock top (${dockGeometry.dockTop})`);
+  assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1,
+    `AskCard bottom (${dockGeometry.askBottom}) must be fully visible above dock top (${dockGeometry.dockTop})`);
+  assert.ok(dockGeometry.askTop >= dockGeometry.scrollTop - 1,
+    `AskCard top (${dockGeometry.askTop}) must be inside visible scroll area (${dockGeometry.scrollTop})`);
+  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10,
+    `Usage & Macros card must have inner horizontal padding (left=${dockGeometry.usageLeftInset}, right=${dockGeometry.usageRightInset})`);
+
+  // 6. Phone width (<48rem): drawer instead of split sidebar, and nothing wider than 390px viewport
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(250);
   assert.equal(await page.locator('[data-slot="resizable-handle"]').count(), 0, 'phone width must not render desktop resize handle');
+
+  const phoneOverflow = await page.evaluate(() => {
+    const vw = window.innerWidth;
+    const docScrollWidth = document.documentElement.scrollWidth;
+    const dockEls = [...document.querySelectorAll('[data-slot="chat-dock"] button, [data-slot="chat-dock"] textarea')];
+    const clipped = dockEls
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 30), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) };
+      })
+      .filter((r) => r.width > 0 && (r.left < 0 || r.right > vw + 1));
+    return { vw, docScrollWidth, clipped };
+  });
+  assert.ok(phoneOverflow.docScrollWidth <= phoneOverflow.vw,
+    `page scrollWidth (${phoneOverflow.docScrollWidth}) must not exceed viewport (${phoneOverflow.vw}) at 390px`);
+  assert.deepEqual(phoneOverflow.clipped, [],
+    `no dock control may overflow 390px viewport: ${JSON.stringify(phoneOverflow.clipped)}`);
+
   await page.click('button[aria-label="Open threads sidebar"]');
   assert.equal(await page.locator('[data-slot="next-sidebar-surface"]').isVisible(), true, 'phone sidebar drawer must open');
 

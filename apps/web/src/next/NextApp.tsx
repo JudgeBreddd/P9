@@ -157,10 +157,17 @@ export default function NextApp() {
 
   const filterInputRef = React.useRef<HTMLInputElement>(null)
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const threadScrollRef = React.useRef<HTMLDivElement>(null)
 
   const chats = snap.chats as ChatThread[]
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const activeRunningCount = chats.filter((c) => c.state === "running").length || 3
+  const messageCount = activeChat?.messages.length ?? 0
+
+  React.useLayoutEffect(() => {
+    const el = threadScrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [activeChat?.id, messageCount, snap.focus])
 
   const q = filterQuery.trim().toLowerCase()
   const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
@@ -308,7 +315,7 @@ export default function NextApp() {
           data-slot="macros-panel"
           className="pointer-events-auto rounded-[22px] border border-glass-rim bg-panel/95 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
             <UsagePace
               contextPercent={snap.usage.contextPercent}
               windows={snap.usage.windows}
@@ -339,9 +346,9 @@ export default function NextApp() {
           data-slot="files-panel"
           title="Files"
           onClose={() => setShowFiles(false)}
-          className="pointer-events-auto max-h-80 rounded-[20px] border border-glass-rim bg-panel/95 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
+          className="pointer-events-auto rounded-[20px] border border-glass-rim bg-panel/95 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
             <Input
               value={fileQuery}
               onChange={(e) => setFileQuery(e.target.value)}
@@ -349,8 +356,14 @@ export default function NextApp() {
               aria-label="Search files"
               className="h-7 rounded-lg border-border bg-card px-2 text-[12px]"
             />
-            <div className="flex max-h-52 flex-col overflow-y-auto">
-              {renderFileNodes(snap.files as FileNode[])}
+            <div className="relative">
+              <div className="flex max-h-[196px] flex-col overflow-y-auto pb-5">
+                {renderFileNodes(snap.files as FileNode[])}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-panel via-panel/85 to-transparent"
+              />
             </div>
           </div>
         </Panel>
@@ -363,7 +376,7 @@ export default function NextApp() {
           onClose={() => setShowArtifacts(false)}
           className="pointer-events-auto rounded-[20px] border border-glass-rim bg-panel/95 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
             {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
               <PanelRow
                 key={art.id}
@@ -388,7 +401,7 @@ export default function NextApp() {
           onClose={() => setShowTasks(false)}
           className="pointer-events-auto rounded-[20px] border border-glass-rim bg-panel/95 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
             {snap.tasks.map((task: { id: string; title: string; kind: string; status: string; elapsed: string; detail: string }) => (
               <div
                 key={task.id}
@@ -517,6 +530,8 @@ export default function NextApp() {
 
       {/* Centered reading column on obsidian void */}
       <div
+        ref={threadScrollRef}
+        data-slot="thread-scroll"
         className={cn(
           "min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-6 md:px-8",
           hasRightPanel && "xl:pr-[316px]"
@@ -618,8 +633,9 @@ export default function NextApp() {
       {/* Bottom dock: Goal bar + taller floating Composer */}
       {snap.focus === "chat" && (
         <div
+          data-slot="chat-dock"
           className={cn(
-            "shrink-0 px-4 pt-1 pb-4 md:px-8",
+            "shrink-0 bg-background px-4 pt-2 pb-4 md:px-8",
             hasRightPanel && "xl:pr-[316px]"
           )}
         >
@@ -634,7 +650,11 @@ export default function NextApp() {
               onSubmit={handleSend}
               running={activeChat?.state === "running"}
               onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
-              placeholder="Message agent… (@ thread, # PR, / command, $ skill)"
+              placeholder={
+                isDesktop
+                  ? "Message agent… (@ thread, # PR, / command, $ skill)"
+                  : "Message agent…"
+              }
               textareaProps={{ "aria-label": "Message composer" }}
               above={
                 chips.length > 0 ? (
@@ -665,14 +685,14 @@ export default function NextApp() {
               }
             />
 
-            <ComposerFooter className="px-1">
+            <ComposerFooter className="flex-wrap gap-x-1 gap-y-1 px-1">
               <ComposerPick
                 label="Agent"
                 value={agent}
                 onValueChange={setAgent}
                 options={[
-                  { value: "primary", label: "Primary Agent" },
-                  { value: "review", label: "Review Agent" },
+                  { value: "primary", label: isDesktop ? "Primary Agent" : "Primary" },
+                  { value: "review", label: isDesktop ? "Review Agent" : "Review" },
                 ]}
               />
               <ComposerPick
@@ -680,8 +700,8 @@ export default function NextApp() {
                 value={model}
                 onValueChange={setModel}
                 options={[
-                  { value: "large", label: "Model Large" },
-                  { value: "balanced", label: "Model Balanced" },
+                  { value: "large", label: isDesktop ? "Model Large" : "Large" },
+                  { value: "balanced", label: isDesktop ? "Model Balanced" : "Balanced" },
                 ]}
               />
               <ComposerPick
@@ -699,8 +719,8 @@ export default function NextApp() {
                 value={mode}
                 onValueChange={setMode}
                 options={[
-                  { value: "ask", label: "Ask before edits" },
-                  { value: "auto", label: "Auto-approve edits" },
+                  { value: "ask", label: isDesktop ? "Ask before edits" : "Ask edits" },
+                  { value: "auto", label: isDesktop ? "Auto-approve edits" : "Auto edits" },
                 ]}
               />
               <ComposerFooterEnd>

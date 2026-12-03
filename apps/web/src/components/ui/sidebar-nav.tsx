@@ -123,14 +123,14 @@ export function SidebarNav({
                   size="sm"
                   aria-expanded={expanded}
                   onClick={() => toggleProject(project.id)}
-                  className="h-7 w-full justify-start gap-1.5 rounded-lg px-1.5 text-[12.5px] font-medium text-foreground hover:bg-accent/60"
+                  className="h-7 w-full justify-start gap-1.5 rounded-lg px-1.5 text-left text-[12.5px] font-medium text-foreground hover:bg-accent/60"
                 >
                   {expanded ? (
                     <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   ) : (
                     <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="truncate">{project.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-left">{project.name}</span>
                 </Button>
                 {expanded && project.threads.length > 0 && (
                   <div className="flex flex-col gap-0.5 pl-4">
@@ -142,14 +142,14 @@ export function SidebarNav({
                         size="sm"
                         onClick={() => onSelect(t.id)}
                         className={cn(
-                          "h-7 w-full justify-start gap-2 rounded-lg px-2 text-[12.5px] font-normal",
+                          "h-7 w-full justify-start gap-2 rounded-lg px-2 text-left text-[12.5px] font-normal",
                           t.id === activeId
                             ? "bg-accent text-foreground"
                             : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                         )}
                       >
                         <StateDot state={t.state} />
-                        <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                        <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
                         {t.updated && (
                           <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
                             {t.updated}
@@ -178,13 +178,13 @@ export function SidebarNav({
               size="sm"
               onClick={() => onSelect(t.id)}
               className={cn(
-                "h-7 w-full justify-start gap-2 rounded-lg px-2 text-[12.5px] font-normal",
+                "h-7 w-full justify-start gap-2 rounded-lg px-2 text-left text-[12.5px] font-normal",
                 t.id === activeId
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
               )}
             >
-              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
               {t.updated && (
                 <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
                   {t.updated}
@@ -223,9 +223,9 @@ export function SidebarNav({
                 variant="ghost"
                 size="sm"
                 onClick={() => onSelect(t.id)}
-                className="h-7 w-full justify-start truncate rounded-lg px-2 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                className="h-7 w-full justify-start truncate rounded-lg px-2 text-left text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
               >
-                {t.title}
+                <span className="min-w-0 flex-1 truncate text-left">{t.title}</span>
               </Button>
             ))}
           </div>
