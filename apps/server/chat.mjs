@@ -2921,7 +2921,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     modes: MODES,
     // The newest reply's text, whole (preview() keeps its first line): the chunks since the prompt or tool call before it.
     reply(id) {
-      flushChunks(id); // O335: a reply still held (up to CHUNK_MS) is part of it; a run's end read it without its last words
+      flushChunks(id); // a reply run still held (up to CHUNK_MS) is written first, so the reply has its last words
       const last = said.get(id);
       if (!last || last.type === 'user') return '';
       try { return String(replyEnd.get(id, runFrom.get(id, last.cursor)?.cursor ?? 0, last.cursor).text ?? ''); } catch { return ''; }

@@ -713,7 +713,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   await until(instance, (event) => event.conversation === a.conversation && event.data?.content?.text?.startsWith('model:'));
   await quiet(a.conversation);
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(replies.filter((x) => x === 'note:review is done').length, 1, 'a waiting note was sent twice');
+  assert.equal(replies.join('').split('note:review is done').length - 1, 1, 'a waiting note was sent twice'); // a reply run is one event
   assert.ok(replies.at(-1).startsWith('model:'), replies.at(-1));
   // A parent notes its worker; a chat that is neither parent, worker nor in the same project reaches nothing.
   assert.equal((await a.tool('send_chat', { chat: kid.conversation, text: 'thanks', when: 'note' })).sent, 'as a note: it reads it with its next message');
@@ -957,7 +957,7 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'and again' });
   await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', got.cursor);
   const all = (await events(instance, made.chat)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(all.filter((x) => x === 'note:kept 20').length, 1, 'a waiting note went twice');
+  assert.equal(all.join('').split('note:kept 20').length - 1, 1, 'a waiting note went twice'); // a reply run is one event
   console.log('PASS daemon-5: after a SIGTERM restart the next prompt carried the newest 20 waiting notes in order (kept 2..20, then the one sent after the restart), each once, as notes from their sender');
 });
 
