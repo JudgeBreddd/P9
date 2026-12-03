@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "file": "test/desktop.test.mjs",
+    "name": "Floating terminal: dragging the title bar moves it with the cursor and selects nothing; the corner resizes it",
+    "row": "O278",
+    "since": "2026-12-03"
+  }
+]
