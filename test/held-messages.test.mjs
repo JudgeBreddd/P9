@@ -16,7 +16,7 @@ test('O109: a message held for a turn\'s end survives a daemon restart and is de
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
-  await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text === 'gating');
+  await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text?.includes('gating'));
   const mine = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'held from the user', when: 'queue' });
   assert.equal(mine.status, 202, JSON.stringify(mine.body));
   assert.ok(mine.body.held, 'the user\'s message was not held: ' + JSON.stringify(mine.body));
@@ -49,7 +49,7 @@ test('A2 step 3: a queued message edited before a daemon restart goes once after
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
-  await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text === 'gating');
+  await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text?.includes('gating'));
   const mine = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'held before the edit', when: 'queue' });
   assert.ok(mine.body.held, 'not held: ' + JSON.stringify(mine.body));
   const edit = await call(instance, `/chat/${made.chat}/held-text`, 'POST', { held: mine.body.held, text: 'held, then edited', was: 'held before the edit' });
@@ -74,7 +74,7 @@ test('O125 point 5: 40 notes from 4 workers and 2 coordinator messages, the seco
   for (const dir of [instance.workspace, folder]) fs.writeFileSync(path.join(dir, 'no-steering'), ''); // the adapter's own cwd
   const lead = await agent(t, instance, { project }), coordinator = await agent(t, instance, { project });
   assert.equal((await call(instance, `/chat/${lead.conversation}/prompt`, 'POST', { text: 'gate' })).status, 202);
-  await until(instance, (event) => event.conversation === lead.conversation && event.data?.content?.text === 'gating');
+  await until(instance, (event) => event.conversation === lead.conversation && event.data?.content?.text?.includes('gating'));
   // Each worker's turn ends one at a time, and the next turn waits until the lead holds a note for that end, so 40
   // notes really wait (two ends inside the 3 s end hold would merge into one note, O139).
   const turnEnds = async (chat) => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length;
@@ -126,7 +126,7 @@ async function busyReplay(t) {
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance), chat = a.conversation;
   assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202);
-  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating');
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes('gating'));
   const first = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate', when: 'queue' });
   const second = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'second kept', when: 'queue' });
   assert.ok(first.body.held && second.body.held, 'not held: ' + JSON.stringify([first.body, second.body]));
@@ -197,7 +197,7 @@ async function crashCase(t, point, text, send) {
 }
 const gated = async (instance, chat) => {
   assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202);
-  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating');
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes('gating'));
 };
 const queue = (instance, chat, body) => call(instance, `/chat/${chat}/prompt`, 'POST', { when: 'queue', ...body }).catch(() => ({}));
 // Once, or twice with the second saying it may be a repeat: never lost, never a silent second copy.
@@ -306,7 +306,7 @@ test('O73 FIX1: a waiting message keeps the title its sender had when it sent it
   await call(instance, '/file-protection', 'POST', { on: false });
   let a = await agent(t, instance, { title: 'First' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
-  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'gating');
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text?.includes('gating'));
   const go = () => path.join(instance.workspace, 'go');
   const rename = async (title) => assert.equal((await call(instance, `/chat/${a.conversation}/rename`, 'POST', { title })).status, 200);
   const sentAs = async (text) => {
@@ -320,7 +320,7 @@ test('O73 FIX1: a waiting message keeps the title its sender had when it sent it
   const gate = async () => {
     const mark = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
     await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'gate' });
-    await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'gating', mark);
+    await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text?.includes('gating'), mark);
   };
   const ended = async () => { for (let i = 0; i < 200 && (await call(instance, '/chat')).body.conversations.find((c) => c.id === made.chat).state === 'turn'; i += 1) await pause(100); fs.rmSync(go(), { force: true }); };
   const again = async (name) => {
@@ -375,7 +375,7 @@ test('O255: a steer with a new mode goes in when the agent steers, and otherwise
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const go = path.join(instance.workspace, 'go'), held = async (chat, text) => (await events(instance, chat)).filter((e) => e.type === 'held' && String(e.data?.text).includes(text));
-  const gated = async (chat) => { const { cursor } = (await call(instance, '/chat/events?after=0')).body; assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202); await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating', cursor); };
+  const gated = async (chat) => { const { cursor } = (await call(instance, '/chat/events?after=0')).body; assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202); await until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes('gating'), cursor); };
   const steers = await agent(t, instance);
   await gated(steers.conversation);
   // The window's mid-turn pick (next): the steer goes into this turn.
@@ -422,7 +422,7 @@ test('O255: in a Codex chat, a message sent after a Plan pick was taken back doe
   const { conversation: chat } = await agent(t, instance, { provider: 'codex' });
   let c = (await call(instance, '/chat/events?after=0')).body.cursor;
   assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202);
-  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating', c);
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes('gating'), c);
   const mode = (await events(instance, chat)).filter((e) => e.type === 'mode').at(-1)?.data?.name;
   for (const body of [{ text: 'config', when: 'queue', mode, next: true, config: { collaboration_mode: 'plan' } }, { text: 'config', when: 'queue', mode, next: false }]) {
     const r = await call(instance, `/chat/${chat}/prompt`, 'POST', body); assert.equal(r.status, 202, JSON.stringify(r));
@@ -449,7 +449,7 @@ test('O141 review 9: a worker\'s plan in list_chats; a hold still waiting is rep
   for (const dir of [instance.workspace, folder]) fs.writeFileSync(path.join(dir, 'no-steering'), '');
   const lead = await agent(t, instance, { project });
   const made = await lead.tool('open_chat', { text: 'gate', title: 'Worker' });
-  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'gating');
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text?.includes('gating'));
   assert.equal((await lead.tool('list_chats')).chats.find((c) => c.id === made.chat)?.plan, 'claude', 'a Claude worker does not name the plan it spends');
   const kept = (await lead.tool('read_chat', { chat: made.chat })).next;
   const hold = await lead.tool('send_chat', { chat: made.chat, text: 'Finish the step you are on, reply Holding for usage', when: 'steer' });
