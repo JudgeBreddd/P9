@@ -143,3 +143,24 @@ test('O306: a write lock held elsewhere for a moment is waited out: the message 
   assert.ok(seen.some((e) => e.type === 'turn-end'), 'the turn never ended: ' + seen.map((e) => e.type).join(' '));
   console.log('PASS O306: a 300 ms write lock held elsewhere was waited out; the message and its turn end are in the log');
 });
+
+// Only the newest 20 checks that archived something are kept; an older one drops off.
+test('O308: the daemon keeps only the newest 20 archive checks', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const make = async (more = {}) => (await call(instance, '/chat', 'POST', { provider: 'claude', ...more })).body.conversation;
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const said = async (id, text, type = 'turn-end') => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); for (let i = 0; i < 300 && !(await has(id, type)); i += 1) await pause(100); assert.ok(await has(id, type), `${text}: no ${type}`); };
+  const age = (id, hours = 100) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
+  const pref = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+
+  pref('archive-checks', Array.from({ length: 20 }, (_, i) => ({ hours: 24, at: i + 1, ids: ['seed-' + (i + 1)] })));
+  const chat = await make();
+  await said(chat, 'hello');
+  age(chat, 100);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 24 })).body.archived, 1, 'the aged chat was not archived');
+  const checks = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'archive-checks'").get().value);
+  assert.equal(checks.length, 20);
+  assert.deepEqual(checks.map((c) => c.ids[0]), [...Array.from({ length: 19 }, (_, i) => 'seed-' + (i + 2)), chat]);
+  console.log('PASS O308: the 20 seeded checks plus the new one kept the newest 20; the oldest dropped off');
+});
