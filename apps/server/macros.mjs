@@ -215,6 +215,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     if (before?.state !== 'ending') return before;
     const state = before.why === 'exit' ? (before.code === 0 ? 'exited' : 'failed') : { stop: 'stopped', launch: 'failed', lost: 'lost' }[before.why];
     let run, parked = null;
+    link.flush?.(before.chat); // the chat's held text is written first, so a rollback here cannot take it along
     db.exec('BEGIN');
     try {
       db.prepare("UPDATE macro_runs SET state = ?, ended = ? WHERE id = ? AND state = 'ending'").run(state, Date.now(), id);

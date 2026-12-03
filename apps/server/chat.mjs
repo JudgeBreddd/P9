@@ -30,6 +30,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
+import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
@@ -620,7 +621,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // Streamed text arrives a few tokens per update; storing each one flooded the ledger (thousands of events a minute) and
   // every window fell behind. A run of text chunks of one chat (same kind and shape) is held up to CHUNK_MS and stored as
   // one event; any other event of that chat writes the held run first, so nothing is lost or reordered.
-  const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the run's text as JSON, as trim() measures
+  // ponytail: a held run lives in memory only; a crash (not a shutdown) loses at most its last 250 ms (CHUNK_MS) of text.
+  const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the event as JSON, as trim() measures
   const chunkShape = (type, data) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk')
     && data.content?.type === 'text' && typeof data.content.text === 'string' && !data.content.text.startsWith('Warning: ') && !data.truncated
     ? JSON.stringify({ ...data, content: { ...data.content, text: '' } }) : null; // a warning stays its own event: the window draws it apart
@@ -631,14 +633,17 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
   const emit = (conversation, type, data = {}, also) => {
-    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), size = shape ? JSON.stringify(data.content.text).length : 0;
-    // A run stays under half of MAX_EVENT as stored JSON, so the merged event never needs trim().
-    if (shape && held?.shape === shape && held.size + size <= MAX_EVENT / 2) { held.text += data.content.text; held.size += size; return; }
+    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
+    // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
+    // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
+    // not make a "Warning: " start that no piece had (the window and the preview would take the reply for a notice).
+    if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
+      && !(held.text.length < 9 && (held.text + piece).startsWith('Warning: '))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
     if (!shape) return write(conversation, type, data, also);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
     timer.unref?.();
-    heldChunks.set(conversation, { data, shape, text: data.content.text, size, timer });
+    heldChunks.set(conversation, { data, shape, text: piece, size: shape.length + size, timer });
   };
   const write = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
@@ -664,8 +669,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
-  // A held text run is written first, so it stays ahead of this event. ponytail: inside a caller's transaction the run
-  // rides it, and a rollback (only a failed write) drops it with the caller's own event.
+  // A held text run is written first, so it stays ahead of this event. A caller that opens a transaction first writes the
+  // run before BEGIN (macro finish, held-text edit), so its rollback cannot take the run along.
   const appendEvent = (conversation, type, data = {}) => { flushChunks(conversation); return ledger.append(conversation, type, data, measured.get(data)); };
   const publish = (conversation, type) => {
     wakeAll(type, conversation);
@@ -2596,6 +2601,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
+      flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
       try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
@@ -2682,7 +2688,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     macroLink: {
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
-      record: appendEvent, publish, park: parkStrict,
+      record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
       closing: () => closing, // shutdown has begun: a hook run still in preflight is refused at its claim

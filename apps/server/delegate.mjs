@@ -26,6 +26,7 @@ const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const ROW_KEYS = ['key', 'provider', 'model', 'effort', 'mode', 'owns'], OWNS_MAX = 500;
 const WAIT_MS = 50_000; // ponytail: below both agents' MCP call limit as the spec read it; not measured against a real agent yet
 const NOTE_MAX = 20_000; // one note (send_chat when: 'note')
+export const READ_MAX = 20_000; // read_chat: the text of one page, and of one event (chat.mjs merges no reply run past it)
 const MAX_CHILDREN = 20, MAX_DEPTH = 3; // ponytail: a runaway guard, not a tuned limit
 const MAX_RULES = 8000;
 // Peer help (ask_chat). ponytail: both are first guesses, not measured. A helper is cold when it is stopped or went
@@ -1169,8 +1170,8 @@ export function createDelegate({ chat, allowed, usage }) {
       if (said) {
         // ponytail: 20,000 characters or 60 messages a call; next carries on from the first one left out. A page's first
         // message is always let in, cut to the limit, or a longer one would be the whole of every page after it.
-        if (messages.length && (size + said.text.length > 20_000 || messages.length >= 60)) { more = true; break; }
-        if (said.text.length > 20_000) { said.text = said.text.slice(0, 20_000); said.truncated = true; }
+        if (messages.length && (size + said.text.length > READ_MAX || messages.length >= 60)) { more = true; break; }
+        if (said.text.length > READ_MAX) { said.text = said.text.slice(0, READ_MAX); said.truncated = true; }
         size += said.text.length;
         const run = messages.at(-1);
         if (said.role === 'assistant' && run?.role === 'assistant') run.text += said.text; else messages.push({ cursor: event.cursor, ...said });
