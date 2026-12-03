@@ -530,6 +530,7 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await until(async () => (await call(server, '/chat')).conversations.length === 3, 'third chat created from + inside project chat');
   const fromPlusInProject = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id && c.id !== fromProfile.id);
   assert.equal(fromPlusInProject.project, site, 'first choice in + sheet inside a project chat makes a chat in that project');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromPlusInProject.id, { timeout: 10000 });
 
   // Plain choice under Chats from inside a project chat still makes a general chat under Chats.
   await page.click('[data-bar="chat"] #newChat');
@@ -538,6 +539,7 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await until(async () => (await call(server, '/chat')).conversations.length === 4, 'plain chat created from + inside project chat');
   const plainFromInside = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromProfile.id, fromPlusInProject.id].includes(c.id));
   assert.equal(plainFromInside.project, null, 'plain choice inside a project chat creates a general chat');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), plainFromInside.id, { timeout: 10000 });
 
   // 3. Plain + from the Chats list still makes a general chat under Chats.
   for (let i = 0; i < 3; i++) await page.click('[data-bar="chat"] [data-back]');
@@ -549,6 +551,7 @@ test('phone: new chat inside a project from the project sheet and from the + she
   await until(async () => (await call(server, '/chat')).conversations.length === 5, 'plain chat created from Chats list +');
   const plainFromList = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromProfile.id, fromPlusInProject.id, plainFromInside.id].includes(c.id));
   assert.equal(plainFromList.project, null, 'plain + makes a general chat with no project');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), plainFromList.id, { timeout: 10000 });
 
   await page.click('[data-bar="chat"] [data-back]');
   const sorted = (g) => g.map(([label, ids]) => [label, [...ids].sort()]);
@@ -657,19 +660,77 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   await page.click('#sheet[open] [data-new="claude"]');
   await page.click('[data-bar="chat"] #themeBtn');
   await page.waitForSelector('#sheet[open] #themeMenu');
+  const refreshed = page.waitForResponse((r) => r.url().includes('/chat?lists=fresh'), { timeout: 10000 });
   releaseDelayed();
-  await until(async () => (await call(server, '/chat')).conversations.length === 4, 'delayed create finished on server');
-  await page.waitForTimeout(300);
+  await refreshed;
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
+  assert.equal((await call(server, '/chat')).conversations.length, 4, 'delayed create finished on server');
   assert.equal(await page.locator('#sheet[open] #themeMenu').count(), 1, 'delayed create did not close Theme sheet');
   assert.equal(await page.evaluate(() => location.hash), '', 'delayed create did not navigate away from Chats');
   await page.evaluate(() => document.querySelector('#sheet').close());
 
-  // 4. Ask to start shows the refusal notice when chat creation fails.
+  // 4. Project sheet keeps keyboard focus on New chat when sprints finish loading (both success and error).
+  for (const mode of ['ok', 'fail']) {
+    let releaseProject;
+    const projectHold = new Promise((r) => { releaseProject = r; });
+    await page.route('**/projects/' + site, async (route) => {
+      await projectHold;
+      return mode === 'fail' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue();
+    }, { times: 1 });
+    await page.click(`#chatList [data-project="${site}"]`);
+    const btn = page.locator(`#sheet[open] [data-project-new="${site}"]`);
+    await btn.waitFor({ timeout: 5000 });
+    await btn.focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-project-new')), site, 'New chat focused before load (' + mode + ')');
+    releaseProject();
+    await page.locator('#sheet[open] .empty', { hasText: mode === 'fail' ? 'This project could not be read.' : 'No sprints in this project' }).waitFor({ timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-project-new')), site, 'New chat kept focus after load (' + mode + ')');
+    await page.keyboard.press('Enter');
+    await page.locator(`#sheet[open] [data-new="claude"][data-project="${site}"]`).waitFor({ timeout: 5000 });
+    await page.evaluate(() => document.querySelector('#sheet').close());
+  }
+
+  // 5. A transient GET /projects 503 does not drop project scope from + inside a deep-linked project chat.
+  const blockProjects = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
+  await page.route(/\/projects$/, blockProjects);
+  await page.goto(server.origin + '/phone/#chat=' + encodeURIComponent(chatA));
+  await page.reload();
+  await page.waitForSelector('[data-bar="chat"] #newChat');
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Project' }).waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-new="claude"][data-project="${site}"]`).click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'chat created in project despite GET /projects 503');
+  const fromFallback = (await call(server, '/chat')).conversations.find((c) => c.project === site && ![chatA, chatB, chatC].includes(c.id));
+  assert.equal(fromFallback?.project, site, 'created chat kept source project ID during GET /projects 503');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromFallback.id, { timeout: 10000 });
+  await page.unroute(/\/projects$/, blockProjects);
+
+  // 6. Ask to start shows the refusal notice when chat creation fails (and inside another open sheet if one opened).
+  await page.goto(server.origin + '/phone/');
+  await page.waitForSelector('h1:text("Chats")');
   await rename(path.join(server.workspace, 'site'), path.join(server.workspace, 'site-missing'));
   await page.click(`#chatList [data-project="${broken}"]`);
   await page.locator('#sheet[open] [data-sprint-ask="start"]').waitFor({ timeout: 5000 });
   await page.click('#sheet[open] [data-sprint-ask="start"]');
   await page.locator('#sheet[open] [role="status"]').waitFor({ state: 'visible', timeout: 5000 });
   assert.match(await page.locator('#sheet[open] [role="status"]').textContent(), /folder-unavailable/, 'Ask to start shows refusal notice');
-  assert.equal((await call(server, '/chat')).conversations.length, 4, 'no chat created on Ask to start refusal');
+  assert.equal((await call(server, '/chat')).conversations.length, 5, 'no chat created on Ask to start refusal');
+  await page.evaluate(() => document.querySelector('#sheet').close());
+
+  let releaseRefused;
+  const refusedHold = new Promise((r) => { releaseRefused = r; });
+  await page.route(/\/chat$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await refusedHold;
+    return route.continue();
+  }, { times: 1 });
+  await page.click(`#chatList [data-project="${broken}"]`);
+  await page.locator(`#sheet[open] [data-project-new="${broken}"]`).waitFor({ timeout: 5000 });
+  await page.click(`#sheet[open] [data-project-new="${broken}"]`);
+  await page.click(`#sheet[open] [data-new="claude"][data-project="${broken}"]`);
+  await page.click('[data-bar="chat"] #themeBtn');
+  await page.waitForSelector('#sheet[open] #themeMenu');
+  releaseRefused();
+  await page.locator('#sheet[open] [data-create-error]').waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await page.locator('#sheet[open] [data-create-error]').textContent(), /folder-unavailable/, 'refusal notice shows inside open Theme sheet');
 });

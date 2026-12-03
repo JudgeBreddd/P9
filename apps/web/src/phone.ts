@@ -3,7 +3,7 @@ import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open P
 import type { EditorView } from 'codemirror';
 import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
-import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, sprintAsk, askText, askingChat } from './phone-projects.mjs';
+import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, projectActive, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
@@ -997,19 +997,19 @@ one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target a
 let projectOpen: { id: string; sprints: Json[] } | null = null;
 async function openProject(id: string) {
   projectOpen = null;
-  const newBtn = `<button type="button" class="opt" data-project-new="${escape(id)}">New chat</button>`;
-  openSheet(projectName(id) || 'Project', newBtn + '<p class="empty">Loading…</p>');
+  openSheet(projectName(id) || 'Project', `<button type="button" class="opt" data-project-new="${escape(id)}">New chat</button><div data-project-sprints><p class="empty">Loading…</p></div>`);
   const gen = sheetGen;
   let sprints: Json[];
   try { sprints = (((await request('/projects/' + encodeURIComponent(id))).project as Json)?.sprints ?? []) as Json[]; }
-  catch { if (gen === sheetGen) one('#sheetBody').innerHTML = newBtn + '<p class="empty">This project could not be read.</p>'; return; }
+  catch { if (gen === sheetGen) { const box = one('#sheetBody').querySelector('[data-project-sprints]'); if (box) box.innerHTML = '<p class="empty">This project could not be read.</p>'; } return; }
   if (gen !== sheetGen) return; // the sheet was closed or opened for something else meanwhile
   projectOpen = { id, sprints };
   const said = (s: Json) => s.closed ? 'Closed ' + clock((s.closed as Json).at) : s.prep || !s.started ? 'Prepared, not started' : (s.paused ? 'Paused · ' : '') + 'Started ' + clock(s.started);
-  one('#sheetBody').innerHTML = newBtn + (sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
+  const box = one('#sheetBody').querySelector('[data-project-sprints]');
+  if (box) box.innerHTML = sprints.length ? '<h3 class="sheet-h">Sprints</h3>' + sprints.map((s) => { const ask = sprintAsk(s);
     return `<div class="sprint-row" data-sprint="${escape(s.lead)}"><span class="t"><b>${escape(s.title)}</b><small>${escape(said(s))}</small></span>${ask ? `<button type="button" class="quiet" data-sprint-ask="${ask}" data-lead="${escape(s.lead)}">Ask to ${ask}</button>` : ''}</div>`; }).join('')
     + '<p class="muted">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>'
-    : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>');
+    : '<p class="empty">No sprints in this project. A sprint is prepared on the desktop\'s project page, or by an agent with new_sprint.</p>';
 }
 function newChatRows(project?: string) {
   const attr = project ? ` data-project="${escape(project)}"` : '';
@@ -1018,10 +1018,10 @@ function newChatRows(project?: string) {
 }
 // Shared New chat sheet for the + button and a project's sheet; provider profiles append once loaded.
 function openNewChatSheet(project?: string, both = false) {
-  const name = project ? projectName(project) : '';
-  const title = project && !both ? `New chat in ${name || 'Project'}` : 'New chat';
+  const label = project ? (projectName(project) || 'Project') : '';
+  const title = project && !both ? `New chat in ${label}` : 'New chat';
   openSheet(title, project && both
-    ? `<h3 class="sheet-h">In ${escape(name)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
+    ? `<h3 class="sheet-h">In ${escape(label)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
     : newChatRows(project));
   const gen = sheetGen;
   if (navigator.onLine) request('/profiles/names').then((body) => {
@@ -1050,7 +1050,7 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
   else if (button.id === 'stopTurn') stopChat(openId);
   else if (button.id === 'newChat') {
     const current = openId ? state.conversations.find((entry) => entry.id === openId) : null;
-    const project = typeof current?.project === 'string' && projectName(current.project) ? current.project : '';
+    const project = typeof current?.project === 'string' && projectActive(current.project) ? current.project : '';
     openNewChatSheet(project || undefined, !!project);
   }
   else if (button.id === 'modelBtn') {
@@ -1062,8 +1062,11 @@ one('[data-bar="chat"]').addEventListener('click', (event) => {
 });
 function createNotice(reason: string, view: string | undefined, from: string) {
   if (document.body.dataset.view !== view || openId !== from) return;
-  if (openId) note(reason);
-  else if (!sheet.open) openSheet('Could not start chat', `<p class="empty" role="status">${escape(reason)}</p>`);
+  if (openId) { note(reason); return; }
+  if (!sheet.open) { openSheet('Could not start chat', `<p class="empty" role="status">${escape(reason)}</p>`); return; }
+  const prev = one('#sheetBody').querySelector('[data-create-error]');
+  if (prev) prev.textContent = reason;
+  else one('#sheetBody').insertAdjacentHTML('afterbegin', `<p class="muted" data-create-error role="status">${escape(reason)}</p>`);
 }
 one('#sheetBody').addEventListener('click', async (event) => {
   const target = event.target as Element, pick = target.closest<HTMLElement>('[data-model]'), projectNew = target.closest<HTMLElement>('[data-project-new]'), make = target.closest<HTMLElement>('[data-new],[data-profile]'), agent = make?.dataset.new ?? 'claude'; // a profile chat runs on Claude
