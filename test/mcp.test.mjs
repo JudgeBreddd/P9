@@ -186,7 +186,7 @@ test('MCP run_script and answer_needs_you run only after Allow in the chat; Reje
 
   let pending = tool('run_script', { id: 'mark' });
   let asked = await approval(cursor);
-  assert.match(asked.hit.data.toolCall.title, /^P9 Mission Control: run mark \(Mark\): /);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Mission Control: run "mark" \("Mark"\): /);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
   await assert.rejects(access(path.join(instance.workspace, 'marker')));
@@ -237,28 +237,29 @@ test('MCP run_script and answer_needs_you run only after Allow in the chat; Reje
   console.log('PASS MCP approvals: Reject ran nothing, a cancel withdrew the prompt, the lock refused, Allow ran and answered; restart only asked');
 });
 
-// A bidi control (U+202E) in an argument or an answer would reorder the approval text the user reads; quote() shows it as \u202e.
+// Approval titles show only printable ASCII: every other character (a bidi control here) as a \u{...} escape.
 test('MCP: run_script and answer_needs_you approval titles show a bidi character escaped, not raw', async (t) => {
   const instance = await start(t);
   const { conversation, tool, cursor } = await agent(t, instance);
   const approval = (after) => until(instance, (event) => event.conversation === conversation && event.type === 'approval', after);
   const reject = (request) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId: 'reject' } });
+  const ascii = (title) => assert.match(title, /^[\x20-\x7e]*$/, title);
 
   let pending = tool('run_script', { id: 'hello', args: ['ab\u202edc'] });
   let asked = await approval(cursor);
-  assert.ok(asked.hit.data.toolCall.title.endsWith('"ab\\u202edc"'), asked.hit.data.toolCall.title);
-  assert.doesNotMatch(asked.hit.data.toolCall.title, /\u202e/);
+  assert.ok(asked.hit.data.toolCall.title.endsWith('"ab\\u{202e}dc"'), asked.hit.data.toolCall.title);
+  ascii(asked.hit.data.toolCall.title);
   await reject(asked.hit.data.request);
   assert.equal((await pending).error, 'not-allowed');
 
   const { items: [item] } = await tool('list_needs_you');
-  pending = tool('answer_needs_you', { name: item.name, hash: item.hash, answer: 'ab\u202edc' });
+  pending = tool('answer_needs_you', { name: item.name + '\u202e', hash: item.hash, answer: 'ab\u202edc' });
   asked = await approval(asked.cursor);
-  assert.ok(asked.hit.data.toolCall.title.endsWith(' with "ab\\u202edc"'), asked.hit.data.toolCall.title);
-  assert.doesNotMatch(asked.hit.data.toolCall.title, /\u202e/);
+  assert.ok(asked.hit.data.toolCall.title.endsWith(' ' + JSON.stringify(item.name).slice(0, -1) + '\\u{202e}" with "ab\\u{202e}dc"'), asked.hit.data.toolCall.title);
+  ascii(asked.hit.data.toolCall.title);
   await reject(asked.hit.data.request);
   assert.equal((await pending).error, 'not-allowed');
-  console.log('PASS MCP bidi: run_script and answer_needs_you titles escape U+202E');
+  console.log('PASS MCP bidi: run_script and answer_needs_you titles escape U+202E, the item name too');
 });
 
 test('MCP: the phone listener has no MCP server, even for an enrolled phone holding a live chat\'s token', async (t) => {

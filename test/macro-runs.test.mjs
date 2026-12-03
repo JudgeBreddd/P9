@@ -14,7 +14,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
-import { createMacroTools } from '../apps/server/macro-tools.mjs';
+import { createMacroTools, quote } from '../apps/server/macro-tools.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { authority } from '../apps/server/authority.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -819,7 +819,7 @@ test('U11 PR6 approval text uncut: run_macro shows the whole command, URL and sw
   assert.equal((await call('run_macro', { id: m.id })).error, 'not-allowed');
   assert.ok(long.length > 3800 && asked[0].title.includes('Command: ' + JSON.stringify(long) + '\n'), 'the whole command, quoted');
   assert.match(asked[0].title, /^P9 macros: run "Build" from the project "Site" in the folder "[^"]+"\.\n/);
-  assert.match(asked[0].title, /\nPreview URL: "http:\/\/localhost:5173\/"\nSwitches: Run when the chat settles: off; Open preview on run: on$/);
+  assert.match(asked[0].title, /\nPreview URL: "http:\/\/localhost:5173\/"\nSwitches: Run when the chat settles: off; Open preview on run: on \(stored only: P9 does not open the preview on a run yet\)$/);
   assert.equal(runs(s).length, 0, 'a no runs nothing');
   // Escaped for the approval, a command of newlines doubles: past 5000 characters it is refused, never cut.
   const lines = await saved(s, macros, { name: 'Lines', command: 'echo a' + '\n'.repeat(3000) + 'echo b' });
@@ -1054,8 +1054,8 @@ test('U11 PR6b approval escapes: directional and invisible format characters sho
   assert.equal((await call('run_macro', { id: m.id })).error, 'not-allowed');
   const title = asked[0].title;
   assert.equal(/[\u2066\u202E\u200B\u00A0\u0085]/u.test(title), false, title);
-  for (const e of ['\\u2066', '\\u202e', '\\u200b', '\\u00a0', '\\u0085']) assert.ok(title.includes(e), e + ' in ' + title);
-  assert.ok(title.indexOf('\\u202e') < title.indexOf('gnp.exe'), 'logical order kept');
+  for (const e of ['\\u{2066}', '\\u{202e}', '\\u{200b}', '\\u{a0}', '\\u{85}']) assert.ok(title.includes(e), e + ' in ' + title);
+  assert.ok(title.indexOf('\\u{202e}') < title.indexOf('gnp.exe'), 'logical order kept');
 });
 
 test('U11 PR6b preview: add_macro refuses openPreview without a url', async (t) => {
@@ -1078,3 +1078,49 @@ test('U11 PR6b card claim: a card run whose macro is hand-edited while it looks 
   const fresh = (await macros.list(s.project)).macros[0];
   assert.ok((await go(s, macros, fresh)).run, 'the entry as the file holds it now starts');
 });
+
+test('U11 PR6b quote allowlist: every character outside printable ASCII shows as an escape; what runs is unchanged', async (t) => {
+  assert.equal(quote('a\ufe0f\u034fb'), '"a\\u{fe0f}\\u{34f}b"', 'a variation selector and the combining grapheme joiner');
+  assert.equal(quote('\u05d0\u05d1 (x.y)!'), '"\\u{5d0}\\u{5d1} (x.y)!"', 'right-to-left letters cannot reorder the punctuation after them');
+  assert.equal(quote('\u{1f600}\ud800'), '"\\u{1f600}\\ud800"', 'an astral character whole; a lone surrogate as JSON writes it');
+  const s = await setup(t), macros = make(s);
+  const command = 'echo "\u05e9\u05dc\u05d5\u05dd" (a.b) x\ufe0f\u034f';
+  const m = await saved(s, macros, { name: 'Caf\u00e9\ufe0e', command });
+  const { asked, call } = agentTools(s, macros, { answer: async () => false });
+  assert.equal((await call('run_macro', { id: m.id })).error, 'not-allowed');
+  const title = asked[0].title;
+  assert.match(title, /^[\x20-\x7e\n]*$/, 'only printable ASCII and the line breaks between fields: ' + title);
+  assert.ok(title.includes('"Caf\\u{e9}\\u{fe0e}"') && title.includes('\\u{5e9}\\u{5dc}\\u{5d5}\\u{5dd}\\" (a.b) x\\u{fe0f}\\u{34f}"'), title);
+  assert.equal((await macros.list(s.project)).macros.find((x) => x.id === m.id).command, command, 'the stored command is the one written');
+});
+
+test('U11 PR6b project root: the approval names the project folder when it differs from the chat folder; a change to either runs nothing', async (t) => {
+  const s = await setup(t), sub = path.join(s.dir, 'sub'), other = path.join(s.dir, 'elsewhere');
+  await mkdir(sub); await mkdir(other);
+  let root = s.dir;
+  const macros = make(s, { link: { ...s.link, cwd: async () => sub, projectFolder: async () => root } });
+  const m = await saved(s, macros, { command: 'echo ran > marker.txt' });
+  const { asked, call } = agentTools(s, macros, { answer: async () => { root = other; return true; } });
+  assert.equal((await call('run_macro', { id: m.id })).error, 'changed-since-allowed');
+  assert.ok(asked[0].title.includes('in the folder ' + JSON.stringify(sub) + ', with the project folder ' + JSON.stringify(s.dir) + ' (P9_PROJECT_FOLDER).'), asked[0].title);
+  assert.deepEqual([runs(s).length, existsSync(path.join(sub, 'marker.txt'))], [0, false]);
+  // One folder for both: named once.
+  const same = make(s, { link: { ...s.link, cwd: async () => s.dir, projectFolder: async () => s.dir } });
+  const once = agentTools(s, same, { answer: async () => false });
+  await once.call('run_macro', { id: m.id });
+  assert.doesNotMatch(once.asked[0].title, /project folder/);
+});
+
+for (const [what, act] of [['an edit', (macros, s, a) => macros.save(s.project, a.id, { name: 'Lint', kind: 'command', command: 'echo edited', settle: true }, a.rev)],
+  ['a delete', (macros, s, a) => macros.remove(s.project, a.id, a.rev)]]) {
+  test(`U11 PR6b trust: ${what} refused because another entry changed on disk keeps the target trusted`, async (t) => {
+    const s = await setup(t), macros = make(s), staged = stagedIn(s), file = path.join(s.dir, 'projects', s.project, 'macros.json');
+    const a = await saved(s, macros, { name: 'Lint', command: 'echo lint', settle: true });
+    await saved(s, macros, { name: 'Other', command: 'echo other' });
+    const hand = JSON.parse(await readFile(file, 'utf8')).map((x) => (x.name === 'Other' ? { ...x, command: 'echo hand' } : x));
+    const r = await authority.run(() => { if (staged()) writeFileSync(file, JSON.stringify(hand, null, 2) + '\n'); return true; }, () => act(macros, s, a));
+    assert.equal(r.error, 'macros-file-changed', JSON.stringify(r));
+    const listed = (await macros.list(s.project)).macros;
+    assert.deepEqual(listed.map((x) => [x.name, x.command, x.trusted]), [['Lint', 'echo lint', true], ['Other', 'echo hand', false]]);
+  });
+}

@@ -32,18 +32,15 @@ export const MACRO_TOOLS = (input) => {
   ];
 };
 
-// A value as an approval shows it: JSON-quoted, and then every character that could hide or reorder what the user reads
-// (controls JSON leaves, format characters such as directional marks, line and paragraph separators, spaces other than
-// U+0020) as a visible escape. Each approval of an agent's action quotes its fields with it (mcp.mjs too).
-export const quote = (value) => JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]|(?! )\p{Zs}/gu, (c) => {
-  const n = c.codePointAt(0);
-  return n > 0xffff ? '\\u{' + n.toString(16) + '}' : '\\u' + n.toString(16).padStart(4, '0');
-});
+// A value as an approval shows it, JSON-quoted. An allowlist, not a list of bad characters: only printable ASCII
+// (0x20-0x7E) shows as itself and every other character as \u{hex}, so nothing can hide, join or reorder what the user
+// reads. Cost: non-English names and paths show escaped. ponytail: display only, never what runs; readable non-ASCII needs direction isolation.
+export const quote = (value) => JSON.stringify(value).replace(/[^\x20-\x7e]/gu, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
 // The macro as the user approves it: every field that changes what it does, each on its own line, nothing cut.
 const shown = (m) => [
   m.kind === 'command' ? 'Command: ' + quote(m.command) : 'Prompt: ' + quote(m.text),
   ...(m.url !== undefined ? ['Preview URL: ' + quote(m.url)] : []),
-  'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off')).join('; '),
+  'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off') + (k === 'openPreview' && m[k] ? ' (stored only: P9 does not open the preview on a run yet)' : '')).join('; '),
 ].join('\n');
 // The approval is refused rather than cut (run_script's rule): over this the user could not read it all.
 const TOO_LONG = 5000;
@@ -123,7 +120,8 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     if (macro.kind !== 'command') return { error: 'prompt-macro', detail: 'A prompt macro is text for the chat: the user sends it from the card.' };
     const place = await macros.where(conversation);
     if (!place) return { error: 'folder-unavailable', detail: 'This chat\'s folder or its project\'s folder cannot be found.' };
-    const title = 'P9 macros: run ' + quote(macro.name) + ' from the project ' + quote(found.record.name) + ' in the folder ' + quote(place.cwd) + '.'
+    const title = 'P9 macros: run ' + quote(macro.name) + ' from the project ' + quote(found.record.name) + ' in the folder ' + quote(place.cwd)
+      + (place.folder && place.folder !== place.cwd ? ', with the project folder ' + quote(place.folder) + ' (P9_PROJECT_FOLDER)' : '') + '.'
       + (macro.trusted ? '' : ' It was changed outside P9 since it was last saved in P9.') + '\n' + shown(macro);
     if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
     const unasked = chat.loose(conversation);

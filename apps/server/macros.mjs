@@ -92,16 +92,19 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   };
   // One step once the file is staged, nothing awaited in it: the request is still allowed (a revoked phone, a cancelled
   // agent call), the caller's check, the file is still the one read (a hand edit since is kept and the write refused,
-  // 409), then the rename and then (what the file now holds is trusted with it).
-  const write = (project, list, stamp, check, then) => replace(fileOf(project), JSON.stringify(list, null, 2) + '\n', (publish) => {
+  // 409), then revoke (an approval the write ends, only once nothing can refuse it), the rename and then (what the file
+  // now holds is trusted with it). Returns why it wrote nothing, or null.
+  const write = (project, list, stamp, check, then, revoke) => replace(fileOf(project), JSON.stringify(list, null, 2) + '\n', (publish) => {
     const no = check?.() ?? (stillAuthorized(), stampOf(statSync(fileOf(project), { bigint: true, throwIfNoEntry: false })) !== stamp ? 'macros-file-changed' : null);
     if (no) return no;
+    if (revoke && !revoke()) return 'macros-trust-failed';
     publish();
     then?.();
     return null;
   });
   // Saves one at a time, so two edits never lose one another.
   let saving = Promise.resolve();
+  const failed = (no) => refused(no === 'macros-trust-failed' ? 500 : 409, no);
   const serial = (fn) => { const next = saving.then(fn); saving = next.catch(() => {}); return next; };
   const project = async (id) => (!home ? refused(503, 'projects-unavailable') : ID.test(id ?? '') && await record(id) ? null : refused(404, 'unknown-project'));
 
@@ -136,12 +139,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
         if (kept[m.id] === revOf(m)) released.push(r); // trusted before: trusted as released; a hand edit stays untrusted
         return r;
       }), ...(was ? [] : [macro])];
-      // An approval this save does not match goes first, as on delete, whatever the file holds now.
-      if (kept[mid] !== undefined && kept[mid] !== revOf(macro) && !trust(id, others)) return refused(500, 'macros-trust-failed');
       if (by === 'agent' && lost.length) return refused(409, 'role-taken');
-      // A failed hash write keeps the save: the entry lists untrusted until it is saved again.
-      const no = await write(id, next, stamp, check, () => trust(id, next, macro, ...released));
-      if (no) return refused(409, no);
+      // An approval this save does not match goes just before the rename, as on delete; a refused save keeps it.
+      // A failed hash write after the rename keeps the save: the entry lists untrusted until it is saved again.
+      const revoke = kept[mid] !== undefined && kept[mid] !== revOf(macro) ? () => trust(id, others) : undefined;
+      const no = await write(id, next, stamp, check, () => trust(id, next, macro, ...released), revoke);
+      if (no) return failed(no);
       return { status: 200, macro: listed(id, [macro])[0], released: lost };
     }),
     // rev: as on save, the entry as the form opened it; one changed since is refused and stays (#647 r1 5).
@@ -152,9 +155,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       if (!was) return refused(404, 'unknown-macro');
       if (rev !== undefined && revOf(was) !== rev) return refused(409, 'macro-changed');
       const next = macros.filter((m) => m.id !== mid);
-      if (!trust(id, next)) return refused(500, 'macros-trust-failed');
-      const no = await write(id, next, stamp);
-      if (no) return refused(409, no);
+      const no = await write(id, next, stamp, undefined, undefined, () => trust(id, next));
+      if (no) return failed(no);
       return { status: 200, removed: mid };
     }),
   };
