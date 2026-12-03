@@ -675,7 +675,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   // No project: the parent, its worker and a chat that is neither.
   const a = await agent(t, instance), other = await agent(t, instance);
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
   const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
   const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
@@ -713,7 +713,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   await until(instance, (event) => event.conversation === a.conversation && event.data?.content?.text?.startsWith('model:'));
   await quiet(a.conversation);
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(replies.filter((x) => x === 'note:review is done').length, 1, 'a waiting note was sent twice');
+  assert.equal(replies.join('').split('note:review is done').length - 1, 1, 'a waiting note was sent twice'); // a reply run is one event
   assert.ok(replies.at(-1).startsWith('model:'), replies.at(-1));
   // A parent notes its worker; a chat that is neither parent, worker nor in the same project reaches nothing.
   assert.equal((await a.tool('send_chat', { chat: kid.conversation, text: 'thanks', when: 'note' })).sent, 'as a note: it reads it with its next message');
@@ -721,7 +721,7 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   assert.deepEqual(await kid.tool('send_chat', { chat: other.conversation, text: 'hello', when: 'note' }), { error: 'chat-not-found' });
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'x'.repeat(20001), when: 'note' })).error, 'request-refused');
   // A prompt the agent refuses does not use up the waiting note: the next prompt carries it.
-  const heard = async () => (await events(instance, kid.conversation)).filter((e) => e.data?.content?.text === 'note:thanks').length;
+  const heard = async () => (await events(instance, kid.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string').join('').split('note:thanks').length - 1; // a reply run is one event
   await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'auth-required', mode: 'Plan' });
   await until(instance, (event) => event.conversation === kid.conversation && event.type === 'error');
   await quiet(kid.conversation);
@@ -736,7 +736,7 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const a = await agent(t, instance, { project }), u = await agent(t, instance, { project });
-  const said = (id, text, after) => until(instance, (event) => event.conversation === id && event.data?.content?.text === text, after);
+  const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const sentTo = async (id) => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text);
   // The sender is in Plan; the other chat of its project is mid-turn in Auto.
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
@@ -949,13 +949,15 @@ test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s n
   const mark = (await call(instance, '/chat/events?after=0')).body.cursor;
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'hello again' });
   const got = await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', mark);
-  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).filter((x) => x.startsWith('note:'));
-  assert.deepEqual(said, [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x), 'the waiting notes after a restart were not the newest 20 in order');
+  // O335: the replies to the notes are stored as one run, so the check reads their joined text.
+  const said = (await events(instance, made.chat)).filter((e) => e.cursor > mark && typeof e.data?.content?.text === 'string').map((e) => e.data.content.text).join('');
+  const want = [...kept.slice(1), 'after the restart'].map((x) => 'note:' + x);
+  assert.ok(said.includes(want.join('')) && said.match(/note:/g).length === want.length, 'the waiting notes after a restart were not the newest 20 in order: ' + said);
   assert.equal((await events(instance, made.chat)).filter((e) => e.cursor > mark && e.type === 'user').length, 1);
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'and again' });
   await until(instance, (event) => event.conversation === made.chat && event.type === 'turn-end', got.cursor);
   const all = (await events(instance, made.chat)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.equal(all.filter((x) => x === 'note:kept 20').length, 1, 'a waiting note went twice');
+  assert.equal(all.join('').split('note:kept 20').length - 1, 1, 'a waiting note went twice'); // a reply run is one event
   console.log('PASS daemon-5: after a SIGTERM restart the next prompt carried the newest 20 waiting notes in order (kept 2..20, then the one sent after the restart), each once, as notes from their sender');
 });
 

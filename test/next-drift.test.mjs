@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkNextDrift } from '../scripts/check-next-drift.mjs';
+import { checkComponentPins } from '../scripts/check-component-pins.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+
+test('drift check 1: clean /next passes, planted raw <button> fails, components/ui Button passes', async () => {
+  assert.deepEqual(await checkNextDrift(root), [], 'clean /next tree must pass drift check');
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift1-'));
+  try {
+    const nextDir = path.join(tmp, 'apps/web/src/next');
+    await mkdir(nextDir, { recursive: true });
+
+    const planted = path.join(nextDir, 'Planted.tsx');
+    await writeFile(planted, 'export function Bad() { return <button type="button">Click</button>; }\n');
+    const badFindings = await checkNextDrift(tmp);
+    assert.ok(badFindings.some((f) => f.rule === 'raw-button' && f.file.endsWith('Planted.tsx')), 'raw <button> must fail');
+
+    await writeFile(planted, 'import { Button } from "@/components/ui/button";\nexport function Good() { return <Button>Click</Button>; }\n');
+    assert.deepEqual(await checkNextDrift(tmp), [], 'components/ui <Button> must pass');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('drift check 2: clean pins pass, one-character edit to an installed component fails', async () => {
+  const clean = await checkComponentPins(root);
+  assert.ok(clean.count > 0, 'manifest must pin installed components');
+  assert.deepEqual(clean.mismatches, [], 'clean checkout must match all pinned sha256 hashes');
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift2-'));
+  try {
+    await cp(path.join(root, 'solid-glass-source.json'), path.join(tmp, 'solid-glass-source.json'));
+    await cp(path.join(root, 'apps/web/src/solid-glass.css'), path.join(tmp, 'apps/web/src/solid-glass.css'));
+    await cp(path.join(root, 'apps/web/src/components'), path.join(tmp, 'apps/web/src/components'), { recursive: true });
+
+    const target = path.join(tmp, 'apps/web/src/components/ui/button.tsx');
+    const text = await readFile(target, 'utf8');
+    await writeFile(target, text + ' ');
+
+    const after = await checkComponentPins(tmp);
+    assert.ok(after.mismatches.some((m) => m.path === 'apps/web/src/components/ui/button.tsx' && m.reason === 'sha256-mismatch'),
+      'one-character edit must fail sha256 pin check');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('installed app routes never link or navigate to /next', async () => {
+  const checkDirs = ['apps/desktop', 'apps/server', 'apps/web/src'];
+  const offenders = [];
+
+  async function scan(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(root, full);
+      if (rel === 'apps/web/src/pages/next.astro' || rel.startsWith('apps/web/src/next/') || rel === 'apps/web/src/next') continue;
+      if (entry.isDirectory()) await scan(full);
+      else if (entry.isFile() && /\.(astro|html|mjs|js|cjs|ts|tsx)$/.test(entry.name)) {
+        const text = await readFile(full, 'utf8');
+        if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
+      }
+    }
+  }
+
+  for (const d of checkDirs) await scan(path.join(root, d));
+  assert.deepEqual(offenders, [], `installed app must never link or navigate to /next: ${offenders.join(', ')}`);
+});
+
+test('fake controller exports the exact same functions as controller.mjs', async () => {
+  const realSrc = await readFile(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
+  const fakeSrc = await readFile(path.join(root, 'apps/web/src/next/fake-controller.mjs'), 'utf8');
+  const exportsOf = (src) => [...src.matchAll(/^export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(exportsOf(fakeSrc), exportsOf(realSrc), 'fake-controller.mjs must export the exact same functions as controller.mjs');
+});

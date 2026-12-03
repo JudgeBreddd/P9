@@ -30,6 +30,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { NOT_USE } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
+import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
@@ -38,6 +39,7 @@ const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
+const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
 export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' });
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
@@ -326,19 +328,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
   // A malformed event row is skipped: json_extract throws on it, and that took the whole chat list down.
   const valid = 'CASE WHEN json_valid(data) THEN data END';
+  // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
+  // queries agree on which text is a warning.
+  const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
   const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE 'Warning: %'))
+    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
   // ponytail: the first 80 chunks of the reply; a first line longer than that is cut anyway.
   const replyText = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor LIMIT 80)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor LIMIT 80)`);
   // ponytail: the last 400 chunks of the reply, in order; a longer reply loses its start (read_chat pages the whole).
   const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -616,7 +621,34 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // also (#645 R2-7): a write that lands with this event, in the same transaction. If that joint write fails, the event is
   // still written alone (#645 N7): the message is what matters, also's write (a macro's Last run) is only a label.
   const uncapped = new Set(); // #653: chats already told they run without a memory cap
+  // Streamed text arrives a few tokens per update; storing each one flooded the ledger (thousands of events a minute) and
+  // every window fell behind. A run of text chunks of one chat (same kind and shape) is held up to CHUNK_MS and stored as
+  // one event; any other event of that chat writes the held run first, so nothing is lost or reordered.
+  // ponytail: a held run lives in memory only; a crash (not a shutdown) loses at most its last 250 ms (CHUNK_MS) of text.
+  const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the event as JSON, as trim() measures
+  const chunkShape = (type, data) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk')
+    && data.content?.type === 'text' && typeof data.content.text === 'string' && !warns(data.content.text) && !data.truncated
+    ? JSON.stringify({ ...data, content: { ...data.content, text: '' } }) : null; // a warning stays its own event: the window draws it apart
+  const flushChunks = (conversation) => {
+    const held = heldChunks.get(conversation);
+    if (!held) return;
+    heldChunks.delete(conversation); clearTimeout(held.timer);
+    write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
+  };
   const emit = (conversation, type, data = {}, also) => {
+    const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
+    // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
+    // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
+    // not make a warning start (warns) that no piece had (the window and the preview would take the reply for a notice).
+    if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
+      && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
+    flushChunks(conversation);
+    if (!shape) return write(conversation, type, data, also);
+    const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
+    timer.unref?.();
+    heldChunks.set(conversation, { data, shape, text: piece, size: shape.length + size, timer });
+  };
+  const write = (conversation, type, data = {}, also) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
       if (data.model?.current) kept.model = data.model.current;
@@ -640,7 +672,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
   // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
-  const appendEvent = (conversation, type, data = {}) => ledger.append(conversation, type, data, measured.get(data));
+  // A held text run is written first, so it stays ahead of this event. A caller that opens a transaction first writes the
+  // run before BEGIN (macro finish, held-text edit), so its rollback cannot take the run along.
+  const appendEvent = (conversation, type, data = {}) => { flushChunks(conversation); return ledger.append(conversation, type, data, measured.get(data)); };
   const publish = (conversation, type) => {
     wakeAll(type, conversation);
     if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderPublish(conversation).catch(() => {}));
@@ -1973,6 +2007,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+      flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
@@ -2569,8 +2604,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
+      flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); ledger.append(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
       item.body.text = body.text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       wakeAll('held-text', id);
@@ -2655,7 +2691,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     macroLink: {
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
-      record: appendEvent, publish, park: parkStrict,
+      record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
       closing: () => closing, // shutdown has begun: a hook run still in preflight is refused at its claim
@@ -2888,6 +2924,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     modes: MODES,
     // The newest reply's text, whole (preview() keeps its first line): the chunks since the prompt or tool call before it.
     reply(id) {
+      flushChunks(id); // a reply run still held (up to CHUNK_MS) is written first, so the reply has its last words
       const last = said.get(id);
       if (!last || last.type === 'user') return '';
       try { return String(replyEnd.get(id, runFrom.get(id, last.cursor)?.cursor ?? 0, last.cursor).text ?? ''); } catch { return ''; }
@@ -2955,6 +2992,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // if any scope may still hold work (the next start stops leftover scopes again).
     async shutdown() {
       closing = true;
+      for (const id of [...heldChunks.keys()]) flushChunks(id);
       for (const wake of listeners) wake();
       await Promise.all(Object.keys(LOGIN).map(endLogin));
       await Promise.all(reading.values());

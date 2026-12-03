@@ -50,7 +50,7 @@ async function setup(t, name, files = []) {
     return { pane, send, queued: () => pane.locator('.queue .q span').allInnerTexts() };
   };
   const users = async () => (await said(instance, id, 'user')).map((e) => e.data.text);
-  const agentSaid = async (text) => (await said(instance, id, 'update')).some((e) => e.data.content?.text === text);
+  const agentSaid = async (text) => (await said(instance, id, 'update')).some((e) => e.data.content?.text?.includes(text)); // a run of chunks is stored as one event
   const ends = async () => (await said(instance, id, 'turn-end')).length;
   return { instance, id, launch, open, users, agentSaid, ends };
 }
@@ -125,7 +125,7 @@ test('An agent slow to answer steering (6 s, past the 5 s wait): the message rea
   await chat.send('slow');
   await chat.pane.getByText('working', { exact: true }).waitFor({ timeout: 15000 });
   await chat.send('mid');
-  const got = async () => (await said(instance, id, 'update')).filter((e) => e.data.content?.text === 'got:mid').length;
+  const got = async () => (await said(instance, id, 'update')).map((e) => e.data.content?.text ?? '').join('').split('got:mid').length - 1;
   await until(async () => await got() === 1, 'mid reached the running turn');
   assert.deepEqual(await chat.queued(), [], 'not queued');
   // A queued copy would go at the turn's end: end it and wait past the window's 1 s retry.

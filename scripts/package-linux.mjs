@@ -77,7 +77,7 @@ pnpm(['build']);
 // The same notices as the Windows installer, in resources/licenses.
 const licenses = path.join(build, 'licenses');
 await mkdir(path.join(licenses, 'fonts'), { recursive: true });
-for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
+for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md', 'third-party/SOLID-GLASS-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
 await copyFile(path.join(runtime, 'LICENSE'), path.join(licenses, 'node-LICENSE'));
 // The REH has no licence file of its own at its top; its node_modules carry theirs inside the archive.
 await writeFile(path.join(licenses, 'editor-server-NOTICE.md'), '# Dev Focus editor server\n\nresources/editor/reh.tar.gz is VSCodium\'s remote '

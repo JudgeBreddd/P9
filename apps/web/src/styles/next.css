@@ -1,0 +1,245 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../solid-glass.css";
+
+/* Override Solid Glass's Geist font tokens with P9's installed Inter and JetBrains Mono packages. */
+@theme inline {
+  --font-heading: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
+.dark {
+  --bg-void: #000000;
+  --bg-shell: #0c0d10;
+  --bg-card: #12141a;
+  --bg-elevated: #161921;
+  --bg-ctrl: #1b1f29;
+
+  --line-subtle: #1c2029;
+  --line-ctrl: #292e3b;
+  --line-rest: #2e3a54;
+  --accent-starlight: #8ca6ec;
+  --accent-tint: #141a29;
+
+  --ink-pure: #f4f5f7;
+  --ink-1: #f2f4f8;
+  --ink-2: #9aa2b2;
+  --ink-3: #667085;
+  --ink-dark: #000000;
+
+  --status-green: #34d399;
+  --status-amber: #fbbf24;
+  --status-amber-bg: #231b0e;
+  --status-amber-line: #5a4319;
+  --status-red: #f87171;
+  --status-red-bg: #241215;
+  --status-red-line: #5a242b;
+
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --background: var(--bg-void);
+  --foreground: var(--ink-1);
+
+  --panel: var(--bg-shell);
+  --card: var(--bg-card);
+  --card-foreground: var(--ink-1);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--ink-1);
+
+  --primary: var(--ink-pure);
+  --primary-foreground: var(--ink-dark);
+  --secondary: var(--bg-ctrl);
+  --secondary-foreground: var(--ink-1);
+  --muted: var(--bg-ctrl);
+  --muted-foreground: var(--ink-2);
+  --accent: var(--accent-tint);
+  --accent-foreground: var(--ink-1);
+  --destructive: var(--status-red);
+  --border: var(--line-subtle);
+  --input: var(--line-ctrl);
+  --ring: var(--accent-starlight);
+
+  --glass-rim: var(--line-rest);
+  --glass-inner: rgba(140, 166, 236, 0.05);
+  --glass-edge: var(--line-subtle);
+  --popover-edge: var(--line-rest);
+  --glass-control: var(--bg-ctrl);
+  --glass-control-rim: var(--line-ctrl);
+  --glass-state: var(--accent-tint);
+  --glass-state-rim: var(--line-rest);
+  --glass-state-edge: var(--line-ctrl);
+  --glass-state-armed: var(--accent-starlight);
+  --hover: var(--accent-tint);
+  --hover-faint: rgba(20, 26, 41, 0.55);
+  --field: var(--bg-card);
+  --field-rim: var(--line-ctrl);
+  --field-edge: var(--line-subtle);
+  --focus-line: var(--accent-starlight);
+
+  --brand: var(--accent-starlight);
+  --brand-foreground: var(--ink-dark);
+  --brand-muted: var(--accent-tint);
+  --link: var(--accent-starlight);
+
+  --status-running: var(--ink-3);
+  --status-done: var(--accent-starlight);
+  --success: var(--status-green);
+  --status-interrupted: var(--status-amber);
+
+  --sidebar: var(--bg-shell);
+  --sidebar-foreground: var(--ink-1);
+  --sidebar-primary: var(--ink-pure);
+  --sidebar-primary-foreground: var(--ink-dark);
+  --sidebar-accent: var(--accent-tint);
+  --sidebar-accent-foreground: var(--ink-1);
+  --sidebar-border: var(--line-subtle);
+  --sidebar-ring: var(--accent-starlight);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--background);
+}
+
+/* Shared translucent pill scrollbar with no track. */
+.next-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(242, 244, 248, 0.2) transparent;
+}
+
+.next-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.next-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.next-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(242, 244, 248, 0.2);
+  border-radius: 9999px;
+}
+
+.next-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(242, 244, 248, 0.34);
+}
+
+/* Sidebar scrollbar stays hidden until hovered or actively scrolling. */
+.next-scroll-hover {
+  scrollbar-color: transparent transparent;
+}
+
+.next-scroll-hover:hover,
+.next-scroll-hover[data-scrolling="true"] {
+  scrollbar-color: rgba(242, 244, 248, 0.2) transparent;
+}
+
+.next-scroll-hover::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+.next-scroll-hover:hover::-webkit-scrollbar-thumb,
+.next-scroll-hover[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  background-color: rgba(242, 244, 248, 0.2);
+}
+
+/* Reserve symmetrical scrollbar gutters so appearing scrollbars never shift centered chat text. */
+.next-gutter-stable {
+  scrollbar-gutter: stable both-edges;
+}
+
+/* Shared gradient fade utilities instead of hard clip edges. */
+.next-fade-edge-t {
+  background: linear-gradient(
+    to bottom,
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.78) 32%,
+    transparent 100%
+  );
+}
+
+.next-fade-edge-b {
+  background: linear-gradient(
+    to top,
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.68) 36%,
+    transparent 100%
+  );
+}
+
+.next-fade-edge-l::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: -32px;
+  width: 32px;
+  pointer-events: none;
+  background: linear-gradient(
+    to left,
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.7) 40%,
+    transparent 100%
+  );
+}
+
+.next-fade-b {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    black 0,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+/* Reading column: no transition by default (sidebar drags write geometry every frame);
+   width animates only while a right panel opens or closes. */
+.next-col {
+  transition: none;
+}
+
+.next-col[data-col-anim="on"] {
+  transition: width 200ms ease-out;
+}
+
+/* Align Usage & Macros panel title with the padded card content below it. */
+[data-slot="macros-panel"] [data-slot="panel-header"] h2 {
+  padding-top: 4px;
+  padding-left: 8px;
+}
+
+/* Slightly taller composer than Solid Glass's default single-row height without editing components/ui/composer.tsx. */
+.next-composer-tall [data-slot="composer"] {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-color: var(--accent-starlight);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+.next-composer-tall [data-slot="composer"] textarea {
+  min-height: 3.25rem;
+}
+
+/* While running, the composer's stop button becomes a round red stop button. */
+[data-slot="composer"] button[aria-label="Stop"] {
+  border-radius: 9999px;
+  background-color: var(--destructive);
+  color: var(--ink-pure);
+}
+
+[data-slot="composer"] button[aria-label="Stop"]:hover {
+  background-color: color-mix(in srgb, var(--destructive) 85%, white);
+  color: var(--ink-pure);
+}

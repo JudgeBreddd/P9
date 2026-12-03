@@ -287,6 +287,38 @@ const connection = acp.connectAgent(stream, {
       await say('edited:' + links.map((link) => link.name + '=' + link.uri).join(','));
       return { stopReason: 'end_turn' };
     }
+    // A model that streams its thinking a token at a time: n one-token thought chunks over a few seconds, then a short reply.
+    const flood = /^flood (\d+)$/.exec(text);
+    if (flood) {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      for (let i = 0; i < Number(flood[1]); i++) { await think('t' + i + ' '); if (i % 10 === 9) await new Promise((resolve) => setTimeout(resolve, 5)); }
+      await say('flood done');
+      return { stopReason: 'end_turn' };
+    }
+    // Text chunks with a tool call between them, all at once: each run must stay on its own side of the call.
+    if (text === 'chunks around tool') {
+      const think = (piece) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: piece } } });
+      await think('a'); await think('b');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'between', title: 'Between', kind: 'execute', status: 'completed' } });
+      await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
+      return { stopReason: 'end_turn' };
+    }
+    // n tool calls at once, each its own event (none merge): a window that is held back falls a full page behind.
+    const tools = /^tool flood (\d+)$/.exec(text);
+    if (tools) {
+      for (let i = 0; i < Number(tools[1]); i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool' + i, title: 'Tool ' + i, kind: 'read', status: 'completed' } });
+      await say('tools done');
+      return { stopReason: 'end_turn' };
+    }
+    // A quoted "Warning:" line split across two pieces, then two long pieces of one reply (24,000 characters in all).
+    if (text === 'split warning and long') {
+      await say('Warn'); await say('ing: disk is low\n\n'); await say('fine');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'apart', title: 'Apart', kind: 'read', status: 'completed' } });
+      await say('a'.repeat(12000)); await say('b'.repeat(12000));
+      return { stopReason: 'end_turn' };
+    }
+    // A lowercase "warning: " line split across two pieces: the join must not make text the preview reads as a warning.
+    if (text === 'split lowercase warning') { await say('warn'); await say('ing: disk is low'); return { stopReason: 'end_turn' }; }
     // codex-acp 2.1.1 to a client that takes no notices: its warnings arrive as whole reply chunks, then the reply.
     if (text === 'codex warning') {
       await say('Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed\n\n');
