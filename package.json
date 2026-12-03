@@ -22,7 +22,7 @@
     "quick": "pnpm -s check && node scripts/licenses.mjs && node scripts/scan.mjs && node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs",
     "start": "node apps/server/main.mjs",
     "teh": "node scripts/teh.mjs",
-    "build": "astro build --root apps/web && node scripts/frame-runtimes.mjs && vite build --config apps/dev/vite.config.mjs",
+    "build": "node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs && astro build --root apps/web && node scripts/frame-runtimes.mjs && vite build --config apps/dev/vite.config.mjs",
     "check": "astro check --root apps/web",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron apps/desktop/start.cjs",
     "gate:4": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase4",

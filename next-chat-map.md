@@ -15,7 +15,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Brand mark + `Event Horizon` | `#brandBtn` (`shell.html`) | Brand mark + title | `next/NextApp.tsx` |
 | Segmented `Chat \| Dev \| Mission` switcher | `#rChat`, `#rDev`, `#rMission` (`shell.html`) | `FocusSwitcher` (composed from `Button`) | `components/ui/focus-switcher.tsx` (P9 composed, pinned) |
 | Universal search input (`Ctrl K`) | `#rCmd`, `#stripSearch`, `#navQ` (`shell.html`) | `Input` + `Kbd` (replaces redundant sidebar filter input) | `components/ui/input.tsx`, `components/ui/kbd.tsx` |
-| Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | `ServerPicker` (composed from `DropdownMenu`, `Button`), **moved** from the top bar into the Workspace card (round 6) | `components/ui/server-picker.tsx` (P9 composed, pinned) |
+| Compact server / machine picker (`home-server` / `Local`) | `#serverBadge`, `#serverPop` (`shell.html`) | **Removed** from the top bar (round 6). The Workspace card shows the machine as a label with its status; the `ServerPicker` dropdown (composed from `DropdownMenu`, `Button`) is kept unused until machine switching wires in Part 2 | `components/ui/server-picker.tsx` (P9 composed, pinned) |
 | Quiet right-panel toggle icon group (Files, Artifacts, Tasks, Workspace, Macros) | `#files`, `openChatFiles`, `openArtifact` (`chat-view.mjs`) | Grouped `Button` (`ghost`/`secondary`, `icon-xs`) | `components/ui/button.tsx` |
 | Active sessions count (`2 active` pill) | `#agentInd`, `#rBots` (`shell.html`) | **Replaced** by the **Working** group count at the top of the sidebar | `components/ui/sidebar-nav.tsx` |
 | Settings button | `#setBtn` (`shell.html`) | **Moved** from top bar into compact sidebar icon footer | `components/ui/sidebar-nav.tsx` (`SidebarFooter`) |
@@ -70,8 +70,9 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 
 | Change | Where |
 |---|---|
-| Top-bar panel pills and server picker **removed**; one `Toggle side cards` icon shows/hides the right stack (Usage & Macros + Workspace, both open by default) | `next/NextApp.tsx` header |
+| Top-bar panel pills and server picker **removed** (machine label stays on the Workspace card); one `Toggle side cards` icon shows/hides the right stack (Usage & Macros + Workspace, both open by default) | `next/NextApp.tsx` header |
 | Files opens from the Workspace folder button; Artifacts from the Macros card; the Tasks panel is **replaced** by the Workspace card's background-tasks row (1 = row, 2+ = accordion, 0 = hidden, per-task stop) | `components/ui/workspace-panel.tsx` |
 | Project scripts list is an accordion, open by default | `components/ui/workspace-panel.tsx` |
 | Breadcrumb left-aligned at the chat edge, padded clear of the right stack | `next/NextApp.tsx` `renderChatStage` |
 | Model chip moved from the composer footer into the composer (`trailing` slot, before send); `ComposerFooter` dropped | `components/ui/composer.tsx` (now `p9/composed/composer`) |
+| Review r1 fixes: side cards become a Dialog drawer when the chat cannot keep 300px beside them (any width); Attach opens it; drafts and chips kept per chat; sidebar width saved from the outer panel on user resize only; favorite star is a keyboard button; Ctrl/Cmd+K focuses search | `next/NextApp.tsx`, `components/ui/model-menu.tsx` |

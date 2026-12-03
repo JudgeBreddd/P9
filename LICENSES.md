@@ -42,7 +42,7 @@ every theme offered, Command Center, Gods and Aphrodite packs added, and local f
 Vendored Solid Glass: MIT, from
 [deeplethe/solid-glass](https://github.com/deeplethe/solid-glass/tree/6e8903e494a15491ceda38fafea5056c95a74d44)
 main commit **6e8903e494a15491ceda38fafea5056c95a74d44**, installed via the shadcn CLI (Base UI `base-nova` style) for the `/next` page.
-`solid-glass-source.json` records upstream sources and sha256 hashes for every installed component and stylesheet.
+`solid-glass-source.json` records upstream sources and sha256 hashes for every installed component and stylesheet. MIT text is in [third-party/SOLID-GLASS-LICENSE.md](third-party/SOLID-GLASS-LICENSE.md).
 
 Space Grotesk, Inter, JetBrains Mono, Fraunces, Orbitron, Cinzel, Pixelify Sans, Outfit, Chakra Petch and
 Press Start 2P: pinned @fontsource and @fontsource-variable packages (5.3.0), OFL-1.1. Original notices remain in their installed packages. The app

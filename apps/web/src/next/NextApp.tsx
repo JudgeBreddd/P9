@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import {
   Composer,
 } from "@/components/ui/composer"
@@ -144,6 +145,9 @@ export default function NextApp() {
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const [sidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | "right" | null>(null)
+  // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
+  const [stackFits, setStackFits] = React.useState(true)
+  const floatStack = isDesktop && stackFits
 
   const [searchQuery, setSearchQuery] = React.useState("")
   const [fileQuery, setFileQuery] = React.useState("")
@@ -158,10 +162,25 @@ export default function NextApp() {
   const [showWorkspace, setShowWorkspace] = React.useState(true)
 
   // Composer state
-  const [draft, setDraft] = React.useState("")
-  const [chips, setChips] = React.useState<string[]>(["plan.md · L14-19", "#655 · beta.21"])
+  // Composer state, kept per chat so an unsent draft never follows the user into another chat
+  const [drafts, setDrafts] = React.useState<Record<string, { text: string; chips: string[] }>>(() => ({
+    [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
+  }))
 
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const userResizeRef = React.useRef(false)
+  const searchRef = React.useRef<HTMLInputElement>(null)
+  // Ctrl/Cmd+K focuses search (files, macros and commands join it in Part 2)
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
   const chatMainRef = React.useRef<HTMLElement>(null)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
@@ -173,6 +192,13 @@ export default function NextApp() {
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   const hasRightPanel = showMacros || showFiles || showArtifacts || showWorkspace
+  const activeId = activeChat?.id ?? ""
+  const draft = drafts[activeId]?.text ?? ""
+  const chips = drafts[activeId]?.chips ?? []
+  const patchDraft = (fn: (d: { text: string; chips: string[] }) => { text: string; chips: string[] }) =>
+    setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
+  const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
 
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
@@ -182,7 +208,7 @@ export default function NextApp() {
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
   const hasRightPanelRef = React.useRef(hasRightPanel)
-  hasRightPanelRef.current = hasRightPanel
+  hasRightPanelRef.current = hasRightPanel && floatStack
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
@@ -191,6 +217,8 @@ export default function NextApp() {
     )
     const rect = el.getBoundingClientRect()
     const vw = window.innerWidth
+    // 300px reading minimum + 2x32 padding + 320px card column
+    setStackFits(rect.width >= 684)
     if (vw < 768) {
       for (const c of cols) {
         c.style.width = ""
@@ -236,7 +264,7 @@ export default function NextApp() {
       ro.disconnect()
       window.removeEventListener("resize", computeSteadyColumn)
     }
-  }, [computeSteadyColumn, isDesktop, snap.focus, page])
+  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page])
 
   // Panel open/close: the only time the column width animates.
   const firstPanelRun = React.useRef(true)
@@ -533,7 +561,7 @@ export default function NextApp() {
           <div
             data-slot="breadcrumb-column"
             className="flex w-full min-w-0 items-center justify-between gap-3"
-            style={isDesktop && hasRightPanel ? { paddingRight: 300 } : undefined}
+            style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}
           >
             <div className="flex min-w-0 items-center gap-2.5">
               {!isDesktop && (
@@ -763,7 +791,10 @@ export default function NextApp() {
                     variant="ghost"
                     size="icon-xs"
                     aria-label="Attach file"
-                    onClick={() => setShowFiles(true)}
+                    onClick={() => {
+                      setShowFiles(true)
+                      if (!floatStack) setMobileDrawer("right")
+                    }}
                     className="size-7 text-muted-foreground hover:text-foreground"
                   >
                     <PaperclipIcon className="size-3.5" />
@@ -777,7 +808,7 @@ export default function NextApp() {
       </main>
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
-      {isDesktop && hasRightPanel && (
+      {floatStack && hasRightPanel && (
         <aside
           data-slot="right-panel-column"
           aria-label="Workspace panels"
@@ -819,8 +850,9 @@ export default function NextApp() {
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search chats, files, macros, commands..."
-            aria-label="Search workspace"
+            ref={searchRef}
+            placeholder="Search chats and projects..."
+            aria-label="Search chats"
             className="h-8 rounded-lg border-border bg-panel pr-14 pl-8 text-[12px] placeholder:text-muted-foreground/75"
           />
           <Kbd className="pointer-events-none absolute right-2 bg-secondary px-1.5 text-[10.5px]">
@@ -834,8 +866,14 @@ export default function NextApp() {
           variant="ghost"
           size="icon-sm"
           aria-label="Toggle side cards"
-          aria-pressed={showMacros || showWorkspace}
+          aria-pressed={floatStack ? showMacros || showWorkspace : mobileDrawer === "right"}
           onClick={() => {
+            if (!floatStack) {
+              setShowMacros(true)
+              setShowWorkspace(true)
+              setMobileDrawer((d) => (d === "right" ? null : "right"))
+              return
+            }
             const next = !(showMacros || showWorkspace)
             setShowMacros(next)
             setShowWorkspace(next)
@@ -852,8 +890,13 @@ export default function NextApp() {
           <ResizablePanelGroup
             orientation="horizontal"
             onLayoutChanged={() => {
-              const rect = sidebarElRef.current?.getBoundingClientRect()
-              if (rect && rect.width > 0) writeSavedSidebarWidth(rect.width)
+              // Save the whole panel (not the inner card) and only after the user moved the handle, so reloads never shrink it.
+              if (userResizeRef.current) {
+                userResizeRef.current = false
+                const panel = sidebarElRef.current?.closest('[data-slot="resizable-panel"]')
+                const w = panel?.getBoundingClientRect().width
+                if (w && w > 0) writeSavedSidebarWidth(w)
+              }
               computeSteadyColumn()
             }}
             className="h-full w-full"
@@ -870,6 +913,8 @@ export default function NextApp() {
             <ResizableHandle
               withHandle
               aria-label="Resize sidebar"
+              onPointerDown={() => { userResizeRef.current = true }}
+              onKeyDown={() => { userResizeRef.current = true }}
               className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
             />
             <ResizablePanel id="next-main" minSize={420} className="h-full min-w-0">
@@ -879,38 +924,30 @@ export default function NextApp() {
         ) : (
           <>
             {renderChatStage()}
-            {mobileDrawer && (
-              <div className="fixed inset-0 z-40 flex bg-black/70 backdrop-blur-xs">
-                {mobileDrawer === "nav" && (
-                  <div className="flex h-full w-[min(86vw,320px)] flex-col p-3">
-                    {renderSidebarContent()}
-                  </div>
-                )}
-                <div
-                  className="flex-1"
-                  onClick={() => setMobileDrawer(null)}
-                  aria-hidden="true"
-                />
-                {mobileDrawer === "right" && (
-                  <div className="next-scroll flex h-full w-[min(88vw,320px)] flex-col gap-2 overflow-y-auto p-3">
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-xs"
-                        aria-label="Close panels"
-                        onClick={() => setMobileDrawer(null)}
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    </div>
-                    {renderRightStack()}
-                  </div>
-                )}
-              </div>
-            )}
           </>
         )}
+        <Dialog open={mobileDrawer !== null} onOpenChange={(open) => { if (!open) setMobileDrawer(null) }}>
+          <DialogContent
+            showCloseButton={false}
+            aria-label={mobileDrawer === "nav" ? "Chats" : "Workspace panels"}
+            className={cn(
+              "top-0 h-full max-h-none translate-x-0 translate-y-0 content-start gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
+              mobileDrawer === "nav" ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)]"
+            )}
+          >
+            {mobileDrawer === "nav" && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}
+            {mobileDrawer === "right" && (
+              <>
+                <div className="flex justify-end">
+                  <Button type="button" variant="outline" size="icon-xs" aria-label="Close panels" onClick={() => setMobileDrawer(null)}>
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </div>
+                {renderRightStack()}
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
     </TooltipProvider>

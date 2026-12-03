@@ -101,11 +101,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('[data-slot="project-switcher-trigger"]');
   await page.waitForTimeout(150);
   assert.equal(await page.locator('[data-slot="project-switcher-popover"]').isVisible(), true, 'project switcher popover must open');
-  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'LaunchBay' }).click();
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'Dockyard' }).click();
   await page.waitForTimeout(150);
-  assert.match((await page.locator('[data-slot="project-switcher-trigger"]').textContent()) || '', /LaunchBay/);
-  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '0', 'LaunchBay has 0 working chats');
-  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '2', 'LaunchBay has 2 settled chats');
+  assert.match((await page.locator('[data-slot="project-switcher-trigger"]').textContent()) || '', /Dockyard/);
+  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '0', 'Dockyard has 0 working chats');
+  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '2', 'Dockyard has 2 settled chats');
 
   // Switch back to All projects
   await page.click('[data-slot="project-switcher-trigger"]');
@@ -401,4 +401,89 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
 
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
   await context.close();
+});
+
+// Review round 1 on #683: one test per blocking finding (each failed before its fix).
+async function openNext(t, viewport) {
+  const port = await startStaticDist(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  return { page, context };
+}
+
+test('review #683 r1 #6: at 900px the side cards never cover the reading or composer column', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 900, height: 800 });
+  const hit = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-slot="right-panel-column"] [data-slot="panel"]')].map((el) => el.getBoundingClientRect());
+    const cols = ['thread-column', 'dock-column'].map((s) => document.querySelector(`[data-slot="${s}"]`)?.getBoundingClientRect()).filter(Boolean);
+    return cards.some((p) => cols.some((c) => Math.min(c.right, p.right) - Math.max(c.left, p.left) > 1 && Math.min(c.bottom, p.bottom) - Math.max(c.top, p.top) > 1));
+  });
+  assert.equal(hit, false, 'floating cards overlap the chat at 900px');
+  // The cards are still reachable, as a drawer
+  await page.click('button[aria-label="Toggle side cards"]');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[role="dialog"] [data-slot="workspace-panel"]').isVisible(), true, 'side cards open as a drawer at 900px');
+});
+
+test('review #683 r1 #7: Attach file on a phone shows the file list', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Attach file"]');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[data-slot="files-panel"]').isVisible(), true, 'file list must show after Attach file at 390px');
+});
+
+test('review #683 r1 #8: an unsent draft and its chips stay with their own chat', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const box = page.locator('textarea[aria-label="Message composer"]');
+  await box.fill('draft for coordinator');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await box.inputValue(), '', 'draft must not follow into another chat');
+  assert.equal(await page.locator('[data-slot="composer"] [data-slot="tag"]').count(), 0, 'chips must not follow into another chat');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await box.inputValue(), 'draft for coordinator', 'draft comes back with its chat');
+});
+
+test('review #683 r1 #9: sidebar width holds across reloads', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const widths = [];
+  for (let i = 0; i < 3; i++) {
+    widths.push((await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(300);
+  }
+  widths.push((await page.locator('[data-slot="next-sidebar-surface"]').boundingBox()).width);
+  assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `sidebar width drifts across reloads: ${widths.join(', ')}`);
+});
+
+test('review #683 r1 #10: phone drawer traps focus and closes on Escape', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open workspace panels"]');
+  await page.waitForTimeout(250);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), true, 'Tab must stay inside the drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+});
+
+test('review #683 r1 #11: a model can be favorited from the keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.click('[data-slot="model-menu-trigger"]');
+  await page.waitForTimeout(200);
+  const star = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"] button[aria-label^="Unfavorite "]').first();
+  const label = await star.getAttribute('aria-label');
+  const triggerBefore = await page.locator('[data-slot="model-menu-trigger"]').textContent();
+  await star.focus();
+  assert.equal(await star.evaluate((el) => el === document.activeElement), true, 'favorite star must take keyboard focus');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator(`[aria-label="${label}"]`).count(), 0, 'Enter toggles the favorite off');
+  assert.equal(await page.locator('[data-slot="model-menu-popover"]').count(), 1, 'Enter on the star must not also choose the model and close the menu');
+  assert.equal(await page.locator('[data-slot="model-menu-trigger"]').textContent(), triggerBefore, 'model choice unchanged');
 });

@@ -241,11 +241,18 @@ export function ModelMenu({
                           isCurrent && "bg-accent/80 font-medium text-foreground"
                         )}
                       >
-                        <span
-                          role="button"
-                          tabIndex={-1}
+                        <button
+                          type="button"
                           aria-label={m.favorite ? `Unfavorite ${m.name}` : `Favorite ${m.name}`}
+                          aria-pressed={Boolean(m.favorite)}
                           onClick={(e) => {
+                            e.stopPropagation()
+                            onToggleFavorite(m.id)
+                          }}
+                          onKeyDown={(e) => {
+                            // Keep Enter/Space on the star from also choosing the model
+                            if (e.key !== "Enter" && e.key !== " ") return
+                            e.preventDefault()
                             e.stopPropagation()
                             onToggleFavorite(m.id)
                           }}
@@ -255,7 +262,7 @@ export function ModelMenu({
                           )}
                         >
                           <StarIcon className={cn("size-3", m.favorite && "fill-current")} />
-                        </span>
+                        </button>
                         <span className="min-w-0 flex-1 truncate">{m.name}</span>
                         <CommandShortcut className="font-mono text-[10.5px] text-muted-foreground">
                           {m.shortcut}
