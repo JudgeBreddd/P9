@@ -803,10 +803,15 @@ test('worker-account: credential identity, mid-initialize switch, hit-only edite
   // Give profKeyless the same key as the polled OpenRouter profile and confirm stopped chat picks up the plan.
   assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-1' })).status, 200);
   assert.equal((await listChats()).find((c) => c.id === chatKeyless)?.plan, 'openrouter', 'keyed stopped chat matching polled key reports pool');
-  // A key from a command is unknown until launch: the stopped chat claims no plan.
-  assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], command: 'echo tok-or-1' })).status, 200);
+  // A key from a command is unknown until launch: with no saved OpenRouter key at all, the stopped chat still claims no plan.
+  const orProfile = (id, name, secret) => call('/profiles', 'POST', { id, name, baseUrl: 'https://openrouter.ai/api', models: ['m1'], ...secret });
+  assert.equal((await orProfile(profA.id, 'Switched', { command: 'echo tok-or-1' })).status, 200);
+  assert.equal((await orProfile(profOr2.id, 'OpenRouter Two', { command: 'echo tok-or-2' })).status, 200);
+  assert.equal((await orProfile(profKeyless.id, 'OpenRouter Keyless', { command: 'echo tok-or-1' })).status, 200);
   assert.equal((await listChats()).find((c) => c.id === chatKeyless)?.plan, null, 'stopped chat on a command profile gets plan null');
-  assert.equal((await call('/profiles', 'POST', { id: profKeyless.id, name: 'OpenRouter Keyless', baseUrl: 'https://openrouter.ai/api', models: ['m1'], key: 'tok-or-1' })).status, 200);
+  assert.equal((await orProfile(profA.id, 'Switched', { key: 'tok-or-1' })).status, 200);
+  assert.equal((await orProfile(profOr2.id, 'OpenRouter Two', { key: 'tok-or-2' })).status, 200);
+  assert.equal((await orProfile(profKeyless.id, 'OpenRouter Keyless', { key: 'tok-or-1' })).status, 200);
 
   // Prime /usage/plan with non-429 loopback fixtures and verify no hits exist yet, and no Ollama poll runs after edit-away.
   let planBefore;
@@ -842,6 +847,8 @@ test('worker-account: credential identity, mid-initialize switch, hit-only edite
   assert.equal(planAfterOr2.providers?.openrouter?.lastLimitHit ?? null, null, 'second OpenRouter key hit never attaches to polled first-key row');
   assert.equal(planAfterOr2.providers?.openrouter?.sevenDay?.usedPercent, 20, 'polled OpenRouter row stays on first key balance');
 
+  // Drop the local Ollama profile so no Ollama profile is left at all: only the live session keeps the row.
+  assert.equal((await call(`/profiles/${profLocal.id}`, 'DELETE')).status, 200);
   // chatA (live Ollama session whose profile was edited away) hits Claude-shaped rate_limit: hit-only row stays visible without polling Ollama.
   assert.equal((await call(`/chat/${chatA}/prompt`, 'POST', { text: 'rate-limit' })).status, 202);
   let planAfterA;

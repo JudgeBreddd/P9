@@ -291,7 +291,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           const reason = originProfiles.some((p) => p.secret === 'command')
             ? 'key comes from a command; read at chat start only'
             : account.noKeyReason;
-          if (!closed && !entry.stopped) known.set(account.id, { kind: 'notReported', reason, at: now() });
+          if (!closed && !entry.stopped) known.set(account.id, { kind: 'notReported', reason, at: now(), keyHash: null });
           return { notReported: true, reason };
         }
         const reqAc = new AbortController();
@@ -302,13 +302,13 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
           known.set(account.id, result.windows
             ? { kind: 'ok', windows: result.windows, at: now(), keyHash: credentialHash(key) }
-            : { kind: 'notReported', reason: result.reason ?? 'not reported', at: now() });
+            : { kind: 'notReported', reason: result.reason ?? 'not reported', at: now(), keyHash: credentialHash(key) });
           return result;
         } catch (err) {
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
           if (err?.httpStatus === 429) onLimitHit(hitKeyOf(account.id, credentialHash(key)));
           const cat = categorizeError(err);
-          known.set(account.id, { kind: 'notReported', reason: cat, at: now() });
+          known.set(account.id, { kind: 'notReported', reason: cat, at: now(), keyHash: credentialHash(key) });
           throw makeError(cat);
         } finally {
           if (entry.reqAc === reqAc) entry.reqAc = null;
@@ -339,12 +339,13 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           const entry = ensureEntry(account);
           if (entry) { if (look) entry.poll.look(); else entry.poll.peek(); }
         }
-        const latest = known.get(account.id);
+        // An outcome counts only for the key it was read with: after a key change the row waits for the new key's poll.
+        const read = known.get(account.id);
+        const latest = read && read.keyHash === polledKeyHash(account.id, allProfiles, savedKey) ? read : null;
         const kHash = rowKeyHash(account.id, allProfiles, liveList);
         const hitKey = kHash ? hitKeyOf(account.id, kHash) : null;
         const hit = hitKey && Number.isFinite(hits[hitKey]) ? hits[hitKey] : null;
-        // A reading counts only for the key it was read with: after a key change the row waits for the new key's poll.
-        if (latest?.kind === 'ok' && latest.keyHash === polledKeyHash(account.id, allProfiles, savedKey)) {
+        if (latest?.kind === 'ok') {
           out[account.id] = {
             name: account.name,
             ...latest.windows,
