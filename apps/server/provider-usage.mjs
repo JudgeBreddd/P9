@@ -33,6 +33,11 @@ function windowMinsFor(interval, now = Date.now()) {
   }
   return null;
 }
+export function spentLabel(spentUsd, at = Date.now()) {
+  const d = new Date(at);
+  const day = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  return '$' + spentUsd.week.toFixed(2) + ' week of ' + day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7)) + ' (UTC) · $' + spentUsd.month.toFixed(2) + ' month of ' + day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) + ' (UTC)';
+}
 
 function parseUrl(raw) {
   try { return new URL(raw); } catch { return null; }
@@ -238,7 +243,7 @@ export function notReportedRow(account, { reason = 'not reported', lastLimitHit 
     stale: false,
     pool: account.pool,
     sharedWith: [],
-    ...(spentUsd && { spentUsd }),
+    ...(spentUsd && { spentUsd, spent: spentLabel(spentUsd, now) }),
     profiles,
   };
 }
@@ -351,7 +356,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           out[account.id] = {
             name: account.name,
             ...latest.windows,
-            ...(latest.spentUsd && { spentUsd: latest.spentUsd }),
+            ...(latest.spentUsd && { spentUsd: latest.spentUsd, spent: spentLabel(latest.spentUsd, latest.at) }),
             asOf: latest.at,
             stale: !(t - latest.at <= account.staleMs),
             pool: account.pool,

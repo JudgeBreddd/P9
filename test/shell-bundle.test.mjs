@@ -39,7 +39,8 @@ const dist = path.join(root, 'apps/web/dist');
 // button too (+187 on 475014; the lead's ask).
 // 475319: an archived project's refused create named in words, in the shared chatFailed (+118 on 475201).
 // 475600: the chat event rebuild moved into chat-events.mjs, shared with /next; the window's hooks object costs +281.
-const BUDGET = 475600;
+// 475723: O337 shows the spent dollars on the shell's usage rows (limitLine's spent field, chat-view and Mission's Usage list): +123.
+const BUDGET = 475723;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

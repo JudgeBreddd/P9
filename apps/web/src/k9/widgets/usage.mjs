@@ -12,9 +12,9 @@ function collectStates(u, now = Date.now()) {
   for (const l of limitLines(u.limits ?? {}, NAMES, now)) {
     const v = u.limits?.[l.id];
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    if (l.spent) spent.push(l);
     if (v.notReported) { notReported.push(l); continue; }
     if (l.stale) { stale.push(l); continue; }
-    if (l.spent) spent.push(l);
     for (const [w, label] of WINDOWS) {
       const st = windowState(v[w], now);
       if (!st) continue;
@@ -45,7 +45,7 @@ export const usageHtml = (u, now = Date.now()) => {
     ...resets.map((r) => `<p class="k9-note"><b>${esc(r.label)}</b>: ${esc(r.word)}</p>`),
     ...spent.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.spent)}</p>`),
     ...stale.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b> (stale): ${esc(l.text)}</p>`),
-    ...notReported.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.text)}${l.spent ? ' · ' + esc(l.spent) : ''}</p>`),
+    ...notReported.map((l) => `<p class="k9-note"><b>${esc(l.name)}</b>: ${esc(l.text)}</p>`),
   ].join('');
   const empty = !rings.length && !notes ? '<p class="k9-note">No plan limits recorded yet.</p>' : '';
   const tokens = u.state !== 'unavailable' && Number.isFinite(t.outputTokens)

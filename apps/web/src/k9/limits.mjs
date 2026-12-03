@@ -14,14 +14,7 @@ export const limitLine = (name, limits, now = Date.now(), signedOut = false, sha
   if (signedOut) return { name: labelName, text: labelName + ' not logged in', stale: true };
   if (!limits) return { name: labelName, text: 'no plan limits recorded yet', stale: true };
   const when = at => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  const since = Number.isFinite(limits.asOf) ? limits.asOf : now;
-  const clock = new Date(now);
-  const lastMonday = Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate() - (clock.getUTCDay() + 6) % 7);
-  const monthStart = Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), 1);
-  const spent = limits.spentUsd ? [
-    since >= lastMonday && '$' + limits.spentUsd.week.toFixed(2) + ' this week (UTC)',
-    since >= monthStart && '$' + limits.spentUsd.month.toFixed(2) + ' this month (UTC)',
-  ].filter(Boolean).join(' · ') : '';
+  const spent = limits.spent || '';
   if (limits.notReported) {
     const why = limits.reason && limits.reason !== 'not reported' ? ' (' + limits.reason + ')' : '';
     const hit = Number.isFinite(limits.lastLimitHit) ? 'last limit hit ' + when(limits.lastLimitHit) : 'no limit hit recorded';
