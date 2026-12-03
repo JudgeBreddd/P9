@@ -892,9 +892,10 @@ test('O109-repeat-visible: a resent message says on its row that it may be a rep
   assert.deepEqual(Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, says(v)])),
     { 'plain one': false, 'resent one': true, 'said no': false, 'steered resend': true, 'note resend': true }, JSON.stringify(seen));
   assert.ok(seen['note resend'].startsWith('Note from'), 'the note keeps its own heading: ' + seen['note resend']);
-  // One heading line (.who is flex): the label is in the heading's own text, not an item of its own with a gap before it.
+  // One heading line (.who is flex): speaker, time and label share its one item, so the label has no gap of its own before it.
   assert.equal(await row('resent one').locator('.who[data-repeat]').count(), 1);
-  assert.equal(await row('resent one').locator('.who > *').count(), 0, 'the label is a separate flex item');
+  assert.equal(await row('resent one').locator('.who > *').count(), 1, 'the label is a separate flex item');
+  assert.ok(says(await row('resent one').locator('.who > *').innerText()), 'the label sits in the heading\'s one item');
   assert.ok(!(await row('resent one').innerText()).includes('[P9:'), 'the agent\'s label text is not drawn into the message');
   await shot(page, 'o109-repeat-visible');
   assert.deepEqual(errors, []);
