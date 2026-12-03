@@ -1026,7 +1026,7 @@ test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approva
   const running = tool('run_macro', { id: added.macro.id });
   const asked = await until(instance, (event) => event.conversation === conversation && event.type === 'approval', cursor);
   const title = asked.hit.data.toolCall.title;
-  assert.match(title, /^P9 macros: run "Check" from the project "Site" in this chat's folder\.\nCommand: /);
+  assert.match(title, /^P9 macros: run "Check" from the project "Site" in the folder "[^"]+"\.\nCommand: /);
   assert.ok(command.length > 2500 && title.includes('\nCommand: ' + JSON.stringify(command) + '\n'), 'the whole command: ' + title.slice(-120));
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await running).error, 'not-allowed');

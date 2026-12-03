@@ -5,7 +5,7 @@
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
-import { MACRO_TOOLS, createMacroTools } from './macro-tools.mjs';
+import { MACRO_TOOLS, createMacroTools, quote } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -628,7 +628,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const refused = (args ?? []).map((arg, index) => argRefusal(item, arg, index)).find(Boolean);
     if (refused) return { error: 'request-refused', reason: refused };
     const argv = (entry) => argvFor(entry, args ?? [], settings.scripts_root ?? workspace);
-    const shown = argv(item).map((part) => JSON.stringify(part)).join(' ');
+    const shown = argv(item).map(quote).join(' ');
     // The user approves exactly what this shows, so it is never cut: a command too long to read is refused instead.
     const title = 'P9 Mission Control: run ' + id + ' (' + item.title + '): ' + shown;
     if (title.length > 5000) return { error: 'request-refused', reason: 'the command is too long to show the user in full; run it from Mission Control' };
@@ -676,7 +676,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(name, 120) || !string(hash, 64) || !string(answer)) return { error: 'request-refused' };
     need();
-    const title = 'P9 Mission Control: answer the needs-you item ' + name + ' with ' + JSON.stringify(answer); // never cut: the answer is at most 4,000 characters
+    const title = 'P9 Mission Control: answer the needs-you item ' + name + ' with ' + quote(answer); // never cut: the answer is at most 4,000 characters
     if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     const { status: code, diskContent, content, conflict, ...result } = await currentMission().answer({ name, hash, answer });
     return result.kind === 'saved' ? { action: 'answered', name, hash: result.hash } : result.kind === 'conflict' ? { error: result.reason, name, diskHash: result.diskHash }

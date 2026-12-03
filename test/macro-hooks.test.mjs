@@ -218,7 +218,8 @@ test('test 8: an approval removed while a hook run is in preflight refuses it at
   await until('refused or run', () => log.length || s.rows('settle').length);
   await wait(300);
   assert.deepEqual(s.rows('settle'), [], 'it launched');
-  assert.deepEqual(log.map((l) => l.why), ['untrusted']);
+  // The claim's reread of macros.json finds the entry gone before the trust check would.
+  assert.deepEqual(log.map((l) => l.why), ['macro-changed']);
   assert.deepEqual(await s.lines(), []);
 });
 
