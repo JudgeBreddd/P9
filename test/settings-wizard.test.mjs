@@ -2,7 +2,7 @@
 // Same helpers, same fixtures, every test moved verbatim: none dropped, none weakened.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { deflateSync, crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -447,22 +447,26 @@ const launchOn = async (t, instance, profile) => {
 };
 const pickNext = (app, filePaths) => app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }); }, filePaths);
 
-// O324 review (round 1, #676), finding 2: the chunk missing. The dialog itself says so with Reload and Try again, and
-// the close-to-tour handoff lives in the shell, so the first run's tour still starts with no chunk loaded at all.
-test('Setup wizard: the chunk missing shows Reload, and closing the dialog still starts the first run\'s tour', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
+// The chunk missing: the dialog itself says so with Reload and Try again, and the close-to-tour handoff lives in
+// the shell, so the first run's tour still starts with no chunk loaded at all. The chunk is blocked in this test's
+// own page alone, so no shared file changes and a second instance launched beside this one still gets the wizard.
+test('Setup wizard: the chunk missing shows Reload, the tour still starts on close, and a second instance still gets the real wizard', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
   const instance = await missionDaemon(t, false); // signed out: the first run opens the wizard
   const astro = path.join(root, 'apps/web/dist/_astro');
   const built = (await readdir(astro)).filter((f) => /^setup-wizard[\w.-]*\.js$/i.test(f));
   assert.equal(built.length, 1, 'the built wizard chunk: ' + built.join(', '));
-  const chunk = path.join(astro, built[0]);
-  await rename(chunk, chunk + '.gone'); // what P9 updated under an open window looks like to the import
-  t.after(async () => { await rename(chunk + '.gone', chunk).catch(() => {}); });
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-chunk-missing-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_LANDING; delete env.P9_FIRST_RUN; // the first run on (start-chat's recipe)
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
+  // The block can only go in once the page exists, so the auto-open may already have the real wizard up: arm the
+  // first run again and reload, and the wizard opens with the block surely live. What a P9 update took away under
+  // an open window looks like to the import, without touching the files every other instance reads.
+  await page.route('**/_astro/' + built[0], (route) => route.abort());
+  await page.evaluate(() => localStorage.removeItem('p9-walked'));
+  await page.reload();
   await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
   assert.equal(await page.locator('#welT').textContent(), 'Setup', 'the chunk-missing words, not a half-drawn step');
   assert.match(await page.locator('#welBody').innerText(), /setup wizard could not load/);
@@ -478,7 +482,17 @@ test('Setup wizard: the chunk missing shows Reload, and closing the dialog still
   await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
   await page.keyboard.press('Escape');
   await page.locator('#walk').waitFor({ timeout: 5000 });
-  console.log('PASS wizard chunk missing: Reload shown, and the tour still starts on close');
+  // No shared file was touched, so this instance missing its chunk costs no other instance anything: a second one
+  // from the same build opens Setup for its own first run and loads the real wizard.
+  const secondProfile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-chunk-second-')), 'profile');
+  const second = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + secondProfile], env, chromiumSandbox: true, timeout: 20000 });
+  const secondProc = second.process();
+  t.after(async () => { await Promise.race([second.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); secondProc.kill(); });
+  const secondPage = await second.firstWindow();
+  await secondPage.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  assert.doesNotMatch(await secondPage.locator('#welBody').innerText(), /setup wizard could not load/, 'the second instance loads the real wizard');
+  assert.notDeepEqual(await secondPage.locator('#welFoot button').allTextContents(), ['Reload', 'Try again'], 'a real wizard step, not the missing-chunk dialog');
+  console.log('PASS wizard chunk missing: Reload shown, the tour still starts on close, and a second instance gets the real wizard');
 });
 
 
