@@ -2,7 +2,9 @@
 // Defaults to ACP v2; files in cwd control fallback: v1-only answers initialize(2) with protocolVersion 1
 // (matching agy acp 1.5.21), refuse-v2 rejects protocolVersion 2 so P9 retries with 1.
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+
+if (existsSync('log-spawn')) appendFileSync('spawned.log', `${process.pid} ${JSON.stringify(process.argv.slice(2))}\n`);
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
@@ -38,6 +40,13 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') {
     if (msg.method === 'session/new' && existsSync('fail-new')) return send({ id: msg.id, error: { code: -32000, message: 'new session failed' } });
     if (msg.params?.sessionId) sessionId = msg.params.sessionId;
+    if (msg.method === 'session/new' && existsSync('hold-new')) {
+      writeFileSync('in-new', String(process.pid));
+      const wait = setInterval(() => {
+        if (!existsSync('hold-new')) { clearInterval(wait); send({ id: msg.id, result: { sessionId, configOptions: configOptions() } }); }
+      }, 20);
+      return;
+    }
     return send({ id: msg.id, result: { sessionId, configOptions: configOptions() } });
   }
   if (msg.method === 'session/set_config_option') {
@@ -51,6 +60,10 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   }
   if (msg.method === 'session/prompt') {
     const said = text(msg.params?.prompt ?? []);
+    if (said === 'ask-permission') {
+      send({ id: 'perm-1', method: 'session/request_permission', params: { sessionId, toolCall: { title: 'Run tool' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] } });
+      return;
+    }
     const reply = `${v2 ? 'v2' : 'v1'}:mode=${process.argv.includes('--dangerously-skip-permissions') ? 'skip:' : ''}${mode}:model=${model}:effort=${effort}:${said}`;
     if (v2) {
       update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
@@ -63,6 +76,14 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } });
     return send({ id: msg.id, result: { stopReason: 'end_turn', usage } });
   }
-  if (msg.method === 'session/close' || msg.method === 'session/cancel') return send({ id: msg.id, result: {} });
-  if (msg.id !== undefined) send({ id: msg.id, result: {} });
+  if (msg.method === 'session/close') {
+    if (existsSync('slow-stop')) {
+      writeFileSync('in-stop', String(process.pid));
+      setTimeout(() => send({ id: msg.id, result: {} }), 500);
+      return;
+    }
+    return send({ id: msg.id, result: {} });
+  }
+  if (msg.method === 'session/cancel') return send({ id: msg.id, result: {} });
+  if (msg.id !== undefined && msg.method) send({ id: msg.id, result: {} });
 });

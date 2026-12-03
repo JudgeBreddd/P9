@@ -412,7 +412,7 @@ const planOn = s => { const p = pickerOf(s, 'collab'); return !!p && pickVal(s, 
 // The modes are the catalog's (helpers modes, CAT-2); MENU_FIRST only puts the ones it names first, so a mode it does not
 // know is still offered, after them. Codex's Plan is not a catalog mode (MENU_LAST), so it is added last.
 const MENU_FIRST = { claude: ['Manual', 'Auto', 'Accept edits', 'Plan'] }, MENU_LAST = { codex: ['Plan'] };
-const modeMenu = s => [...partOrder(MENU_FIRST[s.agent], (modes[s.agent] ?? []).filter(m => modeAllowed(s.agent, m, { unrestricted: outer.agentLock === false && outer.fileProtect === false, started: s.live ? !!(s.started || s.session) : started(s) }))), ...(MENU_LAST[s.agent] ?? [])];
+const modeMenu = s => s.launch ? [s.launch] : [...partOrder(MENU_FIRST[s.agent], (modes[s.agent] ?? []).filter(m => modeAllowed(s.agent, m, { unrestricted: outer.agentLock === false && outer.fileProtect === false, started: s.live ? !!(s.started || s.session) : started(s) }))), ...(MENU_LAST[s.agent] ?? [])];
 const modeNow = s => planOn(s) ? 'Plan' : s.mode;
 const modeShown = s => s.modeNext || modeNow(s);
 function setMode(s, m) {
@@ -448,7 +448,7 @@ const agentMenu = s => '<div class="hd eyebrow">Agent</div>' + Object.keys(modes
   + (started(s) ? `<p class="pm-note muted">${STAYS}</p>` : '');
 function pillMenuHtml(s, kind) {
   if (kind === 'Agent') return agentMenu(s);
-  if (kind === 'Mode') { const now = modeShown(s), noPlan = s.live && s.agent === 'codex' && !pickerOf(s, 'collab') && 'Codex has not offered its plan mode in this chat yet'; return '<div class="hd eyebrow">Mode</div>' + modeMenu(s).map(m => mi(m, m === now, `data-mode="${esc(m)}"`, m === 'Plan' && noPlan)).join(''); }
+  if (kind === 'Mode') { const now = modeShown(s), noPlan = s.live && s.agent === 'codex' && !pickerOf(s, 'collab') && 'Codex has not offered its plan mode in this chat yet'; return '<div class="hd eyebrow">Mode</div>' + modeMenu(s).map(m => mi(m, m === now, `data-mode="${esc(m)}"`, m === 'Plan' && noPlan)).join('') + (s.launch ? '<p class="pm-note muted">Fixed for this chat. Start a new chat for another mode.</p>' : ''); }
   if (kind === 'Effort') { const p = pickerOf(s, 'effort'); return '<div class="hd eyebrow">Effort</div>' + radio(effortList(s), p ? pickVal(s, p) : s.effort, `data-pick="${esc(p?.id ?? '')}"`, p && s, p?.id); }
   const m = modelList(s);
   if (s.profile) return `<div class="hd eyebrow">${esc(s.profile.name)}</div>` + radio(m.options, m.current, 'data-model') + `<p class="pm-note muted" data-list-note>${s.profile.gone ? 'This profile was removed in Settings, so this chat can be read but not continued.' : started(s) ? 'This chat runs on this model only. Start a new chat for another one.' : 'Choose a model before the first message.'}</p>`;
@@ -1314,9 +1314,9 @@ function applyChat(ev, into) {
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
     case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
-    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; s.started = true; break;
+    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; s.started = true; if (d.launch) s.launch = d.launch; break;
     // O32: the model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
-    case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; s.started = true; break;
+    case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; s.started = true; if (d.launch) s.launch = d.launch; break;
     // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
     // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
     // Review 13: taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
@@ -1425,13 +1425,13 @@ async function loadChat() {
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
   // A chat from the daemon's list, not loaded yet (its events read when opened). O251: the launch and jump() both make them.
-  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, started: !!c.started, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
+  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, started: !!c.started, launch: c.launch ?? null, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
   const lastTwo = () => { if (!outer.S.open.length) outer.S.open = outer.S.sessions.filter(s => !s.hidden).slice(-2).reverse().map(s => s.id); };
   const caughtUp = (listed) => {
     // Tabs keep the order the chats were made in; History sorts by last used.
     const all = [...listed].sort((a, b) => a.created - b.created), have = new Map(outer.S.sessions.map(s => [s.id, s]));
     // 712: a stub carries its archive too; without it, after a restart an archived chat came back to the card and the sidebar.
-    outer.S.sessions = [...all.map(c => { const h = have.get(c.id); if (h) { if (c.profile) h.profile = c.profile; if (typeof c.started === 'boolean') h.started = c.started; } return h || { ...stubOf(c), ...sprintFields({}, c) }; }), ...outer.S.sessions.filter(s => !all.some(c => c.id === s.id))];
+    outer.S.sessions = [...all.map(c => { const h = have.get(c.id); if (h) { if (c.profile) h.profile = c.profile; if (typeof c.started === 'boolean') h.started = c.started; if (c.launch) h.launch = c.launch; } return h || { ...stubOf(c), ...sprintFields({}, c) }; }), ...outer.S.sessions.filter(s => !all.some(c => c.id === s.id))];
     // N1: a chat's project and archive come from the list too (a tailed replay can leave their events out). So does its goal (A2). O126: so does a
     // name the user gave (its renamed event may be out of the tail, and the agent's title in it), through sprintFields.
     for (const c of all) { const s = have.get(c.id); if (s) { s.project = c.project ?? null; s.archived = !!c.archived; s.askable = !!c.askable; s.pinned = !!c.pinned; if (c.said) s.said = Math.max(s.said || 0, c.said); s.parent = c.parent ?? null; if (Object.hasOwn(c, 'goal')) s.goal = c.goal; sprintFields(s, c); } }

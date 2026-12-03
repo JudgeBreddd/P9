@@ -65,8 +65,8 @@ export const AGENT_IDS = Object.freeze(CATALOG.map((a) => a.id));
 export const MODES = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).map(([name, m]) => [name, m.value]))));
 export const TIER = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).sort((x, y) => x[1].tier - y[1].tier).map(([name, m]) => [name, m.tier]))));
 export const NARROW = each((a) => a.narrow);
-// Launch-only mode (passed as a CLI flag when the agent starts, not an ACP mode): { value, flag } or null.
-export const LAUNCH = each((a) => { const m = Object.values(a.modes).find((x) => x.launch); return m ? Object.freeze({ value: m.value, flag: m.launch }) : null; });
+// Launch-only mode (passed as a CLI flag when the agent starts, not an ACP mode): { name, value, flag } or null.
+export const LAUNCH = each((a) => { const entry = Object.entries(a.modes).find(([, x]) => x.launch); return entry ? Object.freeze({ name: entry[0], value: entry[1].value, flag: entry[1].launch }) : null; });
 export const START = each((a) => a.start);
 export const AUTO = each((a) => a.auto);
 export const API_PRICED = each((a) => a.usage.apiPrice === true);

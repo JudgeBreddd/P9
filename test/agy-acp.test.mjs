@@ -2,10 +2,11 @@
 // permission modes, usage & cache tokens, external sign-in guard, telemetry, and memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { daemon, http, authenticated, root } from './helpers.mjs';
+import { daemon, http, authenticated, root, ledgerPath } from './helpers.mjs';
 import { acpAsk } from '../apps/server/chat.mjs';
 import { placeAgents } from '../apps/server/deps.mjs';
 import { startTelemetry, project } from '../apps/server/telemetry.mjs';
@@ -193,17 +194,129 @@ test('agy: Bypass permissions launches with flag in Unrestricted mode, retires o
   assert.ok(says(retriedEvents).some((s) => s.includes('mode=skip:') && s.endsWith(':now bypass works')), JSON.stringify(says(retriedEvents)));
 });
 
-test('agy: Bypass permissions rechecks Unrestricted right before spawn after async awaits', async (t) => {
+test('agy: Bypass permissions rechecks Unrestricted before spawn and mid-handshake without committing session or launch', async (t) => {
   const instance = await start(t, { P9_NOTE_MS: '400' });
   await call(instance, '/file-protection', 'POST', { on: false });
+  await writeFile(path.join(instance.workspace, 'log-spawn'), '');
   const id = (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
   const sending = call(instance, `/chat/${id}/prompt`, 'POST', { text: 'race', mode: 'Bypass permissions' });
   await new Promise((r) => setTimeout(r, 100));
   assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
   const res = await sending;
   assert.deepEqual([res.status, res.body.error], [409, 'bypass-refused']);
-  const events = (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.conversation === id);
-  assert.equal(events.some((e) => e.type === 'connected' || e.type === 'turn-end'), false, 'never spawned or ran with bypass flag');
+  assert.equal(existsSync(path.join(instance.workspace, 'spawned.log')), false, 'pre-spawn refusal never spawns the agent process');
+
+  // Mid-handshake retirement: turning File protection on while session/new is in flight stops the child and leaves session and launch null.
+  await call(instance, '/file-protection', 'POST', { on: false });
+  await writeFile(path.join(instance.workspace, 'hold-new'), '');
+  const mid = (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  const midSend = call(instance, `/chat/${mid}/prompt`, 'POST', { text: 'mid-handshake', mode: 'Bypass permissions' });
+  for (let i = 0; i < 100 && !existsSync(path.join(instance.workspace, 'in-new')); i += 1) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(existsSync(path.join(instance.workspace, 'in-new')), true, 'agent reached session/new');
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
+  await rm(path.join(instance.workspace, 'hold-new'), { force: true });
+  const midRes = await midSend;
+  assert.equal(midRes.status, 409, midRes.text);
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true });
+  const row = db.prepare('SELECT session, launch, state FROM conversations WHERE id = ?').get(mid);
+  db.close();
+  assert.deepEqual({ ...row }, { session: null, launch: null, state: 'stopped' }, 'mid-handshake retirement commits neither session nor launch');
+});
+
+test('agy: Bypass retirement awaits in-flight stops, never blocks lock approvals, keeps rev honest, and blocks default/delegate inference', async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+
+  // Start defaults refuse launch-only mode and ignore any legacy saved value.
+  const badDefault = await call(instance, '/start-defaults', 'POST', { set: { agy: { mode: 'Bypass permissions' } } });
+  assert.deepEqual([badDefault.status, badDefault.body.error], [400, 'request-refused']);
+  const dbWrite = new DatabaseSync(ledgerPath(instance));
+  dbWrite.prepare("INSERT INTO prefs (key, value) VALUES ('start-defaults', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify({ agy: { mode: 'Bypass permissions' } }));
+  dbWrite.close();
+  assert.equal((await call(instance, '/start-defaults')).body.agy?.mode, undefined, 'legacy launch-only default is ignored');
+
+  // Start one bypass chat and verify list exposes launch, DB stores it on conversations (no prefs row), and delete leaves no orphan.
+  const bypassId = (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  assert.equal((await call(instance, `/chat/${bypassId}/prompt`, 'POST', { text: 'go', mode: 'Bypass permissions' })).status, 202);
+  const t1 = await until(instance, (e) => e.conversation === bypassId && e.type === 'turn-end');
+  const listed = (await call(instance, '/chat')).body.conversations.find((c) => c.id === bypassId);
+  assert.equal(listed?.launch, 'Bypass permissions', 'chat list reports fixed launch mode');
+  const dbRead = new DatabaseSync(ledgerPath(instance), { readOnly: true });
+  assert.equal(dbRead.prepare('SELECT launch FROM conversations WHERE id = ?').get(bypassId)?.launch, 'bypass');
+  assert.equal(dbRead.prepare('SELECT value FROM prefs WHERE key = ?').get('launch:' + bypassId), undefined);
+  dbRead.close();
+
+  // Overlapping stop + File protection: protection waits for the in-flight stop and returns rev: null if superseded meanwhile.
+  await writeFile(path.join(instance.workspace, 'slow-stop'), '');
+  const stopping = call(instance, `/chat/${bypassId}/stop`, 'POST');
+  for (let i = 0; i < 100 && !existsSync(path.join(instance.workspace, 'in-stop')); i += 1) await new Promise((r) => setTimeout(r, 20));
+  let stopDone = false;
+  stopping.then(() => { stopDone = true; });
+  const protOn = call(instance, '/file-protection', 'POST', { on: true });
+  const protOff = call(instance, '/file-protection', 'POST', { on: false });
+  const [onRes, offRes] = await Promise.all([protOn, protOff]);
+  assert.equal(stopDone, true, 'file-protection awaited the in-flight bypass stop');
+  assert.equal(onRes.body.rev, null, 'superseded file-protection write returns rev: null');
+  assert.equal(typeof offRes.body.rev, 'string', 'winning file-protection write returns its rev');
+  await rm(path.join(instance.workspace, 'in-stop'), { force: true });
+
+  // Agent lock rejects a normal chat approval before waiting for a slow-stopping bypass chat.
+  assert.equal((await call(instance, `/chat/${bypassId}/prompt`, 'POST', { text: 'back' })).status, 202);
+  const t2 = await until(instance, (e) => e.conversation === bypassId && e.type === 'turn-end', t1.cursor);
+  const normalId = (await call(instance, '/chat', 'POST', { provider: 'agy' })).body.conversation;
+  assert.equal((await call(instance, `/chat/${normalId}/prompt`, 'POST', { text: 'ask-permission', mode: 'Default' })).status, 202);
+  const asked = await until(instance, (e) => e.conversation === normalId && e.type === 'approval', t2.cursor);
+  assert.equal((await call(instance, '/agent-lock', 'POST', { on: true })).status, 200);
+  const afterLock = (await call(instance, `/chat/events?after=${asked.cursor}`)).body.events;
+  const rej = afterLock.find((e) => e.conversation === normalId && e.type === 'lock-rejected');
+  const bypassStopped = afterLock.find((e) => e.conversation === bypassId && e.type === 'stopped');
+  assert.ok(rej && bypassStopped, 'both lock-rejected and bypass stopped were emitted');
+  assert.ok(rej.cursor < bypassStopped.cursor, 'regular chat approval rejected before slow bypass stop finished');
+
+  // Deleting the bypass chat leaves no conversations row and no launch pref.
+  assert.equal((await call(instance, `/chat/${bypassId}/delete`, 'POST', {})).status, 200);
+  const dbAfter = new DatabaseSync(ledgerPath(instance), { readOnly: true });
+  assert.equal(dbAfter.prepare('SELECT id FROM conversations WHERE id = ?').get(bypassId), undefined);
+  assert.equal(dbAfter.prepare('SELECT value FROM prefs WHERE key = ?').get('launch:' + bypassId), undefined);
+  dbAfter.close();
+
+  // Delegate never infers launch-only Bypass permissions for an unstarted AGY worker.
+  const { createDelegate } = await import('../apps/server/delegate.mjs');
+  for (const callerProvider of ['claude', 'agy']) {
+    const prompts = [];
+    const callerId = '11111111-1111-4111-8111-111111111111', workerId = '22222222-2222-4222-8222-222222222222';
+    const d = createDelegate({
+      chat: {
+        loose: () => false,
+        lock: () => ({ on: false }),
+        paused: () => false,
+        held: () => false,
+        settled: () => {},
+        restarted: () => Promise.resolve({ chats: [], storm: false }),
+        list: () => [],
+        family: () => [
+          { id: callerId, provider: callerProvider, parent: null, project: null, state: 'turn' },
+          { id: workerId, provider: 'agy', parent: callerId, project: null, state: 'stopped' },
+        ],
+        info: (cid) => cid === callerId
+          ? { id: callerId, provider: callerProvider, mode: 'Bypass permissions', state: 'turn', asks: [] }
+          : { id: workerId, provider: 'agy', mode: null, state: 'stopped', asks: [] },
+        prompt: async (cid, body) => { prompts.push({ cid, body }); return { status: 202 }; },
+        projects: { started: () => null, closed: () => false },
+        delegation: () => ({ start: 'agent', max: 5, workers: [{ agent: 'agy', model: '', effort: '' }] }),
+        newChatDefaults: () => ({ agy: {} }),
+        lists: () => ({ agy: null }),
+        create: async () => ({ status: 201, conversation: workerId }),
+        rules: () => '',
+      },
+      allowed: () => true,
+      usage: () => null,
+    });
+    const sent = await d.send_chat({ chat: workerId, text: 'hi' }, callerId);
+    assert.ok(!sent.error, JSON.stringify(sent));
+    assert.notEqual(prompts[0]?.body?.mode, 'Bypass permissions', `${callerProvider} tier-4 caller must not infer AGY Bypass`);
+  }
 });
 
 test('agy: automatic fallback to ACP v1 when server answers protocolVersion 1 or refuses v2', async (t) => {

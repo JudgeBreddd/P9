@@ -11,7 +11,7 @@ const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
-import { TIER, AUTO, CATALOG, AGENT_IDS, SHORT } from './agents.mjs';
+import { TIER, AUTO, CATALOG, AGENT_IDS, LAUNCH, SHORT } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -196,8 +196,9 @@ export function createDelegate({ chat, allowed, usage }) {
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
-  // The widest mode of provider at or under tier.
-  const under = (provider, tier) => Object.entries(TIER[provider]).filter(([, t]) => t <= tier).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const isLaunch = (provider, mode) => Boolean(mode && LAUNCH[provider]?.name === mode);
+  // The widest non-launch mode of provider at or under tier (launch-only modes are never inferred).
+  const under = (provider, tier) => Object.entries(TIER[provider]).filter(([name, t]) => t <= tier && !isLaunch(provider, name)).sort((a, b) => b[1] - a[1])[0]?.[0];
   // The chats a caller started, directly or through one of them.
   const below = (family, id) => {
     const found = [];
@@ -221,7 +222,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const mine = chat.info(caller), ceiling = tierOf(mine.provider, mine.mode);
     if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
     const want = asked ?? (target.mode && tierOf(target.provider, target.mode) <= ceiling ? target.mode
-      : target.provider === mine.provider ? mine.mode : under(target.provider, ceiling));
+      : target.provider === mine.provider && !isLaunch(target.provider, mine.mode) ? mine.mode : under(target.provider, ceiling));
     const tier = tierOf(target.provider, want);
     if (tier === undefined) return { error: 'request-refused', detail: 'mode: one of ' + Object.keys(TIER[target.provider]).join(', ') };
     if (tier > ceiling) return { error: 'mode-escalation', detail: 'A worker is never wider than you: your mode is ' + mine.mode + '.' };

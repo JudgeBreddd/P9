@@ -7,7 +7,7 @@ import { WHATS_NEW } from './whats-new.mjs';
 import { chip, waiting, turnKey, lineDiff } from './composer.mjs';
 import { MAINTENANCE, maintenanceGroup } from './maintenance.mjs';
 import { PATH_KEYS, missionKeys, missionShown, missionValue, editItems } from './mission-files.mjs';
-import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode } from './security.mjs';
+import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode, MODE_ONLY } from './security.mjs';
 import { tileHtml, tileLevel, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
 import { onboardCard, templateWords, previewCard, freeName } from './onboarding.mjs';
@@ -205,10 +205,10 @@ function startDefaults(s, model) {
 // With no catalog at all (none over the preload, GET /agents not read) no mode is known: '' (the send names none, and the
 // daemon keeps the chat's own).
 // D2 (row 25a): Settings > New chats start in, once set, wins over the last pick; a chat's own pick does not change it.
-const defaultMode = agent => { const m = localStorage.getItem('p9-mode-default:' + agent); return modes[agent]?.includes(m) ? m : ''; };
+const defaultMode = agent => { const m = localStorage.getItem('p9-mode-default:' + agent); return modes[agent]?.includes(m) && !MODE_ONLY[agent]?.[m] ? m : ''; };
 // A loosened last pick carries to a new chat only after "don't show again" (review #2): a plain "Turn on" was for that chat.
 // The D2 default was confirmed in Settings for new chats, so it holds as set.
-const startMode = agent => { const last = localStorage.getItem('p9-mode:' + agent), m = defaultMode(agent) || (!LOOSE[last] || localStorage.getItem('p9-mode-ok:' + last) ? last : ''); return modes[agent]?.includes(m) ? m : AUTO[agent] ?? ''; };
+const startMode = agent => { const last = localStorage.getItem('p9-mode:' + agent), m = defaultMode(agent) || (!MODE_ONLY[agent]?.[last] && (!LOOSE[last] || localStorage.getItem('p9-mode-ok:' + last)) ? last : ''); return modes[agent]?.includes(m) && !MODE_ONLY[agent]?.[m] ? m : AUTO[agent] ?? ''; };
 const looseOk = (agent, m) => new Promise(done => {
   const d = $('#looseDlg'); $('#looseT').textContent = `Turn on ${m} for ${names[agent]}?`; $('#looseP').textContent = LOOSE[m]; d.returnValue = '';
   d.onclose = () => { if (d.returnValue === 'never') localStorage.setItem('p9-mode-ok:' + m, '1'); done(d.returnValue === 'yes' || d.returnValue === 'never'); };

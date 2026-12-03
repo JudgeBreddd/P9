@@ -350,7 +350,7 @@ async function replay() {
   if (state.seen > 0) gapAfter(((await request('/chat/events?shots=1&after=' + state.seen + '&wait=0')).events as Json[] | undefined)?.[0]);
   // Listed again after the read: a chat made meanwhile has events below base this read did not take, so it is a stub too.
   state.base = state.cursor;
-  const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; // MC-16: a Settings default changed meanwhile
+  const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; void loadSec(); // MC-16: a Settings default changed meanwhile
   state.stubs = new Set(state.conversations.map((item) => String(item.id)).filter((id) => !ids.includes(id)));
 }
 let jumping: Promise<void> | null = null; // O251: a jump under way; a read asked for meanwhile waits for it
@@ -1081,25 +1081,34 @@ let picksFor = '';
 // made while the page's first read runs is a stub, drawn only once its history is in.
 const startPick = new Map<string, string>();
 const swapModel = new Map<string, string>();
-const picksOf = perChat((events) => ({ configs: events.filter((event) => event.type === 'config'), set: events.findLast((event) => event.type === 'mode')?.data as { name?: string } | undefined }));
+const picksOf = perChat((events) => ({ configs: events.filter((event) => event.type === 'config'), set: events.findLast((event) => event.type === 'mode')?.data as { name?: string } | undefined, launch: (events.findLast((event) => (event.type === 'connected' || event.type === 'resumed') && Boolean((event.data as { launch?: string })?.launch))?.data as { launch?: string } | undefined)?.launch }));
 function renderPicks(id: string) {
-  const { configs, set } = picksOf(id);
+  const { configs, set, launch } = picksOf(id);
   // The agent is in the key: a chat made here can draw before its row is read, with no modes yet.
   // MC-16: the default mark is in the key too: a Settings change reaches the phone at a relist, with no event on this chat.
   const entry = state.conversations.find((item) => item.id === id);
   const mark = !entry?.profile && (agentLists[provider(id)] as { mark?: { model: string | null; pickers?: Record<string, string> } } | null)?.mark;
+  const fixedLaunch = (entry?.launch as string | undefined) || launch || '';
   const isFree = sec.lock === false && sec.protect === false, hasStarted = entry?.started === true || set !== undefined;
-  const key = id + ':' + provider(id) + ':' + configs.length + ':' + (set?.name ?? '') + ':' + (isFree ? '1' : '0') + ':' + (hasStarted ? '1' : '0') + ':' + JSON.stringify(mark || null);
+  const key = id + ':' + provider(id) + ':' + configs.length + ':' + (set?.name ?? '') + ':' + fixedLaunch + ':' + (isFree ? '1' : '0') + ':' + (hasStarted ? '1' : '0') + ':' + JSON.stringify(mark || null);
   if (key === picksFor) return;
   // The confirmed pick is kept: a redraw while the red warning is open (Codex reports its mode as it starts) must not
   // turn the pick waiting on that warning into the one Cancel goes back to.
   const mode = one<HTMLSelectElement>('#mode'), keep = picksFor.startsWith(id + ':') ? mode.dataset.was ?? '' : startPick.get(id) ?? '';
   picksFor = key;
-  const allowed = ((modes as Record<string, string[]>)[provider(id)] ?? []).filter((name) => modeAllowed(provider(id), name, { unrestricted: isFree, started: hasStarted }));
-  mode.innerHTML = `<option value="">Mode: ${escape(set?.name ?? 'as set')}</option>` + allowed.map((name) => `<option value="${escape(name)}">Mode: ${escape(name)}</option>`).join('');
-  // O246 round 4: the mode "As set" shows, for the send to read (submitFromBox): the events can say another before this redraws.
-  mode.dataset.shown = set?.name ?? ''; mode.dataset.for = id;
-  mode.value = keep || (chosen.get(id)?.get('mode')?.value ?? ''); mode.dataset.was = mode.value; startPick.delete(id); pill();
+  if (fixedLaunch) {
+    mode.innerHTML = `<option value="">Mode: ${escape(fixedLaunch)}</option>`;
+    mode.disabled = true;
+    mode.dataset.shown = fixedLaunch; mode.dataset.for = id;
+    mode.value = ''; mode.dataset.was = ''; startPick.delete(id); pill();
+  } else {
+    const allowed = ((modes as Record<string, string[]>)[provider(id)] ?? []).filter((name) => modeAllowed(provider(id), name, { unrestricted: isFree, started: hasStarted }));
+    mode.innerHTML = `<option value="">Mode: ${escape(set?.name ?? 'as set')}</option>` + allowed.map((name) => `<option value="${escape(name)}">Mode: ${escape(name)}</option>`).join('');
+    mode.disabled = false;
+    // O246 round 4: the mode "As set" shows, for the send to read (submitFromBox): the events can say another before this redraws.
+    mode.dataset.shown = set?.name ?? ''; mode.dataset.for = id;
+    mode.value = keep || (chosen.get(id)?.get('mode')?.value ?? ''); mode.dataset.was = mode.value; startPick.delete(id); pill();
+  }
   type Pick = { current?: string; options?: { value: string; name: string }[] };
   const config = (configs.at(-1)?.data ?? agentLists[provider(id)] ?? {}) as { // O47: a chat not started yet offers its agent's kept lists
     model?: Pick; pickers?: (Pick & { id: string; name: string })[] };
@@ -1137,7 +1146,7 @@ async function listen() {
       if (woke) void drain();
       // A chat made, used, stopped or closed anywhere moves in the picker.
       // A stub's row reads its state from the list, so a turn's end or a question asked or answered lists again too.
-      if (state.events.slice(held).some((event) => ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
+      if (state.events.slice(held).some((event) => ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; void loadSec(); await loadPhoneProjects(request); fillPicker(); }
       render();
     }
     catch { await pause(3000); }
@@ -2962,8 +2971,8 @@ const sec: { lock: boolean | null; protect: boolean | null; settings: Record<str
 async function loadSec() {
   const [lock, protect] = await Promise.all(['/agent-lock', '/file-protection'].map((path) => request(path).catch(() => null)));
   const was = `${sec.lock}:${sec.protect}`;
-  if (lock && typeof lock.on === 'boolean') sec.lock = lock.on;
-  if (protect && typeof protect.on === 'boolean') sec.protect = protect.on;
+  sec.lock = lock && typeof lock.on === 'boolean' ? lock.on : null;
+  sec.protect = protect && typeof protect.on === 'boolean' ? protect.on : null;
   if (`${sec.lock}:${sec.protect}` !== was && openId) { picksFor = ''; render(); }
 }
 async function openSettings() {
@@ -3063,7 +3072,7 @@ online(); const first = loadChat(); void first.finally(() => {
 });
 // P2: coming back to the app asks the daemon at once, so a session that ended meanwhile goes to the login now (request()),
 // with the drafts kept, not on the next Save, Send or Stop.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) void request('/agent-lock').catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) void loadSec(); });
 // P2: the file text kept by toLogin() comes back in the editor over the version it was read as, so Save still refuses
 // to overwrite a file that changed on disk meanwhile.
 void (async function keptFile() {

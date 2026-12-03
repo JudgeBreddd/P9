@@ -978,9 +978,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (rev !== undefined && rev !== protectRev) return c.json({ on: protection(), rev: protectRev });
     ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
-    setProtection(on); protectRev = randomUUID();
-    if (on) await chat.retireBypass();
-    return c.json({ on: protection(), rev: protectRev });
+    setProtection(on); const mine = protectRev = randomUUID();
+    if (on) {
+      const failedBypass = await chat.retireBypass();
+      if (failedBypass.length) return c.json({ error: 'cleanup-failed', detail: 'Could not confirm every Bypass permissions chat stopped.', on: protection(), rev: protectRev === mine ? mine : null, failed: failedBypass }, 500);
+    }
+    return c.json({ on: protection(), rev: protectRev === mine ? mine : null });
   });
   // The Mission edit form (mission-editor.mjs), desktop only: names and icons of buttons, apps, links and sections, through the
   // MCP tools' own update() with its guards. File protection asks first: the form sends confirm once the user agreed.

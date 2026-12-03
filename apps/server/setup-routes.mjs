@@ -239,7 +239,7 @@ export function setupRoutes(outer) {
     const body = await outer.json(c), agents = Object.keys(outer.chat.newChatDefaults()), str = (x) => typeof x === 'string' && x.length <= 200, set = body?.set;
     if (!body || typeof body !== 'object' || Object.keys(body).some((k) => k !== 'set' && k !== 'onlyEmpty') || (body.onlyEmpty !== undefined && body.onlyEmpty !== true)
         || !set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length
-        || !Object.entries(set).every(([a, f]) => agents.includes(a) && f && typeof f === 'object' && Object.keys(f).length && Object.entries(f).every(([k, x]) => (k === 'model' || k === 'effort' ? str(x) : k === 'mode' && (x === '' || outer.chat.modeNames?.(a)?.includes(x)))))) return c.json({ error: 'request-refused' }, 400);
+        || !Object.entries(set).every(([a, f]) => agents.includes(a) && f && typeof f === 'object' && Object.keys(f).length && Object.entries(f).every(([k, x]) => (k === 'model' || k === 'effort' ? str(x) : k === 'mode' && (x === '' || (outer.chat.defaultModeNames ?? outer.chat.modeNames)?.(a)?.includes(x)))))) return c.json({ error: 'request-refused' }, 400);
     return c.json({ ...outer.chat.setNewChatDefaults(set, body.onlyEmpty === true), rev: outer.chat.startDefaultsRev() });
   });
   // Desktop only, Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.

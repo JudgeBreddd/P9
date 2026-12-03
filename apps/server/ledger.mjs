@@ -27,7 +27,9 @@ export const MIGRATIONS = [`
   // 4 (A7 Delegate): the chat that started this one through open_chat (NULL: the user did), and the name that chat
   // gave it, one per parent, so the same open_chat sent twice makes one chat.
   `ALTER TABLE conversations ADD COLUMN parent TEXT; ALTER TABLE conversations ADD COLUMN key TEXT;
-    CREATE UNIQUE INDEX IF NOT EXISTS conversations_parent_key ON conversations (parent, key) WHERE key IS NOT NULL;`];
+    CREATE UNIQUE INDEX IF NOT EXISTS conversations_parent_key ON conversations (parent, key) WHERE key IS NOT NULL;`,
+  // 5: a chat's launch-flag mode (e.g. 'bypass'), committed atomically with session and removed with the row.
+  `ALTER TABLE conversations ADD COLUMN launch TEXT;`];
 export const SCHEMA = MIGRATIONS.length;
 const backupOf = (file, version) => `${file}.v${version}.bak`;
 const replaceWith = (file, copy) => {

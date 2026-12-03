@@ -1,7 +1,7 @@
 // Settings and the setup wizard. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { esc, info, modes, LOOSE, runnerPicks, profileModel } from './helpers.mjs';
 import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-files.mjs';
-import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
+import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, MODE_ONLY, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 import { bentoOff } from './k9-mount.mjs';
 
@@ -217,7 +217,7 @@ function defaultsRow(a) {
   const own = (list, v) => { const n = list.find(o => o.value === v)?.name; return n && !/default/i.test(n) ? ` (${esc(n)})` : ''; }; // MC-16: which one the agent's default is, unless its own name already says so
   const sel = (attr, label, list, now, def) => `<label class="set-pick">${label}<select data-slot="input" ${attr}="${a}" aria-label="${label} for ${esc(outer.names[a])}"><option value="">Agent's default${own(list, def)}</option>${(now && !list.some(o => o.value === now) ? [...list, { value: now, name: now }] : list).map(o => `<option value="${esc(o.value)}"${o.value === now ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`;
   return `<div class="set-row set-defaults"><span><strong>${esc(outer.names[a])}</strong>${ml.length || el.length ? '' : `<span class="muted sm">Start one ${esc(outer.names[a])} chat first: its models and efforts are listed here after that.</span>`}</span><span class="spacer"></span>`
-    + `<label class="set-pick">Mode<select data-slot="input" data-default-mode="${a}" aria-label="Default mode for ${esc(outer.names[a])}"><option value="">Last mode picked</option>${modes[a].map(m => `<option${m === outer.defaultMode(a) ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`
+    + `<label class="set-pick">Mode<select data-slot="input" data-default-mode="${a}" aria-label="Default mode for ${esc(outer.names[a])}"><option value="">Last mode picked</option>${modes[a].filter(m => !MODE_ONLY[a]?.[m]).map(m => `<option${m === outer.defaultMode(a) ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`
     + sel('data-default-model', 'Default model', ml, outer.defaultModel(a), outer.listDef[a]?.model) + sel('data-default-effort', 'Default effort', el, outer.defaultEffort(a), outer.listDef[a]?.pickers?.[outer.lastPickers[a]?.find(p => outer.pickerKind(p) === 'effort')?.id]) + '</div>';
 }
 // O48 provider profiles (threat model "Provider profiles"): another service that speaks Claude's API, for Claude chats. The

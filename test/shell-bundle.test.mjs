@@ -35,7 +35,7 @@ const dist = path.join(root, 'apps/web/dist');
 // 474910: the jump guard waits only on a drawn chat's history request in flight (O335 r2, +110 on 474800).
 // 474917: the jump guard is checked again when a jump lands (O335 r1b, +7 on 474910).
 // 475370: catalog mode eligibility filtering and daemon started flag sync in security.mjs and chat-view.mjs (+453 on 474917).
-const BUDGET = 475370;
+const BUDGET = 475655;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
