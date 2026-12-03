@@ -36,6 +36,14 @@ export async function fixture() {
 // The daemon's ledger in a fixture home: its ownership folder as main.mjs picks it on each platform.
 export const ledgerPath = (instance) => path.join(instance.directory, ...(process.platform === 'win32' ? ['local-app-data', 'P9'] : ['.local', 'state', 'p9-foundation']), 'p9.db');
 export const userBus = () => Object.fromEntries(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].flatMap(k => process.env[k] ? [[k, process.env[k]]] : []));
+// Ends a child process with SIGTERM, escalating to SIGKILL after ms so a stuck process never holds teardown forever.
+export async function stopChild(child, ms = 10000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  try { child.kill('SIGTERM'); } catch {}
+  const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, ms);
+  try { await exited; } finally { clearTimeout(timer); }
+}
 export async function daemon(t, entry = 'apps/server/main.mjs', nested = false, setup) {
   const fixturePaths = await fixture();
   if (nested) {
@@ -83,8 +91,7 @@ async function startDaemon(t, entry, fixturePaths, extra) {
     child.stdout.on('data', () => { if (output.includes('P9_READY')) { clearTimeout(timer); resolve(); } });
   });
   // A daemon that ignores SIGTERM would hold this test's result line back forever (probe run 2026-10-23-134527): SIGKILL after 10 s.
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 10000); await once(child, 'exit'); clearTimeout(timer); } });
+  t.after(() => stopChild(child));
   await ready;
   const credentials = JSON.parse(await readFile(path.join(fixturePaths.state, 'desktop.json'), 'utf8'));
   return { ...fixturePaths, child, credentials, extra };
