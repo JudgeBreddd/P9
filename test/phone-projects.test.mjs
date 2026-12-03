@@ -690,19 +690,27 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
     await page.evaluate(() => document.querySelector('#sheet').close());
   }
 
-  // 5. A transient GET /projects 503 does not drop project scope from + inside a deep-linked project chat.
+  // 5. After a good /projects load, a transient 503 keeps "In <name>"; on a fresh deep link with 503, + offers plain choices only.
   const blockProjects = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
   await page.route(/\/projects$/, blockProjects);
+  await page.click(`#chatList [data-chat="${chatA}"]`);
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), chatA, { timeout: 10000 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Site' }).waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-new="claude"][data-project="${site}"]`).click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'chat created in Site using cached project list during 503');
+  const fromCached = (await call(server, '/chat')).conversations.find((c) => c.project === site && ![chatA, chatB, chatC].includes(c.id));
+  assert.equal(fromCached?.project, site, 'cached project list kept Site scope during GET /projects 503');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromCached.id, { timeout: 10000 });
+
   await page.goto(server.origin + '/phone/#chat=' + encodeURIComponent(chatA));
   await page.reload();
   await page.waitForSelector('[data-bar="chat"] #newChat');
   await page.click('[data-bar="chat"] #newChat');
-  await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Project' }).waitFor({ timeout: 5000 });
-  await page.locator(`#sheet[open] [data-new="claude"][data-project="${site}"]`).click();
-  await until(async () => (await call(server, '/chat')).conversations.length === 5, 'chat created in project despite GET /projects 503');
-  const fromFallback = (await call(server, '/chat')).conversations.find((c) => c.project === site && ![chatA, chatB, chatC].includes(c.id));
-  assert.equal(fromFallback?.project, site, 'created chat kept source project ID during GET /projects 503');
-  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromFallback.id, { timeout: 10000 });
+  await page.locator('#sheet[open] [data-new="claude"]:not([data-project])').waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#sheet[open] h3.sheet-h').count(), 0, 'fresh deep link under GET /projects 503 shows no project heading');
+  assert.equal(await page.locator('#sheet[open] [data-project]').count(), 0, 'fresh deep link under GET /projects 503 offers plain choices only');
+  await page.evaluate(() => document.querySelector('#sheet').close());
   await page.unroute(/\/projects$/, blockProjects);
 
   // 6. Ask to start shows the refusal notice when chat creation fails (and inside another open sheet if one opened).

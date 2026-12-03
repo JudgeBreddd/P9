@@ -2,10 +2,10 @@
 // project in the order they were made, then Chats for the rest. A chat's project is the daemon's id (GET /chat's
 // project), never its folder; an id not in the list, or an archived project, puts the chat in Chats. Archived chats are
 // not listed. phone.ts keeps its rows and section look; this only decides the sections.
-let projects = [], projectsKnown = false;
+let projects = [];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-// GET /projects on the phone's own listener. An older daemon without the route leaves the list flat, as before.
-export const loadPhoneProjects = (request) => request('/projects').then((r) => { projects = (r.projects ?? []).filter((p) => !p.archived); projectsKnown = true; }, () => { projectsKnown = false; });
+// GET /projects on the phone's own listener. A failed read keeps the last good list rather than wiping it.
+export const loadPhoneProjects = (request) => request('/projects').then((r) => { projects = (r.projects ?? []).filter((p) => !p.archived); }, () => {});
 // listed: which chats the list shows at all; section(label, items, project): phone.ts's heading and rows. A project's
 // section is drawn with no chats too (O210: its heading opens its sprints, and a prepared sprint may have no chat yet);
 // Chats is '' when it has none.
@@ -15,8 +15,8 @@ export function phoneSections(conversations, listed, section) {
     + section('Chats', shown.filter((c) => !ids.has(c.project)));
 }
 export const projectName = (id) => projects.find((p) => p.id === id)?.name ?? '';
-// Active unless GET /projects succeeded and omitted this id (archived or deleted).
-export const projectActive = (id) => !!id && (!projectsKnown || projects.some((p) => p.id === id));
+// Active only when confirmed in the last good non-archived /projects list.
+export const projectActive = (id) => projects.some((p) => p.id === id);
 // O210 (plan A): a sprint's state on the phone's project sheet, and what its one button asks for. Start and Close stay
 // presses on the desktop (SECURITY.md § Start sprint, § Close sprint): the phone asks an agent of the project, which asks
 // the user in the chat (start_sprint, close_sprint). A closed sprint asks for nothing.

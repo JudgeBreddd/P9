@@ -1018,10 +1018,10 @@ function newChatRows(project?: string) {
 }
 // Shared New chat sheet for the + button and a project's sheet; provider profiles append once loaded.
 function openNewChatSheet(project?: string, both = false) {
-  const label = project ? (projectName(project) || 'Project') : '';
-  const title = project && !both ? `New chat in ${label}` : 'New chat';
-  openSheet(title, project && both
-    ? `<h3 class="sheet-h">In ${escape(label)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
+  const name = project ? projectName(project) : '';
+  const title = project && !both && name ? `New chat in ${name}` : 'New chat';
+  openSheet(title, project && both && name
+    ? `<h3 class="sheet-h">In ${escape(name)}</h3>${newChatRows(project)}<h3 class="sheet-h">Chats</h3>${newChatRows()}`
     : newChatRows(project));
   const gen = sheetGen;
   if (navigator.onLine) request('/profiles/names').then((body) => {
