@@ -1,13 +1,14 @@
 // The first-run setup wizard's screens and the wiring of its dialog (v0.1.3 C1; threat model rows 17, 31, 32). O324
 // moved them here from controller.mjs so the shell's startup JS does not carry the wizard: this chunk loads on first
-// use, from settings-view's welcome (the one door every open goes through). Everything it reads from the shell comes
+// use, from settings-view's welcome (the one door every open goes through). O324 review (round 1, #676): the dialog's
+// close handling lives in the shell (settings-view), so it works with no chunk loaded at all. Everything it reads from the shell comes
 // in as arguments — outer (controller.mjs mountShell's live state) and api (settings-view's wizard state and helpers) —
 // and its render goes back through outer.wizRender, which settings-view's wizRefresh calls. No new globals.
 import { esc, copy } from './helpers.mjs';
 import { morph } from './morph.mjs';
 import { PATH_KEYS } from './mission-files.mjs';
 export function install(outer, api) {
-  const { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, checkSetup, skipWelcome, tour, wizChoosing, wizPaths } = api;
+  const { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths } = api;
   const { $, files, live, liveChat, setFocus, renderMission, renderTree, loadMission, showTerminal, wsChanged, setTimeout } = outer;
   // Review 670 #2: an agent P9 does not ship (sign-in kind external: AGY) is the owner's own install; one line while it is missing.
   const notInstalled = (name) => `<p class="warn sm" data-external-missing>${esc(name)} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>`;
@@ -107,7 +108,7 @@ export function install(outer, api) {
       // p9:admin-install); elsewhere Run in a terminal types it into a P9 terminal and sudo asks there (tmux: Copy, since P9's terminals are tmux).
       const admin = (s.dependencies || []).filter(x => x.admin), here = !!window.p9?.adminInstall && outer.setupMode !== 'server',
         there = !!window.p9?.remoteDeps && !!outer.adminAsk && outer.setupMode === 'server', fixable = admin.some(x => ['tmux', 'ssh'].includes(x.id));
-      title = admin.length ? 'This needs your admin password' : 'Terminal';
+      title = admin.length ? 'Admin password required' : 'Terminal';
       body = admin.length ? admin.map(x => `<div class="wiz-admin" data-admin="${esc(x.id)}">${row(ADMIN_NAMES[x.id] || esc(x.id), esc(x.why), yes(false, '', 'Not installed'))}`
           + `<p class="sm" data-admin-why>Everything else P9 needs comes with it or goes into your own folders. This one goes into the system itself, and only an admin can change that, so ${there ? 'the remote asks for your admin password there' : 'your computer asks for your password'}.</p>`
           + (x.command && here && ['tmux', 'ssh'].includes(x.id) ? `<div class="set-row"><code class="mono" data-command>${esc(x.command)}</code></div>`
@@ -237,7 +238,6 @@ export function install(outer, api) {
     }
     await wizRefresh();
   });
-  $('#welDlg').addEventListener('close', () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); });
 
   outer.wizRender = wizRender;
 }

@@ -583,9 +583,20 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   // new one); back to the first folder, the button is back at once (no read in between).
   await page.click('#setBtn'); await page.click('[data-set-page="Dev Focus"]'); await page.check('#setF-dev'); await page.click('#setClose');
   await page.locator('#side [data-cf-dev]').first().waitFor({ timeout: 5000 });
+  // O324 review (round 1, #676): the Change the folder handler loads with the wizard's chunk, so the click goes there
+  // the owner's way — Settings → Setup, Back to the folder step, the real button — and the dialog closes again before
+  // the panel checks click. Main counts the asks, so the wait is on the handler having run, not on a settle guess.
   const change = async ws => {
-    await app.evaluate(({ ipcMain }, ws) => { ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => (typeof ws === 'string' ? { workspace: ws } : ws)); }, ws);
-    await page.evaluate(() => new Promise(r => { const b = Object.assign(document.createElement('button'), { type: 'button' }); b.dataset.act = 'change'; document.getElementById('welDlg').append(b); b.click(); b.remove(); setTimeout(r, 300); }));
+    await app.evaluate(({ ipcMain }, ws) => { globalThis.wsAsks = 0; ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => { globalThis.wsAsks = (globalThis.wsAsks || 0) + 1; return typeof ws === 'string' ? { workspace: ws } : ws; }); }, ws);
+    if (!(await page.locator('#setDlg[open]').count())) await page.click('#setBtn');
+    await page.click('[data-set-page="General"]'); // the Setup row is on General; Settings reopens on the page it was left on
+    await page.click('#setWel');
+    await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
+    for (let i = 0; i < 4 && !(await page.locator('#welBody [data-act="change"]').count()); i++) await page.locator('#welFoot [data-act="back"]').click();
+    await page.locator('#welBody [data-act="change"]').click();
+    for (let i = 0; i < 50 && !(await app.evaluate(() => globalThis.wsAsks)); i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(400); // the tree, Mission and the files' rows redraw with the change's answer
+    await page.keyboard.press('Escape');
   };
   await change(instance.workspace);
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');

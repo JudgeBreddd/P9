@@ -25,7 +25,9 @@ const dist = path.join(root, 'apps/web/dist');
 // chat lookup (sess) for 17 copies in chat-view (-5.4 KB net).
 // 471653: O324, the first-run wizard loading on first use, out of the shell's startup JS — the 489147 that O223 (#670)
 // and AGY's setup lines raised on purpose by the owner (2026-12-02), taken back down as planned. Measured on the branch.
-const BUDGET = 471653;
+// 471910: O324 review round 1 (#676), the dialog's close-to-tour handling and the chunk-missing Reload button moved into
+// the shell's always-loaded startup JS, where the review asked them to live (+257 on 471653; raised on purpose, owner ask).
+const BUDGET = 471910;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

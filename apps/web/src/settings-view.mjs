@@ -592,9 +592,15 @@ const wizSteps = () => ['welcome', 'workspace', 'pick', 'agents', ...(W.s?.tmux 
 async function welcome(at, agent, stale) {
   if (!window.p9?.chat) return; // a browser preview has no daemon to set up
   Object.assign(W, { note: {}, code: '', name: null, busy: '', paths: null, have: null, remote: false, hosts: null, picked: null, stale: stale ? agent : null, began: null });
+  // O324 review (round 1, #676): the dialog's close handling lives in the shell, not in the chunk, so it works with no
+  // chunk loaded at all — the refresh timer stops, the Set up card re-checks, the pending tour runs. Registered on the
+  // first open (every open goes through here; W.close holds it, so once), not at install time: outer.$ is a controller
+  // module const that is still initializing while the shell mounts, and reading it from installSettings takes the whole
+  // startup chunk down with it.
+  if (!W.close) { W.close = () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); }; outer.$('#welDlg').addEventListener('close', W.close); }
   // O324: the wizard's own screens and dialog wiring (setup-wizard.mjs) load here, on first use, out of the shell's
   // startup JS — once (W.load holds it); a failed load says so in words, in the dialog, and the next open tries again.
-  try { await (W.load ??= import('./setup-wizard.mjs').then(m => m.install(outer, { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, checkSetup, skipWelcome, tour, wizChoosing, wizPaths }))); } catch { W.load = null; return wizMissing(at, agent, stale); }
+  try { await (W.load ??= import('./setup-wizard.mjs').then(m => m.install(outer, { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths }))); } catch { W.load = null; return wizMissing(at, agent, stale); }
   W.s = await loadSetup();
   await wizAgents();
   if (agent) W.picked = [...new Set([...wizPicked(), agent])];
@@ -606,14 +612,17 @@ async function welcome(at, agent, stale) {
   if (!outer.$('#welDlg').open) outer.$('#welDlg').showModal();
 }
 // O324: the wizard's chunk could not load (P9 was updated under this window, so the file it asks for is gone): the
-// dialog itself says so, in words, with Try again — no chunk needed to say it. A reload reads the new files.
+// dialog itself says so, in words, with Reload and Try again — no chunk needed to say it. Reload reads the new files in
+// one press; Try again asks for the chunk once more (O324 review round 1, #676).
 function wizMissing(at, agent, stale) {
   const $ = outer.$;
   $('#welT').textContent = 'Setup';
   $('#welStep').textContent = '';
   $('#welBody').innerHTML = '<p class="warn sm">The setup wizard could not load. P9 may have been updated: reload the window, or try again.</p>';
-  $('#welFoot').innerHTML = '<span class="spacer"></span><button data-slot="button" data-variant="default">Try again</button>';
-  $('#welFoot button').onclick = () => welcome(at, agent, stale);
+  $('#welFoot').innerHTML = '<span class="spacer"></span><button data-slot="button" data-variant="outline">Reload</button><button data-slot="button" data-variant="default">Try again</button>';
+  const [reload, again] = $('#welFoot').querySelectorAll('button');
+  reload.onclick = () => location.reload();
+  again.onclick = () => welcome(at, agent, stale);
   if (!$('#welDlg').open) $('#welDlg').showModal();
 }
 async function wizRefresh() {
