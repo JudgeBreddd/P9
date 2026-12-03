@@ -161,7 +161,6 @@ test('O308: the daemon keeps only the newest 20 archive checks', { timeout: 1200
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 24 })).body.archived, 1, 'the aged chat was not archived');
   const checks = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'archive-checks'").get().value);
   assert.equal(checks.length, 20);
-  assert.deepEqual(checks[0].ids, ['seed-2']);
-  assert.deepEqual(checks.at(-1).ids, [chat]);
+  assert.deepEqual(checks.map((c) => c.ids[0]), [...Array.from({ length: 19 }, (_, i) => 'seed-' + (i + 2)), chat]);
   console.log('PASS O308: the 20 seeded checks plus the new one kept the newest 20; the oldest dropped off');
 });
