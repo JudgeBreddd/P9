@@ -10,6 +10,10 @@ test('licence rules: listed licences and SPDX OR/AND expressions; unlisted, miss
   assert.equal(licenseAllowed('x', '(GPL-3.0 OR MIT)'), true);
   assert.equal(licenseAllowed('x', 'GPL-3.0'), false);
   assert.equal(licenseAllowed('x', '(MIT AND GPL-3.0)'), false);
+  assert.equal(licenseAllowed('x', '(MIT OR GPL-3.0) AND Apache-2.0'), true);
+  assert.equal(licenseAllowed('x', 'MIT AND (GPL-3.0 OR AGPL-3.0)'), false);
+  assert.equal(licenseAllowed('x', 'GPL-3.0 OR MIT AND Apache-2.0'), true);
+  assert.equal(licenseAllowed('x', '(MIT'), false);
   assert.equal(licenseAllowed('x', undefined), false);
   assert.equal(licenseAllowed('x', ''), false);
   assert.equal(licenseAllowed('@anthropic-ai/claude-agent-sdk', 'SEE LICENSE IN README.md'), true);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "O50: dependency updates arrive as PRs by themselves. Since 2026-12-03 (owner: one PR per package, patch and minor merge on green CI with no reviewer) each npm package is its own PR, so a red one names the one package that broke and the rest still merge. Patch and minor PRs get the 'automerge' label and Renovate merges them once every required check is green; .github/workflows/bot-review.yaml posts the required 'review' status for them (only for Renovate's own commits that touch dependency files). Majors, the agent engines and the Node runtime keep the normal rule: CI green and a non-author verdict that read the changelog.",
+    "O50: dependency updates arrive as PRs by themselves. Since 2026-12-03 (owner: one PR per package, patch and minor merge on green CI with no reviewer) each npm package is its own PR (packages of one monorepo still come together, config:recommended's group:monorepos), so a red one names the one package that broke and the rest still merge. Patch and minor PRs get the 'automerge' label and Renovate merges them once every required check is green; .github/workflows/bot-review.yaml posts the required 'review' status for them (only for Renovate's own commits that touch dependency files). Majors, the agent engines and the Node runtime keep the normal rule: CI green and a non-author verdict that read the changelog.",
     "One rule for every package Renovate offers: a version under 3 days old is held back. No branch and no PR is made for it; it is listed by name under 'Pending Status Checks' on the Dependency Dashboard issue until it is old enough.",
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
@@ -25,7 +25,7 @@
       "groupName": "agent engines"
     },
     {
-      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). platformAutomerge is off so the repository's auto-merge setting stays as it is: Renovate merges on its next run.",
+      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). This also covers the weekly GitHub Actions group's minor and patch pins. platformAutomerge is off so the repository's auto-merge setting stays as it is: Renovate merges on its next run.",
       "matchUpdateTypes": ["minor", "patch"],
       "matchPackageNames": [
         "!@agentclientprotocol/claude-agent-acp",
@@ -50,7 +50,7 @@
       "groupName": "major: editor"
     },
     {
-      "description": "The editor packages stay below 34 (O88, owner via the coordinator, 2026-11-15: option 1; #132 closed). Each editor major is built from a newer VS Code: 39 is VS Code 1.145. P9's editor server is VSCodium's REH 1.121.03429 (apps/desktop/editor-host.mjs, README, the CI workflow), and an editor newer than its server never finishes opening Dev Focus (three tests time out on #132). VSCodium's newest server is 1.143, so no editor past 33 has a matching server yet. When VSCodium ships the server that matches an editor major, move the server pin and the editor together in one PR and raise this limit with them. Patch and minor updates of 33 still come in 'everything else'.",
+      "description": "The editor packages stay below 34 (O88, owner via the coordinator, 2026-11-15: option 1; #132 closed). Each editor major is built from a newer VS Code: 39 is VS Code 1.145. P9's editor server is VSCodium's REH 1.121.03429 (apps/desktop/editor-host.mjs, README, the CI workflow), and an editor newer than its server never finishes opening Dev Focus (three tests time out on #132). VSCodium's newest server is 1.143, so no editor past 33 has a matching server yet. When VSCodium ships the server that matches an editor major, move the server pin and the editor together in one PR and raise this limit with them. Patch and minor updates of 33 come as their own PRs and merge on green CI.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["@codingame/**", "vscode"],
       "allowedVersions": "<34"
@@ -63,7 +63,7 @@
       "groupName": "major: Electron"
     },
     {
-      "description": "TypeScript stays below 7 (O87, owner via the coordinator, 2026-11-15: option 1). TypeScript 7 is the native compiler: its package has no lib/typescript.js, which scripts/frame-runtimes.mjs copies so the artifact frame can run ts.transpileModule in the browser, and @astrojs/check 0.9 accepts only TypeScript 5 or 6. Lift this when both have a way forward. Patch and minor updates of 6 still come in 'everything else'.",
+      "description": "TypeScript stays below 7 (O87, owner via the coordinator, 2026-11-15: option 1). TypeScript 7 is the native compiler: its package has no lib/typescript.js, which scripts/frame-runtimes.mjs copies so the artifact frame can run ts.transpileModule in the browser, and @astrojs/check 0.9 accepts only TypeScript 5 or 6. Lift this when both have a way forward. Patch and minor updates of 6 come as their own PRs and merge on green CI.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"

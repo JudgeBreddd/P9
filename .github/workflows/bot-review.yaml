@@ -1,7 +1,8 @@
 # Renovate's patch and minor updates merge on green CI with no reviewer (owner decision, 2026-12-03; replaces O50's
 # changelog verdict for those). `main` requires the `review` status that review-pass.sh posts after a reviewer reads a PR;
 # this posts it for a Renovate PR only when all of these hold, so nothing else gets past review this way:
-# - the PR is Renovate's, from a branch of this repo, labelled `automerge` (renovate.json labels only patch and minor);
+# - the PR is Renovate's, from a branch of this repo, labelled `automerge` by Renovate itself (renovate.json labels only
+#   patch and minor; a label anyone else adds does not count);
 # - every commit is Renovate's own: author renovate[bot], committed by GitHub and signed (a push by anyone else fails this);
 # - it changes dependency files only (the manifests, the lockfile, the workflows' `uses:` pins).
 # Majors, the agent engines and the Node runtime carry no `automerge` label and keep the normal review.
@@ -28,6 +29,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          labeler=$(gh api "repos/$REPO/issues/$PR/events" --paginate --jq '.[] | select(.event == "labeled" and .label.name == "automerge") | .actor.login' | tail -n 1)
+          if [ "$labeler" != "renovate[bot]" ]; then echo "Not posted: the automerge label was added by ${labeler:-nobody found}, not Renovate"; exit 0; fi
           others=$(gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[] | select(.author.login != "renovate[bot]" or .committer.login != "web-flow" or (.commit.verification.verified | not)) | .sha')
           if [ -n "$others" ]; then echo "Not posted: commits not made by Renovate: $others"; exit 0; fi
           files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' | grep -vxE 'package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/[^/]+\.ya?ml' || true)

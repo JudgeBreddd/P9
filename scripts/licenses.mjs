@@ -13,18 +13,21 @@ export const ALLOWED = new Set([
   'CC-BY-4.0', 'Zlib', 'Python-2.0', 'OFL-1.1', 'MPL-2.0', 'EPL-2.0', 'LGPL-2.1+', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later',
 ]);
 // A package whose package.json states no SPDX licence: the licence its own file states, checked by hand. Keyed by name, not
-// version, so a version bump keeps the decision. Anthropic's agent SDK (and its per-platform binaries) is under Anthropic's
+// version, so a version bump keeps the decision; the check below still fails when that file goes missing or the package
+// starts stating a licence itself (then the override is not needed and comes out). Anthropic's agent SDK (and its per-platform binaries) is under Anthropic's
 // own terms, run locally with the user's login and not redistributed (LICENSES.md).
-const overrides = { khroma: 'MIT' };
+const overrides = { khroma: { license: 'MIT', file: 'license' } };
 const custom = name => name === '@anthropic-ai/claude-agent-sdk' || name.startsWith('@anthropic-ai/claude-agent-sdk-');
 
-// An SPDX expression passes when every AND term passes, or any OR term does; "(MPL-2.0 OR Apache-2.0)" passes on either.
+// An SPDX expression, AND binding tighter than OR, brackets first: "(MIT OR GPL-3.0) AND Apache-2.0" passes, "MIT AND
+// GPL-3.0" does not. A bracket group is worked out and replaced by its answer until none is left.
+const flat = text => text.split(/\s+OR\s+/).some(group => group.split(/\s+AND\s+/).every(term => term.trim() === '\u0001' || ALLOWED.has(term.trim())));
 export function licenseAllowed(name, license) {
   if (typeof license !== 'string' || !license.trim()) return false;
   if (custom(name) && /^SEE LICENSE IN /.test(license)) return true;
-  const text = license.replace(/[()]/g, ' ').trim();
-  if (/\sAND\s/.test(text)) return text.split(/\s+(?:AND|OR)\s+/).every(term => ALLOWED.has(term.trim()));
-  return text.split(/\s+OR\s+/).some(term => ALLOWED.has(term.trim()));
+  let text = license.trim();
+  while (/\([^()]*\)/.test(text)) text = text.replace(/\(([^()]*)\)/g, (_, inner) => flat(inner) ? '\u0001' : '\u0002');
+  return !/[()]/.test(text) && flat(text);
 }
 
 export async function licenseInventory() {
@@ -60,7 +63,10 @@ export async function licenseInventory() {
       const data = await readFile(path.join(dependency.path, file));
       files[file] = createHash('sha256').update(data).digest('hex');
     }
-    const license = typeof manifest.license === 'string' ? manifest.license : overrides[dependency.name];
+    const override = overrides[dependency.name];
+    if (override && typeof manifest.license === 'string') throw new Error('override-not-needed: ' + key);
+    if (override && !files[override.file]) throw new Error('override-file-missing: ' + key);
+    const license = override?.license ?? manifest.license;
     records.push({ name: key, license, files });
   }
   return records;
