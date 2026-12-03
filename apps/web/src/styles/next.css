@@ -10,16 +10,16 @@
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
-/* P9 Monochrome + Starlight (v4) tokens mapped onto Solid Glass CSS variables. */
+/* P9 Full-Black Monochrome + Starlight tokens mapped onto Solid Glass CSS variables. */
 .dark {
-  --bg-void: #090a0c;
-  --bg-shell: #0e1014;
+  --bg-void: #000000;
+  --bg-shell: #0c0d10;
   --bg-card: #12141a;
   --bg-elevated: #161921;
-  --bg-ctrl: #1a1e27;
+  --bg-ctrl: #1b1f29;
 
-  --line-subtle: #1e222b;
-  --line-ctrl: #2b303d;
+  --line-subtle: #1c2029;
+  --line-ctrl: #292e3b;
   --line-rest: #2e3a54;
   --accent-starlight: #8ca6ec;
   --accent-tint: #141a29;
@@ -28,7 +28,7 @@
   --ink-1: #f2f4f8;
   --ink-2: #9aa2b2;
   --ink-3: #667085;
-  --ink-dark: #090a0c;
+  --ink-dark: #000000;
 
   --status-green: #34d399;
   --status-amber: #fbbf24;
@@ -103,6 +103,94 @@
 html,
 body {
   font-family: var(--font-sans);
+  background-color: var(--background);
+}
+
+/* Shared translucent pill scrollbar with no track. */
+.next-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(242, 244, 248, 0.2) transparent;
+}
+
+.next-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.next-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.next-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(242, 244, 248, 0.2);
+  border-radius: 9999px;
+}
+
+.next-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(242, 244, 248, 0.34);
+}
+
+/* Sidebar scrollbar stays hidden until hovered or actively scrolling. */
+.next-scroll-hover {
+  scrollbar-color: transparent transparent;
+}
+
+.next-scroll-hover:hover,
+.next-scroll-hover[data-scrolling="true"] {
+  scrollbar-color: rgba(242, 244, 248, 0.2) transparent;
+}
+
+.next-scroll-hover::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+.next-scroll-hover:hover::-webkit-scrollbar-thumb,
+.next-scroll-hover[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  background-color: rgba(242, 244, 248, 0.2);
+}
+
+/* Reserve symmetrical scrollbar gutters so appearing scrollbars never shift centered chat text. */
+.next-gutter-stable {
+  scrollbar-gutter: stable both-edges;
+}
+
+/* Shared gradient scroll fades instead of hard clip edges. */
+.next-fade-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 18px,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 18px,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+.next-fade-b {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    black 0,
+    black calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+/* Align Usage & Macros panel title with the padded card content below it. */
+[data-slot="macros-panel"] [data-slot="panel-header"] h2 {
+  padding-top: 4px;
+  padding-left: 8px;
 }
 
 /* Slightly taller composer than Solid Glass's default single-row height without editing components/ui/composer.tsx. */
@@ -110,7 +198,7 @@ body {
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
   border-color: var(--accent-starlight);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
 }
 
 .next-composer-tall [data-slot="composer"] textarea {
