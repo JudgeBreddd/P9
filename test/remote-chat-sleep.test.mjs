@@ -1,4 +1,4 @@
-// Remote chat recovery after a sleep or dropped tunnel, and after a transient throw in the chat event loop.
+// Remote chat recovery after a sleep or dropped tunnel, and after transient or terminal errors in chat-view.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -29,10 +29,8 @@ async function waitTurn(instance, chatId, expectedText) {
   throw new Error('timed out waiting for daemon reply: ' + expectedText);
 }
 
-test('chat-view main loop survives a bridge rejection and a throwing event, and history shows unreachable state while retrying', { timeout: 30000 }, async (t) => {
+function makeChatFixture(t, chatHandler, overrides = {}) {
   const ac = new AbortController();
-  t.after(() => ac.abort());
-
   const listeners = new Map();
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
@@ -40,14 +38,6 @@ test('chat-view main loop survives a bridge rejection and a throwing event, and 
   const prevRem = globalThis.removeEventListener;
   const prevInt = globalThis.setInterval;
   const prevLSDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  t.after(() => {
-    globalThis.window = prevWin;
-    globalThis.document = prevDoc;
-    globalThis.addEventListener = prevAdd;
-    globalThis.removeEventListener = prevRem;
-    globalThis.setInterval = prevInt;
-    if (prevLSDesc) Object.defineProperty(globalThis, 'localStorage', prevLSDesc);
-  });
 
   globalThis.setInterval = () => 0;
   globalThis.addEventListener = (type, fn) => {
@@ -55,75 +45,31 @@ test('chat-view main loop survives a bridge rejection and a throwing event, and 
     listeners.get(type).add(fn);
   };
   globalThis.removeEventListener = (type, fn) => listeners.get(type)?.delete(fn);
-  const fire = (type) => { for (const fn of [...(listeners.get(type) ?? [])]) fn({ type }); };
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
   const stubEl = () => ({ onclick: null, onkeydown: null, addEventListener: () => {}, querySelectorAll: () => [], dataset: {}, hidden: true, innerHTML: '', children: [] });
   globalThis.document = { hasFocus: () => false, hidden: true, querySelectorAll: () => [], getElementById: stubEl, body: { insertAdjacentHTML: () => {}, appendChild: () => {}, querySelectorAll: () => [] } };
-
-  const chatId = '11111111-1111-4111-8111-111111111111';
-  const stubId = '22222222-2222-4222-8222-222222222222';
-  let eventStep = 0;
-  let stubCalls = 0;
-  let threwInProject = false;
-  const observedLoadErrors = [];
-
   globalThis.window = {
     addEventListener: globalThis.addEventListener,
     removeEventListener: globalThis.removeEventListener,
-    p9: {
-      chat: async (action, payload = {}) => {
-        if (action === 'list') {
-          return {
-            status: 200,
-            body: {
-              conversations: [
-                { id: chatId, provider: 'claude', title: 'Open chat', state: 'running', created: 1, used: 1 },
-                { id: stubId, provider: 'claude', title: 'Stub chat', state: 'stopped', created: 2, used: 2 },
-              ],
-              lists: {},
-            },
-          };
-        }
-        if (action === 'events' && payload.only?.[0] === chatId) {
-          return { status: 200, body: { cursor: 1, events: [] } };
-        }
-        if (action === 'events' && payload.only?.[0] === stubId) {
-          stubCalls += 1;
-          if (stubCalls === 1) return { status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } };
-          return {
-            status: 200,
-            body: {
-              cursor: 2,
-              events: [{ cursor: 1, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'stub loaded' } } }],
-            },
-          };
-        }
-        if (action === 'events') {
-          eventStep += 1;
-          if (eventStep === 1) return { status: 200, body: { cursor: 1, events: [] } };
-          if (eventStep === 2) throw new Error('transient bridge drop');
-          if (eventStep === 3) return { status: 200, body: { cursor: 2, events: [{ cursor: 2, conversation: chatId, type: 'project', data: {} }] } };
-          if (eventStep === 4) {
-            return {
-              status: 200,
-              body: {
-                cursor: 3,
-                events: [{ cursor: 3, conversation: chatId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after throw' } } }],
-              },
-            };
-          }
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          return { status: 200, body: { cursor: 3, events: [] } };
-        }
-        if (action === 'agents') return { status: 200, body: { agents: [] } };
-        return { status: 200, body: {} };
-      },
-    },
+    p9: { chat: chatHandler },
   };
+
+  let loopDone = Promise.resolve();
+  t.after(async () => {
+    ac.abort();
+    await loopDone;
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.addEventListener = prevAdd;
+    globalThis.removeEventListener = prevRem;
+    globalThis.setInterval = prevInt;
+    if (prevLSDesc) Object.defineProperty(globalThis, 'localStorage', prevLSDesc);
+    else delete globalThis.localStorage;
+  });
 
   const outer = {
     lifetime: ac,
-    setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 40)),
+    setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 25)),
     S: { sessions: [], open: [], focus: 'chat', split: false, projects: [], files: false, termOpen: {}, loaded: false },
     FX: {},
     mdl: { open: false },
@@ -137,9 +83,7 @@ test('chat-view main loop survives a bridge rejection and a throwing event, and 
     takeLists: () => false,
     loadProfiles: async () => {},
     loadStarts: async () => {},
-    loadProjects: () => {
-      if (eventStep >= 3 && !threwInProject) { threwInProject = true; throw new Error('project refresh failed'); }
-    },
+    loadProjects: () => {},
     moveReloaded: () => {},
     renderTabs: () => {},
     renderCards: () => {},
@@ -148,32 +92,196 @@ test('chat-view main loop survives a bridge rejection and a throwing event, and 
     keepUnseen: () => {},
     bottoms: { disconnect: () => {}, observe: () => {} },
     $: () => ({ dataset: {}, querySelectorAll: () => [], innerHTML: '', children: [] }),
+    ...overrides,
   };
-
   const chat = installChat(outer);
-  const loopDone = chat.loadChat().catch((e) => e);
+  const startLoop = () => { loopDone = chat.loadChat().catch((e) => e); return loopDone; };
+  return { ac, outer, chat, startLoop };
+}
 
-  // Wait until the loop delivers 'after throw' past both the bridge rejection and the throwing event.
+test('chat-view main loop recovers on its retry timer after a bridge rejection and throwing event, and history surfaces transient vs terminal failures', { timeout: 30000 }, async (t) => {
+  const chatId = '11111111-1111-4111-8111-111111111111';
+  const stubId = '22222222-2222-4222-8222-222222222222';
+  const outdatedId = '33333333-3333-4333-8333-333333333333';
+  let eventStep = 0;
+  let stubCalls = 0;
+  let outdatedCalls = 0;
+  let threwInProject = false;
+  const observedLoadErrors = [];
+
+  const { outer, chat, startLoop } = makeChatFixture(t, async (action, payload = {}) => {
+    if (action === 'agents') return { status: 200, body: { agents: [] } };
+    if (action === 'list') {
+      return {
+        status: 200,
+        body: {
+          conversations: [
+            { id: chatId, provider: 'claude', title: 'Open chat', state: 'running', created: 1, used: 1 },
+            { id: stubId, provider: 'claude', title: 'Stub chat', state: 'stopped', created: 2, used: 2 },
+            { id: outdatedId, provider: 'claude', title: 'Outdated chat', state: 'stopped', created: 3, used: 3 },
+          ],
+          lists: {},
+        },
+      };
+    }
+    if (action === 'events' && payload.only?.[0] === chatId) return { status: 200, body: { cursor: 1, events: [] } };
+    if (action === 'events' && payload.only?.[0] === stubId) {
+      stubCalls += 1;
+      if (stubCalls === 1) return { status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } };
+      return {
+        status: 200,
+        body: {
+          cursor: 2,
+          events: [{ cursor: 1, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'stub loaded' } } }],
+        },
+      };
+    }
+    if (action === 'events' && payload.only?.[0] === outdatedId) {
+      outdatedCalls += 1;
+      return { status: 404, body: { error: 'daemon-outdated', host: 'test-host' } };
+    }
+    if (action === 'events') {
+      eventStep += 1;
+      if (eventStep === 1) return { status: 200, body: { cursor: 1, events: [] } };
+      if (eventStep === 2) throw new Error('transient bridge drop');
+      if (eventStep === 3) return { status: 200, body: { cursor: 2, events: [{ cursor: 2, conversation: chatId, type: 'project', data: {} }] } };
+      if (eventStep === 4) {
+        return {
+          status: 200,
+          body: {
+            cursor: 3,
+            events: [{ cursor: 3, conversation: chatId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after throw' } } }],
+          },
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { status: 200, body: { cursor: 3, events: [] } };
+    }
+    return { status: 200, body: {} };
+  }, {
+    loadProjects: () => {
+      if (eventStep >= 3 && !threwInProject) { threwInProject = true; throw new Error('project refresh failed'); }
+    },
+  });
+
+  startLoop();
+
+  // Recovers on its own retry timer (no p9:remote-up dispatch).
   const openChat = () => outer.S.sessions.find((s) => s.id === chatId);
   const hasReply = () => Boolean(openChat()?.events?.some((e) => e.text?.includes('after throw')));
-  for (let i = 0; i < 60 && !hasReply(); i += 1) {
-    if (eventStep >= 2) fire('p9:remote-up');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  for (let i = 0; i < 80 && !hasReply(); i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(hasReply(), true, 'main loop delivered reply after bridge rejection and throwing event');
 
-  // Load the stub chat: first call gets 503 with host -> records loadError -> wakes and loads on second call.
+  // Transient 503 retries and recovers.
   const stub = outer.S.sessions.find((s) => s.id === stubId);
   assert.ok(stub?.stub, 'stopped chat starts as stub');
-  const origRender = outer.renderSideChat;
-  outer.renderSideChat = () => { if (stub.loadError) observedLoadErrors.push(stub.loadError); origRender(); };
+  outer.renderSideChat = () => { if (stub.loadError) observedLoadErrors.push(stub.loadError); };
   await chat.history(stub);
   assert.ok(observedLoadErrors.some((m) => /Cannot reach test-host/i.test(m)), 'stub recorded unreachable message instead of silent Loading');
   assert.equal(stub.stub, false, 'stub finished loading after retry');
   assert.equal(stub.loadError ?? null, null, 'loadError cleared after load');
 
-  ac.abort();
-  await loopDone;
+  // Terminal 404 daemon-outdated surfaces version mismatch and does not retry.
+  const outdated = outer.S.sessions.find((s) => s.id === outdatedId);
+  const ok = await chat.history(outdated);
+  assert.equal(ok, false, 'terminal 404 does not report completed history');
+  assert.equal(outdated.stub, true, 'terminal 404 keeps chat as stub');
+  assert.match(outdated.loadError ?? '', /out of date/i, 'terminal 404 reports version mismatch');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(outdatedCalls, 1, 'terminal 404 schedules no retry');
+});
+
+test('history isolates draw errors from buffered live events and ignores stale responses across a jump', { timeout: 30000 }, async (t) => {
+  const stubId = '44444444-4444-4444-8444-444444444444';
+  const jumpId = '55555555-5555-4555-8555-555555555555';
+  let eventStep = 0;
+  let stubCalls = 0;
+  let threwOnDraw = false;
+  let releaseStale;
+  const staleReady = new Promise((resolve) => { releaseStale = resolve; });
+  let staleSent = false;
+
+  const { outer, chat, startLoop } = makeChatFixture(t, async (action, payload = {}) => {
+    if (action === 'agents') return { status: 200, body: { agents: [] } };
+    if (action === 'list') {
+      return {
+        status: 200,
+        body: {
+          conversations: [
+            { id: stubId, provider: 'claude', title: 'Buffered stub', state: 'stopped', created: 1, used: 1 },
+            { id: jumpId, provider: 'claude', title: 'Jump stub', state: 'stopped', created: 2, used: 2 },
+          ],
+          lists: {},
+        },
+      };
+    }
+    if (action === 'events' && payload.only?.[0] === stubId) {
+      stubCalls += 1;
+      if (stubCalls === 1) return { status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } };
+      return {
+        status: 200,
+        body: {
+          cursor: 5,
+          events: [{ cursor: 5, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'older history' } } }],
+        },
+      };
+    }
+    if (action === 'events' && payload.only?.[0] === jumpId) {
+      staleSent = true;
+      await staleReady;
+      return { status: 503, body: { error: 'daemon-unavailable', host: 'stale-host' } };
+    }
+    if (action === 'events' && Array.isArray(payload.only) && payload.only.length === 0) {
+      return { status: 200, body: { cursor: 600, events: [] } };
+    }
+    if (action === 'events') {
+      eventStep += 1;
+      if (eventStep === 1) return { status: 200, body: { cursor: 5, events: [] } };
+      if (eventStep === 2) {
+        return {
+          status: 200,
+          body: {
+            cursor: 6,
+            events: [{ cursor: 6, conversation: stubId, type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live reply' } } }],
+          },
+        };
+      }
+      if (eventStep === 3) {
+        // Wait until the test starts the stale history call on jumpId, then return a 500-event page to trigger jumpNow().
+        for (let i = 0; i < 40 && !staleSent; i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+        const bulk = Array.from({ length: 500 }, (_, i) => ({ cursor: 10 + i, conversation: stubId, type: 'noop', data: {} }));
+        return { status: 200, body: { cursor: 510, events: bulk } };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { status: 200, body: { cursor: 600, events: [] } };
+    }
+    return { status: 200, body: {} };
+  }, {
+    renderSideChat: () => {
+      const s = outer.S.sessions.find((x) => x.id === stubId);
+      if (s?.loadError && !threwOnDraw) { threwOnDraw = true; throw new Error('transient paint throw'); }
+    },
+  });
+
+  startLoop();
+
+  // Wait for behind() to finish after the first 503 + draw throw + second 200 retry.
+  const stub = () => outer.S.sessions.find((s) => s.id === stubId);
+  for (let i = 0; i < 80 && !(stub() && !stub().stub && !stub().behind); i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(threwOnDraw, true, 'draw throw occurred during failed history render');
+  const texts = stub().events.filter((e) => e.t === 'agent').map((e) => e.text);
+  assert.deepEqual(texts, ['older historylive reply'], 'buffered live reply applied once in order after history completed');
+
+  // Start a history call on jumpId, let the 500-event jump run, then release the stale 503 response.
+  const beforeJump = outer.S.sessions.find((s) => s.id === jumpId);
+  const staleJob = chat.history(beforeJump);
+  for (let i = 0; i < 80 && outer.liveChat.cursor < 600; i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(outer.liveChat.cursor, 600, '500-event jump completed');
+  releaseStale();
+  const staleOk = await staleJob;
+  assert.equal(staleOk, false, 'stale history call exited without completing');
+  const afterJump = outer.S.sessions.find((s) => s.id === jumpId);
+  assert.equal(afterJump.loadError ?? null, null, 'stale 503 did not overwrite replacement stub loadError');
 });
 
 test('remote chat survives a dropped-then-restored tunnel without switching modes', { skip, timeout: 120000 }, async (t) => {
@@ -227,7 +335,7 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   });
 
   const page = await app.firstWindow();
-  await page.locator(`.pane[data-id="${chatOpen}"]`).getByText('before sleep').first().waitFor({ timeout: 45000 });
+  await page.locator(`.pane[data-id="${chatOpen}"] .msg.agent`).getByText('before sleep').first().waitFor({ timeout: 45000 });
   // Wait for the initial connecting layer to close so subsequent drops follow post-connect behavior.
   await page.locator('#daemonStatus').getByText('Connected to test-host').waitFor({ timeout: 20000 });
   await page.locator('dialog#connecting[open]').waitFor({ state: 'hidden', timeout: 10000 });
@@ -248,11 +356,11 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   assert.equal((await call(remote, `/chat/${chatOpen}/prompt`, 'POST', { text: 'after sleep' })).status, 202);
   await waitTurn(remote, chatOpen, 'after sleep');
 
-  // Restore the tunnel: both the stub chat and the open chat must recover without switching modes or reloading.
+  // Restore the tunnel: both the stub chat and the open chat must recover on their retry timers without switching modes or reloading.
   await unlink(downMarker);
-  await page.locator(`.pane[data-id="${chatStub}"]`).getByText('stub message').first().waitFor({ timeout: 30000 });
+  await page.locator(`.pane[data-id="${chatStub}"] .msg.agent`).getByText('stub message').first().waitFor({ timeout: 30000 });
   await page.locator(`#nav .row[data-chat="${chatOpen}"]`).click({ timeout: 10000 });
-  await page.locator(`.pane[data-id="${chatOpen}"]`).getByText('after sleep').first().waitFor({ timeout: 20000 });
+  await page.locator(`.pane[data-id="${chatOpen}"] .msg.agent`).getByText('after sleep').first().waitFor({ timeout: 20000 });
   const sendDisabled = await page.locator(`.pane[data-id="${chatOpen}"] [data-send]`).isDisabled();
   assert.equal(sendDisabled, false, 'Send is enabled after recovery');
   const finalOrigin = await page.evaluate(() => performance.timeOrigin);

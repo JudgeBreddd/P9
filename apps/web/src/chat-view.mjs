@@ -1127,10 +1127,11 @@ const liveSession = (id, provider, title, folder, created, project = null, profi
 let jumps = 0;
 // Wait ms before retrying a failed daemon call, waking early on p9:remote-up or window unload.
 const waitRetry = (ms) => new Promise(res => {
-  const signal = AbortSignal.any([outer.lifetime.signal, AbortSignal.timeout(ms)]);
-  const done = () => { removeEventListener('p9:remote-up', done); res(); };
-  signal.addEventListener('abort', done, { once: true });
+  let t;
+  const done = () => { clearTimeout(t); removeEventListener('p9:remote-up', done); outer.lifetime.signal.removeEventListener('abort', done); res(); };
+  t = outer.setTimeout(done, ms);
   addEventListener('p9:remote-up', done, { once: true });
+  outer.lifetime.signal.addEventListener('abort', done, { once: true });
 });
 function history(s, until = outer.liveChat.cursor) {
   const gen = jumps;
@@ -1140,16 +1141,23 @@ function history(s, until = outer.liveChat.cursor) {
       for (let after = 0; !outer.lifetime.signal.aborted && gen === jumps;) {
         // A call that throws (the window's bridge dropped it) is retried like a refused one; a load that rejected would stay stuck.
         const r = await window.p9.chat('events', { after, only: [s.id], until, ...(after ? {} : { tail: TAIL }) }).catch(() => ({}));
+        if (outer.lifetime.signal.aborted || gen !== jumps) return false;
         // ponytail: refused (an ID that is not a UUID, which only a seeded test ledger has) leaves the chat empty, not stuck.
         if (r?.status === 400) break;
+        if (r?.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
+          const msg = r.body?.error === 'daemon-outdated'
+            ? `P9 on ${r.body.host || 'this computer'} is out of date. Update or restart it to open this chat.`
+            : `Could not load this chat (${r.body?.error || 'HTTP ' + r.status}).`;
+          if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
+          return false;
+        }
         if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
           const msg = r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…` : 'Cannot reach P9. Retrying…';
-          if (s.loadError !== msg) { s.loadError = msg; renderChats(new Set([s.id])); }
+          if (s.loadError !== msg) { s.loadError = msg; try { renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); } }
           await waitRetry(2000);
           continue;
         }
         if (s.loadError) s.loadError = null;
-        if (gen !== jumps) return;
         const was = s.state; // review round 9: a Stop clicked while this loads stays; history is older than it
         // A2 step 5: so does the goal the list gave (read after this history's cursor): an older goal in it is not drawn again.
         // A daemon from before the list's goal (undefined, not null) leaves it to the history.
@@ -1165,7 +1173,7 @@ function history(s, until = outer.liveChat.cursor) {
         after = r.body.cursor;
         if (r.body.events.length < 500) break;
       }
-      if (outer.lifetime.signal.aborted || gen !== jumps) return;
+      if (outer.lifetime.signal.aborted || gen !== jumps) return false;
       // A2 step 3: an open edit whose message left in events no carry saw (a catch-up skips them, O251). A save in flight is
       // settled by its answer instead (heldText below).
       // One still waiting meets its newest words (an untouched editor moves to them), as its held-text event would.
@@ -1173,9 +1181,12 @@ function history(s, until = outer.liveChat.cursor) {
       if (h) editSeen(s, { type: 'held-text', data: { id: h.id, text: h.text } });
       else if (s.hedit && s.hedit.saving == null) editGone(s, false);
       s.loadError = null;
-      s.stub = false; outer.renderTabs(); renderChats();
+      s.stub = false;
+      try { outer.renderTabs(); renderChats(); } catch (e) { console.error('chat paint', e); }
+      return true;
     } catch (e) {
       console.error('chat history', e);
+      return false;
     } finally {
       if (s.loading === job) s.loading = null;
     }
@@ -1445,7 +1456,7 @@ async function loadChat() {
   // messages from the list's state); one that did not runs it after the page is applied.
   let jumping = null;
   const jump = (page) => (jumping ||= jumpNow(page).finally(() => { jumping = null; }));
-  const unlessJumped = (f) => { const g = jumps; return () => { const go = () => { if (g === jumps) f(); }; return jumping ? jumping.then(go) : go(); }; };
+  const unlessJumped = (f) => { const g = jumps; return (...a) => { const go = () => { if (g === jumps) f(...a); }; return jumping ? jumping.then(go) : go(); }; };
   // O249: the open chats not shown load after the list draws, shown ones first, one read at a time so the shown chat's
   // read is not shared with the rest over a slow link. Their asks were there before launch: history marks them old, so
   // they go to the bell with no notice, while an ask that comes in meanwhile still shows its notice (self-review).
@@ -1504,7 +1515,8 @@ async function loadChat() {
   const behind = (s, evs) => {
     if (s.behind) return void s.behind.push(...evs);
     s.behind = [...evs];
-    history(s, evs[0].cursor - 1).then(unlessJumped(() => {
+    history(s, evs[0].cursor - 1).then(unlessJumped((ok) => {
+      if (!ok || s.stub) return;
       const buffered = s.behind || [], ended = [], answered_ = []; s.behind = null;
       for (const e of buffered) take(e, ended, answered_);
       const end = ended.length ? [ended.at(-1)] : [];
