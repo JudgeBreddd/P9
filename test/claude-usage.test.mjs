@@ -94,7 +94,7 @@ test('W2 live Claude usage: a look after the stop opens no query', { timeout: 10
 });
 
 test('the bundled Claude Agent SDK still declares the usage call (an SDK upgrade that drops it fails here, not silently)', { timeout: 10000 }, async () => {
-  const sdk = sdkPath();
+  const sdk = await sdkPath();
   const types = await readFile(path.join(path.dirname(sdk), 'sdk.d.ts'), 'utf8');
   assert.match(types, new RegExp(USAGE_CALL + '\\(opts\\?: \\{\\s*skipBehaviors\\?: boolean;'), 'sdk.d.ts declares ' + USAGE_CALL + '({ skipBehaviors })');
   assert.ok((await import(sdk)).query, 'the SDK exports query');

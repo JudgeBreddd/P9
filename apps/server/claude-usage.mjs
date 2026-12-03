@@ -6,7 +6,6 @@ import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { adapterEntry } from './chat.mjs';
 import { childEnv } from './child-env.mjs';
 
 // The name says it can go in any SDK release: test/claude-usage.test.mjs fails when the bundled SDK lacks it.
@@ -15,10 +14,12 @@ export const POLL_MS = 60000, LOOKING_MS = 120000, IDLE_MS = 600000, TIMEOUT_MS 
 
 // The SDK claude-agent-acp itself loads, so an adapter upgrade moves both together. From the adapter's real path: pnpm
 // links it, and only its real folder sees its own dependencies.
-export const sdkPath = () => createRequire(realpathSync(adapterEntry('claude'))).resolve('@anthropic-ai/claude-agent-sdk');
+// chat.mjs is loaded here, not imported at the top: chat.mjs imports the usage modules, and a static import back would be
+// a loop that leaves the bundled daemon's start waiting forever.
+export const sdkPath = async () => createRequire(realpathSync((await import('./chat.mjs')).adapterEntry('claude'))).resolve('@anthropic-ai/claude-agent-sdk');
 
-export async function openQuery(sdk = sdkPath()) {
-  const { query } = await import(pathToFileURL(sdk).href);
+export async function openQuery(sdk) {
+  const { query } = await import(pathToFileURL(sdk ?? await sdkPath()).href);
   // Streaming input that never yields: the process starts and answers control calls, but no turn ever runs.
   return query({ prompt: (async function* () { await new Promise(() => {}); })(), options: {
     settingSources: [], hooks: {}, mcpServers: {}, strictMcpConfig: true, plugins: [], persistSession: false, cwd: os.tmpdir(), env: childEnv() } });
