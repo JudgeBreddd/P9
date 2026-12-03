@@ -41,7 +41,7 @@ export function spentLabel(spentUsd, at = Date.now()) {
   return '$' + spentUsd.week.toFixed(2) + ' week of ' + day(weekStart(d)) + ' (UTC) · $' + spentUsd.month.toFixed(2) + ' month of ' + day(monthStart(d)) + ' (UTC)';
 }
 // A reading whose request straddled a UTC week or month reset cannot say which period its amounts belong to:
-// drop them for this one reading, and the next poll fills them in (O337).
+// drop them for this one reading, and the next poll fills them in.
 const crossedReset = (sentAt, at) => { const d = new Date(at); return weekStart(d) > sentAt || monthStart(d) > sentAt; };
 
 function parseUrl(raw) {
