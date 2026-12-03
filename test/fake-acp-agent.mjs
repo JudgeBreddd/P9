@@ -304,7 +304,7 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // n tool calls at once, each its own event (none merge): a window that is held back falls a full page behind.
-    const tools = /^tools (\d+)$/.exec(text);
+    const tools = /^tool flood (\d+)$/.exec(text);
     if (tools) {
       for (let i = 0; i < Number(tools[1]); i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool' + i, title: 'Tool ' + i, kind: 'read', status: 'completed' } });
       await say('tools done');

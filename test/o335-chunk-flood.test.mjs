@@ -122,7 +122,7 @@ test('O335: a window that falls a page behind while a shown chat still loads fro
   const release = (kind) => app.evaluate((_, k) => { for (const resolve of globalThis.o335.waiting[k].splice(0)) resolve(); }, kind);
   const behindBy = async (n, turns) => {
     await until(async () => (await read()).held >= n, 'a live read is held (' + n + ')', 20000);
-    await call(instance, '/chat/' + busy + '/prompt', 'POST', { text: 'tools 600' });
+    await call(instance, '/chat/' + busy + '/prompt', 'POST', { text: 'tool flood 600' });
     await until(() => stored(db, busy).filter(([kind]) => kind === 'turn-end').length >= turns, 'the busy chat\'s turn ends (' + turns + ')');
     await release('live'); // the next read takes the first 500 of them: a full page
   };
