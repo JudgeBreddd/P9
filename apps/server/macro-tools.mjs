@@ -40,7 +40,7 @@ const shown = (m) => [
 ].join('\n');
 // The approval is refused rather than cut (run_script's rule): over this the user could not read it all.
 const TOO_LONG = 5000;
-const CHANGED = { error: 'changed-since-allowed', detail: 'The macro or the chat\'s project changed after the user allowed it; nothing ran. Call again to ask with what it holds now.' };
+const CHANGED = { error: 'changed-since-allowed', detail: 'The macro or the chat\'s project changed after it was allowed, or the chat left Unrestricted; nothing ran. Call again to ask with what it holds now.' };
 const ADDS = ['name', 'kind', 'command', 'text', 'icon', 'url', 'settle', 'openPreview'];
 
 // Explicit allowlists, so a field the store gains later never reaches an agent unlisted. A run's output tail (and its tmux
