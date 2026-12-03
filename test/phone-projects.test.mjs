@@ -442,23 +442,3 @@ test('O247 phone: a tap held while the chat list redraws still opens the chat', 
   assert.equal(await page.evaluate(() => location.hash), '', 'a scroll opens no chat');
   console.log('PASS O247 phone: a touch held while the list redrew opened the tapped chat; the list redrew after it and after a scroll');
 });
-
-// A project put away takes no new chats: every client (desktop, phone, MCP) creating with its id is refused until the
-// project is brought back, and no conversation row is added. Internal lineage creates (Delegate, sprints) still can,
-// so a sprint's workers keep the project their lead works in.
-test('an archived project takes no new chats', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
-  const made = await call(server, '/projects', { name: 'Away', work: { kind: 'p9' } });
-  assert.equal(made.status, 201, JSON.stringify(made));
-  const away = made.project.id;
-  assert.equal((await call(server, '/projects/' + away, { archived: true })).status, 200);
-  const refused = await call(server, '/chat', { provider: 'claude', project: away });
-  assert.equal(refused.status, 409, JSON.stringify(refused));
-  assert.equal(refused.error, 'project-archived');
-  assert.equal((await call(server, '/chat')).conversations.some((c) => c.project === away), false, 'no conversation row was added');
-  assert.equal((await call(server, '/projects/' + away, { archived: false })).status, 200);
-  const back = await call(server, '/chat', { provider: 'claude', project: away });
-  assert.equal(back.status, 201, JSON.stringify(back));
-  assert.ok((await call(server, '/chat')).conversations.some((c) => c.id === back.conversation && c.project === away), 'the same create works once the project is back');
-  console.log('PASS archived project: a create with its id is refused 409 project-archived, and works again once it is back');
-});

@@ -421,6 +421,8 @@ export function createDelegate({ chat, allowed, usage }) {
     const sprint = chat.sprintFiles.ensure(caller);
     // A worker folder (SECURITY.md § Worker folders): made after the user allowed the worker, before it starts. A folder
     // P9 cannot resolve is refused here, never handed to git (which would run in the daemon's own folder).
+    // O308: an archived project starts no worker either, before anything is made for it, its folder included.
+    if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     let own = null;
     if (args.worktree) {
       // A1, A4: the lead's project may name an address to clone from and its own setup command (the owner's, desktop only);
@@ -437,7 +439,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (after) return { ...after, detail: (after.detail ? after.detail + ' ' : '') + 'The worker folder was made and is kept; the worker was not started.' };
     }
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(me.project && { project: me.project }), ...profile }, undefined, { parent: caller, key: args.key });
-    if (made.status !== 201) return { error: made.error === 'key-taken' ? 'key-taken' : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
+    if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     chat.setSlot(made.conversation, at);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
@@ -642,6 +644,9 @@ export function createDelegate({ chat, allowed, usage }) {
       // A script may have taken a minute: every check is made again before anything is recorded or made.
       const late = again();
       if (late) return late;
+      // O308: an archived project starts nothing, from any caller; before anything is recorded or made, so a refused
+      // start leaves nothing behind.
+      if ((await chat.projects.record(project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
       // The press is the approval record: the plan's hash, when and by whom, and files (taken above, before the scripts).
       const started = { at: Date.now(), plan, by: caller ?? 'owner', scripts: file.scripts, files };
       chat.projects.recordStart(sprint, started);

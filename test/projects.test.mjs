@@ -12,6 +12,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { openLedger, SCHEMA } from '../apps/server/ledger.mjs';
 import { startMemory, MEMORY_CONVERSATION as MEM } from '../apps/server/memory.mjs';
+// The archived-project refusals drive the daemon's routes and the agent's own MCP tools (delegate-helpers' stand-in).
+import { start as dstart, call as dcall, agent as dagent, rows as drows } from './delegate-helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const start = (t) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
@@ -425,4 +427,39 @@ test('ledger schema 3: every chat from before is a general chat, not archived; t
     console.log('P9_REAL_STATE memory ' + JSON.stringify(stats));
   }
   console.log(`PASS ledger schema 3 on ${source ? 'the real ledger copy' : 'a schema 2 ledger'}: ${after.length} chats, all general, none archived; .v2.bak kept`);
+});
+
+// O308 (r1): a project put away takes no new chats from any caller. The daemon's create refuses its id; a Start sprint
+// press on a sprint prepared in it is refused before the start is recorded or any chat is made; an agent in one of its
+// chats cannot start a worker, a worktree one too, so nothing is made for it either. Brought back, all three work.
+test('an archived project takes no new chats', { timeout: 180000 }, async (t) => {
+  const instance = await dstart(t);
+  await dcall(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat asks nothing, so its refusals are the guard's, not an unanswered approval
+  const away = (await dcall(instance, '/projects', 'POST', { name: 'Away', work: { kind: 'p9' } })).body.project.id;
+  const me = await dagent(t, instance, { project: away }); // a chat in the project, with its MCP tools
+  const made = await me.tool('new_sprint', { title: 'Away sprint' });
+  await writeFile(path.join(made.folder, 'roles.json'), JSON.stringify({ roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }] }));
+  await writeFile(path.join(made.folder, 'roles/lead.work.md'), 'config');
+  const base = (await drows(instance)).length;
+
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: true })).status, 200);
+  const refused = await dcall(instance, '/chat', 'POST', { provider: 'claude', project: away });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error, 'project-archived');
+  const press = await dcall(instance, '/sprints/' + made.sprint + '/start', 'POST', {});
+  assert.equal(press.status, 409, JSON.stringify(press.body));
+  assert.equal(press.body.error, 'project-archived', 'a Start sprint press in an archived project was not refused');
+  assert.equal((await me.tool('open_chat', { text: 'work', key: 'w-1' })).error, 'project-archived');
+  assert.equal((await me.tool('open_chat', { text: 'work', key: 'w-2', worktree: true })).error, 'project-archived', 'a worktree worker was not refused');
+  assert.equal((await drows(instance)).length, base, 'the refusals made a chat');
+  assert.equal((await dcall(instance, '/projects/' + away)).body.project.sprints.find((s) => s.lead === made.sprint).started, undefined, 'the start was recorded');
+
+  assert.equal((await dcall(instance, '/projects/' + away, 'POST', { archived: false })).status, 200);
+  assert.equal((await dcall(instance, '/chat', 'POST', { provider: 'claude', project: away })).status, 201, 'the same create works once the project is back');
+  const worker = await me.tool('open_chat', { text: 'work', key: 'w-3' });
+  assert.equal(worker.error, undefined, JSON.stringify(worker));
+  const start = await dcall(instance, '/sprints/' + made.sprint + '/start', 'POST', {});
+  assert.equal(start.body.error, undefined, JSON.stringify(start.body));
+  assert.equal(start.body.started.by, 'owner');
+  console.log('PASS archived project: create, Start sprint and open_chat are refused while it is away, and all work once it is back');
 });
