@@ -442,3 +442,86 @@ test('O247 phone: a tap held while the chat list redraws still opens the chat', 
   assert.equal(await page.evaluate(() => location.hash), '', 'a scroll opens no chat');
   console.log('PASS O247 phone: a touch held while the list redrew opened the tapped chat; the list redrew after it and after a scroll');
 });
+
+// Starting a new chat inside a project from the phone: a project's sheet offers New chat with the same agent and
+// profile rows as the + sheet, and the + sheet inside a project chat offers that project first while plain + keeps
+// making a general chat under Chats.
+test('phone: new chat inside a project from the project sheet and from the + sheet', { timeout: 180000 }, async (t) => {
+  const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
+  await mkdir(path.join(server.workspace, 'site'), { recursive: true });
+  const project = async (name, work) => { const r = await call(server, '/projects', { name, work }); assert.equal(r.status, 201, JSON.stringify(r)); return r.project.id; };
+  const site = await project('Site', { kind: 'linked', folder: 'site' });
+  const garden = await project('Garden', { kind: 'p9' });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'phone-project-new-chat');
+  const session = await enrollDevice(server, device);
+  const { page, context } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
+  await page.route('**/profiles/names', (route) => route.fulfill({ json: { profiles: [{ id: 'custom-a', name: 'Custom', models: ['fast-1'] }] } }));
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector('h1:text("Chats")');
+  await until(async () => JSON.stringify(await groups(page)) === JSON.stringify([['Site', []], ['Garden', []]]), 'project sections listed: ' + JSON.stringify(await groups(page)));
+
+  // 1. Project heading sheet: New chat button opens the shared agent + profile picker scoped to that project.
+  await page.click(`#chatList [data-project="${site}"]`);
+  await page.locator(`#sheet[open] [data-project-new="${site}"]`).waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-project-sheet-new-chat ' + (await page.screenshot()).toString('base64'));
+  await page.click(`#sheet[open] [data-project-new="${site}"]`);
+  await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });
+  await page.click(`#sheet[open] [data-new="codex"][data-project="${site}"]`);
+  await until(async () => (await call(server, '/chat')).conversations.length === 1, 'chat created from project sheet');
+  const fromSheet = (await call(server, '/chat')).conversations[0];
+  assert.equal(fromSheet.project, site, 'chat created from project sheet belongs to Site');
+  assert.equal(fromSheet.provider, 'codex', 'non-Claude agent works from project sheet');
+  assert.equal(fromSheet.folder, 'site', 'linked project chat starts in the project work folder');
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromSheet.id, { timeout: 10000 });
+
+  await page.click('[data-bar="chat"] [data-back]');
+  await until(async () => JSON.stringify(await groups(page)) === JSON.stringify([['Site', [fromSheet.id]], ['Garden', []]]), 'chat shows under Site section');
+
+  // 2. From inside a project chat, the + sheet offers "In <project>" first; its first choice makes a chat in that project.
+  await page.click(`#chatList [data-chat="${fromSheet.id}"]`);
+  await page.waitForFunction((id) => location.hash === '#chat=' + encodeURIComponent(id), fromSheet.id, { timeout: 10000 });
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] h3.sheet-h', { hasText: 'In Site' }).waitFor({ timeout: 5000 });
+  await page.locator(`#sheet[open] [data-profile="custom-a"][data-project="${site}"]`).waitFor({ timeout: 5000 });
+  await page.locator('#sheet[open] [data-profile="custom-a"]:not([data-project])').waitFor({ timeout: 5000 });
+  await page.locator('#sheet[open] .opt').first().click();
+  await until(async () => (await call(server, '/chat')).conversations.length === 2, 'second chat created from + inside project chat');
+  const fromPlusInProject = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id);
+  assert.equal(fromPlusInProject.project, site, 'first choice in + sheet inside a project chat makes a chat in that project');
+
+  // Plain choice under Chats from inside a project chat still makes a general chat under Chats.
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] [data-new="codex"]:not([data-project])').waitFor({ timeout: 5000 });
+  await page.click('#sheet[open] [data-new="codex"]:not([data-project])');
+  await until(async () => (await call(server, '/chat')).conversations.length === 3, 'plain chat created from + inside project chat');
+  const plainFromInside = (await call(server, '/chat')).conversations.find((c) => c.id !== fromSheet.id && c.id !== fromPlusInProject.id);
+  assert.equal(plainFromInside.project, null, 'plain choice inside a project chat creates a general chat');
+
+  // 3. Plain + from the Chats list still makes a general chat under Chats.
+  await page.click('[data-bar="chat"] [data-back]');
+  await page.waitForSelector('h1:text("Chats")');
+  await page.click('[data-bar="chat"] #newChat');
+  await page.locator('#sheet[open] [data-new="claude"]:not([data-project])').waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#sheet[open] h3.sheet-h').count(), 0, 'plain + on the Chats list shows no project heading');
+  await page.click('#sheet[open] [data-new="claude"]');
+  await until(async () => (await call(server, '/chat')).conversations.length === 4, 'plain chat created from Chats list +');
+  const plainFromList = (await call(server, '/chat')).conversations.find((c) => ![fromSheet.id, fromPlusInProject.id, plainFromInside.id].includes(c.id));
+  assert.equal(plainFromList.project, null, 'plain + makes a general chat with no project');
+
+  await page.click('[data-bar="chat"] [data-back]');
+  const sorted = (g) => g.map(([label, ids]) => [label, [...ids].sort()]);
+  await until(async () => JSON.stringify(sorted(await groups(page))) === JSON.stringify(sorted([
+    ['Site', [fromSheet.id, fromPlusInProject.id]],
+    ['Garden', []],
+    ['Chats', [plainFromInside.id, plainFromList.id]],
+  ])), 'chats grouped under Site and Chats: ' + JSON.stringify(await groups(page)));
+});
