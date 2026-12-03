@@ -42,18 +42,18 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | `Resume` action (shown only when chat is stopped) | `stopChat`, `busy` | `Button` (`default`, `xs`) | `components/ui/button.tsx` |
 | `Stopped` status chip | `stopChat`, `busy` | **Removed** from breadcrumb row | — |
 | `Hide steps` toggle | `hideSteps` (`chat-view.mjs`) | **Moved to Settings** (wired in Part 2) | Deferred to Settings |
-| Steady viewport-centered 760px reading column with `scrollbar-gutter: stable both-edges`, translucent pill scrollbar, and top/bottom gradient fade | `pane`, `reply`, `mdReply` | Shared CSS utilities (`.next-scroll`, `.next-gutter-stable`, `.next-fade-y`) + `ResizeObserver` viewport centering | `styles/next.css`, `next/NextApp.tsx` |
+| Steady viewport-centered 760px reading column with `scrollbar-gutter: stable both-edges`, translucent pill scrollbar, and top/bottom gradient fade | `pane`, `reply`, `mdReply` | Shared CSS utilities (`.next-scroll`, `.next-gutter-stable`, `.next-fade-edge-t`, `.next-fade-edge-b`) + `ResizeObserver` viewport centering | `styles/next.css`, `next/NextApp.tsx` |
 | User message bubble with timestamp + attachment tags | `pane`, `sentImgs`, `quoteSent` | Surface container + `Tag` | `components/ui/tag.tsx` (Solid Glass) |
 | Borderless inline tool steps + expandable diff/output | `event` tool calls, `lineDiff` | `StepGroup`, `DiffView` | `components/ui/tool-steps.tsx`, `components/ui/diff-view.tsx` (Solid Glass) |
 | Pending approval / decision card | `ask`, `answered` | `AskCard` | `components/ui/ask-card.tsx` (Solid Glass) |
 | Collapsible Goal / Plan bar above composer | `openPlan`, goal line | `GoalBar` (composed from `Button`) | `components/ui/goal-bar.tsx` (P9 composed, pinned) |
 | Taller floating Composer dock with quote/PR context chips, attach, Agent/Model/Effort/Mode pickers, ContextRing | `composer.mjs`, `pillMenuHtml`, `pickImages`, `sendText`, `interrupt`, `putAside` | `Composer`, `ComposerFooter`, `ComposerFooterEnd`, `ComposerPick`, `Tag`, `ContextRing` | `components/ui/composer.tsx`, `components/ui/tag.tsx`, `components/ui/context-ring.tsx` (Solid Glass) |
 
-## 4. Right side (push column that slides chat over; Macros anchored in top slot)
+## 4. Right side (floating glass overlay; chat stays put, Macros anchored in top slot)
 
 | Element | Source (`index.astro` / `chat-view.mjs` / `macro-card.mjs`) | Library part | Location / Status |
 |---|---|---|---|
-| Push column container (`transition-[width,opacity]`) | Owner Round 2 call | Flex push `<aside>` (replaces overlay) | `next/NextApp.tsx` |
+| Floating glass overlay column (`bg-panel/90 backdrop-blur-md`) + left-edge fade (`.next-fade-edge-l`) | Owner Round 2 correction | Absolute overlay `<aside>` over chat (no reflow; thread content fades softly under the panel edge) | `styles/next.css`, `next/NextApp.tsx` |
 | Top slot (fixed position): `Usage & Macros` (`Context %`, `5h`/`7d` bars with even-pace tick, `Macros` rows with `Alt 1-4` key hints, `Session` / `Artifacts` triggers) | `meters`, `macro-card.mjs`, `#rUsage` | `Panel`, `UsagePace`, `MacroCard`, `Kbd`, `Button` | `components/ui/panel.tsx`, `components/ui/usage-pace.tsx`, `components/ui/macro-card.tsx`, `components/ui/kbd.tsx`, `components/ui/button.tsx` |
 | Stacked under Macros: `Files` panel (search + expandable workspace tree + shared bottom gradient fade) | `#files`, `#tree`, `#fileSearch`, `openChatFiles` | `Panel`, `PanelRow`, `Input`, `Button`, `.next-fade-b` | `components/ui/panel.tsx`, `components/ui/input.tsx`, `components/ui/button.tsx` |
 | Stacked under Macros: `Artifacts` panel | `openArtifact`, `autoArtifact`, `chatItems` | `Panel`, `PanelRow`, `Tag`, `Button` | `components/ui/panel.tsx`, `components/ui/tag.tsx`, `components/ui/button.tsx` |

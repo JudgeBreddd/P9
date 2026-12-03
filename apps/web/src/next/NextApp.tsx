@@ -141,7 +141,7 @@ export default function NextApp() {
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   const [settingsOpen, setSettingsOpen] = React.useState(false)
 
-  // Right-side push column panels: Macros anchored in top slot; Files, Artifacts, Tasks stack below it.
+  // Right-side floating overlay panels: Macros anchored in top slot; Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   const [showTasks, setShowTasks] = React.useState(false)
@@ -329,138 +329,156 @@ export default function NextApp() {
       )
     })
 
-  const renderRightStack = () => (
-    <div data-slot="right-panel-stack" className="flex flex-col gap-3">
-      {showMacros && (
-        <Panel
-          title="Usage & Macros"
-          data-slot="macros-panel"
-          className="rounded-[22px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
-        >
-          <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
-            <UsagePace
-              contextPercent={snap.usage.contextPercent}
-              windows={snap.usage.windows}
-            />
-            <div className="border-t border-border pt-3">
-              <MacroCard
-                macros={snap.macros}
-                onRun={(id) => store.toggleMacro(id)}
-                onStop={(id) => store.toggleMacro(id)}
-                onNew={() =>
-                  store.addMacro({
-                    title: `Check ${snap.macros.length + 1}`,
-                    shortcut: `Alt ${snap.macros.length + 1}`,
-                  })
-                }
-                sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
-                artifactCount={snap.artifacts.length}
-                onOpenSession={() => setShowTasks((v) => !v)}
-                onOpenArtifacts={() => setShowArtifacts((v) => !v)}
-              />
-            </div>
-          </div>
-        </Panel>
-      )}
+  const renderRightStack = (floating = false) => {
+    const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
+    const panelClass = floating
+      ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+      : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+    const macrosClass = floating
+      ? "rounded-[22px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+      : "rounded-[22px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
 
-      {showFiles && (
-        <Panel
-          data-slot="files-panel"
-          title="Files"
-          onClose={() => setShowFiles(false)}
-          className="rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
-        >
-          <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
-            <Input
-              value={fileQuery}
-              onChange={(e) => setFileQuery(e.target.value)}
-              placeholder="Search files..."
-              aria-label="Search files"
-              className="h-7 rounded-lg border-border bg-card px-2 text-[12px]"
-            />
-            <div className="next-scroll next-fade-b flex max-h-[196px] flex-col overflow-y-auto pb-5">
-              {renderFileNodes(snap.files as FileNode[])}
-            </div>
-          </div>
-        </Panel>
-      )}
-
-      {showArtifacts && (
-        <Panel
-          data-slot="artifacts-panel"
-          title="Artifacts"
-          onClose={() => setShowArtifacts(false)}
-          className="rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
-        >
-          <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
-            {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
-              <PanelRow
-                key={art.id}
-                onClick={() => handleAttachChip(art.title)}
-                className="items-center justify-between gap-2 py-1.5"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <FileTextIcon className="size-3.5 shrink-0 text-ring" />
-                  <span className="truncate text-[12.5px] font-medium">{art.title}</span>
-                </span>
-                <Tag className="shrink-0 text-[10.5px]">{art.kind}</Tag>
-              </PanelRow>
-            ))}
-          </div>
-        </Panel>
-      )}
-
-      {showTasks && (
-        <Panel
-          data-slot="tasks-panel"
-          title="Background tasks"
-          onClose={() => setShowTasks(false)}
-          className="rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
-        >
-          <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
-            {snap.tasks.map((task: { id: string; title: string; kind: string; status: string; elapsed: string; detail: string }) => (
-              <div
-                key={task.id}
-                className="flex items-start justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                    {task.status === "running" ? (
-                      <StatusGlyph activity="running" />
-                    ) : (
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          task.status === "done" ? "bg-success" : "bg-status-interrupted"
-                        )}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="truncate">{task.title}</span>
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                    {task.kind} · {task.elapsed}
-                  </div>
+    return (
+      <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {showMacros && (
+          <div className={wrapClass}>
+            <Panel
+              title="Usage & Macros"
+              data-slot="macros-panel"
+              className={macrosClass}
+            >
+              <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
+                <UsagePace
+                  contextPercent={snap.usage.contextPercent}
+                  windows={snap.usage.windows}
+                />
+                <div className="border-t border-border pt-3">
+                  <MacroCard
+                    macros={snap.macros}
+                    onRun={(id) => store.toggleMacro(id)}
+                    onStop={(id) => store.toggleMacro(id)}
+                    onNew={() =>
+                      store.addMacro({
+                        title: `Check ${snap.macros.length + 1}`,
+                        shortcut: `Alt ${snap.macros.length + 1}`,
+                      })
+                    }
+                    sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
+                    artifactCount={snap.artifacts.length}
+                    onOpenSession={() => setShowTasks((v) => !v)}
+                    onOpenArtifacts={() => setShowArtifacts((v) => !v)}
+                  />
                 </div>
-                {task.status === "running" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`Stop ${task.title}`}
-                    onClick={() => store.stopTask(task.id)}
-                    className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                  >
-                    <SquareIcon className="size-3 fill-current" />
-                  </Button>
-                )}
               </div>
-            ))}
+            </Panel>
           </div>
-        </Panel>
-      )}
-    </div>
-  )
+        )}
+
+        {showFiles && (
+          <div className={wrapClass}>
+            <Panel
+              data-slot="files-panel"
+              title="Files"
+              onClose={() => setShowFiles(false)}
+              className={panelClass}
+            >
+              <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
+                <Input
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  placeholder="Search files..."
+                  aria-label="Search files"
+                  className="h-7 rounded-lg border-border bg-card px-2 text-[12px]"
+                />
+                <div className="next-scroll next-fade-b flex max-h-[196px] flex-col overflow-y-auto pb-5">
+                  {renderFileNodes(snap.files as FileNode[])}
+                </div>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showArtifacts && (
+          <div className={wrapClass}>
+            <Panel
+              data-slot="artifacts-panel"
+              title="Artifacts"
+              onClose={() => setShowArtifacts(false)}
+              className={panelClass}
+            >
+              <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
+                  <PanelRow
+                    key={art.id}
+                    onClick={() => handleAttachChip(art.title)}
+                    className="items-center justify-between gap-2 py-1.5"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FileTextIcon className="size-3.5 shrink-0 text-ring" />
+                      <span className="truncate text-[12.5px] font-medium">{art.title}</span>
+                    </span>
+                    <Tag className="shrink-0 text-[10.5px]">{art.kind}</Tag>
+                  </PanelRow>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showTasks && (
+          <div className={wrapClass}>
+            <Panel
+              data-slot="tasks-panel"
+              title="Background tasks"
+              onClose={() => setShowTasks(false)}
+              className={panelClass}
+            >
+              <div className="flex flex-col gap-1.5 px-3 pt-1 pb-3">
+                {snap.tasks.map((task: { id: string; title: string; kind: string; status: string; elapsed: string; detail: string }) => (
+                  <div
+                    key={task.id}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                        {task.status === "running" ? (
+                          <StatusGlyph activity="running" />
+                        ) : (
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              task.status === "done" ? "bg-success" : "bg-status-interrupted"
+                            )}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{task.title}</span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                        {task.kind} · {task.elapsed}
+                      </div>
+                    </div>
+                    {task.status === "running" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Stop ${task.title}`}
+                        onClick={() => store.stopTask(task.id)}
+                        className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                      >
+                        <SquareIcon className="size-3 fill-current" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const hasRightPanel = showMacros || showFiles || showArtifacts || showTasks
   const steadyStyle: React.CSSProperties | undefined =
@@ -469,7 +487,7 @@ export default function NextApp() {
       : undefined
 
   const renderChatStage = () => (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <main
         ref={chatMainRef}
         data-slot="chat-main"
@@ -477,38 +495,43 @@ export default function NextApp() {
       >
         {/* Breadcrumb row: clean title + Resume only when stopped */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
-          <div className="flex min-w-0 items-center gap-2">
-            {!isDesktop && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Open threads sidebar"
-                onClick={() => setMobileDrawer((d) => (d === "nav" ? null : "nav"))}
-                className="size-7 text-muted-foreground hover:text-foreground"
-              >
-                <PanelLeftIcon className="size-4" />
-              </Button>
+          <div
+            style={steadyStyle}
+            className={cn(
+              "flex min-w-0 items-center justify-between gap-3",
+              !steadyStyle && "w-full"
             )}
-            <div className="truncate text-[13.5px] font-medium text-foreground">
-              <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
-              <span className="mx-1.5 text-muted-foreground/50">/</span>
-              <span>{activeChat?.title ?? "New chat"}</span>
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {!isDesktop && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Open threads sidebar"
+                  onClick={() => setMobileDrawer((d) => (d === "nav" ? null : "nav"))}
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                >
+                  <PanelLeftIcon className="size-4" />
+                </Button>
+              )}
+              <div className="truncate text-[13.5px] font-medium text-foreground">
+                <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
+                <span className="mx-1.5 text-muted-foreground/50">/</span>
+                <span>{activeChat?.title ?? "New chat"}</span>
+              </div>
+              {activeChat?.state === "stopped" && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  onClick={() => store.toggleThreadState(activeChat.id)}
+                  className="h-7 shrink-0 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  Resume
+                </Button>
+              )}
             </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {activeChat?.state === "stopped" && (
-              <Button
-                type="button"
-                variant="default"
-                size="xs"
-                onClick={() => store.toggleThreadState(activeChat.id)}
-                className="h-7 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
-              >
-                Resume
-              </Button>
-            )}
 
             {!isDesktop && (
               <Button
@@ -517,7 +540,7 @@ export default function NextApp() {
                 size="icon-sm"
                 aria-label="Open workspace panels"
                 onClick={() => setMobileDrawer((d) => (d === "right" ? null : "right"))}
-                className="size-7 text-muted-foreground hover:text-foreground"
+                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <SlidersHorizontalIcon className="size-4" />
               </Button>
@@ -526,11 +549,17 @@ export default function NextApp() {
         </div>
 
         {/* Reading column with stable scrollbar gutters and top/bottom gradient fade */}
-        <div
-          ref={threadScrollRef}
-          data-slot="thread-scroll"
-          className="next-scroll next-gutter-stable next-fade-y min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-7 md:px-8"
-        >
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            data-slot="thread-fade-top"
+            aria-hidden="true"
+            className="next-fade-edge-t pointer-events-none absolute inset-x-0 top-0 z-10 h-12"
+          />
+          <div
+            ref={threadScrollRef}
+            data-slot="thread-scroll"
+            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
+          >
           <div
             data-slot="thread-column"
             style={steadyStyle}
@@ -639,20 +668,23 @@ export default function NextApp() {
                 )
               })
             )}
+            </div>
           </div>
+          <div
+            data-slot="thread-fade-bottom"
+            aria-hidden="true"
+            className="next-fade-edge-b pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
+          />
         </div>
 
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {snap.focus === "chat" && (
-          <div
-            data-slot="chat-dock"
-            className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
-          >
+          <div className="pointer-events-none relative z-30 shrink-0 px-4 pt-2 pb-4 md:px-8">
             <div
-              data-slot="dock-column"
+              data-slot="chat-dock"
               style={steadyStyle}
               className={cn(
-                "next-composer-tall flex flex-col gap-2",
+                "next-composer-tall pointer-events-auto flex flex-col gap-2 rounded-2xl bg-background",
                 !steadyStyle && "mx-auto w-full max-w-[760px]"
               )}
             >
@@ -756,18 +788,15 @@ export default function NextApp() {
         )}
       </main>
 
-      {/* Desktop right-side push column: slides chat over instead of overlaying; Macros stays on top */}
-      {isDesktop && (
+      {/* Desktop right-side floating glass overlay: chat stays put, panels float above with a soft left-edge fade */}
+      {isDesktop && hasRightPanel && (
         <aside
           data-slot="right-panel-column"
           aria-label="Workspace panels"
-          className={cn(
-            "h-full shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out",
-            hasRightPanel ? "w-[304px] opacity-100" : "w-0 opacity-0"
-          )}
+          className="pointer-events-none absolute top-0 right-0 bottom-0 z-20 flex w-[348px] flex-col overflow-hidden"
         >
-          <div className="next-scroll next-scroll-hover flex h-full w-[304px] flex-col overflow-y-auto py-3 pr-3 pl-1">
-            {renderRightStack()}
+          <div className="next-scroll next-scroll-hover flex h-full w-full flex-col overflow-y-auto py-3 pr-3 pl-12">
+            {renderRightStack(true)}
           </div>
         </aside>
       )}

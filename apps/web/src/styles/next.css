@@ -154,20 +154,37 @@ body {
   scrollbar-gutter: stable both-edges;
 }
 
-/* Shared gradient scroll fades instead of hard clip edges. */
-.next-fade-y {
-  -webkit-mask-image: linear-gradient(
+/* Shared gradient fade utilities instead of hard clip edges. */
+.next-fade-edge-t {
+  background: linear-gradient(
     to bottom,
-    transparent 0,
-    black 18px,
-    black calc(100% - 22px),
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.78) 32%,
     transparent 100%
   );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    black 18px,
-    black calc(100% - 22px),
+}
+
+.next-fade-edge-b {
+  background: linear-gradient(
+    to top,
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.68) 36%,
+    transparent 100%
+  );
+}
+
+.next-fade-edge-l::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: -48px;
+  width: 48px;
+  pointer-events: none;
+  background: linear-gradient(
+    to left,
+    var(--background) 0%,
+    rgba(0, 0, 0, 0.72) 40%,
     transparent 100%
   );
 }

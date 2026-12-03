@@ -34,7 +34,7 @@ async function startStaticDist(t) {
   return server.address().port;
 }
 
-test('/next v4 chat layout: push right panels, Macros stability, scrollbar stability, resizable sidebar, fonts, and 390px bounds', { timeout: 60000 }, async (t) => {
+test('/next v4 chat layout: floating overlay right panels, Macros stability, scrollbar stability, resizable sidebar, fonts, and 390px bounds', { timeout: 60000 }, async (t) => {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -95,37 +95,57 @@ test('/next v4 chat layout: push right panels, Macros stability, scrollbar stabi
   assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10,
     `Usage & Macros card must have inner horizontal padding (left=${dockGeometry.usageLeftInset}, right=${dockGeometry.usageRightInset})`);
 
-  // 4. (a) Opening Files pushes the thread narrower (when right column opens) and leaves Macros card's box unchanged
+  // 4. (a) Opening Files floats above chat: chat-main box, thread-column x, and Macros box all stay unchanged (<= 1px)
   const macrosBefore = await page.locator('[data-slot="macros-panel"]').boundingBox();
-  assert.ok(macrosBefore, 'Macros panel must be visible');
+  const mainBefore = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colBefore = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(macrosBefore && mainBefore && colBefore, 'Macros, chat-main, and thread-column must be visible');
 
   await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(260);
+  await page.waitForTimeout(200);
   const filesBox = await page.locator('[data-slot="files-panel"]').boundingBox();
   const macrosWithFiles = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  const mainWithFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colWithFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
   assert.ok(filesBox, 'Files panel must open');
   assert.ok(filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below Macros');
   assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1, 'Macros y must not move when Files opens');
   assert.ok(Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'Macros x must not move when Files opens');
   assert.ok(Math.abs(macrosWithFiles.width - macrosBefore.width) <= 1, 'Macros width must not change when Files opens');
   assert.ok(Math.abs(macrosWithFiles.height - macrosBefore.height) <= 1, 'Macros height must not change when Files opens');
+  assert.ok(Math.abs(mainWithFiles.x - mainBefore.x) <= 1 && Math.abs(mainWithFiles.width - mainBefore.width) <= 1,
+    `opening Files must leave chat-main box unchanged (${mainBefore.x},${mainBefore.width} -> ${mainWithFiles.x},${mainWithFiles.width})`);
+  assert.ok(Math.abs(colWithFiles.x - colBefore.x) <= 1,
+    `opening Files must leave thread-column x unchanged (${colBefore.x} -> ${colWithFiles.x})`);
 
-  // Close Files and Macros so right column collapses, then open Files and confirm thread width shrinks (push, not overlay)
+  // Close Files and Macros so all right panels close, then reopen Files: chat-main box and thread-column x still unchanged
   await page.click('button[aria-label="Toggle Files panel"]');
   await page.click('button[aria-label="Toggle Macros panel"]');
-  await page.waitForTimeout(280);
-  const mainWide = await page.locator('[data-slot="chat-main"]').boundingBox();
+  await page.waitForTimeout(200);
+  const mainNoPanels = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colNoPanels = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(Math.abs(mainNoPanels.width - mainBefore.width) <= 1,
+    `closing all right panels must leave chat-main width unchanged (${mainBefore.width} -> ${mainNoPanels.width})`);
+  assert.ok(Math.abs(colNoPanels.x - colBefore.x) <= 1,
+    `closing all right panels must leave thread-column x unchanged (${colBefore.x} -> ${colNoPanels.x})`);
 
   await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(280);
-  const mainPushed = await page.locator('[data-slot="chat-main"]').boundingBox();
-  assert.ok(mainWide.width - mainPushed.width >= 260,
-    `opening Files must push chat-main narrower (${mainWide.width} -> ${mainPushed.width})`);
+  await page.waitForTimeout(200);
+  const mainOnlyFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
+  const colOnlyFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
+  assert.ok(Math.abs(mainOnlyFiles.width - mainNoPanels.width) <= 1,
+    `opening Files from closed must leave chat-main width unchanged (${mainNoPanels.width} -> ${mainOnlyFiles.width})`);
+  assert.ok(Math.abs(colOnlyFiles.x - colNoPanels.x) <= 1,
+    `opening Files from closed must leave thread-column x unchanged (${colNoPanels.x} -> ${colOnlyFiles.x})`);
 
   // Restore Macros open, Files closed
   await page.click('button[aria-label="Toggle Macros panel"]');
   await page.click('button[aria-label="Toggle Files panel"]');
-  await page.waitForTimeout(280);
+  await page.waitForTimeout(200);
+
+  // Verify top fade element renders at top of thread scroll area
+  const fadeTop = await page.locator('[data-slot="thread-fade-top"]').boundingBox();
+  assert.ok(fadeTop && fadeTop.height >= 40, `top thread fade must render visibly (height=${fadeTop?.height ?? 0})`);
 
   // 5. (b) Thread text column x stays within 1px when the thread gains or loses a scrollbar
   const colWithScroll = await page.evaluate(() => {
