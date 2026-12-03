@@ -33,11 +33,16 @@ function windowMinsFor(interval, now = Date.now()) {
   }
   return null;
 }
+const weekStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+const monthStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 export function spentLabel(spentUsd, at = Date.now()) {
   const d = new Date(at);
   const day = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
-  return '$' + spentUsd.week.toFixed(2) + ' week of ' + day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7)) + ' (UTC) · $' + spentUsd.month.toFixed(2) + ' month of ' + day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) + ' (UTC)';
+  return '$' + spentUsd.week.toFixed(2) + ' week of ' + day(weekStart(d)) + ' (UTC) · $' + spentUsd.month.toFixed(2) + ' month of ' + day(monthStart(d)) + ' (UTC)';
 }
+// A reading whose request straddled a UTC week or month reset cannot say which period its amounts belong to:
+// drop them for this one reading, and the next poll fills them in (O337).
+const crossedReset = (sentAt, at) => { const d = new Date(at); return weekStart(d) > sentAt || monthStart(d) > sentAt; };
 
 function parseUrl(raw) {
   try { return new URL(raw); } catch { return null; }
@@ -303,13 +308,15 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
         }
         const reqAc = new AbortController();
         entry.reqAc = reqAc;
+        const sentAt = now();
         const pending = account.read(key, { fetchFn, base: apiOverrides[account.id], signal: reqAc.signal, now });
         try {
           const result = await pending;
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
+          const at = now(), spentUsd = result.spentUsd && !crossedReset(sentAt, at) && result.spentUsd;
           known.set(account.id, result.windows
-            ? { kind: 'ok', windows: result.windows, ...(result.spentUsd && { spentUsd: result.spentUsd }), at: now(), keyHash: credentialHash(key) }
-            : { kind: 'notReported', reason: result.reason ?? 'not reported', ...(result.spentUsd && { spentUsd: result.spentUsd }), at: now(), keyHash: credentialHash(key) });
+            ? { kind: 'ok', windows: result.windows, ...(spentUsd && { spentUsd }), at, keyHash: credentialHash(key) }
+            : { kind: 'notReported', reason: result.reason ?? 'not reported', ...(spentUsd && { spentUsd }), at, keyHash: credentialHash(key) });
           return result;
         } catch (err) {
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');

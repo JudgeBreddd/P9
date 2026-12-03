@@ -603,6 +603,39 @@ test('O337: a success with spentUsd followed by a failed reading of the same key
   }
 });
 
+test('O337: a reading whose request crosses the Monday 00:00 UTC reset drops its spend; the next reading fills it in', async () => {
+  const { createAccountUsage } = await load();
+  let clock = Date.UTC(2026, 11, 6, 23, 59, 59); // Sunday 23:59:59 UTC
+  let straddle = true, release;
+  const gate = new Promise((resolve) => { release = resolve; }); // later polls wait here, so the crossed reading holds still while it is checked
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }],
+    savedKey: () => 'tok-or',
+    log: () => {},
+    now: () => clock,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
+    fetchFn: async () => {
+      if (straddle) { clock += 2000; straddle = false; } // the body lands at Monday 00:00:01, after the reset
+      else await gate;
+      return { ok: true, status: 200, json: async () => ({ data: { limit: 100, limit_remaining: 40, limit_reset: 'monthly', usage_weekly: 1.234, usage_monthly: 9.5 } }) };
+    },
+  });
+  try {
+    usage.read(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const crossed = usage.read(true).openrouter;
+    assert.equal(crossed.monthly.usedPercent, 60, 'the limit itself still shows');
+    assert.equal('spent' in crossed, false, 'last week\'s total is never labeled with the new week');
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const next = usage.read(true).openrouter;
+    assert.equal(next.spent, '$1.23 week of Dec 7 (UTC) · $9.50 month of Dec 1 (UTC)', 'a reading wholly inside the new week shows it again');
+  } finally {
+    release();
+    await usage.close();
+  }
+});
+
 test('Bento Usage widget (F8): renders valid rings and not-reported rows even when chat telemetry is unavailable', () => {
   const hit = NOW - HOUR;
   const data = {
