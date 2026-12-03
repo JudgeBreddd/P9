@@ -285,8 +285,8 @@ test('Item 15: wizard asks Claude, Codex or both with its why line, installs the
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
   await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
   await page.waitForFunction(() => document.querySelector('#welFoot [data-act="next"]')?.disabled === false, null, { timeout: left() });
-  for (let i = 0; i < 3 && await title() !== 'This needs your admin password'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'This needs your admin password');
+  for (let i = 0; i < 3 && await title() !== 'Admin password required'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
+  assert.equal(await title(), 'Admin password required');
   const ssh = body.locator('[data-admin="ssh"]');
   const said = await ssh.innerText(), command = await ssh.locator('[data-command]').innerText();
   const reason = said.indexOf('P9 uses it only for Remote mode and Send to remote; everything else works without it.'), password = said.indexOf('only an admin can change that, so your computer asks for your password.');
@@ -361,8 +361,8 @@ test('Row 61 on a remote: tmux or ssh missing there opens the admin password win
   await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
   const title = () => page.locator('#welT').innerText(), body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  for (let i = 0; i < 6 && await title() !== 'This needs your admin password'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'This needs your admin password');
+  for (let i = 0; i < 6 && await title() !== 'Admin password required'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
+  assert.equal(await title(), 'Admin password required');
   assert.equal(await body.locator('[data-act^="admin:"], [data-act^="copy:"], [data-admin-pw]').count(), 0, 'no terminal, Copy or local password field');
   assert.doesNotMatch(await body.innerText(), /Run in a terminal|your own terminal/);
   await shot('c36-remote-deps-step', page.locator('#welDlg'));

@@ -2,7 +2,7 @@
 // Same helpers, same fixtures, every test moved verbatim: none dropped, none weakened.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { deflateSync, crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -151,7 +151,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   if (s.tmux !== null) {
     // Item 15: something only an admin can install (the SSH client on a machine without it) turns this step into the admin screen.
     const admin = s.dependencies.filter((x) => x.admin).map((x) => x.id);
-    await at(5, admin.length ? 'This needs your admin password' : 'Terminal');
+    await at(5, admin.length ? 'Admin password required' : 'Terminal');
     if (admin.length) assert.deepEqual(await page.locator('#welBody [data-admin]').evaluateAll((all) => all.map((x) => x.dataset.admin)), admin);
     else assert.match(await body(), s.tmux ? /✓ Found/ : /tmux is not installed/);
     await shot('wizard-4-terminal.png');
@@ -446,5 +446,39 @@ const launchOn = async (t, instance, profile) => {
   return { app, page };
 };
 const pickNext = (app, filePaths) => app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }); }, filePaths);
+
+// O324 review (round 1, #676), finding 2: the chunk missing. The dialog itself says so with Reload and Try again, and
+// the close-to-tour handoff lives in the shell, so the first run's tour still starts with no chunk loaded at all.
+test('Setup wizard: the chunk missing shows Reload, and closing the dialog still starts the first run\'s tour', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
+  const instance = await missionDaemon(t, false); // signed out: the first run opens the wizard
+  const astro = path.join(root, 'apps/web/dist/_astro');
+  const built = (await readdir(astro)).filter((f) => /^setup-wizard[\w.-]*\.js$/i.test(f));
+  assert.equal(built.length, 1, 'the built wizard chunk: ' + built.join(', '));
+  const chunk = path.join(astro, built[0]);
+  await rename(chunk, chunk + '.gone'); // what P9 updated under an open window looks like to the import
+  t.after(async () => { await rename(chunk + '.gone', chunk).catch(() => {}); });
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-chunk-missing-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_LANDING; delete env.P9_FIRST_RUN; // the first run on (start-chat's recipe)
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#welT').textContent(), 'Setup', 'the chunk-missing words, not a half-drawn step');
+  assert.match(await page.locator('#welBody').innerText(), /setup wizard could not load/);
+  const foot = page.locator('#welFoot button');
+  assert.deepEqual(await foot.allTextContents(), ['Reload', 'Try again']);
+  // Reload reads the new files: the window starts again, and with the first run spent it comes up clean.
+  await foot.nth(0).click();
+  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#welDlg[open]').count(), 0, 'no wizard after the reload');
+  // The close-to-tour handoff survives the missing chunk: the first run armed again, and close starts the tour.
+  await page.evaluate(() => localStorage.removeItem('p9-walked'));
+  await page.reload();
+  await page.locator('#welDlg[open]').waitFor({ timeout: 20000 });
+  await page.keyboard.press('Escape');
+  await page.locator('#walk').waitFor({ timeout: 5000 });
+  console.log('PASS wizard chunk missing: Reload shown, and the tour still starts on close');
+});
 
 
