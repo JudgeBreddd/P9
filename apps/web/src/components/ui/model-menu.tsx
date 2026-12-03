@@ -1,0 +1,419 @@
+import * as React from "react"
+import {
+  BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  EyeIcon,
+  FlameIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
+  StarIcon,
+  ZapIcon,
+} from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+} from "@/components/ui/collapsible"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from "@/components/ui/command"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+
+export type ModelAgent = {
+  id: string
+  name: string
+  icon: "bot" | "shield" | "zap"
+}
+
+export type ModelOption = {
+  id: string
+  name: string
+  agentId: string
+  favorite: boolean
+  shortcut: string
+  extra?: boolean
+}
+
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
+export type SpeedLevel = "standard" | "fast"
+export type PermissionMode = "read-only" | "ask" | "auto" | "full"
+
+export type ModelConfig = {
+  agentId: string
+  modelId: string
+  effort: EffortLevel
+  speed: SpeedLevel
+  permission: PermissionMode
+}
+
+const EFFORTS: { value: EffortLevel; label: string; hint?: string }[] = [
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium", hint: "Default" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra High" },
+  { value: "max", label: "Max" },
+]
+
+const PERMISSIONS: {
+  value: PermissionMode
+  label: string
+  description: string
+  icon: React.ComponentType<{ className?: string }>
+}[] = [
+  {
+    value: "read-only",
+    label: "Read only",
+    description: "Inspect files and answer questions without making edits.",
+    icon: EyeIcon,
+  },
+  {
+    value: "ask",
+    label: "Ask before edits",
+    description: "Confirm with you before modifying files or running commands.",
+    icon: ShieldAlertIcon,
+  },
+  {
+    value: "auto",
+    label: "Auto edits",
+    description: "Apply workspace file edits automatically; confirm risky runs.",
+    icon: ShieldCheckIcon,
+  },
+  {
+    value: "full",
+    label: "Full access",
+    description: "Run edits and shell commands freely without pausing.",
+    icon: FlameIcon,
+  },
+]
+
+function AgentGlyph({ icon, className }: { icon: ModelAgent["icon"]; className?: string }) {
+  if (icon === "shield") return <ShieldIcon className={cn("size-4", className)} />
+  if (icon === "zap") return <ZapIcon className={cn("size-4", className)} />
+  return <BotIcon className={cn("size-4", className)} />
+}
+
+export function ModelMenu({
+  agents,
+  models,
+  config,
+  onChange,
+  onToggleFavorite,
+  className,
+}: {
+  agents: ModelAgent[]
+  models: ModelOption[]
+  config: ModelConfig
+  onChange: (patch: Partial<ModelConfig>) => void
+  onToggleFavorite: (modelId: string) => void
+  className?: string
+}) {
+  const [open, setOpen] = React.useState(false)
+  const [railFilter, setRailFilter] = React.useState<string>("favorites")
+  const [showMore, setShowMore] = React.useState(false)
+  const [permOpen, setPermOpen] = React.useState(false)
+
+  const currentModel = models.find((m) => m.id === config.modelId) ?? models[0]
+  const currentEffort = EFFORTS.find((e) => e.value === config.effort) ?? EFFORTS[2]
+  const currentPerm = PERMISSIONS.find((p) => p.value === config.permission) ?? PERMISSIONS[1]
+  const PermIcon = currentPerm.icon
+
+  const filteredByRail = models.filter((m) => {
+    if (railFilter === "favorites") return m.favorite
+    return m.agentId === railFilter
+  })
+  const baseModels = filteredByRail.filter((m) => !m.extra)
+  const extraModels = filteredByRail.filter((m) => m.extra)
+  const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-slot="model-menu-trigger"
+            aria-label="Model and reasoning menu"
+            className={cn(
+              "h-7 gap-1.5 rounded-lg border border-border bg-panel px-2.5 text-[12px] font-medium text-foreground/90 hover:bg-accent hover:text-foreground",
+              className
+            )}
+          />
+        }
+      >
+        <span className="max-w-[200px] truncate">
+          {currentModel?.name ?? "Model"} · {currentEffort.label}
+        </span>
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+      </PopoverTrigger>
+
+      <PopoverContent
+        data-slot="model-menu-popover"
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="w-[min(calc(100vw-16px),540px)] max-w-[calc(100vw-16px)] gap-0 overflow-hidden rounded-2xl border border-glass-rim bg-popover p-0 shadow-[0_16px_48px_rgba(0,0,0,0.85)]"
+      >
+        {/* Main 3-column body on sm+, stacked on narrow phone viewports */}
+        <div className="grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto sm:grid-cols-[44px_minmax(0,1fr)_148px]">
+          {/* Left rail: Favorites star + one icon per agent */}
+          <div
+            data-slot="model-agent-rail"
+            className="flex flex-row items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:border-r sm:border-b-0"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Favorite models"
+              aria-pressed={railFilter === "favorites"}
+              onClick={() => setRailFilter("favorites")}
+              className={cn(
+                "size-8 rounded-lg",
+                railFilter === "favorites"
+                  ? "bg-accent text-ring"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <StarIcon className={cn("size-3.5", railFilter === "favorites" && "fill-current")} />
+            </Button>
+            {agents.map((ag) => {
+              const selected = railFilter === ag.id
+              return (
+                <Button
+                  key={ag.id}
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={ag.name}
+                  aria-pressed={selected}
+                  onClick={() => setRailFilter(ag.id)}
+                  className={cn(
+                    "size-8 rounded-lg",
+                    selected
+                      ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <AgentGlyph icon={ag.icon} className="size-3.5" />
+                </Button>
+              )
+            })}
+          </div>
+
+          {/* Middle: searchable model list */}
+          <div className="flex min-w-0 flex-col border-b border-border sm:border-r sm:border-b-0">
+            <Command className="rounded-none! bg-transparent p-1">
+              <CommandInput placeholder="Search models..." aria-label="Search models" />
+              <CommandList className="next-scroll max-h-[220px]">
+                <CommandEmpty className="py-4 text-xs text-muted-foreground">
+                  No matching models.
+                </CommandEmpty>
+                <CommandGroup>
+                  {visibleModels.map((m) => {
+                    const isCurrent = m.id === config.modelId
+                    return (
+                      <CommandItem
+                        key={m.id}
+                        value={`${m.name} ${m.shortcut}`}
+                        data-checked={isCurrent ? "true" : "false"}
+                        onSelect={() => {
+                          onChange({ modelId: m.id, agentId: m.agentId })
+                        }}
+                        className={cn(
+                          "gap-2 rounded-lg px-2 py-1.5 text-[12.5px]",
+                          isCurrent && "bg-accent/80 font-medium text-foreground"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          aria-label={m.favorite ? `Unfavorite ${m.name}` : `Favorite ${m.name}`}
+                          aria-pressed={Boolean(m.favorite)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onToggleFavorite(m.id)
+                          }}
+                          onKeyDown={(e) => {
+                            // Keep Enter/Space on the star from also choosing the model
+                            if (e.key !== "Enter" && e.key !== " ") return
+                            e.preventDefault()
+                            e.stopPropagation()
+                            onToggleFavorite(m.id)
+                          }}
+                          className={cn(
+                            "pointer-events-auto inline-flex size-5 shrink-0 items-center justify-center rounded hover:bg-muted",
+                            m.favorite ? "text-status-interrupted" : "text-muted-foreground/50 hover:text-muted-foreground"
+                          )}
+                        >
+                          <StarIcon className={cn("size-3", m.favorite && "fill-current")} />
+                        </button>
+                        <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                        <CommandShortcut className="font-mono text-[10.5px] text-muted-foreground">
+                          {m.shortcut}
+                        </CommandShortcut>
+                      </CommandItem>
+                    )
+                  })}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+            {extraModels.length > 0 && (
+              <div className="border-t border-border/60 px-2 py-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setShowMore((v) => !v)}
+                  className="h-6 w-full justify-start px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground"
+                >
+                  {showMore ? "Show fewer" : `Show more (${extraModels.length})`}
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Right column: Reasoning levels */}
+          <div data-slot="model-reasoning-column" className="flex flex-col gap-0.5 p-2">
+            <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
+              Reasoning
+            </div>
+            {EFFORTS.map((eff) => {
+              const selected = config.effort === eff.value
+              return (
+                <Button
+                  key={eff.value}
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-effort={eff.value}
+                  aria-pressed={selected}
+                  onClick={() => onChange({ effort: eff.value })}
+                  className={cn(
+                    "h-7 w-full justify-between rounded-lg px-2 text-left text-[12px]",
+                    selected
+                      ? "bg-accent font-medium text-foreground"
+                      : "font-normal text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                  )}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span>{eff.label}</span>
+                    {eff.hint && (
+                      <span className="text-[10.5px] text-muted-foreground/80">{eff.hint}</span>
+                    )}
+                  </span>
+                  {selected && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Footer: Speed toggle on left, Permissions control on right */}
+        <div className="border-t border-border bg-panel/80 px-2.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ToggleGroup
+              value={[config.speed]}
+              onValueChange={(vals) => {
+                const next = vals[0] as SpeedLevel | undefined
+                if (next) onChange({ speed: next })
+              }}
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label="Response speed"
+              className="rounded-lg border border-border bg-card p-0.5"
+            >
+              <ToggleGroupItem
+                value="standard"
+                className="h-6 rounded-md border-0 px-2 text-[11.5px] text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
+              >
+                Standard
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="fast"
+                className="h-6 rounded-md border-0 px-2 text-[11.5px] text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
+              >
+                Fast
+              </ToggleGroupItem>
+            </ToggleGroup>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-slot="permissions-trigger"
+              aria-expanded={permOpen}
+              onClick={() => setPermOpen((v) => !v)}
+              className={cn(
+                "h-7 gap-1.5 rounded-lg border px-2 text-[11.5px]",
+                permOpen
+                  ? "border-ring/50 bg-accent text-foreground"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <PermIcon className="size-3.5 text-ring" />
+              <span>{currentPerm.label}</span>
+              <ChevronDownIcon className={cn("size-3 transition-transform", permOpen && "rotate-180")} />
+            </Button>
+          </div>
+
+          <Collapsible open={permOpen} onOpenChange={setPermOpen}>
+            <CollapsibleContent className="pt-2">
+              <div
+                data-slot="permissions-panel"
+                className="flex flex-col gap-1.5 rounded-xl border border-border bg-card p-2"
+              >
+                <ToggleGroup
+                  value={[config.permission]}
+                  onValueChange={(vals) => {
+                    const next = vals[0] as PermissionMode | undefined
+                    if (next) onChange({ permission: next })
+                  }}
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  aria-label="Permission mode"
+                  className="grid w-full grid-cols-4 rounded-lg border border-border bg-panel p-0.5"
+                >
+                  {PERMISSIONS.map((p) => {
+                    const Icon = p.icon
+                    return (
+                      <ToggleGroupItem
+                        key={p.value}
+                        value={p.value}
+                        aria-label={p.label}
+                        className="h-7 rounded-md border-0 px-2 text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
+                      >
+                        <Icon className="size-3.5" />
+                      </ToggleGroupItem>
+                    )
+                  })}
+                </ToggleGroup>
+                <div className="px-0.5 text-[11.5px] text-muted-foreground">
+                  <span className="font-medium text-foreground">{currentPerm.label}:</span>{" "}
+                  {currentPerm.description}
+                </div>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
