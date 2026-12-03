@@ -14,9 +14,9 @@ const QUICK = new Set(['inventory.test.mjs', 'agent-literals.test.mjs', 'acp-con
 const [mode, ...list] = process.argv.slice(2);
 // C1 (O286): test/quarantine.json lists flaky tests taken off the blocking path, { file, name, row, since }. `pattern` prints
 // one regex matching exactly their names (empty when there are none), for the quarantine job's --test-name-pattern;
-// `pattern <files>` only the entries of those files, for --test-skip-pattern on a quarantined file's own call (#573 r1: a
-// title alone would also skip a same-title test in another file). A quarantined file runs alone, one call each, as
-// shell-bundle does, so no other file shares its skip. `quarantine` prints their files. test/quarantine.test.mjs keeps it honest.
+// `pattern <files>` only the entries of those files, for --test-skip-pattern on the call that runs those files. A quarantined file runs
+// with the others: a title alone would also skip a same-title test in another file of the call (#573 r1), so
+// test/quarantine.test.mjs refuses a quarantined title that another test file also holds. `quarantine` prints their files. test/quarantine.test.mjs keeps it honest.
 if (mode === 'pattern' || mode === 'quarantine') {
   const q = JSON.parse(readFileSync(new URL('quarantine.json', import.meta.url), 'utf8'));
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -42,8 +42,7 @@ if (mode === 'quick') {
   process.exit(0);
 }
 if (mode === 'together' || mode === 'alone') {
-  const quarantined = new Set(JSON.parse(readFileSync(new URL('quarantine.json', import.meta.url), 'utf8')).map((t) => path.basename(t.file)));
-  const alone = (file) => ALONE.has(path.basename(file)) || quarantined.has(path.basename(file));
+  const alone = (file) => ALONE.has(path.basename(file));
   console.log(list.filter((file) => alone(file) === (mode === 'alone')).join(' '));
   process.exit(0);
 }
