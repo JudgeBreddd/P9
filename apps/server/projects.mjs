@@ -338,6 +338,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       put('merge:' + sprint, on); return { status: 200, merge: on };
     },
     recordStart: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-start:' + sprint, JSON.stringify(value)); },
+    clearStart: (sprint) => { db.prepare('DELETE FROM prefs WHERE key = ?').run('sprint-start:' + sprint); },
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,
