@@ -2,6 +2,7 @@ import { Marked } from 'marked';
 import { artifactInfo, artifactChip } from './artifact.mjs';
 import { codePieces } from './code-colours.mjs';
 import { paceOf } from '../../../packages/protocol/index.mjs';
+import { WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines } from './k9/limits.mjs';
 /* Popover helper: toggles [hidden] on a panel anchored under a button; closes on outside click / Esc. */
 export const popover = (btn, panel, onOpen, signal) => {
   const open = () => { document.querySelectorAll('.pop').forEach(p => { if (p !== panel) p.hidden = true; }); panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); onOpen && onOpen(); };
@@ -112,9 +113,7 @@ export const warnHtml = (raw, attrs = '') => {
   return `<details class="agent-warn"${attrs}><summary><span>${esc(line)}</span><span class="i" title="What this means">i</span></summary><p>${esc(say)}</p>${line.startsWith('Warning: ') ? `<code>${esc(raw)}</code>` : ''}</details>`;
 };
 // The pace mark (A3): paceOf is packages/protocol's, the same function the plan_usage tool and the usage history use (CAT-2).
-export { paceOf };
-export const WINDOWS = [['fiveHour', 'Session', 300], ['sevenDay', 'Weekly', 10080]];
-export const EXTRA_WINDOWS = [['daily', 'Daily', 1440], ['monthly', 'Monthly', 43200], ['budget', 'Budget', 0], ['credits', 'Credits', 0]];
+export { paceOf, WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines };
 export const PACE = { ahead: ['Over pace', 'Using it faster than the window passes'], on: ['On pace', 'Using it about as fast as the window passes'], headroom: ['Under pace', 'Using it slower than the window passes'] };
 // "1h 42m", "3d 4h", "12m": the time left to a reset.
 export const countdown = (ms) => { const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m % 60 + 'm' : m + 'm'; };
@@ -128,12 +127,6 @@ export const planWindows = (limits) => {
     ? WINDOWS.map(([key, label, mins]) => [label + (limits?.group ? ' · ' + limits.group : ''), limits?.[key] ?? null, mins])
     : [];
   return [...main, ...extras, ...(limits?.models || []).map((w) => [(w.windowMins === 300 ? 'Session · ' : 'Weekly · ') + String(w.name).replace(/^./, (c) => c.toUpperCase()), w, w.windowMins === 300 ? 300 : 10080])];
-};
-// Shared window state for desktop, phone, and Bento: distinguishes a reset window ("new window") from an active percentage.
-export const windowState = (w, now = Date.now()) => {
-  if (!w || !Number.isFinite(w.usedPercent)) return null;
-  const fresh = !!w.resetsAt && w.resetsAt <= now;
-  return { fresh, used: fresh ? 0 : Math.min(100, Math.max(0, w.usedPercent)), label: fresh ? 'new window' : null };
 };
 // One window as a row, the same on the desktop and the phone: label, "NN% left", the pace word, the bar (the fill is what is
 // used, the tick is where even use would be now) and the time to the reset. Every value is a number or one of P9's own words.
@@ -241,33 +234,6 @@ export const agentImgs = (list, who, got = () => '') => list?.length ? `<div cla
 // O191: a provider profile's chats (/usage profiles), outside the Claude totals; its cost is the adapter's estimate, never a
 // Claude bill. Drawn whatever /usage's state: state counts Claude records only. Old daemon (no profiles): nothing.
 export const profileLines = (usage, cls = 'sm') => (usage.profiles ?? []).map(p => `<p class="${cls}" data-profile>${esc(p.name)} (profile): ${p.inputTokens.toLocaleString()} input · ${p.outputTokens.toLocaleString()} output tokens · ${p.turns} turn${p.turns === 1 ? '' : 's'} · $${p.costUsd.toFixed(2)} estimated at Claude prices, not billed by Claude</p>`).join('');
-// USE-1: stale is the daemon's mark (each agent's own staleMs, apps/server/agents.mjs); an older daemon sends none: 1 h.
-// shared names the other agents on the same plan (limitLines); it sits before the age, which callers read as the last part.
-export const limitLine = (name, limits, now = Date.now(), signedOut = false, shared = '') => {
-  const labelName = limits?.name || name;
-  if (signedOut) return { name: labelName, text: labelName + ' not logged in', stale: true };
-  if (!limits) return { name: labelName, text: 'no plan limits recorded yet', stale: true };
-  const when = at => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  if (limits.notReported) {
-    const why = limits.reason && limits.reason !== 'not reported' ? ' (' + limits.reason + ')' : '';
-    const hit = Number.isFinite(limits.lastLimitHit) ? 'last limit hit ' + when(limits.lastLimitHit) : 'no limit hit recorded';
-    return { name: labelName, text: 'not reported' + why + ' · ' + hit, stale: true, notReported: true };
-  }
-  const part = (label, w) => !w ? label + ' n/a' : w.resetsAt && w.resetsAt < now ? label + ' new window' : `${label} ${Math.round(w.usedPercent)}%` + (w.resetsAt ? ` (resets ${when(w.resetsAt)})` : '');
-  const age = now - limits.asOf, hours = age / 3600000;
-  const old = age < 15 * 60000 ? 'just now' : hours < 1 ? Math.round(age / 60000) + ' min old' : hours < 48 ? Math.round(hours) + ' h old' : Math.round(hours / 24) + ' d old';
-  const extras = EXTRA_WINDOWS.filter(([key]) => limits[key]).map(([key, label]) => part(label.toLowerCase(), limits[key]));
-  const body = limits.fiveHour || limits.sevenDay || !extras.length
-    ? [part('5 h', limits.fiveHour), part('week', limits.sevenDay), ...extras].join(' · ')
-    : extras.join(' · ');
-  return { name: labelName, text: (limits.group ? limits.group + ': ' : '') + body + (shared ? ' · shared plan with ' + shared : '') + ' · ' + old,
-    stale: typeof limits.stale === 'boolean' ? limits.stale : hours >= 1 };
-};
-// CAT-1g: /usage limits hold one key per catalog agent (an older daemon: claude, codex) and signedOut; names is GET /agents'.
-export const limitAgents = (limits) => Object.keys(limits ?? {}).filter((a) => a !== 'signedOut');
-// USE-1: a reading's sharedWith (the daemon's, from the catalog pools) names the agents on the same plan, even one with no reading.
-export const limitLines = (limits, names, now = Date.now()) => limitAgents(limits).map((a) => { const shared = (limits[a]?.sharedWith ?? []).map((b) => names[b] || b).join(', ');
-  return { ...limitLine(names[a] || a, limits[a], now, !!limits.signedOut?.includes(a), shared), id: a, shared }; });
 // Mission Control's Usage list items; an agent's name and text are the daemon's, so both are escaped here.
 export const limitItems = (limits, names) => limitLines(limits, names).map((l) => `<li class="sm${l.stale ? ' muted' : ''}"><b>${esc(l.name)}</b> ${esc(l.text)}</li>`).join('');
 // The Usage card's one line: the first agent with a reading, else the first agent's line.
