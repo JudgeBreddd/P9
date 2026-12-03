@@ -286,6 +286,8 @@ export function createDelegate({ chat, allowed, usage }) {
     const family = chat.family(), set = chat.delegation();
     const same = args.key !== undefined && family.find((c) => c.parent === caller && c.key === args.key);
     if (same) return { chat: same.id, existing: true, title: same.title, state: stateOf(chat.info(same.id)), folder: await chat.startFolder(same.id) };
+    // O308: an archived project starts no worker either: refused before anything is asked, hooked or made for it.
+    if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     // A sprint call: Start sprint's own (it passes the role's profile) or a sprint lead's (O174).
     const sprintCall = opts.profile !== undefined || sprintLead(caller);
     // Settings > Delegation, Who may start workers: Off refuses every new delegate worker; a sprint's chats are not Delegation's.
@@ -421,8 +423,6 @@ export function createDelegate({ chat, allowed, usage }) {
     const sprint = chat.sprintFiles.ensure(caller);
     // A worker folder (SECURITY.md § Worker folders): made after the user allowed the worker, before it starts. A folder
     // P9 cannot resolve is refused here, never handed to git (which would run in the daemon's own folder).
-    // O308: an archived project starts no worker either, before anything is made for it, its folder included.
-    if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
     let own = null;
     if (args.worktree) {
       // A1, A4: the lead's project may name an address to clone from and its own setup command (the owner's, desktop only);
@@ -559,6 +559,8 @@ export function createDelegate({ chat, allowed, usage }) {
     if (caller && chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.projects.closed(sprint)) return { error: 'sprint-closed', detail: 'This sprint is closed. Make a new sprint to go on.' };
     if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED; // S13: a paused sprint makes no chat
+    // O308: an archived project starts nothing, from any caller: refused before anything is asked, hooked, recorded or made.
+    if (project && (await chat.projects.record(project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
     if (starting.has(sprint)) return { error: 'sprint-starting', detail: 'This sprint is being started now.' };
     starting.add(sprint);
     let reserved = null;
@@ -644,9 +646,6 @@ export function createDelegate({ chat, allowed, usage }) {
       // A script may have taken a minute: every check is made again before anything is recorded or made.
       const late = again();
       if (late) return late;
-      // O308: an archived project starts nothing, from any caller; before anything is recorded or made, so a refused
-      // start leaves nothing behind.
-      if ((await chat.projects.record(project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a sprint.' };
       // The press is the approval record: the plan's hash, when and by whom, and files (taken above, before the scripts).
       const started = { at: Date.now(), plan, by: caller ?? 'owner', scripts: file.scripts, files };
       chat.projects.recordStart(sprint, started);
