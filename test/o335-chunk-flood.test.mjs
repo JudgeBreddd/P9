@@ -25,15 +25,20 @@ const ledger = (t, instance) => { const db = new DatabaseSync(ledgerPath(instanc
 const desktop = async (t, instance) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-o335-'));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  // Electron is closed and gone before its profile is removed: on Windows it holds the profile's files open until it exits.
+  let app;
+  // Registered before launch, so a failed launch still removes the profile. Electron is closed (or killed) and gone before
+  // its profile is removed: on Windows it holds the profile's files open until it exits.
   t.after(async () => {
-    const exited = proc.exitCode !== null || proc.signalCode !== null ? null : once(proc, 'exit');
-    await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]);
-    proc.kill(); await exited;
+    const proc = app?.process();
+    if (proc) {
+      const exited = proc.exitCode !== null || proc.signalCode !== null ? null : once(proc, 'exit');
+      let timer;
+      await Promise.race([app.close().catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, 15000); })]);
+      clearTimeout(timer); proc.kill(); await exited;
+    }
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
+  app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -85,7 +90,9 @@ test('O335: text chunks either side of a tool call stay on their side, each run 
   const db = ledger(t, instance);
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'chunks around tool' });
   await until(() => stored(db, id).some(([kind]) => kind === 'turn-end'), 'the turn ends');
-  const runs = stored(db, id).filter(([kind]) => kind.startsWith('agent_') || kind === 'tool_call' || kind === 'turn-end');
+  // Each run's joined text, not its exact events: a run whose pieces arrive more than 250 ms apart is stored as more events.
+  const runs = stored(db, id).filter(([kind]) => kind.startsWith('agent_') || kind === 'tool_call' || kind === 'turn-end')
+    .reduce((all, [kind, text]) => { const last = all.at(-1); if (kind.startsWith('agent_') && last?.[0] === kind) last[1] += text; else all.push(text === undefined ? [kind] : [kind, text]); return all; }, []);
   assert.deepEqual(runs, [['agent_thought_chunk', 'ab'], ['tool_call', 'between'], ['agent_thought_chunk', 'cd'], ['agent_message_chunk', 'ef'], ['agent_thought_chunk', 'g'], ['turn-end']]);
   // A join never makes a "Warning: " start that no piece had, and no merged reply is longer than read_chat returns of one
   // event (20,000 characters). Compared as text and limits, not exact events, so a slow run (more, shorter runs) passes.
@@ -96,6 +103,17 @@ test('O335: text chunks either side of a tool call stay on their side, each run 
   assert.equal(said.join(''), 'Warning: disk is low\n\nfine|' + 'a'.repeat(12000) + 'b'.repeat(12000), 'every piece stored, in order');
   assert.ok(said.every((text) => !text.startsWith('Warning: ')), 'a stored reply starts with "Warning: ": ' + JSON.stringify(said.map((text) => text.slice(0, 20))));
   assert.ok(said.every((text) => text.length <= 20000), 'a stored reply is over 20,000 characters: ' + said.map((text) => text.length));
+  // A lowercase "warning: " made by a join is still a warning to the preview's query (its LIKE ignores case): the pieces
+  // stay apart, and the chat's preview is the reply.
+  const lower = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await call(instance, '/chat/' + lower + '/prompt', 'POST', { text: 'split lowercase warning' });
+  await until(() => stored(db, lower).some(([kind]) => kind === 'turn-end'), 'the third turn ends');
+  const pieces = stored(db, lower).filter(([kind]) => kind === 'agent_message_chunk').map(([, text]) => text);
+  const listed = await call(instance, '/chat'), row = (listed.conversations || listed).find((c) => c.id === lower);
+  console.log('O335 lowercase warning: stored ' + JSON.stringify(pieces) + ', preview ' + JSON.stringify(row?.preview));
+  assert.equal(pieces.join(''), 'warning: disk is low', 'every piece stored, in order');
+  assert.ok(pieces.every((text) => !/^warning: /i.test(text)), 'a join made a stored reply the preview takes for a warning');
+  assert.equal(row?.preview, 'warning: disk is low', 'the chat\'s preview is its reply');
   console.log('PASS O335 order');
 });
 
@@ -228,4 +246,67 @@ test('O335: catch-up waits only for a drawn chat\'s history request in flight (M
   assert.equal(mission.jumps, side.jumps + 1, 'in Mission a hidden tab\'s history read held catch-up back');
   assert.deepEqual(errors, []);
   console.log('PASS O335 r2 guard');
+});
+
+// #686: the jump guard is checked when the jump is admitted and again once its head and list reads answer. A drawn chat's
+// history read that starts between the two (here: a tab opened while the list read is held) is not cut short and read again.
+test('O335: a history read that starts while a jump reads the head and list is not cut short', { timeout: 240000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const db = ledger(t, instance);
+  const chat = async (prompt) => {
+    const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+    if (prompt) { await call(instance, '/chat/' + id + '/prompt', 'POST', { text: prompt }); await until(() => stored(db, id).some(([kind]) => kind === 'turn-end'), 'a chat answers'); }
+    return id;
+  };
+  const shown = await chat('mode'), other = await chat('mode'), busy = await chat();
+  const { app, page, errors } = await desktop(t, instance);
+  await page.locator('#nav .row[data-chat="' + shown + '"]').click();
+  await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 15000 });
+  await app.evaluate(({ ipcMain }, id) => {
+    const real = ipcMain._invokeHandlers.get('p9:chat'), hold = globalThis.o335 = { live: true, list: false, history: true, waiting: { live: [], list: [], history: [] }, held: 0, lists: 0, loads: 0 };
+    const gate = (kind) => new Promise((resolve) => hold.waiting[kind].push(resolve));
+    ipcMain.removeHandler('p9:chat');
+    ipcMain.handle('p9:chat', async (event, action, payload) => {
+      if (action === 'list' && hold.list) { hold.lists += 1; await gate('list'); }
+      else if (action === 'events' && payload?.only?.length === 1 && payload.only[0] === id && !payload.after) { hold.loads += 1; if (hold.history) await gate('history'); }
+      else if (action === 'events' && payload?.wait && hold.live) { hold.held += 1; await gate('live'); }
+      return real(event, action, payload);
+    });
+  }, other);
+  const read = () => app.evaluate(() => ({ held: globalThis.o335.held, lists: globalThis.o335.lists, loads: globalThis.o335.loads }));
+  const release = (kind) => app.evaluate((_, k) => { for (const resolve of globalThis.o335.waiting[k].splice(0)) resolve(); }, kind);
+  let turns = 0;
+  const fullPage = async () => {
+    await call(instance, '/chat/' + busy + '/prompt', 'POST', { text: 'tool flood 600' });
+    turns += 1;
+    await until(() => stored(db, busy).filter(([kind]) => kind === 'turn-end').length >= turns, 'the busy chat\'s turn ends (' + turns + ')');
+    await release('live');
+  };
+  await until(async () => (await read()).held >= 1, 'a live read is held', 20000);
+  // A first full page jumps: every chat goes back to a stub, so opening the other chat's tab later loads its history.
+  await fullPage();
+  await until(async () => (await read()).held >= 2, 'the window takes the first page', 30000);
+  await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
+  // A second full page: the jump is admitted (no drawn read in flight) and waits on its list read.
+  await app.evaluate(() => { globalThis.o335.list = true; });
+  await fullPage();
+  await until(async () => (await read()).lists >= 1, 'the jump reads the list', 20000);
+  // Meanwhile the other chat's tab opens and its history read starts (held).
+  await page.locator('#nav .row[data-chat="' + other + '"]').click();
+  await until(async () => (await read()).loads >= 1, 'the other chat\'s history read starts', 20000);
+  const { held } = await read();
+  await app.evaluate(() => { globalThis.o335.list = false; });
+  await release('list');
+  await until(async () => (await read()).held > held, 'the window takes the page and reads on', 30000);
+  await page.waitForTimeout(500); // a reload the jump started has sent its read
+  const { loads } = await read();
+  console.log('O335 jump recheck: the other chat\'s history was started ' + loads + ' time(s)');
+  await app.evaluate(() => { globalThis.o335.live = globalThis.o335.history = false; });
+  await release('history'); await release('live');
+  const pane = page.locator('#chats .pane[data-id="' + other + '"]');
+  await pane.locator('.msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
+  assert.equal(loads, 1, 'the jump cut short the history read that started while it read the list, and read it again');
+  assert.equal(await page.locator('#chats .welcome', { hasText: 'Loading this chat' }).count(), 0, 'the chat is still on "Loading this chat…"');
+  assert.deepEqual(errors, []);
+  console.log('PASS O335 jump recheck');
 });

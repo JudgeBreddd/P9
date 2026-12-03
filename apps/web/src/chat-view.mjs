@@ -1449,9 +1449,15 @@ async function loadChat() {
   // (history); the cursor moves to the newest event (a tail of no chats answers with it). What the person made here stays:
   // the box, the queue, an unseen mark; tabs follow the list as at launch (caughtUp: a stopped chat's is closed). The gap's finishes are summed: a chat not shown that was used in the
   // gap gets one unseen mark, not a notice per turn. False when the daemon did not answer, so the page is drawn as before.
+  // A drawn chat (tabs in Chat Focus, the History modal's, the Dev side pane's) has a history request in flight. Between
+  // retries nothing is in flight, so a dropped link's load does not hold catch-up back.
+  const drawnFetching = () => [...(outer.S.focus === 'chat' ? chatsInView() : []), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id,
+    outer.S.focus === 'dev' && outer.side.current()?.slot === 'dan-chat' && outer.sideSession()?.id].some(id => id && sess(id)?.fetching);
   const jumpNow = async (page) => {
     const head = await window.p9.chat('events', { after: 0, only: [], tail: TAIL }).catch(() => ({})), l = await window.p9.chat('list', {}).catch(() => ({}));
     if (head?.status !== 200 || l?.status !== 200) return false;
+    // A drawn chat's history read that started while the head and list were read would be cut short here: the page is drawn instead.
+    if (drawnFetching()) return false;
     // A late() still loading stops at its next chat and starts over at the end. Incrementing jumps cancels any in-flight history() without blocking on a dropped link.
     const again = lateBusy; lateRun += 1;
     jumps += 1;
@@ -1569,12 +1575,8 @@ async function loadChat() {
       // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
       // Not while a shown chat still loads from the last jump: a new jump would cancel that load, and a chat streaming fast
       // enough to fill a page meanwhile kept every window on "Loading this chat…". Its events wait for the load (behind).
-      // Held only while a drawn chat's history request is in flight: tabs in Chat Focus, the History modal, the Dev side pane.
-      // Between retries nothing is in flight, so a dropped link's load does not hold catch-up back.
-      const drawn = [...(outer.S.focus === 'chat' ? chatsInView() : []), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id,
-        outer.S.focus === 'dev' && outer.side.current()?.slot === 'dan-chat' && outer.sideSession()?.id];
-      const reloading = drawn.some(id => id && sess(id)?.fetching);
-      if (!replaying && !reloading && r.body.events.length >= 500 && await jump(r.body.events)) continue;
+      // Held only while a drawn chat's history request is in flight (drawnFetching); checked again when the jump lands.
+      if (!replaying && !drawnFetching() && r.body.events.length >= 500 && await jump(r.body.events)) continue;
       const ended = [], answered_ = [], held = new Map();
       for (const ev of r.body.events) {
         // Review round 7: and while its buffer waits (a jump in flight), so nothing newer applies before it.

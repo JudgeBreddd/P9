@@ -328,19 +328,22 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
   // A malformed event row is skipped: json_extract throws on it, and that took the whole chat list down.
   const valid = 'CASE WHEN json_valid(data) THEN data END';
+  // An agent warning's start. SQLite's LIKE ignores ASCII case, so warns() does too: the batching join (emit) and these
+  // queries agree on which text is a warning.
+  const WARN = 'Warning: ', warns = (text) => text.slice(0, WARN.length).toLowerCase() === WARN.toLowerCase();
   const said = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND (type = 'user' OR (type = 'update'
-    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE 'Warning: %'))
+    AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%'))
     ORDER BY cursor DESC LIMIT 1`);
   const runFrom = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND cursor < ? AND (type = 'user' OR (type = 'update'
     AND json_extract(${valid}, '$.sessionUpdate') = 'tool_call')) ORDER BY cursor DESC LIMIT 1`);
   // ponytail: the first 80 chunks of the reply; a first line longer than that is cut anyway.
   const replyText = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor LIMIT 80)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor LIMIT 80)`);
   // ponytail: the last 400 chunks of the reply, in order; a longer reply loses its start (read_chat pages the whole).
   const replyEnd = db.prepare(`SELECT group_concat(text, '') AS text FROM (SELECT text FROM (SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events
     WHERE conversation = ? AND cursor > ? AND cursor <= ? AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
-    AND text NOT LIKE 'Warning: %' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
+    AND text NOT LIKE '${WARN}%' ORDER BY cursor DESC LIMIT 400) ORDER BY cursor)`);
   const preview = (id) => {
     const last = said.get(id);
     if (!last) return '';
@@ -624,7 +627,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // ponytail: a held run lives in memory only; a crash (not a shutdown) loses at most its last 250 ms (CHUNK_MS) of text.
   const heldChunks = new Map(); // conversation -> { data, shape, text, size, timer }; size: the event as JSON, as trim() measures
   const chunkShape = (type, data) => type === 'update' && (data?.sessionUpdate === 'agent_message_chunk' || data?.sessionUpdate === 'agent_thought_chunk')
-    && data.content?.type === 'text' && typeof data.content.text === 'string' && !data.content.text.startsWith('Warning: ') && !data.truncated
+    && data.content?.type === 'text' && typeof data.content.text === 'string' && !warns(data.content.text) && !data.truncated
     ? JSON.stringify({ ...data, content: { ...data.content, text: '' } }) : null; // a warning stays its own event: the window draws it apart
   const flushChunks = (conversation) => {
     const held = heldChunks.get(conversation);
@@ -636,9 +639,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
     // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
     // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
-    // not make a "Warning: " start that no piece had (the window and the preview would take the reply for a notice).
+    // not make a warning start (warns) that no piece had (the window and the preview would take the reply for a notice).
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
-      && !(held.text.length < 9 && (held.text + piece).startsWith('Warning: '))) { held.text += piece; held.size += size; return; }
+      && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
     if (!shape) return write(conversation, type, data, also);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);

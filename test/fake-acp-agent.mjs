@@ -317,6 +317,8 @@ const connection = acp.connectAgent(stream, {
       await say('a'.repeat(12000)); await say('b'.repeat(12000));
       return { stopReason: 'end_turn' };
     }
+    // A lowercase "warning: " line split across two pieces: the join must not make text the preview reads as a warning.
+    if (text === 'split lowercase warning') { await say('warn'); await say('ing: disk is low'); return { stopReason: 'end_turn' }; }
     // codex-acp 2.1.1 to a client that takes no notices: its warnings arrive as whole reply chunks, then the reply.
     if (text === 'codex warning') {
       await say('Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed\n\n');
