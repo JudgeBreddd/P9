@@ -33,6 +33,8 @@ export async function fixture() {
 }
 // The nightly's Dev Focus tests (O293): a daemon that runs the editor host needs the user bus, since the host starts in a
 // systemd-run --user scope. startDaemon's clean env drops it, so those daemons pass it on with this; the rest stay without.
+// The daemon's ledger in a fixture home: its ownership folder as main.mjs picks it on each platform.
+export const ledgerPath = (instance) => path.join(instance.directory, ...(process.platform === 'win32' ? ['local-app-data', 'P9'] : ['.local', 'state', 'p9-foundation']), 'p9.db');
 export const userBus = () => Object.fromEntries(['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].flatMap(k => process.env[k] ? [[k, process.env[k]]] : []));
 export async function daemon(t, entry = 'apps/server/main.mjs', nested = false, setup) {
   const fixturePaths = await fixture();

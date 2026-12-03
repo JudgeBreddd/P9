@@ -303,6 +303,20 @@ const connection = acp.connectAgent(stream, {
       await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
       return { stopReason: 'end_turn' };
     }
+    // n tool calls at once, each its own event (none merge): a window that is held back falls a full page behind.
+    const tools = /^tools (\d+)$/.exec(text);
+    if (tools) {
+      for (let i = 0; i < Number(tools[1]); i++) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool' + i, title: 'Tool ' + i, kind: 'read', status: 'completed' } });
+      await say('tools done');
+      return { stopReason: 'end_turn' };
+    }
+    // A quoted "Warning:" line split across two pieces, then two long pieces of one reply (24,000 characters in all).
+    if (text === 'split warning and long') {
+      await say('Warn'); await say('ing: disk is low\n\n'); await say('fine');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'apart', title: 'Apart', kind: 'read', status: 'completed' } });
+      await say('a'.repeat(12000)); await say('b'.repeat(12000));
+      return { stopReason: 'end_turn' };
+    }
     // codex-acp 2.1.1 to a client that takes no notices: its warnings arrive as whole reply chunks, then the reply.
     if (text === 'codex warning') {
       await say('Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: websocket closed by server before response.completed\n\n');
