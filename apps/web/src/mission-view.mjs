@@ -43,9 +43,10 @@ async function loadUsage() {
   for (const key of Object.keys(usage)) delete usage[key];
   Object.assign(usage, noUsage(), kept);
   outer.renderMission();
-  // A changed switch shows at once in an open Usage window (Mission's onboarding draws no panels) and in Settings > General
-  // (unless a change of its own is being saved there).
-  if (usage.telemetryTab !== was) { redrawUsage(); const box = document.getElementById('setUsageTabs'); if (box && !box.disabled) box.checked = usage.telemetryTab !== false; }
+  // Redraw an open Usage modal directly: Mission's onboarding branch returns before redrawing panels/modals.
+  redrawUsage();
+  // A changed switch shows at once in Settings > General (unless a change of its own is being saved there).
+  if (usage.telemetryTab !== was) { const box = document.getElementById('setUsageTabs'); if (box && !box.disabled) box.checked = usage.telemetryTab !== false; }
 }
 // The chat meters read usage.limits: fetched again each minute, and at once when Claude reports its limits or any turn
 // ends (Codex writes its limits to its session log each turn). The cache clock moves on every 15 s without a re-render.

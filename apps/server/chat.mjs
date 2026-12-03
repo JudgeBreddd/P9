@@ -701,6 +701,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
+  const recordAccountLimitHit = (account) => {
+    if (typeof account === 'string' && account) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('limit-hit:' + account, String(Date.now()));
+  };
+  const limitHits = () => Object.fromEntries(db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'limit-hit:%'").all()
+    .map((r) => [r.key.slice('limit-hit:'.length), Number(r.value)]).filter(([, v]) => Number.isFinite(v)));
   // Agent lock (threat model row 15): kept in the ledger so a restart keeps it. While on, sessions run in the provider's
   // no-write mode and the daemon answers every permission request Reject itself.
   db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -2864,6 +2869,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // O48: the key does not travel, so a profile chat stays on this computer.
       return { ...move, sendAway: (id) => (ID.test(id) && profileOf(id) ? { status: 409, error: 'move-unavailable', message: 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.' } : move.sendAway(id)) };
     })(),
+    limitHits,
+    recordAccountLimitHit,
+    profileSavedKey: (id) => profiles.savedKey(id),
     // O48, desktop only (server.mjs): what Settings and New chat show (never a key), save and remove.
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).
