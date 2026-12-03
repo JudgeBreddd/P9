@@ -208,8 +208,8 @@ test('O335: catch-up waits only for a drawn chat\'s history request in flight (M
   await pass('#chats');
   // (3) Dev side pane: a jump makes its chat load again; while that read is held, the next full page waits.
   await page.click('[data-focus-btn="dev"]');
-  if (await page.evaluate(() => window.__side.current()?.slot) !== 'dan-chat') await page.click('#sideToggle');
-  await page.waitForFunction(() => window.__side.current()?.slot === 'dan-chat', null, { timeout: 5000 });
+  if (await page.getAttribute('#sideToggle', 'aria-pressed') !== 'true') await page.click('#sideToggle');
+  await page.locator('#sideToggle[aria-pressed="true"]').waitFor({ timeout: 5000 });
   const devJump = await fullPage();
   await until(async () => (await read()).loads > after.loads, 'the side pane loads its chat again', 20000);
   const side = await fullPage();
