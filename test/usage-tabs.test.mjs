@@ -4,13 +4,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { historyHtml } from '../apps/web/src/usage-history.mjs';
-import { daemon, remoteDaemon, root, versionSeen, watchStartup, waitStartup } from './helpers.mjs';
+import { startUsageHistory } from '../apps/server/usage-history.mjs';
+import { daemon, remoteDaemon, root, versionSeen, watchStartup, waitStartup, http, authenticated } from './helpers.mjs';
 import { phone } from './phone-c16-helpers.mjs';
 
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -274,6 +276,63 @@ test('A3 (3): the phone\'s Usage screen has Tokens and Cost tabs; telemetry-tab 
   await shows(before + 1);
 });
 
+// The Cost tab's stored OpenRouter key spend: the daemon reads the key's day and total from OpenRouter while Usage is open
+// and keeps them per UTC day in usage-limits.db. Two earlier days are stored before it starts, under the same key: three
+// days ago was last read at noon and has no next-day reading (at least $1.10); yesterday began at $10.00 and today
+// began at 12.50 - 0.42 = $12.08, so yesterday spent exactly $2.08. Token counts need a management key.
+test('the Cost tab shows the stored OpenRouter key spend per UTC day, exact, at least or so far, and asks no token counts of OpenRouter', { timeout: 180000 }, async (t) => {
+  const seen = [];
+  const api = createServer((req, res) => { seen.push(req.url); res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/v1/key') return res.end(JSON.stringify({ data: { limit: null, usage: 12.5, usage_daily: 0.42, usage_weekly: 3, usage_monthly: 9 } }));
+    res.statusCode = 404; res.end('{}'); });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => api.close());
+  const key = 'tok-or-spend', keyHash = createHash('sha256').update(key).digest('hex'), now = Date.now();
+  const utc = (back) => new Date(now - back * DAY).toISOString().slice(0, 10);
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    const dir = path.join(paths.directory, 'ownership');
+    await mkdir(dir, { mode: 0o700 });
+    const ledger = openLedger(path.join(dir, 'p9.db'));
+    const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+    for (const [conversation, type, data, at] of seed(now)) insert.run(conversation, type, JSON.stringify(data), at);
+    ledger.db.close();
+    const history = startUsageHistory({ file: path.join(dir, 'usage-limits.db'), read: async () => ({}), everyMs: 0 });
+    const noon = (back) => Date.parse(utc(back) + 'T12:00:00Z');
+    history.recordSpend({ provider: 'openrouter', keyHash, day: 1.1, total: 5, at: noon(3) });
+    history.recordSpend({ provider: 'openrouter', keyHash, day: 0.4, total: 10.4, at: noon(1) });
+    history.close();
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir], env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } };
+  } });
+  const call = (route, method = 'GET', body) => http({ socketPath: server.credentials.socketPath, route, method,
+    headers: { ...authenticated(server.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
+    body: body && JSON.stringify(body) }).then((r) => JSON.parse(r.text));
+  // Nothing is read before anyone looks at Usage: the stored days show, today does not yet.
+  await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['moonshot/kimi-k3'], key });
+  assert.deepEqual((await call('/usage/turns?days=7')).keySpend.map((row) => row.day), [utc(1), utc(3)]);
+  assert.equal(seen.length, 0, 'no OpenRouter read before Usage is open');
+
+  const { page } = await phone(t, server);
+  await page.waitForSelector('h1:text("Chats")');
+  await page.click('[data-nav="usage"]');
+  const screen = page.locator('#usage');
+  await screen.locator('[data-utab="cost"]').click();
+  await screen.locator('[data-uh-spend]').filter({ hasText: 'so far' }).waitFor({ timeout: 60000 });
+  const turns = await call('/usage/turns?days=7');
+  assert.deepEqual(turns.keySpend.map(({ day, usd, partial, today, name }) => [day, Math.round(usd * 100) / 100, partial, today, name]),
+    [[utc(0), 0.42, false, true, 'OpenRouter'], [utc(1), 2.08, false, false, 'OpenRouter'], [utc(3), 1.1, true, false, 'OpenRouter']]);
+  assert.equal(JSON.stringify(turns).includes(keyHash.slice(0, 16)), false, 'no key hash in the answer');
+  const table = await screen.locator('[data-uh-spend]').innerText();
+  for (const want of ['Spent on your OpenRouter key', '$0.42 so far', '$2.08', '$1.10 at least', '$3.60', 'Its tokens per day need a management key']) assert.ok((await screen.innerText()).includes(want), `Cost shows ${want}:\n${table}`);
+  assert.ok(await page.evaluate(() => document.querySelector('#usage').scrollWidth <= document.querySelector('#usage').clientWidth + 1), 'no sideways scroll');
+  await screen.locator('[data-uh-spend]').scrollIntoViewIfNeeded();
+  await shot(page, 'phone-usage-cost-key-spend');
+  assert.deepEqual([...new Set(seen)], ['/api/v1/key'], 'only the key is read: no credits or activity call');
+  // The Tokens tab has no spend table.
+  await screen.locator('[data-utab="tokens"]').click();
+  await screen.locator('[data-uh-total]').filter({ hasText: '130K' }).waitFor();
+  assert.equal(await screen.locator('[data-uh-spend]').count(), 0);
+});
+
 // The figures' edge cases, on the renderer alone: a count no turn reported, a remote daemon a day ahead, a net cache cost.
 test('A3 (2): a missing count is a dash, never 0; a partial one is marked everywhere; the chart keeps the daemon\'s days; an older daemon says so', () => {
   const day = (n) => new Date(Date.now() + n * DAY).toLocaleDateString('sv');
@@ -327,4 +386,14 @@ test('A3 (2): a missing count is a dash, never 0; a partial one is marked everyw
   const old = historyHtml({ tab: 'tokens', days: 7, by: 'model', page: older }, esc, {});
   assert.ok(old.includes(`<div class="uh-axis"><span>${day(-7)}</span>`) && old.includes(`title="${day(1)}: `) && !old.includes('Invalid'), 'an older answer still draws its days');
   assert.match(historyHtml({ tab: 'cost', days: 30, page: { state: 'unsupported', days: 7 } }, esc, {}), /older than this app/, 'for any range');
+});
+
+// The key spend table on the renderer alone: Cost only, under "no turns" too, and absent when nothing is stored.
+test('the key spend table shows on the Cost tab only, also with no turns in the range, and not when nothing is stored', () => {
+  const keySpend = [{ provider: 'openrouter', name: 'OpenRouter', day: '2026-12-04', usd: 0.5, partial: false, today: true }];
+  const page = { state: 'ok', days: 7, since: 0, from: '2026-11-28', to: '2026-12-04', pricesAsOf: '2026-11-03', rows: [], chats: {}, keySpend };
+  const cost = historyHtml({ tab: 'cost', days: 7, by: 'model', page }, esc, {});
+  assert.match(cost, /No turns in this range\..*data-uh-spend.*\$0\.50 <small class="muted">so far<\/small>.*need a management key/s);
+  assert.doesNotMatch(historyHtml({ tab: 'tokens', days: 7, by: 'model', page }, esc, {}), /data-uh-spend/);
+  assert.doesNotMatch(historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, keySpend: undefined } }, esc, {}), /data-uh-spend/, 'an older daemon sends none');
 });

@@ -145,3 +145,33 @@ test('O244: the base is the same window and was fresh; a reading is written once
   assert.equal(reads, 0, 'peek starts no read');
   await poll.close();
 });
+
+test('key spend: a day is exact from the next day\'s start, partial from its last reading, so far today; keys add up and a newer reading wins', async () => {
+  const { startUsageHistory } = await load();
+  const f = await file(), at = (d, h) => Date.UTC(2026, 11, d, h);
+  let clock = at(4, 12);
+  const h = startUsageHistory({ file: f, read: async () => ({}), everyMs: 0, now: () => clock, log: () => {} });
+  const A = 'a'.repeat(64), B = 'b'.repeat(64), C = 'c'.repeat(64);
+  const spend = (provider, keyHash, d, hour, total, day) => h.recordSpend({ provider, keyHash, day, total, at: at(d, hour) });
+  spend('openrouter', A, 1, 20, 12, 3); // Dec 1 read at 20:00: 3 so far, so the key had spent 9 when the day began
+  spend('openrouter', A, 1, 10, 10, 1); // an older reading of Dec 1 arrives late: it changes nothing
+  spend('openrouter', A, 2, 8, 14, 0.5); // Dec 2 began at 13.5, so Dec 1 spent 4.5 (more than its 20:00 reading saw)
+  spend('openrouter', A, 4, 9, 20, 2); // no reading on Dec 3: Dec 2 keeps its last reading, at least 0.5
+  spend('openrouter', B, 4, 10, 1, 1); // a new key starts its own line and adds to today
+  spend('ollama', C, 1, 9, 5, 5);
+  spend('ollama', C, 2, 9, 2, 0); // a start lower than the day before's spend (the counter went back): Dec 1 keeps its reading
+  h.close();
+  const again = startUsageHistory({ file: f, read: async () => ({}), everyMs: 0, now: () => clock, log: () => {} });
+  try {
+    const week = again.readSpend(7), get = (provider, day) => week.find((row) => row.provider === provider && row.day === day);
+    assert.deepEqual(get('openrouter', '2026-12-04'), { provider: 'openrouter', day: '2026-12-04', usd: 3, partial: false, today: true });
+    assert.deepEqual(get('openrouter', '2026-12-02'), { provider: 'openrouter', day: '2026-12-02', usd: 0.5, partial: true, today: false });
+    assert.deepEqual(get('openrouter', '2026-12-01'), { provider: 'openrouter', day: '2026-12-01', usd: 4.5, partial: false, today: false });
+    assert.deepEqual(get('ollama', '2026-12-01'), { provider: 'ollama', day: '2026-12-01', usd: 5, partial: true, today: false });
+    assert.equal(get('openrouter', '2026-12-03'), undefined, 'a day not read is left out');
+    assert.deepEqual(week.map((row) => row.day), [...week.map((row) => row.day)].sort().reverse(), 'newest first');
+    assert.deepEqual(again.readSpend(1).map((row) => row.day), ['2026-12-04'], 'the range ends the list');
+    const db = new DatabaseSync(f, { readOnly: true });
+    try { assert.deepEqual(db.prepare('SELECT DISTINCT key FROM spend ORDER BY key').all().map((row) => row.key), ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc'], 'only the start of each key hash is stored'); } finally { db.close(); }
+  } finally { again.close(); }
+});

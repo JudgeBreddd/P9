@@ -643,6 +643,42 @@ for (const [what, start, label] of [
   }
 });
 
+test('OpenRouter key spend: usage_daily and usage reach onSpend with the key\'s hash; a read across UTC midnight (any day) sends none', async () => {
+  const { classifyOpenRouterKey, createAccountUsage, credentialHash } = await load();
+  assert.deepEqual(classifyOpenRouterKey({ data: { limit: null, usage_daily: 0.5, usage: 12.25 } }, NOW).keyUsd, { day: 0.5, total: 12.25 });
+  for (const data of [{ usage_daily: 0.5 }, { usage: 12 }, { usage_daily: -1, usage: 12 }, { usage_daily: 13, usage: 12 }, { usage_daily: '0.5', usage: 12 }]) {
+    assert.equal('keyUsd' in classifyOpenRouterKey({ data: { limit: null, ...data } }, NOW), false, 'no keyUsd from ' + JSON.stringify(data));
+  }
+  let clock = Date.UTC(2026, 11, 2, 23, 59, 59), straddle = true, release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const seen = [];
+  const usage = createAccountUsage({
+    profiles: () => [{ id: 'or1', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['m1'], secret: 'key' }],
+    savedKey: () => 'tok-or',
+    log: () => {},
+    now: () => clock,
+    onSpend: (reading) => seen.push(reading),
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
+    fetchFn: async () => {
+      if (straddle) { clock += 2000; straddle = false; } // a Wednesday midnight: no week or month reset
+      else await gate;
+      return { ok: true, status: 200, json: async () => ({ data: { limit: null, usage_daily: 0.5, usage: 12.25, usage_weekly: 1, usage_monthly: 2 } }) };
+    },
+  });
+  try {
+    const crossed = await untilRow(usage, (r) => r.reason === 'no spending limit set');
+    assert.equal(seen.length, 0, 'the crossed reading sends no spend');
+    assert.equal('spent' in crossed, false, 'nor shows the week and month');
+    release();
+    await untilRow(usage, (r) => r.spent);
+    assert.deepEqual(seen[0], { provider: 'openrouter', keyHash: credentialHash('tok-or'), day: 0.5, total: 12.25, at: clock });
+    assert.equal(JSON.stringify(seen).includes('tok-or'), false, 'the key itself never leaves');
+  } finally {
+    release();
+    await usage.close();
+  }
+});
+
 test('Bento Usage widget (F8): renders valid rings and not-reported rows even when chat telemetry is unavailable', () => {
   const hit = NOW - HOUR;
   const data = {

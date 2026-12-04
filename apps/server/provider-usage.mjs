@@ -35,14 +35,15 @@ function windowMinsFor(interval, now = Date.now()) {
 }
 const weekStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7);
 const monthStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+const dayStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 export function spentLabel(spentUsd, at = Date.now()) {
   const d = new Date(at);
   const day = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
   return '$' + spentUsd.week.toFixed(2) + ' week of ' + day(weekStart(d)) + ' (UTC) · $' + spentUsd.month.toFixed(2) + ' month of ' + day(monthStart(d)) + ' (UTC)';
 }
-// A reading whose request straddled a UTC week or month reset cannot say which period its amounts belong to:
+// A reading whose request straddled a UTC day, week or month reset cannot say which period its amounts belong to:
 // drop them for this one reading, and the next poll fills them in.
-const crossedReset = (sentAt, at) => { const d = new Date(at); return weekStart(d) > sentAt || monthStart(d) > sentAt; };
+const crossedReset = (sentAt, at) => dayStart(new Date(at)) > sentAt;
 
 function parseUrl(raw) {
   try { return new URL(raw); } catch { return null; }
@@ -74,6 +75,13 @@ export function classifyOpenRouterKey(body, now = Date.now()) {
   const d = body?.data;
   if (!d || typeof d !== 'object' || Array.isArray(d)) return { notReported: true, reason: "OpenRouter's reply was not understood" };
   const spend = Number.isFinite(d.usage_weekly) && d.usage_weekly >= 0 && Number.isFinite(d.usage_monthly) && d.usage_monthly >= 0 ? { week: d.usage_weekly, month: d.usage_monthly } : null;
+  // The key's spend today (UTC) and since it was made, for the stored daily total (usage-history.mjs recordSpend).
+  const keyUsd = Number.isFinite(d.usage_daily) && Number.isFinite(d.usage) && d.usage >= d.usage_daily && d.usage_daily >= 0 ? { day: d.usage_daily, total: d.usage } : null;
+  const result = classifyKeyLimit(d, spend, now);
+  return keyUsd ? { ...result, keyUsd } : result;
+}
+
+function classifyKeyLimit(d, spend, now) {
   const budget = d.effective_budget;
   const hasBudgetCap = Boolean(budget && typeof budget === 'object' && Number.isFinite(budget.limit_usd) && budget.limit_usd > 0);
   if (hasBudgetCap) {
@@ -294,7 +302,7 @@ export function notReportedRow(account, { reason = 'not reported', lastLimitHit 
 }
 
 // One poll per active account, reusing createPoll (60 s while looking, 10 min idle stop).
-export function createAccountUsage({ profiles, savedKey, liveAccounts = () => [], limitHits = () => ({}), onLimitHit = () => {}, apiOverrides = {}, fetchFn = globalThis.fetch, now = Date.now, log = (line) => console.error(line), wait }) {
+export function createAccountUsage({ profiles, savedKey, liveAccounts = () => [], limitHits = () => ({}), onLimitHit = () => {}, onSpend = () => {}, apiOverrides = {}, fetchFn = globalThis.fetch, now = Date.now, log = (line) => console.error(line), wait }) {
   const active = new Map(); // account id -> { poll, reqAc, stopped }
   const known = new Map(); // account id -> { kind, windows?, reason?, at }
   let closed = false;
@@ -353,7 +361,8 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
         try {
           const result = await pending;
           if (closed || entry.stopped || reqAc.signal.aborted) throw makeError('aborted');
-          const at = now(), spentUsd = result.spentUsd && !crossedReset(sentAt, at) && result.spentUsd;
+          const at = now(), whole = !crossedReset(sentAt, at), spentUsd = result.spentUsd && whole && result.spentUsd;
+          if (result.keyUsd && whole) onSpend({ provider: account.id, keyHash: credentialHash(key), ...result.keyUsd, at });
           known.set(account.id, result.windows
             ? { kind: 'ok', windows: result.windows, ...(spentUsd && { spentUsd }), at, keyHash: credentialHash(key) }
             : { kind: 'notReported', reason: result.reason ?? 'not reported', ...(spentUsd && { spentUsd }), at, keyHash: credentialHash(key) });

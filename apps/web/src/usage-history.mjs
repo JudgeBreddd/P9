@@ -23,6 +23,19 @@ function daysOf({ from, to, since }, rows) {
   return out;
 }
 
+// The Cost view's stored account key spend (page.keySpend: usage-history.mjs readSpend), one row per UTC day and account.
+// Token counts per day need the account's management key, which P9 does not use, so the note says so once.
+function keySpendHtml(page, esc) {
+  const list = page.keySpend ?? [];
+  if (!list.length) return '';
+  const word = (row) => (row.partial ? ' <small class="muted">at least</small>' : row.today ? ' <small class="muted">so far</small>' : '');
+  const total = sum(list, (row) => row.usd), names = [...new Set(list.map((row) => row.name))].map(esc).join(' and ');
+  return `<h4 class="uh-h">Spent on your ${names} key</h4><table class="uh-table" data-uh-spend><thead><tr><th>Day (UTC)</th><th>Key</th><th>Spent</th></tr></thead><tbody>`
+    + list.map((row) => `<tr><td>${esc(row.day)}</td><td>${esc(row.name)}</td><td>${dollars(row.usd)}${word(row)}</td></tr>`).join('')
+    + `<tr><td><b>Total</b></td><td></td><td><b>${dollars(total)}</b>${list.some((row) => row.partial) ? ' <small class="muted">at least</small>' : ''}</td></tr></tbody></table>`
+    + `<p class="sm muted">What ${names} reports the key spent, in P9 or anywhere else it is used. P9 reads it while Usage is open. A day marked "at least" was last read before it ended. Days not read are left out. Its tokens per day need a management key, which P9 does not use.</p>`;
+}
+
 // U: mission-view's UH ({ tab: 'tokens'|'cost', days, by: 'model'|'day', page }). names: agent id -> name.
 export function historyHtml(U, esc, names) {
   const range = `<div class="uh-range" role="group" aria-label="Range">${RANGES.map(([days, label]) => `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-uh-days="${days}" aria-pressed="${U.days === days}">${label}</button>`).join('')}</div>`;
@@ -33,7 +46,8 @@ export function historyHtml(U, esc, names) {
   if (page.state !== 'ok') return range + '<p class="empty" data-uh-state="unavailable">The usage history cannot be read right now. Try again in a minute.</p>';
   // A turn with no provider is 'unknown', the key the daemon counts its chats under.
   const rows = (page.rows ?? []).map((row) => (row.provider == null ? { ...row, provider: 'unknown' } : row));
-  if (!rows.length) return range + '<p class="empty" data-uh-state="empty">No turns in this range.</p>';
+  const spend = U.tab === 'cost' ? keySpendHtml(page, esc) : '';
+  if (!rows.length) return range + '<p class="empty" data-uh-state="empty">No turns in this range.</p>' + spend;
   // A token figure no turn reported is null (shown —), never 0; known[type] counts the turns that reported each.
   const known = (list, type) => sum(list, (row) => row.known?.[type]);
   const count = (list, type) => (known(list, type) ? sum(list, (row) => row[type]) : null);
@@ -97,5 +111,5 @@ export function historyHtml(U, esc, names) {
     isCost && estimated && `${plural(estimated, 'priced turn')} include work outside the main reply (compactions, subagents), priced at the chat's model.`,
     isCost && variants && `${plural(variants, 'turn')} on an OpenRouter routing variant (such as :nitro or :floor) ${variants === 1 ? 'has' : 'have'} no price: OpenRouter lists a price only for the model itself.`]
     .filter(Boolean).map((line) => `<p class="sm muted">${line}</p>`).join('');
-  return range + head + chart + totals + bar + by + notes;
+  return range + head + chart + totals + bar + by + notes + spend;
 }

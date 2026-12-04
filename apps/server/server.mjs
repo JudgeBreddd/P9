@@ -32,7 +32,7 @@ import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
-import { createAccountUsage, createOpenRouterPrices } from './provider-usage.mjs';
+import { ACCOUNTS, createAccountUsage, createOpenRouterPrices } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
@@ -606,6 +606,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     liveAccounts: () => chat.liveAccounts(),
     limitHits: () => chat.limitHits(),
     onLimitHit: (account) => chat.recordAccountLimitHit(account),
+    onSpend: (reading) => history?.recordSpend(reading),
     apiOverrides: accountApi,
   });
   const usageNow = async (look = true) => {
@@ -634,9 +635,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), read: async () => (await usageNow(false)).limits,
     ...(process.env.P9_TEST_HOME && Number(process.env.P9_USAGE_HISTORY_MS) > 0 && { everyMs: Number(process.env.P9_USAGE_HISTORY_MS) }) });
   api.get('/usage', async (c) => c.json({ ...await usageNow(), telemetryTab: telemetryTab() }));
-  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs). ?days=1|7|30|90. OpenRouter's price list
-  // is asked for only when a turn in the range ran on OpenRouter, and waited for at most 2 s (the desktop gives a read 10 s):
-  // past that the turns come back unpriced and a later read has the prices.
+  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs), and the Cost view's stored account key
+  // spend per day (usage-limits.db). ?days=1|7|30|90. OpenRouter's price list is asked for only when a turn in the range
+  // ran on OpenRouter, and waited for at most 2 s (the desktop gives a read 10 s): past that the turns come back unpriced
+  // and a later read has the prices.
   const openRouterPrices = createOpenRouterPrices({ base: accountApi.openrouter });
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
@@ -645,7 +647,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
     const days = c.req.query('days'), page = readTurns({ file, exists, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
-    return c.json(openRouter ? readTurns({ file, exists, days, openRouter }) : page);
+    const turns = openRouter ? readTurns({ file, exists, days, openRouter }) : page;
+    const keySpend = history ? history.readSpend(turns.days).map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider })) : [];
+    return c.json({ ...turns, keySpend });
   });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));
