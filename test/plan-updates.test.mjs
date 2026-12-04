@@ -77,7 +77,7 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
       assert.notEqual(shut, 'none', 'the folded plan has a chevron');
       // #755 r1 #2: the chevron is drawn: a box with visible right and bottom borders, not only a transform.
       const drawn = await strip.locator('.plan summary').evaluate((el) => { const a = getComputedStyle(el, '::after'), on = (s) => parseFloat(a[`border${s}Width`]) > 0 && a[`border${s}Style`] !== 'none' && a[`border${s}Color`] !== 'rgba(0, 0, 0, 0)';
-        return { box: parseFloat(a.width) > 0 && parseFloat(a.height) > 0, right: on('Right'), bottom: on('Bottom'), shown: a.display !== 'none' && a.visibility !== 'hidden' && a.opacity !== '0' }; });
+        return { box: parseFloat(a.width) > 0 && parseFloat(a.height) > 0, right: on('Right'), bottom: on('Bottom'), shown: a.display !== 'none' && a.visibility !== 'hidden' && a.opacity !== '0' && !['none', 'normal'].includes(a.content) }; }); // #756 r1 #2: content:none draws no box
       assert.deepEqual(drawn, { box: true, right: true, bottom: true, shown: true }, 'the chevron is drawn');
       await strip.locator('.plan summary').click();
       await until(async () => strip.locator('.plan li').first().isVisible(), 'the list opens on a click');
