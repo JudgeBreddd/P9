@@ -29,6 +29,46 @@ test('drift check 1: clean /next passes, planted raw <button> fails, components/
   }
 });
 
+test('drift check 3: what /next imports is checked wherever it lives; tags and attributes are read parsed, not by line', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift3-'));
+  const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
+  const rules = async () => (await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort();
+  try {
+    await writeFile(path.join(tmp, 'solid-glass-source.json'), JSON.stringify({ files: [{ path: 'apps/web/src/components/ui/pinned.tsx', sha256: 'x' }] }));
+    await put('apps/web/src/components/ui/pinned.tsx', 'export const Pinned = () => <button />;\n');
+    await put('apps/web/src/components/ui/loose.tsx', 'export const Loose = () => <button />;\n');
+    await put('apps/web/src/components/helper.tsx', 'export const Helper = () => <button>Raw</button>;\n');
+    await put('apps/web/src/next/Entry.tsx', [
+      "import { Helper } from '../components/helper';",
+      "import { Pinned } from '@/components/ui/pinned';",
+      "import { Loose } from '@/components/ui/loose';",
+      "import { lazy } from 'react';",
+      "export const A = () => <a href=\"https://x.test/a\">x</a>;",
+      'export const B = () => <button>after a string with two slashes</button>;',
+      'export const C = () => <div role=',
+      '  "dialog">split</div>;',
+      "export const D = () => <div {...{ role: 'menu' }} />;",
+      "const T = 'textarea'; export const E = () => <T />;",
+      "// <button> in a comment, and '<select role=\"menu\">' in a string: text, not markup",
+      "export const F = () => <p>{'<input popover>'}</p>;",
+      '',
+    ].join('\n'));
+    assert.deepEqual(await rules(), [
+      'apps/web/src/components/helper.tsx:1 raw-button',
+      'apps/web/src/components/ui/loose.tsx:1 unpinned-ui',
+      'apps/web/src/next/Entry.tsx:10 raw-textarea',
+      'apps/web/src/next/Entry.tsx:6 raw-button',
+      'apps/web/src/next/Entry.tsx:7 hand-rolled-overlay-role',
+      'apps/web/src/next/Entry.tsx:9 hand-rolled-overlay-role',
+    ]);
+    // A module nothing in /next imports is not /next's: it may draw its own controls.
+    await put('apps/web/src/components/elsewhere.tsx', 'export const X = () => <select />;\n');
+    assert.equal((await rules()).some((r) => r.includes('elsewhere')), false);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test('drift check 2: clean pins pass, one-character edit to an installed component fails', async () => {
   const clean = await checkComponentPins(root);
   assert.ok(clean.count > 0, 'manifest must pin installed components');
