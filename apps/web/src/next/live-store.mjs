@@ -149,10 +149,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     // The mode: the chat's own (its 'mode' event; an unsent one that has reported none starts as a new chat does, startMode;
     // a sent one whose mode is not in the events read keeps the daemon's saved mode, so none is shown or sent), and a pick
-    // of one its agent lists (GET /agents) that it is not on. Codex's Plan is its collaboration picker's plan option on top of
+    // of one its agent lists (GET /agents) that it is not on. An agent whose modes have no Plan (Codex) gets its Plan from its collaboration picker's plan option, on top of
     // that mode (the old Mode pill's planOn), so it is shown, picked and left through that picker.
     const modePick = s.modePick && s.modePick !== s.mode && modes[a]?.includes(s.modePick) ? s.modePick : null;
-    const planP = a === 'codex' ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
+    const planP = !modes[a]?.includes('Plan') ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
     const planOn = !!plan && (pick[planP.id] ?? (s.pickers && planP.current)) === plan.value;
     const own0 = s.mode || (!s.sent && s.more === undefined ? startMode(a) : undefined), modeNow = planOn ? 'Plan' : modePick || own0;
     return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick, planP, plan, planOn, modeNow, own0 };
