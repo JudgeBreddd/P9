@@ -369,7 +369,7 @@ export async function createDesktop({ state, open } = {}) {
   const watched = offReason({ packaged: app.isPackaged, resources: process.resourcesPath, platform: process.platform, env: process.env }) === null;
   const startFile = path.join(app.getPath('userData'), 'update-state.json'), share = shareRoot();
   // D13: once per start, read before the window asks: the version this profile ran before, when this start is an update.
-  let whatsNew = (from => from === null ? null : { version: ownVersion, from, link: 'https://github.com/' + REPO + '/commit/v' + ownVersion })(updatedFrom(app.getPath('userData'), ownVersion));
+  let whatsNew = (from => from === null ? null : { version: ownVersion, from, link: 'https://github.com/' + REPO + '/releases/tag/v' + ownVersion })(updatedFrom(app.getPath('userData'), ownVersion));
   const goBack = (start, to) => {
     // Sync lines, and the exit only once the launcher's start is known: app.exit drops pending writes.
     const line = text => { try { appendFileSync(path.join(app.getPath('userData'), 'p9-update.log'), new Date().toISOString() + ' ' + text + '\n'); } catch {} };

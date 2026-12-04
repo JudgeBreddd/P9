@@ -155,7 +155,7 @@ test('the merged latest.yml lists both Windows installers and keeps the first on
 
 test('a candidate build takes only <package.json version>-rc.<n>', () => {
   for (const wanted of ['0.1.5-rc.1', '0.1.5-rc.12']) assert.equal(candidateVersion('0.1.5', wanted), wanted);
-  for (const wanted of ['', '0.1.5', '0.1.6-rc.1', '0.1.5-rc.0', '0.1.5-rc.01', '0.1.5-rc.1a', '0.1.5-beta.1', '0.1.5-rc.1 ', 'v0.1.5-rc.1', '0.1.5-rc.1\nx']) {
+  for (const wanted of ['', '0.1.5', '0.1.6-rc.1', '0.1.5-rc.0', '0.1.5-rc.01', '0.1.5-rc.1a', '0.1.5-rc.1 ', 'v0.1.5-rc.1', '0.1.5-rc.1\nx']) {
     assert.throws(() => candidateVersion('0.1.5', wanted), /not-a-candidate/, JSON.stringify(wanted));
   }
   assert.throws(() => candidateVersion('0.1.5-rc.1', '0.1.5-rc.1-rc.1'), /not-a-candidate/);

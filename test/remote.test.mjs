@@ -1840,7 +1840,7 @@ test('What is new: after an update the window lists the changes and links the fu
   await evidence(page, 'd13-whats-new');
   await page.locator('#mdlFoot [data-full]').click();
   for (const end = Date.now() + 10000; Date.now() < end && !existsSync(opened); await new Promise((resolve) => setTimeout(resolve, 100)));
-  assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/commit/v' + version);
+  assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);
   await page.locator('#mdlFoot [data-dismiss]').click();
   await page.locator('#mdl[open]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
   assert.equal(await page.evaluate(() => document.querySelector('#mdl').open), false);

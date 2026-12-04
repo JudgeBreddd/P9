@@ -13,6 +13,7 @@
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
 # A candidate (Run workflow with a version, e.g. 0.1.5-rc.1, and no tag): the check build with that version, set here for
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
+# A nightly (nightly.yaml calls this): its tag, its <x.y.z>-beta.<n> version and the update list for its what's-new.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
@@ -33,6 +34,19 @@ on:
         description: rollback runs only the x64 build and the steps the rollback check needs (no arm64, no AppImage); appimage runs only the AppImage job (no Windows). Leave the tag empty
         required: false
         default: ''
+  # The nightly (nightly.yaml) builds its own tag with its beta version and the update list it brings.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      notes:
+        description: The update list this build's what's-new carries, a JSON array of lines
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -79,10 +93,11 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          test -z "$TAG" || { echo "::error::A candidate attaches nothing to a release: leave the tag empty"; exit 1; }
-          version=$(node scripts/candidate-version.mjs "$VERSION")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
           npm pkg set "version=$version"
+          if [ -n "$NOTES" ]; then node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs" && mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs; fi
       - run: pnpm package:win
       - name: Attach to the release
         if: env.TAG != ''
@@ -989,10 +1004,11 @@ jobs:
         if: inputs.version != ''
         env:
           VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          test -z "$TAG" || { echo "::error::A candidate attaches nothing to a release: leave the tag empty"; exit 1; }
-          version=$(node scripts/candidate-version.mjs "$VERSION")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
           npm pkg set "version=$version"
+          if [ -n "$NOTES" ]; then node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs" && mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs; fi
       - run: pnpm package:linux
       # What the AppImage holds, unpacked without FUSE: the feed, the daemon's own Linux node, the bundled daemon.
       - name: Check the AppImage
