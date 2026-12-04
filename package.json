@@ -24,6 +24,7 @@
     "teh": "node scripts/teh.mjs",
     "build": "node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs && astro build --root apps/web && node scripts/frame-runtimes.mjs && vite build --config apps/dev/vite.config.mjs",
     "check": "astro check --root apps/web",
+    "check:quick": "node scripts/check-quick.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron apps/desktop/start.cjs",
     "gate:4": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase4",
     "gate:5": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase5",

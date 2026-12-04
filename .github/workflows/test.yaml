@@ -108,24 +108,10 @@ jobs:
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
-      # Each check runs even when one before it failed, so one red names every problem. Licences: every installed package
-      # states a licence on scripts/licenses.mjs's allowed list (no frozen inventory, so dependency updates pass).
-      - name: Type check
-        run: pnpm check
-      - name: Licence inventory
-        if: ${{ !cancelled() }}
-        run: node scripts/licenses.mjs
-      - name: Scan
-        if: ${{ !cancelled() }}
-        run: node scripts/scan.mjs
-      - name: Next drift checks
-        if: ${{ !cancelled() }}
-        run: node scripts/check-next-drift.mjs && node scripts/check-component-pins.mjs
-      # The shards' reporters: spec for people, test/file-limit.mjs's P9_PASS lines for the sprint gate (#574 r1: without
-      # them a plan row naming one of these tests could never pass scripts/green-check.mjs).
-      - name: Convention tests
-        if: ${{ !cancelled() }}
-        run: node scripts/with-tmp.mjs node --test --test-timeout=120000 --test-force-exit --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/file-limit.mjs --test-reporter-destination=stderr $(node test/shard.mjs quick)
+      # O344: the checks are scripts/check-quick.mjs, the same file `pnpm check:quick` runs before a push. Each runs even
+      # when one before it failed, and each red is named (an error line and the summary at the end).
+      - name: Quick checks
+        run: node scripts/check-quick.mjs
 
   linux:
     # On a push the inputs are empty: !inputs.bare is !null, true, so the tests run as before. C2/C3: after quick passes,
