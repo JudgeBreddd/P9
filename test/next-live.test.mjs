@@ -1317,6 +1317,8 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
+      if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
+      if (action === 'deleteChat') { await new Promise(r => (window.__delHolds ||= []).push(r)); return { status: 200, body: {} }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY: [...HISTORY, { ...ev(2, B, 'config', { model: { current: 'gone', options: [{ value: 'gone', name: 'gone' }] } }), at: 0 }] }); // Old chat reported gone before Codex's newer list
@@ -1553,7 +1555,18 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await pop.getByRole('button', { name: 'Codex', exact: true }).click();
   await pop.getByText('Fresh', { exact: true }).waitFor();
   assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
+  // Picking another agent's model replaces the chat; a file chosen in a picker opened while it changes over lands in the
+  // new chat's box.
+  await pop.getByRole('button', { name: 'Claude', exact: true }).click();
+  await pop.getByText('Deep', { exact: true }).click();
+  await page.waitForFunction(() => window.__delHolds?.length === 1);
   await page.keyboard.press('Escape');
+  const [late] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await page.evaluate(() => window.__delHolds.splice(0).forEach(r => r()));
+  await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'Deep');
+  await late.setFiles({ name: 'late.md', mimeType: 'text/markdown', buffer: Buffer.from('# late') });
+  await page.getByText('late.md', { exact: true }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim())), ['late.md']);
   assert.deepEqual(errors, []);
 });
 

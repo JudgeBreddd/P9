@@ -281,6 +281,7 @@ export default function NextApp() {
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
+    movedRef.current.set(old, id)
   }), [store])
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
@@ -300,10 +301,13 @@ export default function NextApp() {
   // box as it is when that file is read; a refused one says why and the rest still attach.
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  // A picker opened before its chat was replaced attaches to the chat that took its box.
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
   const addFiles = (picked: File[]): Promise<boolean> => {
     if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
-    const id = activeChat.id, adding = addingRef.current
+    let id = activeChat.id
+    while (movedRef.current.has(id)) id = movedRef.current.get(id)!
+    const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
     adding.set(id, run)
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
