@@ -126,12 +126,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/macro-runs.test.mjs",
-    "name": "test 9 (R2): remain-on-exit is set in the new-session call itself; an instant exit 127 ends failed(127)",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/phone-continue.test.mjs",
     "name": "O267b: a chat whose read was refused as signed out does not read again on a later redraw",
     "row": "O339",
@@ -190,12 +184,6 @@
     "name": "O180: the last reply line stays in view when the pinned chip row appears",
     "row": "O339",
     "since": "2026-12-03"
-  },
-  {
-    "file": "test/macro-runs.test.mjs",
-    "name": "blocker 8: a folder removed while tmux starts: the command never runs in another folder and the run ends failed",
-    "row": "O351",
-    "since": "2026-12-04"
   },
   {
     "file": "test/remote.test.mjs",

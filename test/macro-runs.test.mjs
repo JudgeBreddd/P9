@@ -364,6 +364,24 @@ test('test 9 (R2): remain-on-exit is set in the new-session call itself; an inst
   assert.match(notes(s)[0], /p9-no-such-command-anywhere/);
 });
 
+// tmux marks a pane dead when its pty closes, before it reaps the command: a list-panes in between shows pane_dead 1 with
+// no status and no signal. That read is not the end; the run's code is the command's own (127 here), never 128 + nothing.
+test('test 9 (R2b): a pane read dead before tmux has its exit status still ends failed(127), not 128', async (t) => {
+  const s = await setup(t);
+  let stripped = 0;
+  const macros = make(s, { tmux: async (args) => {
+    const out = await s.tmux(args);
+    if (!args.includes('list-panes') || stripped >= 3) return out;
+    const stdout = out.stdout.replace(/^(\S+ \S+ 1) (\d*) (\d*)$/gm, (line, head) => { stripped++; return head + '  '; });
+    return { ...out, stdout };
+  } });
+  const started = await go(s, macros, await saved(s, macros, { command: 'p9-no-such-command-anywhere' }));
+  assert.equal(started.status, 201, JSON.stringify(started));
+  const row = await ended(s, macros, started.run.id);
+  assert.ok(stripped > 0, 'no poll saw the pane dead before its status');
+  assert.deepEqual([row.state, row.code], ['failed', 127]);
+});
+
 test('test 9 (R1): a poll that began while starting never marks the run lost', async (t) => {
   const s = await setup(t);
   let macros;

@@ -195,13 +195,22 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // Resolves once the session is gone (killed now, or already); rejects when it may still be alive.
   const kill = (row) => tmux(['kill-session', '-t', '=' + row.session]).then(() => {}, async (error) => { if (!(await gone(error))) throw error; });
   // Every pane of P9's tmux server: pane id -> { session, dead, code }, and the sessions. A command a signal ended has no
-  // status: its code is 128 + the signal, as a shell reports it. No server: no sessions, so every run's is gone.
+  // status: its code is 128 + the signal, as a shell reports it. A pane whose pty closed before tmux reaped the command shows
+  // dead with neither yet: it is not dead until one is there, so a later poll reads the real code (not 128 + nothing). A tmux
+  // without pane_dead_signal never fills it: after REAP_MS such a pane is dead with 128, as before.
+  // No server: no sessions, so every run's is gone.
+  const REAP_MS = 2000, unreaped = new Map(); // pane id -> when a poll first saw it dead with no status or signal
+  const isDead = (id, dead, status, signal) => {
+    if (dead !== '1' || status !== '' || signal !== '') { unreaped.delete(id); return dead === '1'; }
+    if (!unreaped.has(id)) unreaped.set(id, Date.now());
+    return Date.now() - unreaped.get(id) >= REAP_MS;
+  };
   async function panes() {
     try {
       const { stdout } = await tmux(['list-panes', '-a', '-F', '#{pane_id} #{session_name} #{pane_dead} #{pane_dead_status} #{pane_dead_signal}']);
       const lines = stdout.split('\n').filter(Boolean).map((line) => line.split(' '));
       return { sessions: new Set(lines.map((l) => l[1])), panes: new Map(lines.map(([id, session, dead, status, signal]) =>
-        [id, { session, dead: dead === '1', code: status ? Number(status) : 128 + (Number(signal) || 0) }])) };
+        [id, { session, dead: isDead(id, dead, status, signal), code: status ? Number(status) : 128 + (Number(signal) || 0) }])) };
     } catch (error) {
       if (await gone(error)) return { sessions: new Set(), panes: new Map() };
       throw error;
