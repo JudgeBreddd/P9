@@ -1,7 +1,8 @@
 // The live-chat transport: one daemon chat call with its operation ID (the idempotency key) and retry rules.
 // Pure: no page, no toasts. controller.mjs wraps it with its error toast; /next uses it directly.
 // chat(action, body) is window.p9.chat; sendCap is how long a prompt keeps asking under its one ID.
-// wanted(): false once the user stopped the chat; a retry of a try that surely never went out is then not made.
+// wanted(): false once the user stopped the chat; then nothing more is asked: a sure miss is not retried, and an unsure
+// try ends as outcome-unknown (it may have landed; a retry after the Stop could start it).
 export async function liveCall(chat, action, payload = {}, sendCap = 600000, wanted = () => true) {
   const body = ['list', 'events', 'lock'].includes(action) ? payload : { op: crypto.randomUUID(), ...payload }, start = Date.now();
   // outcome-unknown is the daemon still running the first try of this ID. The same ID again gets that try's own
@@ -29,9 +30,9 @@ export async function liveCall(chat, action, payload = {}, sendCap = 600000, wan
     // sent again. One that never went out (nothing listening) is not, and comes back at once.
     while (body.op) {
       if ((r.status === 409 && r.body?.error === 'outcome-unknown') || (r.status === 503 && r.body?.unsure)) unsure = true; else if (!(unsure && r.status === 503)) break;
-      if (end - Date.now() <= 1000) { r = unknown; break; }
+      if (end - Date.now() <= 1000 || !wanted()) { r = unknown; break; }
       await pause();
-      if (Date.now() >= end) { r = unknown; break; } // a pause that woke late (a suspended timer) asks nothing more
+      if (Date.now() >= end || !wanted()) { r = unknown; break; } // a pause that woke late (a suspended timer) asks nothing more
       r = await ask();
     }
   } finally { clearTimeout(timer); }

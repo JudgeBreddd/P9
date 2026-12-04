@@ -14,9 +14,16 @@ export const ago = (at, now = Date.now()) => {
   const m = Math.floor((now - at) / 60000);
   return !at || m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 };
-// The labels an ask's buttons show: one shared by two options gets its place added (Allow, Allow (2)), since the card
+// The labels an ask's buttons show: one shared by two options gets its place added (Allow, Allow (2)), skipping a label already in use, since the card
 // answers by label and the daemon by option ID; the store finds the option by the same label.
-const labels = options => options.map((o, i, all) => all.findIndex(x => x[1] === o[1]) === i ? o[1] : `${o[1]} (${i + 1})`);
+const labels = options => {
+  const seen = new Set(options.map(o => o[1]));
+  return options.map((o, i, all) => {
+    if (all.findIndex(x => x[1] === o[1]) === i) return o[1];
+    let n = i + 1; while (seen.has(`${o[1]} (${n})`)) n++;
+    seen.add(`${o[1]} (${n})`); return `${o[1]} (${n})`;
+  });
+};
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
@@ -198,9 +205,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const live = () => stops.get(id) === stop, halted = 'Not sent: the chat was stopped. It is back in the box.';
     const go = async () => {
       if (!live()) return halted;
-      // A retry of a try that surely never reached the daemon is skipped after a Stop (live); an unsure one still asks.
+      // After a Stop (live) it asks nothing more: an unsure try ends unsure and says so (the old screen's words), never
+      // a definite Not sent; only a try that surely never landed is halted.
       const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap, live).catch(() => ({ r: {}, start: Date.now() }));
-      return r.status === 200 || r.status === 202 ? null : !live() ? halted
+      return r.status === 200 || r.status === 202 ? null : !live() && r.body?.error !== 'outcome-unknown' ? halted
         : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);

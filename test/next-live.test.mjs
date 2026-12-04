@@ -303,6 +303,33 @@ test('live store: a send that never reached the daemon is not tried again after 
   assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the chat was stopped. It is back in the box.', 'no-turn adds nothing');
 });
 
+// Review #707 r2: an unsure try is not asked again after Stop, and it says it may have arrived, never Not sent.
+test('live store: an unsure send asks nothing more after Stop and stays unsure', async (t) => {
+  const b = bridge({ act: a => a === 'prompt' ? { status: 503, body: { error: 'daemon-unavailable', unsure: true } } : a === 'cancel' && { status: 409, body: { error: 'no-turn' } } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push(text));
+  t.after(() => { store.stop(); b.push(); });
+  const sent = store.sendMessage(A, 'maybe landed');
+  await waitFor(() => sends(b).length === 1, 'the first try');
+  assert.equal(store.toggleThreadState(A), true);
+  const at = sends(b).length, why = await sent;
+  assert.equal(sends(b).length, at, 'nothing asked after Stop');
+  assert.match(why, /^Still not sure your message arrived/, 'unsure, not Not sent');
+  assert.deepEqual(back, ['maybe landed']);
+});
+
+test('live store: a suffix never takes a label already in use', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }, { optionId: 'b', name: 'Allow', kind: 'allow_once' }, { optionId: 'c', name: 'Allow (2)', kind: 'allow_always' }] });
+  const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const card = store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
+  assert.equal(new Set(card.ask.options).size, 3, card.ask.options.join(' | '));
+  assert.equal(store.answerApproval(A, card.id, card.ask.options[1]), true);
+  await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
+  assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'b');
+});
+
 test('live store: two options with one label answer by the one clicked; a Stop nobody answered says so', async (t) => {
   const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Allow', kind: 'allow_always' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => { if (a === 'cancel') throw new Error('ipc gone'); return a === 'answer' && { status: 200, body: {} }; } });
