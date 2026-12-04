@@ -43,10 +43,12 @@ export function toMessages(s, titleOf = () => null) {
     if (e.t === 'thought' || e.t === 'plan') return;
     steps = null;
     if (e.t === 'user') {
-      const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(e.images ?? []).map((_, k) => `picture ${k + 1}`)];
+      // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
+      const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
+      const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
+      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
@@ -78,7 +80,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // answered, and the words of an answer that failed (cleared when its retry goes through).
   const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
-  const back = (id, text) => { for (const fn of backs) fn(id, text); };
+  const back = (id, text, files = []) => { for (const fn of backs) fn(id, text, files); };
+  const imgs = new Map();
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -208,20 +211,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A send: one operation ID for as long as it keeps asking (liveCall), so a slow or dropped answer never sends it twice.
   // While a run goes it waits in the daemon behind it ('queue', as the box says). Resolves to null once the daemon took
   // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
-  const send = (id, text) => {
+  const send = (id, text, files = []) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     const go = async () => {
-      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
-      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text); }
+      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files); }
       if (!stopped) emit();
       return why;
     });
@@ -235,7 +238,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
-    sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
+    // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
+    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) ? send(chatId, text, files) : null; },
+    // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
+    // if it is gone; a failed read is asked again next time.
+    imageOf(chatId, hash) {
+      if (!imgs.has(hash)) { imgs.set(hash, ''); call('image', { id: chatId, hash }).then(r => { if (r?.status === 200 && r.body?.data) { imgs.set(hash, `data:${r.body.mimeType};base64,${r.body.data}`); emit(); } else if (r?.status !== 404) imgs.delete(hash); }); }
+      return imgs.get(hash);
+    },
     // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
     // needs its own design. The old screen's Stop still works.
     toggleThreadState: () => false,

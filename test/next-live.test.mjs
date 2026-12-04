@@ -331,6 +331,27 @@ test('live store: a refused send comes back with the old screen\'s words', async
   assert.equal(sends(b).length, 1);
 });
 
+// PR 3b: files go beside the text as the old screen sends them (attach.mjs attachBody); a refusal hands them back too.
+test('live store: a send carries its pictures and files, files alone send, and a refused one hands its files back', async (t) => {
+  let refuse = false;
+  const b = bridge({ act: a => a === 'prompt' && (refuse ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} }) });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text, files) => back.push([id, text, files]));
+  t.after(() => { store.stop(); b.push(); });
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }, doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' };
+  await store.sendMessage(A, 'look', 'user', { files: [pic, doc] });
+  assert.deepEqual(sends(b)[0].images, [{ mimeType: 'image/png', data: 'iVBO' }]);
+  assert.deepEqual(sends(b)[0].files, [{ name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' }]);
+  assert.equal(store.sendMessage(A, '   '), null, 'no text and no files sends nothing');
+  await store.sendMessage(A, '', 'user', { files: [pic] });
+  assert.equal(sends(b).length, 2, 'a picture alone sends');
+  assert.equal(sends(b)[1].text, '');
+  refuse = true;
+  await store.sendMessage(A, 'again', 'user', { files: [doc] });
+  assert.deepEqual(back, [[A, 'again', [doc]]], 'the refused text and its file come back once');
+  assert.equal('images' in sends(b)[2], false, 'no empty images list');
+});
+
 test('live store: an approval is answered once, by the option clicked', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
@@ -449,6 +470,20 @@ test('live store: two options with one label answer by the one clicked', async (
   assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'always');
 });
 
+test('live store: a sent picture is read once from the daemon\'s copy and drawn; a missing one stays a tag', async (t) => {
+  const h = 'b'.repeat(64), gone = 'c'.repeat(64);
+  const b = bridge({ act: (a, body) => a === 'image' && (body.hash === h ? { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } } : { status: 404, body: { error: 'not-found' } }) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(store.imageOf(A, h), '', 'nothing yet while it reads');
+  await until(store, () => store.imageOf(A, h));
+  assert.equal(store.imageOf(A, h), 'data:image/png;base64,iVBO');
+  store.imageOf(A, gone);
+  await waitFor(() => b.calls.filter(([a]) => a === 'image').length === 2, 'the missing one asked');
+  store.imageOf(A, gone); store.imageOf(A, h);
+  assert.deepEqual(b.calls.filter(([a]) => a === 'image').map(([, x]) => [x.id, x.hash]), [[A, h], [A, gone]], 'each asked once, with its chat');
+});
+
 test('toMessages: asks, attachments and ages', () => {
   const m = toMessages({ id: 'x', agent: 'codex', events: [
     { t: 'user', text: 'see', files: [{ name: 'a.txt' }], images: ['data:'] },
@@ -456,6 +491,8 @@ test('toMessages: asks, attachments and ages', () => {
     { t: 'approval', title: 'Edit server.ts', options: [['y', 'Allow'], ['n', 'Reject']] },
   ] });
   assert.deepEqual(m[0].attached, ['a.txt', 'picture 1']);
+  const sent = toMessages({ id: 'x', agent: 'codex', events: [{ t: 'user', text: 'pic', images: [{ hash: 'a'.repeat(64), mimeType: 'image/png' }] }] });
+  assert.deepEqual([sent[0].images, sent[0].attached], [['a'.repeat(64)], undefined], 'a kept picture is drawn by its hash, not named');
   assert.equal(m.length, 2, 'a thought is not drawn yet');
   assert.deepEqual(m[1].ask, { question: 'Edit server.ts', options: ['Allow', 'Reject'] });
   assert.equal(m[1].author, 'Codex');
@@ -530,6 +567,44 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await refuseNext();
   await boxHas('refuse d');
   assert.equal(await box.inputValue(), 'refuse c after review\nrefuse d');
+  // PR 3b: paste, drop and the paperclip attach; the chips go with the send (files alone send), a refused send hands its
+  // file back, and a fifth file is refused with the old screen's words.
+  await box.fill('');
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const chipNames = () => page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
+  const put = (kind, files) => page.evaluate(({ kind, files }) => {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(new File([f.png ? Uint8Array.from(atob(f.png), c => c.charCodeAt(0)) : f.text], f.name, { type: f.type }));
+    const at = kind === 'paste' ? document.querySelector('[data-slot="chat-dock"] textarea') : document.querySelector('[data-slot="chat-main"]');
+    at.dispatchEvent(kind === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, { kind, files });
+  await put('paste', [{ name: 'notes.txt', type: 'text/plain', text: 'hi' }]);
+  await put('drop', [{ name: 'dot.png', type: 'image/png', png: PNG }]);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'more.md', mimeType: 'text/markdown', buffer: Buffer.from('# more') });
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 3);
+  assert.deepEqual(await chipNames(), ['notes.txt', 'dot.png', 'more.md']);
+  await page.getByRole('button', { name: 'Remove more.md' }).click();
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 6);
+  const last = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').at(-1)[1]);
+  const sent = await last();
+  assert.equal(sent.text, '', 'files alone send');
+  assert.deepEqual(sent.files.map(f => [f.name, atob(f.data)]), [['notes.txt', 'hi']]);
+  assert.equal(sent.images.length, 1);
+  assert.match(sent.images[0].mimeType, /^image\//);
+  assert.deepEqual(await chipNames(), [], 'the chips went with it');
+  await put('paste', [{ name: 'keep.txt', type: 'text/plain', text: 'k' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await box.fill('refuse e');
+  await box.press('Enter');
+  await refuseNext();
+  await boxHas('refuse e');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  assert.deepEqual(await chipNames(), ['keep.txt'], 'the refused file came back');
+  await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));
+  await page.getByText('Not attached: Four files a message at most.').waitFor();
+  assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt']);
   assert.deepEqual(errors, []);
 });
 
