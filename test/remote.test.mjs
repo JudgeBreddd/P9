@@ -278,6 +278,8 @@ test('Server mode macro preview in the window: the saved address through the pro
   const asked = Date.now();
   await page.evaluate(() => window.p9.preview({ url: null }));
   assert.ok(Date.now() - asked < 800, 'the close waited behind the open (' + (Date.now() - asked) + ' ms)');
+  // The close cuts the app's end at once; the ssh forward carries that to pv.sock a moment later.
+  await until(() => new Promise(r => stand.getConnections((e, n) => r(!e && n === 0))), 'the closed ask never left pv.sock');
   gate.release();
   await opening;
   await page.waitForTimeout(1500);
@@ -322,6 +324,13 @@ test('Server mode macro preview in the window: the saved address through the pro
   gate.release();
   await page.waitForTimeout(2000);
   assert.equal(await view(), null, 'a view opened after the window reloaded');
+  // An open the old page asks for while it unloads (its redraws still run until the new page commits): no view either.
+  gate = hold();
+  await page.evaluate(u => addEventListener('pagehide', () => { window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }); }), url);
+  await page.reload();
+  gate.release();
+  await page.waitForTimeout(2000);
+  assert.equal(await view(), null, 'an open the unloading page asked for opened a view');
   // A machine switch while a Reload still waits on the server's address check: once the check answers, no view opens.
   await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);

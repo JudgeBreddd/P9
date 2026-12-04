@@ -31,6 +31,7 @@ export function previewIpc(outer) {
   };
   const shutAll = outer.closePreview = () => { shut++; close(); };
   outer.window.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) shutAll(); });
+  outer.window.webContents.on('did-navigate', shutAll); // the old page runs until the new one commits; an open it asked for meanwhile goes too
   outer.window.webContents.on('render-process-gone', shutAll);
   const makeView = () => {
     s = session.fromPartition('p9-preview-' + (++n)); // not persist, and never another open's
