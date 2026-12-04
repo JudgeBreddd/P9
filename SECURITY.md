@@ -1822,49 +1822,43 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 
 ## Git actions
 
-The chat card's git rows show the chat folder's branch and changes, and run commit, push, pull and open PR there
+The chat card's git rows show the chat folder's branch and changes, open the branch's PR, and commit there
 (`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git and the GitHub CLI (`gh`) as the person
 would in a terminal in that folder, with the person's own logins.
 
-- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener, as a push or a PR uses the
-  person's git and GitHub logins. No MCP tool, agent, macro or hook starts one: only a click on the card or the command
-  list, which go through the desktop window's own bridge.
+- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
+  hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
   a macro run uses), never a path from the request. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
 - **Reads run no repository code.** The status read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   every `filter.<name>` the repository's config names emptied (`clean`, `smudge`, `process`, `required=false`; status can
-  run a clean filter to compare a file), `--ignore-submodules=all` and `GIT_OPTIONAL_LOCKS=0`, with a 10 s limit, so
-  drawing the card never runs a hook, a file monitor or a filter from the repository and never holds a lock a commit needs.
-- **Actions do run the repository's hooks.** Commit, push and pull run as `git` in that folder with the repository's
-  own hooks (pre-commit, commit-msg, pre-push), as they would in a terminal; a hook that fails stops the chain and its
-  last output is shown. Opening the card's dialog says "Repository hooks run." A repository the person does not trust
-  can run code on Commit, exactly as `git commit` would.
-- **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder); another
-  repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing, and a chain
-  stops between steps when the checkout left the branch. A commit takes only the files ticked in the dialog, each of
-  which must be one the status listed (a rename's other side goes with it), after `--` and with
-  `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. Only new files are added first, and taken out
-  of the index again if the commit fails; `git commit --only` leaves the rest of the index as it was, so a refused hook
-  leaves the person's staging untouched. The message goes in on stdin (`-F -`), never as an argument.
-  A new branch name must pass `git check-ref-format --branch`, may not start with `-` and may not exist yet. A push
-  names one destination: the configured upstream (`branch.<b>.remote` and `.merge`), or a new branch of the same name,
-  so no `push.default`, `pushRemote` or push refspec sends it elsewhere. Before it pushes, P9 asks the remote for its
-  default branch (`git ls-remote --symref`); a push onto it, or one whose remote cannot say, is refused 409
-  `default-branch` (with the target) unless the request says `confirmDefault: true`, which the card sends only after
-  its yes/no named the branch. A commit on the local default branch needs the same, which the commit dialog gives by
-  naming the branch on its button. Pull is `--ff-only` from the configured upstream. One action per repository at a
-  time (409 `busy`); each step has a 3 minute limit, and the window waits up to 10 minutes for the whole action.
+  run a clean filter to compare a file), `--ignore-submodules=dirty` (a submodule's own edits are not read; a staged
+  pointer change still lists) and `GIT_OPTIONAL_LOCKS=0`, with a 10 s limit. A filter list git could not give stops the
+  read (the rows hide) rather than run with filters on.
+- **Commit runs the repository's hooks.** It runs as `git commit` in that folder with the repository's own hooks
+  (pre-commit, commit-msg), as in a terminal; a hook that fails stops it and its last output is shown. The dialog says
+  "Repository hooks run." A repository the person does not trust can run code on Commit, exactly as `git commit` would.
+- **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
+  another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
+  takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
+  it), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
+  private index (HEAD's tree plus those files as they are on disk, `GIT_INDEX_FILE` in the repository's git folder,
+  removed after); the person's own index is touched only once the commit exists, and then only for the committed paths
+  (`git reset -- <paths>`), so other staged work stays staged and a refused hook leaves the staging exactly as it was.
+  The message goes in on stdin (`-F -`), never as an argument. A new branch name must pass
+  `git check-ref-format --branch`, may not start with `-` and may not exist yet. A commit on the default branch is
+  refused 409 `default-branch` unless the request says `confirmDefault: true`, which the card sends only from the dialog
+  whose button names the branch. One action per repository at a time (409 `busy`); one action, all its commands
+  together, has an 8 minute limit, inside the window's 10 minute wait.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
-  and `GH_PROMPT_DISABLED=1` so nothing waits on a prompt nobody can see. `SSH_AUTH_SOCK` is added only to push and
-  pull, so an ssh remote uses the person's agent; commit and status never see it.
-- **GitHub.** Open PR runs only when the remote's URL, as written in the repository's config (before any `insteadOf`),
-  parses as a github.com repository (`https://github.com/o/r`, `git@github.com:o/r`, `ssh://git@github.com/o/r`), and
-  uses `gh`'s own login with that repository named (`gh pr view <branch> --repo o/r`, `gh pr create --repo o/r --head
-  <branch> --fill`), never gh's own default repository. gh missing or signed out is said
-  on the card and nothing is sent. An open PR for the branch is reused, not made twice; a branch with unpushed commits
-  is refused 409 `unpushed`.
+  and `GH_PROMPT_DISABLED=1` so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
+  a remote.
+- **GitHub.** The branch's PR is read only when the remote's URL, as written in the repository's config (before any
+  `insteadOf`), parses as a github.com repository (`https://github.com/o/r`, `git@github.com:o/r`,
+  `ssh://git@github.com/o/r`), with `gh`'s own login and that repository named (`gh pr view <branch> --repo o/r`),
+  never gh's own default repository. gh missing or signed out shows no PR.
 - **Links.** The page opens a PR's address only through the window's link opener (`window.p9.openLink`), which the main
   process checks again; the card passes only `https:` addresses to it.
 

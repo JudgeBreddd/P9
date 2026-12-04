@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, chmod, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,37 +19,20 @@ const one = [{ path: 'a.txt' }];
 
 test('Git actions: the button follows the state, and each off step says why', () => {
   const q = (o) => { const r = quickAction(ST(o)); return r.disabled ? 'off:' + r.label : r.label + '>' + r.action; };
-  assert.equal(q({ files: one, upstream: null, ahead: 0, aheadOfDefault: 0 }), 'Commit, push & open PR>commit_push_pr');
-  assert.equal(q({ files: one, pr: { state: 'open', url: 'u' } }), 'Commit & push>commit_push');
-  assert.equal(q({ files: one, gh: 'missing' }), 'Commit & push>commit_push');
-  assert.equal(q({ files: one, isDefault: true, branch: 'main' }), 'Commit & push>commit_push');
+  assert.equal(q({ files: one }), 'Commit>commit');
+  assert.equal(q({ files: one, pr: { state: 'open', url: 'u' } }), 'Commit>commit');
   assert.equal(quickAction(ST({ files: one, isDefault: true })).confirmDefault, true);
-  assert.equal(q({ ahead: 2 }), 'Push & open PR>push_pr');
-  assert.equal(q({ upstream: null, ahead: 1 }), 'Push & open PR>push_pr');
-  assert.equal(q({ ahead: 2, pr: { state: 'open', url: 'u' } }), 'Push>push');
-  assert.equal(q({}), 'Open PR>pr');
+  assert.equal(quickAction(ST({ files: one })).confirmDefault, undefined);
   assert.equal(q({ pr: { state: 'open', url: 'https://x/pr/1' } }), 'View PR>view');
   assert.equal(quickAction(ST({ pr: { state: 'open', url: 'https://x/pr/1' } })).url, 'https://x/pr/1');
-  assert.equal(q({ behind: 1 }), 'Pull>pull');
-  assert.equal(q({ behind: 1, files: one }), 'Commit>commit');
-  assert.equal(q({ behind: 1, ahead: 1 }), 'off:Sync');
+  assert.equal(q({}), 'off:No changes');
   assert.equal(q({ branch: null }), 'off:Commit');
-  assert.equal(q({ remote: null, files: one }), 'Commit>commit');
-  assert.equal(q({ remote: null }), 'off:Up to date');
-  assert.equal(q({ isDefault: true, branch: 'main', aheadOfDefault: 0 }), 'off:Up to date');
-  assert.equal(q({ aheadOfDefault: 0 }), 'off:Up to date');
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
-
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one, ahead: 1, upstream: 'origin/feat' }), { commit: 'on', push: 'on', pull: 'on', pr: 'Push the branch first.' });
-  assert.deepEqual(m({}), { commit: 'No changes to commit.', push: 'Nothing to push.', pull: 'on', pr: 'on' });
-  assert.match(m({ behind: 1 }).push, /behind/);
-  assert.match(m({ gh: 'signed-out' }).pr, /gh auth login/);
-  assert.match(m({ isDefault: true }).pr, /default branch/);
-  assert.match(m({ pr: { state: 'open' } }).pr, /already has an open PR/);
+  assert.deepEqual(m({ files: one }), { commit: 'on' });
+  assert.deepEqual(m({}), { commit: 'No changes to commit.' });
   assert.match(m({ branch: null }).commit, /Detached/);
-  assert.match(m({ upstream: null }).pull, /no upstream/);
 });
 
 test('Git actions: porcelain v2 parse keeps renames whole and spaces in names', () => {
@@ -121,9 +105,11 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: '  ', files: ['b.txt'] });
   assert.equal(r.error, 'bad-message');
   // Detached HEAD refuses.
-  g(repo, 'stash', '-q', '-u'); g(repo, 'checkout', '-q', '--detach');
-  r = await git.act(id, { root: s.root, action: 'push', branch: 'feat' });
+  await writeFile(path.join(repo, 'b.txt'), 'b2\n'); g(repo, 'checkout', '-q', '--detach');
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'x', files: ['b.txt'] });
   assert.equal(r.error, 'detached');
+  r = await git.act(id, { root: s.root, action: 'push', branch: 'feat' });
+  assert.equal(r.error, 'bad-action');
 });
 
 test('Git actions: a failing hook stops the commit and its output comes back', async (t) => {
@@ -137,38 +123,16 @@ test('Git actions: a failing hook stops the commit and its output comes back', a
   assert.equal(s.g(s.repo, 'rev-list', '--count', 'HEAD').trim(), '1');
 });
 
-test('Git actions: commit, push and open PR in one go; the open PR is reused, unpushed work refused', async (t) => {
+test('Git actions: the status names the branch\'s open PR, asked of the remote\'s own repository', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
-  const { git, id, repo, g, bare } = s;
-  g(repo, 'switch', '-q', '-c', 'feat');
-  await writeFile(path.join(repo, 'a.txt'), 'a\n');
-  let st = await git.status(id);
-  assert.equal(st.gh, 'ok'); assert.equal(st.pr, null); assert.equal(st.upstream, null);
-  assert.equal(quickAction(st).action, 'commit_push_pr');
-  // PR before a push: refused, nothing created.
-  g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'local');
-  let r = await git.act(id, { root: s.root, action: 'pr', branch: 'feat' });
-  assert.equal(r.error, 'unpushed'); assert.doesNotMatch(await s.ghLog(), /pr create/);
-  await writeFile(path.join(repo, 'b.txt'), 'b\n');
-  r = await git.act(id, { root: s.root, action: 'commit_push_pr', branch: 'feat', message: 'add b', files: ['b.txt'] });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'push', 'pr']);
-  assert.equal(r.pr.number, 7); assert.equal(r.pr.url, 'https://github.com/example/repo/pull/7');
-  assert.equal(g(bare, 'rev-parse', 'refs/heads/feat').trim(), g(repo, 'rev-parse', 'HEAD').trim());
-  assert.equal(g(repo, 'rev-parse', '--abbrev-ref', '@{u}').trim(), 'origin/feat');
-  assert.match(await s.ghLog(), /^pr create --repo example\/repo --head feat --base main --fill$/m);
-  // Now the button shows the PR, and a second open reuses it.
-  st = await git.status(id); assert.equal(quickAction(st).label, 'View PR');
-  r = await git.act(id, { root: s.root, action: 'pr', branch: 'feat' });
-  assert.equal(r.reused, true); assert.equal((await s.ghLog()).match(/pr create/g).length, 1);
-  // Behind its upstream: Pull fast-forwards.
-  const other = path.join(s.top, 'other'); g(s.top, 'clone', '-q', '-b', 'feat', bare, other);
-  g(other, 'config', 'user.name', 'T'); g(other, 'config', 'user.email', 't@example.invalid');
-  await writeFile(path.join(other, 'c.txt'), 'c\n'); g(other, 'add', '.'); g(other, 'commit', '-qm', 'c'); g(other, 'push', '-q');
-  g(repo, 'fetch', '-q');
-  st = await git.status(id); assert.equal(st.behind, 1); assert.equal(quickAction(st).action, 'pull');
-  r = await git.act(id, { root: s.root, action: 'pull', branch: 'feat' });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.status === 200 && (await git.status(id)).behind, 0);
+  s.g(s.repo, 'switch', '-q', '-c', 'feat');
+  let st = await s.git.status(s.id);
+  assert.equal(st.gh, 'ok'); assert.equal(st.pr, null);
+  await writeFile(path.join(s.top, 'pr.json'), '{"number":7,"title":"t","url":"https://github.com/example/repo/pull/7","state":"OPEN","isDraft":false}');
+  st = await s.git.status(s.id);
+  assert.equal(st.pr.number, 7); assert.equal(quickAction(st).label, 'View PR');
+  assert.match(await s.ghLog(), /^pr view feat --repo example\/repo --json /m);
 });
 
 test('Git actions: no gh, or gh signed out, says so and opens no PR', async (t) => {
@@ -181,10 +145,10 @@ test('Git actions: no gh, or gh signed out, says so and opens no PR', async (t) 
   await rm(path.join(s.bin, 'gh'));
   process.env.PATH = s.bin + path.delimiter + '/usr/bin' + path.delimiter + '/bin'; // git, no gh
   const st = await s.git.status(s.id);
-  if (st.gh !== 'missing') t.skip('a real gh is on /usr/bin here'); else assert.equal(menuItems(st).find(i => i.action === 'pr').disabled, true);
+  if (st.gh !== 'missing') t.skip('a real gh is on /usr/bin here'); else assert.equal(st.pr, null);
 });
 
-test('Git actions: a picked name is never a pattern, a refused commit keeps the staging, reads run no filter, a package folder commits its repo path, a push onto the remote default asks', async (t) => {
+test('Git actions: a picked name is never a pattern, a refused commit keeps the staging, reads run no filter, a package folder commits its repo path', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s;
@@ -214,15 +178,26 @@ test('Git actions: a picked name is never a pattern, a refused commit keeps the 
   const ps = await pkg.status(id); assert.equal(ps.root, s.root); assert.ok(ps.files.some(f => f.path === 'pkg/x.txt'), JSON.stringify(ps.files));
   r = await pkg.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'pkg', files: ['pkg/x.txt'] });
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'pkg/x.txt');
-  // A branch tracking the remote's default (main): the remote says main is its default, so the push asks; nothing is pushed.
-  const before = g(s.bare, 'rev-parse', 'refs/heads/main').trim();
-  g(repo, 'switch', '-q', '-c', 'work', '--track', 'origin/main'); await writeFile(path.join(repo, 'w.txt'), 'w\n'); g(repo, 'add', 'w.txt'); g(repo, 'commit', '-qm', 'w');
-  r = await git.act(id, { root: s.root, action: 'push', branch: 'work' });
-  assert.equal(r.error, 'default-branch'); assert.equal(r.target, 'main'); assert.equal(r.known, true);
-  assert.equal(g(s.bare, 'rev-parse', 'refs/heads/main').trim(), before);
-  r = await git.act(id, { root: s.root, action: 'push', branch: 'work', confirmDefault: true });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(s.bare, 'rev-parse', 'refs/heads/main').trim(), g(repo, 'rev-parse', 'HEAD').trim());
-  assert.equal(g(s.bare, 'branch', '--list', 'work').trim(), '');
+  // A hook sees only what the commit holds, and a hook that edits a new file and refuses leaves it out of the index.
+  await writeFile(path.join(repo, 'h1.txt'), 'h\n'); await writeFile(path.join(repo, 'h2.txt'), 'h\n');
+  await writeFile(path.join(repo, '.git/hooks/pre-commit'), `#!/bin/sh\ngit diff --cached --name-only > "${s.top}/hook-saw"\necho more >> h1.txt\nexit 1\n`); await chmod(path.join(repo, '.git/hooks/pre-commit'), 0o755);
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'h', files: ['h1.txt'] });
+  assert.equal(r.error, 'step-failed');
+  assert.equal((await readFile(path.join(s.top, 'hook-saw'), 'utf8')).trim(), 'h1.txt');
+  assert.equal(g(repo, 'ls-files', '--stage', '--', 'h1.txt'), ''); assert.match(g(repo, 'status', '--porcelain'), /^\?\? h1\.txt$/m);
+  await rm(path.join(repo, '.git/hooks/pre-commit'));
+  assert.deepEqual(readdirSync(path.join(repo, '.git')).filter(n => n.startsWith('p9-commit-')), [], 'no private index left behind');
+  // A staged submodule pointer change stays listed.
+  const sha = g(repo, 'rev-parse', 'HEAD').trim(), sha2 = g(repo, 'rev-parse', 'HEAD~1').trim();
+  g(repo, 'update-index', '--add', '--cacheinfo', `160000,${sha},sub`); g(repo, 'commit', '-qm', 'sub');
+  g(repo, 'update-index', '--cacheinfo', `160000,${sha2},sub`);
+  assert.ok((await git.status(id)).files.some(f => f.path === 'sub'), 'the staged pointer change is hidden');
+  g(repo, 'update-index', '--cacheinfo', `160000,${sha},sub`);
+  // Filters cannot be listed: the read stops instead of running with them on.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *--get-regexp*) exit 3 ;; esac\nexec "${real}" "$@"\n`); await chmod(path.join(s.bin, 'git'), 0o755);
+  const bad = await git.status(id); await rm(path.join(s.bin, 'git'));
+  assert.equal(bad.error, 'status-failed'); assert.equal(Array.isArray(bad.files), false);
 });
 
 // The card in the desktop window, on the real daemon: the rows follow the folder's status, and an unticked file stays out.
@@ -266,11 +241,11 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-changes="2"]').waitFor({ timeout: 15000 });
   assert.match(await git.locator('.pc-gitrow b').innerText(), /^feat$/);
   await shot(page, app, 'git-card');
-  // No remote: the button is a plain Commit; the menu says why Push and Open PR are off.
+  // The button is Commit; the menu holds Commit… (no PR: no View PR).
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.equal(await menu.locator('[data-git-item="push"]').getAttribute('title'), 'No remote to push to.');
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.dataset.gitItem)), ['commit']);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 

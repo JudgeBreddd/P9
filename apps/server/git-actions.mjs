@@ -1,20 +1,20 @@
-// Git actions (SECURITY.md § Git actions): a chat folder's git status, and commit, push, pull and open PR on it, from
-// the card's git button. Runs git and the GitHub CLI (gh) as the person would in a terminal there: the repository's own
+// Git actions (SECURITY.md § Git actions): a chat folder's git status, and a commit on it, from the card's git button. Runs git and the GitHub CLI (gh) as the person would in a terminal there: the repository's own
 // hooks run (the snapshot reads elsewhere turn hooks off; these must not), with the person's git and gh logins. The folder
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { copyFile, rm } from 'node:fs/promises';
 import { devNull } from 'node:os';
+import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
-const ACTIONS = new Set(['commit', 'push', 'pull', 'pr', 'commit_push', 'commit_push_pr', 'push_pr']);
-const STEPS = { commit: ['commit'], push: ['push'], pull: ['pull'], pr: ['pr'], commit_push: ['commit', 'push'], commit_push_pr: ['commit', 'push', 'pr'], push_pr: ['push', 'pr'] };
-// stepMs: three steps and their reads stay under the window's 10 minute wait for one action (live-call.mjs).
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, stepMs: 180_000 };
+// actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
 // ENOENT (the program is not installed) is code 'missing'.
-function run(cmd, args, { cwd, input, timeout = LIMITS.stepMs, env = {} }) {
+function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
       env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', ...env } },
@@ -29,8 +29,11 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.stepMs, env = {} }) {
 // run a clean filter to compare a file), so a status read runs no repository-configured program and blocks no commit.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false'];
 const look = (cwd, args, off = []) => run('git', [...QUIET, ...off, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0' } });
+// null when the listing failed: the read stops rather than run with filters left on. Exit 1 is "no filter set".
 async function filtersOff(cwd) {
   const r = await look(cwd, ['config', '-z', '--get-regexp', '^filter\\.']);
+  if (r.code === 1 && !r.stdout) return [];
+  if (r.code !== 0) return null;
   const names = new Set(r.stdout.split('\0').map(l => l.split('\n')[0].match(/^filter\.(.+)\.[^.]+$/)?.[1]).filter(Boolean));
   return [...names].flatMap(n => ['clean', 'smudge', 'process'].flatMap(k => ['-c', `filter.${n}.${k}=`]).concat(['-c', `filter.${n}.required=false`]));
 }
@@ -88,7 +91,9 @@ export function createGit({ link }) {
     if (top.code === 'missing') return { error: 'git-missing' };
     if (top.code !== 0) return { error: /not a git repository/i.test(top.out) ? 'not-a-repo' : 'status-failed' };
     const root = top.stdout.trim(); cwd = root;
-    const s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=all'], await filtersOff(cwd));
+    const off = await filtersOff(cwd); if (!off) return { error: 'status-failed' };
+    // dirty: a submodule's own edits are not read (that would run git inside it), its staged pointer change still lists.
+    const s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], off);
     if (s.code !== 0) return { error: 'status-failed' };
     const st = parsePorcelain(s.stdout);
     const remotes = (await look(cwd, ['remote'])).stdout.split('\n').filter(Boolean);
@@ -124,95 +129,69 @@ export function createGit({ link }) {
   const refuse = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
   const str = (v, max) => typeof v === 'string' && v.length <= max;
 
-  // body: { action, root and branch (the folder and branch the card showed), message?, files? (paths the card listed),
-  // newBranch?, confirmDefault? }
+  // body: { action: 'commit', root and branch (the folder and branch the card showed), message, files (paths the card
+  // listed), newBranch?, confirmDefault? }
   async function act(id, body) {
     const b = Object(body);
-    if (!ACTIONS.has(b.action)) return refuse(400, 'bad-action');
+    if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
-    const steps = STEPS[b.action];
-    if (steps.includes('commit')) {
-      if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
-      if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
-      if (b.newBranch !== undefined && !str(b.newBranch, 255)) return refuse(400, 'bad-branch');
-    }
+    if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
+    if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
+    if (b.newBranch !== undefined && !str(b.newBranch, 255)) return refuse(400, 'bad-branch');
     const f = await folderOf(id); if (!f.cwd) return f;
-    let st = await read(f.cwd);
+    const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
     // One action at a time per repository (its top folder), whichever chat or package folder it came from.
     const cwd = st.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
     busy.add(cwd);
+    const end = Date.now() + LIMITS.actionMs, left = () => Math.max(1000, end - Date.now());
+    const git = (args, o = {}) => run('git', args, { cwd, ...o, timeout: left() });
+    let index = null;
     try {
       // Nothing is changed when the checkout is not the folder and branch the person saw.
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
       if (st.branch !== b.branch) return refuse(409, 'branch-moved', { now: st.branch });
-      const want = b.newBranch || b.branch; // the branch every later step must still be on
-      const literal = { GIT_LITERAL_PATHSPECS: '1' }; // a picked name is that file, never a pattern (notes[1].txt is not notes1.txt)
-      const sshEnv = process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {};
       const done = [];
       const fail = (step, r, error = 'step-failed') => ({ status: 409, body: { error, step, output: r?.out ?? '', done } });
-      for (const step of steps) {
-        if (step === 'commit') {
-          const listed = new Map(st.files.flatMap(x => [[x.path, x], ...(x.from ? [[x.from, x]] : [])]));
-          if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed', { done });
-          // The picked files plus a rename's other side, so a rename is committed whole.
-          const paths = [...new Set(b.files.flatMap(p => { const x = listed.get(p); return [x.path, ...(x.from ? [x.from] : [])]; }))];
-          if (b.newBranch) {
-            if ((await look(cwd, ['check-ref-format', '--branch', b.newBranch])).code !== 0 || b.newBranch.startsWith('-')) return refuse(400, 'bad-branch', { done });
-            if ((await look(cwd, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + b.newBranch])).code === 0) return refuse(409, 'branch-exists', { done });
-            const sw = await run('git', ['switch', '-c', b.newBranch], { cwd }); if (sw.code !== 0) return fail('branch', sw);
-            done.push('branch'); st = { ...st, branch: b.newBranch, isDefault: false, upstream: null };
-          } else if (st.isDefault && b.confirmDefault !== true) return refuse(409, 'default-branch', { done });
-          // commit --only takes these paths from the working copy and leaves the rest of the index as it was, also when the
-          // commit fails. Only new files need adding first (git commit names tracked paths only); a failed commit takes them
-          // out of the index again, so a refused hook leaves the person's staging exactly as it was.
-          const fresh = paths.filter(p => listed.get(p)?.xy === '??');
-          if (fresh.length) { const add = await run('git', ['add', '--', ...fresh], { cwd, env: literal }); if (add.code !== 0) return fail('commit', add); }
-          const c = await run('git', ['commit', '--only', '-F', '-', '--', ...paths], { cwd, input: b.message, env: literal });
-          if (c.code !== 0) {
-            if (fresh.length) await run('git', ['rm', '--cached', '-q', '--', ...fresh], { cwd, env: literal });
-            return fail('commit', c);
-          }
-          done.push('commit');
-        } else if (step === 'push') {
-          if (!st.remote) return refuse(409, 'no-remote', { done });
-          // One explicit destination: the configured upstream, or a new branch of the same name on the remote. The push
-          // names it, so no push.default, pushRemote or push refspec can send it anywhere else.
-          const to = st.upRemote ?? st.remote, target = st.upRemote && st.upBranch ? st.upBranch : st.branch;
-          // The remote's own default branch, asked of the remote (a clone may have no remote HEAD): a push onto it asks
-          // first, and so does one whose remote cannot say.
-          // SSH_AUTH_SOCK only on push and pull: a push over ssh uses the person's agent, as in their terminal.
-          const h = await run('git', ['ls-remote', '--symref', to, 'HEAD'], { cwd, env: sshEnv, timeout: LIMITS.statusMs });
-          const head = h.code === 0 ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(h.stdout)?.[1] ?? null : null;
-          if ((head === null || head === target || st.isDefault) && b.confirmDefault !== true) return refuse(409, 'default-branch', { done, target, known: head !== null });
-          const p = await run('git', ['push', ...(st.upRemote ? [] : ['-u']), to, `HEAD:refs/heads/${target}`], { cwd, env: sshEnv });
-          if (p.code !== 0) return fail('push', p);
-          done.push('push');
-        } else if (step === 'pull') {
-          if (!st.upRemote || !st.upBranch) return refuse(409, 'no-upstream', { done });
-          const p = await run('git', ['pull', '--ff-only', st.upRemote, st.upBranch], { cwd, env: sshEnv }); if (p.code !== 0) return fail('pull', p);
-          done.push('pull');
-        } else if (step === 'pr') {
-          if (st.isDefault) return refuse(409, 'default-branch', { done });
-          if (st.gh !== 'ok') return refuse(409, st.gh, { done });
-          if (st.pr?.state === 'open') { done.push('pr'); return { status: 200, body: { done, pr: st.pr, reused: true, git: st } }; }
-          if (!st.upstream || st.ahead > 0) return refuse(409, 'unpushed', { done });
-          const args = ['pr', 'create', '--repo', st.repo, '--head', st.upBranch || st.branch, ...(st.defaultBranch ? ['--base', st.defaultBranch] : [])];
-          // ponytail: title and body from the commits (--fill); a written title and body come later.
-          const p = await run('gh', [...args, '--fill'], { cwd });
-          if (p.code !== 0) return fail('pr', p);
-          done.push('pr');
-        }
-        // Read again after every step; a chain stops when the checkout left the branch the person approved.
-        st = await read(cwd);
-        if (st.error) return refuse(409, st.error, { done });
-        if (st.branch !== want) return refuse(409, 'branch-moved', { now: st.branch, done });
+      const listed = new Map(st.files.flatMap(x => [[x.path, x], ...(x.from ? [[x.from, x]] : [])]));
+      if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed');
+      // The picked files plus a rename's other side, so a rename is committed whole.
+      const paths = [...new Set(b.files.flatMap(p => { const x = listed.get(p); return [x.path, ...(x.from ? [x.from] : [])]; }))];
+      if (b.newBranch) {
+        if ((await look(cwd, ['check-ref-format', '--branch', b.newBranch])).code !== 0 || b.newBranch.startsWith('-')) return refuse(400, 'bad-branch');
+        if ((await look(cwd, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + b.newBranch])).code === 0) return refuse(409, 'branch-exists');
+      } else if (st.isDefault && b.confirmDefault !== true) return refuse(409, 'default-branch');
+      // The commit is built in a private index: HEAD's tree plus the picked files as they are on disk (a picked name is
+      // that file, never a pattern). The person's own index is never written until the commit exists, so a refused hook
+      // leaves their staging exactly as it was. Hooks see the private index, which is what the commit holds. It starts as
+      // a copy of the person's index reset to HEAD, so git keeps its file timestamps and does not read every file again.
+      const gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${randomUUID()}.index`, '--git-path', 'index']);
+      if (gp.code !== 0) return fail('commit', gp);
+      const [mine, theirs] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
+      index = mine;
+      const own = { GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: '1' };
+      const born = (await look(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])).code === 0;
+      if (born) await copyFile(theirs, index).catch(() => {}); // no index yet: reset builds one
+      const rt = await git(born ? ['reset', '-q', 'HEAD'] : ['read-tree', '--empty'], { env: own }); if (rt.code !== 0) return fail('commit', rt);
+      const add = await git(['add', '-A', '--', ...paths], { env: own }); if (add.code !== 0) return fail('commit', add);
+      if (b.newBranch) {
+        const sw = await git(['switch', '-c', b.newBranch]); if (sw.code !== 0) return fail('branch', sw);
+        done.push('branch');
       }
-      return { status: 200, body: { done, pr: st.pr ?? null, git: st } };
-    } finally { busy.delete(cwd); }
+      const c = await git(['commit', '-F', '-'], { input: b.message, env: own }); if (c.code !== 0) return fail('commit', c);
+      done.push('commit');
+      // The person's index now matches the commit for the picked paths; every other entry stays as it was.
+      const sync = await git(['reset', '-q', '--', ...paths], { env: { GIT_LITERAL_PATHSPECS: '1' } });
+      if (sync.code !== 0) return fail('index', sync);
+      const now = await read(cwd);
+      return { status: 200, body: { done, git: now.error ? null : now } };
+    } finally {
+      busy.delete(cwd);
+      if (index) await Promise.all([rm(index, { force: true }), rm(index + '.lock', { force: true })]);
+    }
   }
 
   // As server.mjs's reply() takes it: { status, ...body }.
