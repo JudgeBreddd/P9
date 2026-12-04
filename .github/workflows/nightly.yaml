@@ -182,7 +182,8 @@ jobs:
           fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
-      # lag a minute or two, so each is asked again for up to five minutes.
+      # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
+      # for one URL at worst). All three share the job's 25 min limit.
       - name: The update feeds answer with the new version
         run: |
           base="https://github.com/$GITHUB_REPOSITORY/releases"
@@ -204,7 +205,7 @@ jobs:
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
           echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
 
-  # Names the failed job and what it leaves. A number is held by its tag (the allocator reads tags and drafts), so a draft
+  # Prints each job's result and the release state it read (or that it could not read it). A number is held by its tag (the allocator reads tags and drafts), so a draft
   # left without one gets its tag here, and only the draft is ever offered for deleting.
   failed:
     needs: [gate, release, installers, publish]
@@ -215,12 +216,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.gate.outputs.tag }}
       HEAD_SHA: ${{ needs.gate.outputs.head }}
+      RESULTS: "gate ${{ needs.gate.result }}, release ${{ needs.release.result }}, installers ${{ needs.installers.result }}, publish ${{ needs.publish.result }}"
     steps:
       - run: |
-          left='No draft was made'
-          if [ -n "$TAG" ] && state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url -q '"\(.isDraft) \(.url)"'); then
+          if [ -z "$TAG" ]; then
+            left='No version was taken'
+          # The list holds drafts; a failed lookup is reported as such, never as "no release".
+          elif ! state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | \"\(.draft) \(.html_url)\""); then
+            left="Release $TAG's state could not be read; look before deleting anything, and keep tag $TAG if it exists"
+          else
             case "$state" in
-              false*) left="Release $TAG (${state#false }) is published with every file; only the feed check after it failed" ;;
+              '') left="No release $TAG exists" ;;
+              false*) left="Release $TAG (${state#false }) is public" ;;
               *)
                 if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1 \
                     || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$HEAD_SHA" > /dev/null 2>&1; then
@@ -231,5 +238,5 @@ jobs:
                 ;;
             esac
           fi
-          echo "::error::Nightly ${TAG:-(no version)} failed: gate ${{ needs.gate.result }}, release ${{ needs.release.result }}, installers ${{ needs.installers.result }}, publish ${{ needs.publish.result }}. $left. The next run takes the next number."
+          echo "::error::Nightly ${TAG:-(no version)} failed: $RESULTS. $left. The next run takes the next number."
           exit 1

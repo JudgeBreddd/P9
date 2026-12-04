@@ -210,7 +210,7 @@ test('publishes only a draft whose feeds name this version and the files on it, 
 const runBlocks = (yaml, needle) => {
   const lines = yaml.split('\n'), blocks = [];
   lines.forEach((line, i) => {
-    const indent = /^( *)run: \|$/.exec(line)?.[1].length;
+    const indent = /^( *)(?:- )?run: \|$/.exec(line)?.[1].length;
     if (indent === undefined) return;
     let j = i + 1;
     while (j < lines.length && (lines[j].trim() === '' || lines[j].search(/\S/) > indent)) j++;
@@ -226,6 +226,8 @@ case "$*" in
   "release view"*isDraft,url*) echo "$DRAFT https://example.invalid/$3" ;;
   "release view"*) echo "$DRAFT" ;;
   "release list"*) echo "$RELEASES" ;;
+  api*releases?per_page*) [ -z "$API_DOWN" ] || exit 1; echo "$STATE" ;;
+  api*git/ref*) [ -z "$NO_TAG" ] || exit 1 ;;
   api*...main*) echo "$ON_MAIN" ;;
   api*compare*) echo "$COMPARE" ;;
 esac
@@ -287,4 +289,31 @@ test('every file the feed job downloads outlives a rerun: kept as long as GitHub
   const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
   assert.equal(uploads.length, 2, 'the Windows feed (per arch) and the Linux feed');
   for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
+});
+
+test('a failed run reports each job\'s result and the release state it read, never a guess', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const [block] = runBlocks(yaml, 'The next run takes the next number');
+  const go = async env => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-failed-'));
+    try {
+      await fakeGh(dir);
+      const out = await run('bash', ['-ec', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r', RESULTS: 'gate success, release success, installers failure, publish skipped', ...env } })
+        .then(() => assert.fail('the step must fail'), error => error.stdout);
+      return { out, calls: await calls(dir) };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  const results = 'failed: gate success, release success, installers failure, publish skipped. ';
+  const down = await go({ API_DOWN: '1' });
+  assert.match(down.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23's state could not be read; look before deleting anything`));
+  assert.ok(!down.calls.some(call => call.includes('git/refs')), 'no tag is made from a state it could not read');
+  // An installer retry refused on a public release: the results say installers failed, the state says public; no feed blame.
+  const pub = await go({ STATE: 'false https://example.invalid/r' });
+  assert.match(pub.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23 \\(https://example\\.invalid/r\\) is public\\. `));
+  assert.doesNotMatch(pub.out, /feed/);
+  assert.match((await go({ STATE: '' })).out, /No release v0\.1\.9-beta\.23 exists\./);
+  assert.match((await go({ STATE: 'true https://example.invalid/r' })).out, /Draft v0\.1\.9-beta\.23 \(https:\/\/example\.invalid\/r\) stays unpublished and may be deleted by hand; keep tag v0\.1\.9-beta\.23/);
+  const untagged = await go({ STATE: 'true https://example.invalid/r', NO_TAG: '1' });
+  assert.match(untagged.out, /stays unpublished; keep it, since its tag could not be made/);
+  assert.match((await go({ TAG: '' })).out, /Nightly \(no version\) failed: .*No version was taken\./);
 });
