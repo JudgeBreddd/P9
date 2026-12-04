@@ -90,6 +90,34 @@ test('drift check 3: what /next imports is checked wherever it lives; tags and a
   }
 });
 
+test('drift check 4: an inline type import still loads, a bundled .astro script is read, spread and alias names resolve by scope', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift4-'));
+  const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
+  try {
+    await put('apps/web/src/components/ui/inline.tsx', 'export type U = string;\n');
+    await put('apps/web/src/components/boot.tsx', 'export const Z = () => <dialog />;\n');
+    await put('apps/web/src/components/inl.tsx', 'export const Y = () => <select />;\n');
+    await put('apps/web/src/pages/next.astro', ['---', '---', '<body></body>', '<script>', "import '../components/boot';", "createElement('button');", '</script>', "<script is:inline>import '../components/inl';</script>", ''].join('\n'));
+    await put('apps/web/src/next/Small.tsx', [
+      "import { type U } from '@/components/ui/inline';",
+      "const p = { role: 'menu' }; export const S = () => <div {...p} />;",
+      "function f() { const B = 'button'; return <B />; }",
+      "function g() { const B = 'span'; return <B />; }",
+      'export const h = (B) => <B />;',
+      '',
+    ].join('\n'));
+    assert.deepEqual((await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort(), [
+      'apps/web/src/components/boot.tsx:1 raw-dialog',
+      'apps/web/src/components/ui/inline.tsx:1 unpinned-ui',
+      'apps/web/src/next/Small.tsx:2 hand-rolled-overlay-role',
+      'apps/web/src/next/Small.tsx:3 raw-button',
+      'apps/web/src/pages/next.astro:6 raw-button',
+    ]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test('drift check 2: clean pins pass, one-character edit to an installed component fails', async () => {
   const clean = await checkComponentPins(root);
   assert.ok(clean.count > 0, 'manifest must pin installed components');
