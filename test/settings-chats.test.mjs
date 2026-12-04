@@ -1477,8 +1477,9 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await page.locator('#setArchive [data-stop-note]').waitFor({ timeout: 10000 });
   assert.match(await page.locator('#setArchive [data-stop-note]').textContent(), /^Stopped [12] idle chats?\. A message starts one again\.$/);
   assert.equal((await call(instance, '/idle-stop')).minutes, 120, 'P9 did not keep the stop setting');
-  // Settings' open-time reads (controller.mjs setLoad) can draw it again mid-shot on a slow machine: "not attached".
-  let shot; for (let i = 0; !shot; i += 1) shot = await page.locator('#setArchive').screenshot({ type: 'png' }).catch((e) => { if (i >= 4 || !/not attached/.test(e.message)) throw e; });
+  // Settings' open-time reads (controller.mjs setLoad) can draw it again mid-shot on a slow machine. Playwright says so as
+  // "not attached", or, when the old node goes between its checks, "not visible or not an HTMLElement".
+  let shot; for (let i = 0; !shot; i += 1) shot = await page.locator('#setArchive').screenshot({ type: 'png' }).catch((e) => { if (i >= 4 || !/not attached|not visible or not an HTMLElement/.test(e.message)) throw e; });
   if (process.env.P9_EVIDENCE) await writeFile(path.join(process.env.P9_EVIDENCE, 'o302-setting.png'), shot); else console.log('P9_SHOT o302-setting ' + shot.toString('base64'));
   await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
   await bell();
