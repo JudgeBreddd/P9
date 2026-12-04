@@ -99,6 +99,9 @@ export default async function* fileLimit(source) {
       }, limit * 1000).unref());
     } else if (event.type === 'test:complete') {
       reported.add(file);
+      // The file's wall time, process start-up included, for scripts/refresh-timings.mjs (test/timings.json).
+      const ms = event.data.details?.duration_ms;
+      if (ms != null) process.stderr.write(`P9_TIME ${where(file)} ${Math.round(ms)}\n`);
       clearTimeout(timers.get(file));
       timers.delete(file);
     }
