@@ -31,7 +31,7 @@ const ALLOW = {
   'test/sprint-setup-seen.test.mjs': 2, 'test/sprint-start.test.mjs': 48, 'test/sprint.test.mjs': 6,
   'test/telemetry.test.mjs': 11, 'test/usage-pace.test.mjs': 2, 'test/usage-tabs.test.mjs': 11,
   'test/usage-turns.test.mjs': 33, 'test/work-queue.test.mjs': 26, 'test/worker-repick.test.mjs': 6,
-  'test/worker-window.test.mjs': 2, 'test/fixtures/acp/claude.json': 84, 'test/fixtures/acp/codex.json': 44,
+  'test/worker-window.test.mjs': 2, 'test/fixtures/acp/claude.json': 56, 'test/fixtures/acp/codex.json': 36,
 };
 // ponytail: a count per file, not per line, so a name moved inside an allowed file passes; the count still stops a new one.
 // A model name: any gpt-N, or opus, sonnet, haiku or fable as a whole word in any case, each one counted (two in one string

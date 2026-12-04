@@ -8,9 +8,9 @@ re-checked in P9 on 2026-10-16 by the recorded turns in `test/fixtures/acp/`.
 
 | Package | Version | License | Role |
 |---|---|---|---|
-| `@agentclientprotocol/sdk` | 2.8.0 | Apache-2.0 | The connection (`apps/server/acp.mjs` wraps it), `ndJsonStream`, schema types for ACP 1 and 2 |
-| `@agentclientprotocol/claude-agent-acp` | 0.112.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.331 and its bundled Claude Code binary |
-| `@agentclientprotocol/codex-acp` | 2.9.0 | Apache-2.0 | Codex adapter; brings `@openai/codex` 0.171.0 |
+| `@agentclientprotocol/sdk` | 2.12.0 | Apache-2.0 | The connection (`apps/server/acp.mjs` wraps it), `ndJsonStream`, schema types for ACP 1 and 2 |
+| `@agentclientprotocol/claude-agent-acp` | 0.113.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.331 and its bundled Claude Code binary |
+| `@agentclientprotocol/codex-acp` | 2.12.1 | Apache-2.0 | Codex adapter; brings `@openai/codex` 0.172.0 |
 
 All three are exact pins in `package.json`. Upgrading one is a deliberate change: record new fixtures
 (below), then update this table. `test/acp-contract.test.mjs` fails while a fixture, this table and the
@@ -33,7 +33,7 @@ server `type`, and what is dropped). On version 1 it passes every line through u
 Seen live on v2 (2026-11-10):
 
 - Codex reports `_meta.steering.supported` in its `initialize` reply and takes `_session/steering` mid-turn
-  (`injected`). Claude (0.106.0 to 0.112.0) has no `_session/steering` on 2, so P9 holds a message sent mid-turn until the turn's end.
+  (`injected`). Claude (0.106.0 to 0.113.0) has no `_session/steering` on 2, so P9 holds a message sent mid-turn until the turn's end.
   (Seen once on a real recording: on 2 Claude takes a second `session/prompt` into the running turn, then sends the
   whole answer again under a new message id. P9 does not use that path.)
 - Both agents resume a session through `session/resume`, and send one `idle` state after it.
@@ -76,10 +76,11 @@ reach it.
 
 `test/fixtures/acp/<provider>.json` holds one real turn with an approval: Claude writes `hello.txt`
 (Write tool, `allow-once`); Codex, in `read-only` mode, runs `curl -sI` (`allow_once`). Each records the
-adapter version it was captured against. Both are raw ACP 2 traffic, so the replay runs the translator.
-The replay sends the recorded `initialize` reply whatever P9 asks, so the contract test asks for the version
-the fixture was recorded on (`P9_ACP_VERSION`). Since 0.1.9 phase 4.5 P9 asks Claude for ACP 1 (`ACP_ASK` in
-`chat.mjs`), so Claude's default path has no recorded 0.112.0 turn until `claude.json` is re-recorded on 1.
+adapter version it was captured against, on the ACP version P9 asks that agent for (`ACP_ASK` in `chat.mjs`):
+Claude on 1 (passed through), Codex on 2 (through the translator). The replay sends the recorded `initialize`
+reply whatever P9 asks, so the contract test asks for the version the fixture was recorded on (`P9_ACP_VERSION`).
+codex-acp 2.12.1 sends a short command's output whole, in the `terminal_update`'s `output`, where 2.9.0 sent a
+`terminal_output_chunk`; the translator takes both.
 
 To re-record after an upgrade (real logins, a few cents of usage): run a scratch daemon with
 `--acp-override test/acp-record.mjs` (`daemon()` in `test/helpers.mjs` takes the argument), drive one turn
@@ -89,6 +90,10 @@ with an approval over the daemon's socket the way `test/acp-contract.test.mjs` d
 ```
 node test/acp-sanitize.mjs claude <tmp>/p9-acp-record-claude.jsonl <scratch workspace>
 ```
+
+`<tmp>` is the adapter's temp folder, which may sit inside the scratch home (`find <scratch> -name 'p9-acp-record-*'`).
+Agents get only `HOME` from the daemon's environment (`child-env.mjs`), so give the Codex recording a scratch
+`HOME` holding just `.codex/auth.json`: from the real home its reply named the user's own skills.
 
 The sanitizer drops `_auth/*` and `auth/*` notices, replaces the command list (it carries the user's skills), the
 scratch path and the home directory, and redacts email addresses. `gate:all` replays the fixtures through
