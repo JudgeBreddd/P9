@@ -86,7 +86,10 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // A #chat= change names only a chat the phone already lists, so wait for the new chat before the hash change (CI race).
   await until(() => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), plainChat), 'the phone lists the new chat');
   let answer;
-  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
+  // Only plainChat's read: the phone may read another chat's folder first, and holding that one let plainChat's read publish
+  // its folder event before gotFolder listens (CI, O339).
+  const plainFolder = (url) => url.pathname === '/chat/' + plainChat + '/folder';
+  await page.route(plainFolder, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
   await page.goto(server.origin + '/phone/#chat=' + plainChat);
   await until(async () => !!answer, 'the phone folder read, held');
   // Every events read from the available event on is held, so the phone has that event and not the newer unavailable one.
@@ -105,7 +108,7 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   const gone = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
   // The read's 5 s retry is held too, so nothing below depends on how fast the runner is (cut r1, O293).
-  let retry; await page.route(/\/chat\/[^/]+\/folder$/, (route) => { retry = route; }, { times: 1 });
+  let retry; await page.route(plainFolder, (route) => { retry = route; }, { times: 1 });
   await answer({ error: 'folder-unavailable', cursor: gone.cursor });
   await page.locator('#events .empty', { hasText: 'Folder unavailable' }).waitFor({ timeout: 5000 });
   assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');

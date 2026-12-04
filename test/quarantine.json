@@ -10,11 +10,5 @@
     "name": "Phase 4 round 1 shell regressions in actual Electron",
     "row": "O339",
     "since": "2026-12-03"
-  },
-  {
-    "file": "test/phone-projects.test.mjs",
-    "name": "phone: an empty chat shows and changes its starting folder",
-    "row": "O339",
-    "since": "2026-12-03"
   }
 ]
