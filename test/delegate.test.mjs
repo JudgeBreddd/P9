@@ -1315,6 +1315,10 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   pending = a.tool('ask_chat', { chat: B, text: 'late gate' });
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.ask, at);
+  // The user event comes before the daemon marks the turn as an answer; the agent having the prompt comes after.
+  const lateWaiting = path.join(path.resolve(instance.workspace, made.folder), 'late-waiting');
+  for (const t0 = Date.now(); !fs.existsSync(lateWaiting) && Date.now() - t0 < 10000;) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fs.existsSync(lateWaiting), 'B\'s answer turn never reached the agent');
   assert.equal((await b.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('set_rules', { rules: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('list_chats')).error, undefined);
