@@ -73,15 +73,18 @@ export default async function* fileLimit(source) {
       const cause = error?.cause ?? error, why = String(cause?.stack || cause?.message || cause).split('\n').slice(0, 8).join('\n  ');
       const exit = error?.exitCode != null || error?.signal ? ` exited with ${error.signal ? 'signal ' + error.signal : 'code ' + error.exitCode}` : '';
       process.stderr.write(`✖ failed now: ${name} (${from ? where(from) : '?'}:${line ?? '?'})${exit}\n  ${why}\n`);
-      // P9_FAIL is one test that failed; P9_FAIL_PARENT is a test that failed only because a test inside it did; P9_FAIL_FILE
-      // is a failure no single test explains (a load or setup failure, a file process that crashed or was killed, a failure
-      // with no place), which retry-once never retries.
-      const kind = failure === 'subtestsFailed' ? 'P9_FAIL_PARENT' : 'P9_FAIL';
-      process.stderr.write(file || line == null ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `${kind} ${id} :: ${name}\n`);
+      // P9_FAIL is a test whose own code failed (an assertion, a throw); P9_FAIL_PARENT is a test that failed only because a
+      // test inside it did; P9_FAIL_FILE is any other failure (a load, hook or timeout failure, a cancelled test, an uncaught
+      // error, a file process that ended abnormally, a failure with no place), which retry-once never retries.
+      const kind = failure === 'subtestsFailed' ? 'P9_FAIL_PARENT' : failure === 'testCodeFailure' ? 'P9_FAIL' : null;
+      process.stderr.write(file || line == null || !kind ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `${kind} ${id} :: ${name}\n`);
     }
     // The green check (scripts/green-check.mjs): spec's ✔ lines carry no file, so each test that ran and passed is named
     // here; a skipped or todo test is not, nor one a --test-rerun-failures run skipped as passed before.
     if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && from && !file) process.stderr.write(`P9_PASS ${id} :: ${name}\n`);
+    // A file finished when its own process sent its summary, which Node does only once all its tests ended (not after an
+    // early exit or a kill). The runner's summary of the whole run names no file.
+    if (event.type === 'test:summary' && event.data?.file) process.stderr.write(`P9_FILE_DONE ${where(event.data.file)}\n`);
     if (!file) continue;
     if (event.type === 'test:dequeue' && !timers.has(file)) {
       started.add(file);

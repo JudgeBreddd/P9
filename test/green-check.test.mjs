@@ -282,11 +282,24 @@ test('retry once stays red for a runner that died, a file that failed outside it
   const killed = retried('signal-after-fail.test.mjs');
   red(killed, 'a failed test, then the file process died by signal');
   assert.equal(killed.count.signal, '1', 'a file that died by signal is not retried\n' + killed.log);
-  const hung = retried('hang-after-fail.test.mjs', undefined, { P9_FILE_LIMIT_S: '2' });
-  red(hung, 'a failed test, then the file hung until the per-file limit killed it');
-  assert.equal(hung.count.hang, '1', 'a file the per-file limit killed is not retried\n' + hung.log);
+  const exited = retried('exit-after-fail.test.mjs');
+  red(exited, 'a failed test, then exit code 1 before the file finished');
+  assert.equal(exited.count.exit, '1', 'a file that never finished is not retried\n' + exited.log);
+  const hook = retried('hook-fails-once.test.mjs');
+  red(hook, 'a hook failure, not an assertion in a test');
+  assert.equal(hook.count.hook, '1', 'only a test\'s own failure is retried\n' + hook.log);
+  const limitRunner = [process.execPath, 'test/fixtures/retry/limit-on-retry-runner.mjs'];
+  red(retried('flaky-once.test.mjs', limitRunner), 'the retry passed but ran past the per-file limit');
+  assert.equal(retried('flaky-once.test.mjs', limitRunner, { RETRY_LIMIT_ON_RETRY: '0' }).status, 0, 'the same retry without the limit line is green');
   red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
   red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
+});
+// Only Linux kills a file at the per-file limit; elsewhere the fixture would hang until its own 30 s deadline.
+test('retry once stays red for a file the per-file limit killed', { skip: process.platform !== 'linux' && 'the per-file limit kills only on Linux' }, () => {
+  const hung = retried('hang-after-fail.test.mjs', undefined, { P9_FILE_LIMIT_S: '2' });
+  assert.notEqual(hung.status, 0, hung.log);
+  assert.deepEqual(lines(hung.log, 'P9_FLAKE'), [], hung.log);
+  assert.equal(hung.count.hang, '1', 'a file the per-file limit killed is not retried\n' + hung.log);
 });
 
 // A parent that failed only because its child did is green when both pass on the retry; one whose own setup fails stays red.
@@ -323,6 +336,16 @@ test('file limit: a file that exited abnormally after a failed test is a file fa
   const both = done(exit(3));
   both.splice(2, 0, { type: 'test:fail', data: { ...own, details: { error: exit(3) } } });
   assert.deepEqual((await report(both)).slice(1), fileFail(1), 'a Node that also sends the file\'s test:fail');
+  const hook = { ...failed, data: { ...failed.data, name: 'after a hook', details: { error: { failureType: 'hookFailed', cause: new Error('hook') } } } };
+  assert.deepEqual(await report([hook]), ['P9_FAIL_FILE test/fixtures/retry/x.test.mjs :: after a hook'], 'a hook failure is not one test\'s own failure');
+});
+// A file finished when its own process sent its summary: the runner's summary of the whole run names no file.
+test('file limit: P9_FILE_DONE comes only from a file\'s own summary', async () => {
+  const file = join(ROOT, 'test/fixtures/retry/x.test.mjs'), out = [], write = process.stderr.write;
+  const summary = (data) => ({ type: 'test:summary', data: { nesting: 0, success: false, counts: {}, duration_ms: 1, ...data } });
+  process.stderr.write = (chunk) => { out.push(String(chunk)); return true; };
+  try { for await (const _ of fileLimit((async function* () { yield summary({ file }); yield summary({ file: undefined }); })())); } finally { process.stderr.write = write; }
+  assert.deepEqual(out.join('').split('\n').filter((l) => l.startsWith('P9_FILE_DONE')), ['P9_FILE_DONE test/fixtures/retry/x.test.mjs']);
 });
 // A retry's pass clears only its own failure: the same place and occurrence in the same job, once per P9_FLAKE line.
 test('green check: a P9_FLAKE clears only the failure it names, by place, not another test or a second failed call', () => {

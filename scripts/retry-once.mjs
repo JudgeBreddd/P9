@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Runs a `node --test` command, and when it fails, runs it once more for just the files that failed: CI's Linux shards and
 // Windows steps wrap their test command in it. Both runs share one --test-rerun-failures state file, so the second run
-// runs only the tests that have not passed. It retries only a run that finished (test/file-limit.mjs's P9_RUN_DONE, an exit
-// code and no signal) whose every failure is one test (a P9_FAIL line, none P9_FAIL_FILE); file-limit is added as a
-// reporter when the command names none. The second run is green only when it exits 0 and each failed test, by its place
+// runs only the tests that have not passed. A run is retried only on positive evidence, from test/file-limit.mjs's lines
+// (added as a reporter when the command names none): the runner finished (P9_RUN_DONE, an exit code, no signal), every
+// failure is a test's own (P9_FAIL), none is anything else (P9_FAIL_FILE), and each file with a failure finished
+// (P9_FILE_DONE). The second run is green only when the same holds for it, it exits 0, and each failed test, by its place
 // and occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
 // each parent of theirs (P9_FAIL_PARENT) that has a fresh P9_PASS.
 // Anything else stays red as it was, with both runs in the log.
@@ -38,21 +39,23 @@ const marked = (lines, mark) => lines.filter((l) => l.startsWith(mark + ' ')).ma
 // `<file>:<line>:<column>[:(n)] :: <title>` -> its file.
 const fileOf = (entry) => /^(.+):\d+:\d+(?::\(\d+\))? :: /.exec(entry)?.[1];
 
+// A run that finished with no failure but tests' own, and each of these files finished in it.
+const clean = (r, list) => r.done && !marked(r.lines, 'P9_FAIL_FILE').length && list.every((f) => marked(r.lines, 'P9_FILE_DONE').includes(f));
+
 const first = await run(files);
 let code = first.code;
-const failed = marked(first.lines, 'P9_FAIL');
-if (code !== 0 && first.done && failed.length && !marked(first.lines, 'P9_FAIL_FILE').length && failed.every(fileOf)) {
-  const again = [...new Set(failed.map(fileOf))];
+const failed = marked(first.lines, 'P9_FAIL'), again = [...new Set(failed.map(fileOf))];
+if (code !== 0 && failed.length && clean(first, again)) {
   console.log(`\nretry-once: ${failed.length} failed test${failed.length > 1 ? 's' : ''}; running ${again.join(' ')} once more, only what has not passed`);
   const second = await run(again), passed = new Set(marked(second.lines, 'P9_PASS'));
   // A test the second run skipped instead of passing has no fresh pass line, so it is still red.
-  code = second.code === 0 && !(second.done && failed.every((f) => passed.has(f))) ? 1 : second.code;
+  code = second.code === 0 && !(clean(second, again) && failed.every((f) => passed.has(f))) ? 1 : second.code;
   if (code === 0) {
     const parents = marked(first.lines, 'P9_FAIL_PARENT').filter((p) => passed.has(p));
     const lines = [...failed, ...parents].map((f) => 'P9_FLAKE ' + f);
     console.log(lines.join('\n'));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Passed on retry\n${lines.map((l) => '- ' + l).join('\n')}\n`);
-  } else console.log(`retry-once: failed again${second.code === 0 ? ' (a test that failed first did not pass the second time)' : ''}`);
+  } else console.log(`retry-once: failed again${second.code === 0 ? ' (a test that failed first did not pass, or the run was not clean)' : ''}`);
 }
 rmSync(dir, { recursive: true, force: true });
 process.exitCode = code; // not process.exit: piped stdout (async on Windows) drains first, P9_FLAKE lines included
