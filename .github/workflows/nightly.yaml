@@ -111,7 +111,9 @@ jobs:
       # Each step makes its thing only when missing, so a rerun of this job goes on from where it stopped.
       - name: The draft pre-release
         run: |
-          if state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft); then
+          # The list (it holds drafts): an API error stops the step instead of reading as "missing" and making a second draft.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .draft")
+          if [ -n "$state" ]; then
             test "$state" = true || { echo "::error::$TAG is already published; a rerun never touches it"; exit 1; }
             echo "Draft $TAG is already there"
           else
