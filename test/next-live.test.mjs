@@ -780,12 +780,12 @@ test('live store: an agent\'s list is drawn as it comes while another still load
   await until(store, s => s.activeChatId === Y && s.chats.find(c => c.id === Y).loading === false && s.modelConfig.modelId === 'sa');
   store.setModelConfig({ modelId: 'sb' });
   let s = await until(store, s => s.models.some(m => m.id === 'sc'));
-  assert.equal(s.modelMenu.note, 'This chat was on sa, which Sixth no longer lists. Pick one of these. No longer offered: sb. Your next message goes without it; pick again.',
+  assert.equal(s.modelMenu.note, 'This chat was on Sa, which Sixth no longer lists. Pick one of these. No longer offered: sb. Your next message goes without it; pick again.',
     'its own model gone and the pick gone are both said');
   assert.ok(s.models.every(m => m.shortcut === ''), 'no shortcut is printed that nothing answers');
   assert.equal(await store.sendMessage(Y, 'Go'), null);
   assert.equal(sends(b).at(-1).model, undefined, 'the dropped pick is not sent');
-  assert.equal(store.getState().modelMenu.note, 'This chat was on sa, which Sixth no longer lists. Pick one of these.', 'the lost pick ended with the send');
+  assert.equal(store.getState().modelMenu.note, 'This chat was on Sa, which Sixth no longer lists. Pick one of these.', 'the lost pick ended with the send');
   store.selectChat(X);
   s = await until(store, s => s.activeChatId === X);
   assert.equal(s.modelMenu.note, 'No longer offered: sb, low. Your next message goes without it; pick again.', 'an effort whose whole picker went is said too');
