@@ -2,7 +2,8 @@
 # workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
 # run is green (waited on up to an hour) and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
 # Installers run), then every installer built with that version and attached, the merged feeds, a check that every
-# file is on the draft, publish, and a check that the update feeds answer with the new version. A failure before
+# file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly),
+# and a check that the update feeds answer with the new version. A failure before
 # publish leaves the draft unpublished; its tag keeps the number, so the next run takes the next one. Deploying to a server
 # stays by hand.
 name: Nightly
@@ -60,11 +61,11 @@ jobs:
           files=$(git diff --name-only HEAD^ HEAD)
           docs=$(node scripts/nightly.mjs docs-only "$files")
           # Head's own Tests push run, waited on for up to an hour (one takes about 25 minutes, and can take a while to be
-          # listed); a Markdown-only head never gets one.
-          for i in $(seq 60); do
+          # listed); a Markdown-only head never gets one. Each wait is followed by a look, so the last look is at the deadline.
+          for i in $(seq 0 60); do
+            if [ "$i" -gt 0 ]; then sleep 60; fi
             tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$HEAD_SHA" -L 1 --json headSha,status,conclusion)
             test "$(node scripts/nightly.mjs poll "$tests" "$docs")" = done && break
-            sleep 60
           done
           tags=$(git ls-remote --tags origin)
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
@@ -147,8 +148,22 @@ jobs:
           assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size, digest}]")
           node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" \
             "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")"
-      - name: Publish
-        run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
+      # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
+      - name: Publish, unless a newer nightly went out or main moved past this build
+        env:
+          HEAD_SHA: ${{ needs.gate.outputs.head }}
+        run: |
+          releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
+          newest=$(node scripts/nightly.mjs newest "$releases")
+          compare=''
+          if [ -n "$newest" ]; then compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$newest...$HEAD_SHA" -q .status); fi
+          on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" -q .status)
+          if ! refusal=$(node scripts/nightly.mjs publish-check "$TAG" "$HEAD_SHA" "$releases" "$compare" "$on_main"); then
+            url=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url -q .url) || url='its URL unread'
+            echo "::error::Draft $TAG ($url) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
+            exit 1
+          fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
       # lag a minute or two, so each is asked again for up to five minutes.
       - name: The update feeds answer with the new version

@@ -35,6 +35,24 @@ export function lastNightly(version, released) {
   return released.map(name => [betaN(core, name), name]).filter(([n]) => n).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
 }
 
+// A nightly tag as [major, minor, patch, n], or null; and the newest published one of any x.y.z.
+const nightlyKey = name => new RegExp(`^v(\\d+)\\.(\\d+)\\.(\\d+)-beta\\.(${SUFFIX})$`).exec(name)?.slice(1).map(Number) ?? null;
+const later = (a, b) => { const i = a.findIndex((x, j) => x !== b[j]); return i >= 0 && a[i] > b[i]; };
+export const newestNightly = released => released.filter(nightlyKey).reduce((a, b) => (!a || later(nightlyKey(b), nightlyKey(a)) ? b : a), null);
+
+// Right before a draft goes public, from live answers: a rerun of failed jobs keeps the gate's old ones, so an older
+// build could otherwise go out after a newer nightly. tag/head: this build. released: published tag names now.
+// compare: head against the newest of them; onMain: head against main now. Returns the refusal, or null to publish.
+export function publishCheck({ tag, head, released, compare = null, onMain = null }) {
+  if (!['ahead', 'identical'].includes(onMain)) return `${head} is ${onMain ?? 'not compared'} against main, so it is no longer main's code`;
+  const newest = newestNightly(released);
+  if (!newest) return null;
+  if (newest === tag) return `${tag} is already published`;
+  if (later(nightlyKey(newest), nightlyKey(tag))) return `${newest}, newer than ${tag}, is already published`;
+  if (compare !== 'ahead') return `${tag}'s commit ${head} is ${compare ?? 'not compared'} against ${newest}, not ahead of it`;
+  return null;
+}
+
 // head: main's head. tests: its Tests push run ({ headSha, status, conclusion }) after the wait, or null. docs: head
 // changed only Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
@@ -135,6 +153,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
       released: names(false), drafts: names(true), compare: compare || null });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
+  } else if (command === 'newest') {
+    // newest <releases json>: the newest published nightly's tag of any x.y.z, or nothing.
+    console.log(newestNightly(JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
+  } else if (command === 'publish-check') {
+    // publish-check <tag> <head> <releases json> <compare to newest, or ''> <compare to main>: the refusal, exit 1; or nothing.
+    const [tag, head, releases, compare, onMain] = args;
+    const refusal = publishCheck({ tag, head, released: JSON.parse(releases).filter(r => !r.isDraft).map(r => r.tagName), compare: compare || null, onMain: onMain || null });
+    if (refusal) { console.log(refusal); process.exitCode = 1; }
   } else if (command === 'check-draft') {
     // check-draft <version> <assets json> <latest.yml> <latest-linux.yml> <SHA256SUMS-x64> <-arm64> <-linux-x64>, as text.
     const [version, assets, ...texts] = args;
@@ -150,6 +176,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (command === 'body') {
     console.log(releaseBody(JSON.parse(args[0]), args[1]));
   } else {
-    throw new Error('usage: nightly.mjs last|docs-only|poll|next|notes|whats-new|body|check-draft ...');
+    throw new Error('usage: nightly.mjs last|newest|docs-only|poll|next|notes|whats-new|body|check-draft|publish-check ...');
   }
 }

@@ -1,12 +1,12 @@
 // The scheduled nightly's decisions: whether to cut, which version, and which update lines it carries.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, parseTags, nightlyNotes, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles } from '../scripts/nightly.mjs';
+import { nextNightly, parseTags, nightlyNotes, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestNightly } from '../scripts/nightly.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
 import { root } from './helpers.mjs';
@@ -18,6 +18,7 @@ const lsRemote = [
   `${'3'.repeat(40)}\trefs/tags/v0.1.9-beta.9`, `${'4'.repeat(40)}\trefs/tags/v0.1.8`, `${'5'.repeat(40)}\trefs/tags/v0.1.9-beta.x`,
 ].join('\n');
 const tags = parseTags(lsRemote);
+const run = promisify(execFile);
 
 test('next version is the highest beta tag plus one, drafts included', () => {
   assert.equal(tags.get('v0.1.9-beta.22'), head, 'an annotated tag resolves to its commit');
@@ -55,7 +56,6 @@ test('the notes are the lines added since the last nightly; the build carries th
     const { WHATS_NEW } = await import(pathToFileURL(file).href);
     assert.deepEqual(WHATS_NEW, { version: '0.1.9-beta.23', changes: ['Say "hi" `now` $HOME'] });
     // The command line the workflows run, end to end.
-    const run = promisify(execFile);
     const before = path.join(dir, 'before.mjs');
     await writeFile(before, whatsNewSource('0.1.9-beta.22', ['Say "hi" `now` $HOME']));
     const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
@@ -120,6 +120,48 @@ test('waits for head\'s Tests run until it finishes or, for a Markdown-only head
   assert.deepEqual([[], [{ ...green, status: 'in_progress' }], [{ ...green, status: 'completed' }]].map(list => testsPoll(list[0] ?? null, false)), ['wait', 'wait', 'done']);
   assert.equal(testsPoll(null, true), 'done');
   assert.equal(testsPoll({ ...green, status: 'queued' }, true), 'wait');
+});
+
+test('the wait ends on a look at the deadline: a run that finishes during the last wait is seen', async () => {
+  // The workflow's own loop, run with a gh whose Tests run is listed finished only on the 61st look and a sleep that counts.
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const loop = /^ *for i in \$\(seq 0 60\); do\n[\s\S]*?^ *done$/m.exec(yaml)[0];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-wait-'));
+  try {
+    const done = JSON.stringify([{ ...green, status: 'completed' }]);
+    await writeFile(path.join(dir, 'gh'), `#!/bin/sh\necho x >> "${dir}/looks"\n[ "$(wc -l < "${dir}/looks")" -ge 61 ] && echo '${done}' || echo '[]'\n`);
+    await writeFile(path.join(dir, 'sleep'), `#!/bin/sh\necho x >> "${dir}/sleeps"\n`);
+    await chmod(path.join(dir, 'gh'), 0o755); await chmod(path.join(dir, 'sleep'), 0o755);
+    const { stdout } = await run('bash', ['-ec', `docs=false\n${loop}\necho "$tests"`], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r' } });
+    assert.equal(stdout.trim(), done);
+    const count = async name => (await readFile(path.join(dir, name), 'utf8')).split('\n').filter(Boolean).length;
+    assert.deepEqual([await count('looks'), await count('sleeps')], [61, 60], 'an hour of waits, each followed by a look');
+    assert.equal(nextNightly({ head, tests: JSON.parse(stdout)[0], tags, released: ['v0.1.9-beta.21'], compare: 'ahead' }).version, '0.1.9-beta.23');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('publishes only while this build is still the newest code: a rerun after a newer nightly went out is refused', async () => {
+  const at = { tag: 'v0.1.9-beta.23', head, onMain: 'ahead' };
+  assert.equal(newestNightly(['v0.1.9-beta.22', 'v0.1.10-beta.1', 'v0.1.9-beta.30', 'v0.1.8', 'v0.1.9-beta.x']), 'v0.1.10-beta.1');
+  // newer published, equal (this one already out), behind, ahead, and nothing published yet.
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.9-beta.24'], compare: 'behind' }), 'v0.1.9-beta.24, newer than v0.1.9-beta.23, is already published');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.10-beta.1'], compare: 'diverged' }), 'v0.1.10-beta.1, newer than v0.1.9-beta.23, is already published');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.23'], compare: 'identical' }), 'v0.1.9-beta.23 is already published');
+  for (const compare of ['behind', 'identical', 'diverged', null]) {
+    assert.match(publishCheck({ ...at, released: ['v0.1.9-beta.22'], compare }), /not ahead of it$/, String(compare));
+  }
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.8'], compare: 'ahead' }), null);
+  assert.equal(publishCheck({ ...at, released: ['v0.1.8'] }), null);
+  // Main moved off this commit (rewritten): refused even with nothing published.
+  for (const onMain of ['behind', 'diverged', null]) assert.match(publishCheck({ ...at, onMain, released: [] }), /no longer main's code$/, String(onMain));
+  assert.equal(publishCheck({ ...at, onMain: 'identical', released: [] }), null);
+  // The command line the workflow runs: a refusal exits 1 and prints only the reason.
+  const releases = '[{"tagName":"v0.1.9-beta.24","isDraft":false},{"tagName":"v0.1.9-beta.23","isDraft":true}]';
+  await assert.rejects(run(process.execPath, ['scripts/nightly.mjs', 'publish-check', at.tag, head, releases, 'behind', 'ahead'], { cwd: root }),
+    error => error.code === 1 && error.stdout === 'v0.1.9-beta.24, newer than v0.1.9-beta.23, is already published\n');
+  assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'newest', releases], { cwd: root })).stdout, 'v0.1.9-beta.24\n');
+  const ok = await run(process.execPath, ['scripts/nightly.mjs', 'publish-check', 'v0.1.9-beta.25', head, releases, 'ahead', 'identical'], { cwd: root });
+  assert.equal(ok.stdout, '');
 });
 
 test('publishes only a draft whose feeds name this version and the files on it', () => {
