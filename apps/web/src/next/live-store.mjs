@@ -148,7 +148,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
-    const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
+    const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.models?.options.find(o => o.value === v)?.name || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const said = lost.length && `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.`;
