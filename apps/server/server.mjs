@@ -634,16 +634,18 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), read: async () => (await usageNow(false)).limits,
     ...(process.env.P9_TEST_HOME && Number(process.env.P9_USAGE_HISTORY_MS) > 0 && { everyMs: Number(process.env.P9_USAGE_HISTORY_MS) }) });
   api.get('/usage', async (c) => c.json({ ...await usageNow(), telemetryTab: telemetryTab() }));
-  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs). ?days=1|7|30|90. Profile chats show
-  // their profile's model; OpenRouter's price list is fetched only when one of them is on OpenRouter.
+  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs). ?days=1|7|30|90. OpenRouter's price list
+  // is asked for only when a turn in the range ran on OpenRouter, and waited for at most 2 s (the desktop gives a read 10 s):
+  // past that the turns come back unpriced and a later read has the prices.
   const openRouterPrices = createOpenRouterPrices({ base: accountApi.openrouter });
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
     let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
     try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
-    const chats = chat.profileChats(), openRouter = Object.values(chats).some((p) => p.pool === 'openrouter') ? await openRouterPrices() : null;
-    return c.json(readTurns({ file, exists, days: c.req.query('days'), chats, openRouter }));
+    const days = c.req.query('days'), page = readTurns({ file, exists, days });
+    const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
+    return c.json(openRouter ? readTurns({ file, exists, days, openRouter }) : page);
   });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));

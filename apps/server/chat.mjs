@@ -731,10 +731,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // O48 (SECURITY.md "Provider profiles"): a Claude chat started on a profile keeps { id, name, model } in prefs under
   // profile:<chat>; the key stays in profiles.mjs. gone: the profile was removed, so the chat can be read, not continued.
   const profiles = createProfiles(ownership || state);
-  const keptProfile = (value) => { try { const kept = JSON.parse(value ?? 'null'); return kept && typeof kept.id === 'string' ? kept : null; } catch { return null; } };
   const profileOf = (id) => {
-    const kept = keptProfile(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value);
-    return kept ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
+    let kept; try { kept = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); } catch { kept = null; }
+    return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
   const recordAccountLimitHit = (account) => {
@@ -2447,8 +2446,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
-      // the reply's model_usage, compactions included) when the reply has it.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(result.usage && { usage: result.usage }), ...(all && { counted: all }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
+      // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
+      // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
+      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named)).then((content) => {
@@ -2957,10 +2957,6 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     recordAccountLimitHit,
     profileAccount,
     profileSavedKey: (id) => profiles.savedKey(id),
-    // Each profile chat -> { model, pool } for the Usage window (usage-turns.mjs): the profile's model, and the account pool
-    // of the profile as it is now, as a resumed chat runs on its profile's current address. A removed profile has no pool.
-    profileChats: () => Object.fromEntries(db.prepare("SELECT substr(key, 9) AS id, value FROM prefs WHERE key LIKE 'profile:%'").all()
-      .flatMap(({ id, value }) => { const kept = keptProfile(value); return kept ? [[id, { model: String(kept.model), pool: poolOfProfile(profiles.get(kept.id)) }]] : []; })),
     // O48, desktop only (server.mjs): what Settings and New chat show (never a key), save and remove.
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).

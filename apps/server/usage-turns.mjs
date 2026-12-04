@@ -1,7 +1,7 @@
 // What the turns used, for the Usage window's Tokens and Cost views. Reads telemetry.db (telemetry.mjs, the watcher)
 // read-only: one row per day, provider and model over the last 1, 7, 30 or 90 days, with an API-price estimate in dollars
-// for Claude models in PRICES, and for an OpenRouter profile chat's model in OpenRouter's price list. Any other model, and
-// every turn of the codex provider, gets usd: null ("no price"), never $0.
+// for Claude models in PRICES, and for a profile chat's turn that ran on OpenRouter, by the model it ran, in OpenRouter's
+// price list. Any other model, and every turn of the codex provider, gets usd: null ("no price"), never $0.
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA } from './telemetry.mjs';
 import { API_PRICED } from './agents.mjs';
@@ -16,7 +16,7 @@ export const PRICES = { opus: OPUS, 'claude-opus-5-5': OPUS, sonnet: SONNET, 'cl
 export const RANGES = [1, 7, 30, 90];
 
 // A provider profile's chat (profile 1) talks to another service under a model name of its own, so P9's prices never
-// apply; one on OpenRouter is priced from OpenRouter's list (prices: model -> the same four $ per million) by its model.
+// apply; a turn that ran on OpenRouter is priced from OpenRouter's list (prices: model -> the same four $ per million).
 const priceOf = (row, prices) => (row.profile ? (row.pool === 'openrouter' && prices && Object.hasOwn(prices, row.model) ? prices[row.model] : null)
   : API_PRICED[row.provider] && Object.hasOwn(PRICES, row.model) ? PRICES[row.model] : null);
 const TYPES = ['input', 'output', 'cacheRead', 'cacheWrite'];
@@ -28,14 +28,16 @@ const TYPES = ['input', 'output', 'cacheRead', 'cacheWrite'];
 // no turns yet (empty rows). A file whose first replay has not finished is { state: 'rebuilding' }. Any other failure
 // (busy, damaged, cannot open) is { state: 'unavailable' }, at once: the read never waits on a lock, as it runs on the
 // daemon's one thread.
-// chats: conversation -> { model, pool } for the profile chats still known (chat.mjs profileChats): their rows show the
-// profile's model and its account pool, as the agent names the model only by alias. openRouter: { asOf, prices } or null.
+// A profile chat's turn shows the model it ran and its account pool, as the turn recorded them (telemetry.mjs pool,
+// pool_model; the agent names the model only by alias); a turn from before that has neither, and no price.
+// openRouter: { asOf, prices } or null. variant: an OpenRouter row with no price whose model is a listed model with a
+// routing suffix (:nitro, :floor): OpenRouter lists prices only for the model itself.
 // Per row: turns; measured, the turns that reported any count; known, per token type and total, the turns that reported
 // that one (each sum covers only those, and is null when none did); priced, the turns with all four counts and a price, the
 // only ones in cost, usd and saved; estimated, the priced turns whose counts include calls outside the main loop
 // (compactions, subagents), all priced at the chat's model though some may have run on another.
 const WHOLE = 'input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND cached_read_tokens IS NOT NULL AND cached_write_tokens IS NOT NULL';
-export function readTurns({ file, exists, days, now = Date.now(), chats = {}, openRouter = null }) {
+export function readTurns({ file, exists, days, now = Date.now(), openRouter = null }) {
   days = RANGES.includes(Number(days)) ? Number(days) : 7;
   // from, to: the range's first and last day as the rows date them (the daemon's local dates), the chart's axis.
   const since = now - days * 86400000, day = (t) => new Date(t).toLocaleDateString('sv');
@@ -47,30 +49,31 @@ export function readTurns({ file, exists, days, now = Date.now(), chats = {}, op
     db.exec('PRAGMA busy_timeout = 0; BEGIN'); // one read snapshot for all three reads
     const version = db.prepare('PRAGMA user_version').get().user_version;
     if (version !== SCHEMA) return { state: version === 0 ? 'rebuilding' : 'unavailable', days, since };
-    const rows = db.prepare(`SELECT date(end_at / 1000, 'unixepoch', 'localtime') AS day, provider, coalesce(p.value ->> '$.model', model) AS shown,
-      profile, p.value ->> '$.pool' AS pool, count(*) AS turns,
+    const rows = db.prepare(`SELECT date(end_at / 1000, 'unixepoch', 'localtime') AS day, provider, coalesce(pool_model, model) AS shown,
+      profile, pool, count(*) AS turns,
       sum(usage) AS measured, sum(${WHOLE}) AS whole, sum(${WHOLE} AND side_calls) AS sides,
       sum(input_tokens) AS input, sum(output_tokens) AS output, sum(cached_read_tokens) AS cacheRead,
       sum(cached_write_tokens) AS cacheWrite, sum(total_tokens) AS total, count(input_tokens) AS k_input, count(output_tokens) AS k_output,
       count(cached_read_tokens) AS k_cacheRead, count(cached_write_tokens) AS k_cacheWrite, count(total_tokens) AS k_total,
       total(iif(${WHOLE}, input_tokens, 0)) AS p_input, total(iif(${WHOLE}, output_tokens, 0)) AS p_output,
       total(iif(${WHOLE}, cached_read_tokens, 0)) AS p_cacheRead, total(iif(${WHOLE}, cached_write_tokens, 0)) AS p_cacheWrite
-      FROM turns LEFT JOIN json_each(?) AS p ON profile = 1 AND p.key = conversation WHERE end_at > ? AND end_at <= ?
-      GROUP BY day, provider, shown, profile, pool ORDER BY day, provider, shown, profile, pool`).all(JSON.stringify(chats), since, now).map((r) => {
-      const row = { ...r, model: r.shown }, price = priceOf(row, openRouter?.prices), priced = price ? row.whole : 0;
+      FROM turns WHERE end_at > ? AND end_at <= ?
+      GROUP BY day, provider, shown, profile, pool ORDER BY day, provider, shown, profile, pool`).all(since, now).map((r) => {
+      const row = { ...r, model: r.shown }, prices = openRouter?.prices, price = priceOf(row, prices), priced = price ? row.whole : 0;
+      const base = /^(.+):[a-z]+$/.exec(row.model)?.[1], variant = !price && row.pool === 'openrouter' && Boolean(prices && base && Object.hasOwn(prices, base));
       const p = (type) => row['p_' + type]; // the type's sum over the priced turns
       // cost: dollars by token type (the Cost view's bar). saved: what the cached tokens would have cost as plain input,
       // less what they cost as cache reads and writes; below zero when the writes' premium outran the reads' discount.
       const cost = priced ? Object.fromEntries(TYPES.map((type, i) => [type, p(type) * price[i] / 1e6])) : null;
-      return { day: row.day, provider: row.provider, model: row.model, profile: row.profile === 1, pool: row.pool, turns: row.turns,
+      return { day: row.day, provider: row.provider, model: row.model, profile: row.profile === 1, pool: row.pool, variant, turns: row.turns,
         measured: row.measured, known: Object.fromEntries([...TYPES, 'total'].map((type) => [type, row['k_' + type]])), priced, estimated: priced ? row.sides : 0,
         input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, total: row.total,
         cost, usd: cost && TYPES.reduce((sum, type) => sum + cost[type], 0),
         saved: cost && ((p('cacheRead') + p('cacheWrite')) * price[0] - p('cacheRead') * price[2] - p('cacheWrite') * price[3]) / 1e6 };
     });
     // Chats are counted apart: one chat runs on several days and models, so the rows' counts would add it twice.
-    const perProvider = Object.fromEntries(db.prepare('SELECT provider, count(DISTINCT conversation) AS n FROM turns WHERE end_at > ? AND end_at <= ? GROUP BY provider')
+    const chats = Object.fromEntries(db.prepare('SELECT provider, count(DISTINCT conversation) AS n FROM turns WHERE end_at > ? AND end_at <= ? GROUP BY provider')
       .all(since, now).map((row) => [row.provider ?? 'unknown', row.n]));
-    return { ...empty, rows, chats: perProvider };
+    return { ...empty, rows, chats };
   } catch { return { state: 'unavailable', days, since }; } finally { db.close(); }
 }

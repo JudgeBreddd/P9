@@ -170,42 +170,46 @@ test('A3: turns from telemetry.db give the hand-worked tokens and dollars; no pr
 
 // P9's own priced model, and the alias a profile chat's agent reports for whatever model the profile runs.
 const [OWN, , ALIAS] = Object.keys(PRICES);
-test('a turn of an OpenRouter profile chat is priced from OpenRouter\'s price list under the profile\'s model; other profile chats stay unpriced', { timeout: 60000 }, async (t) => {
+test('a profile chat\'s turn is priced from OpenRouter\'s list only when it ran on OpenRouter, by the model it ran', { timeout: 60000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-usage-or-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ledgerFile = path.join(dir, 'p9.db'), file = path.join(dir, 'telemetry.db');
   const ledger = openLedger(ledgerFile);
   const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-  const [R, R2, S, O, P, N] = ['6', '7', '8', '9', 'a', 'b'].map(id);
-  const profile = (model) => ({ profile: { id: 'p', name: 'n', model } });
+  const [R, R2, S, O, P, N, V] = ['6', '7', '8', '9', 'a', 'b', 'c'].map(id);
+  const profile = { profile: { id: 'p', name: 'n', model: 'm' } };
+  // A turn of a profile chat records where it ran: the account pool and the model.
+  const ran = (end, pool, model) => ({ ...end, origin: { pool, model } });
   for (const [conversation, type, data, at] of [
-    // Two chats on one OpenRouter model, which the agent calls by its own alias: one row under the profile's model.
-    ...chat(R, 'claude', ALIAS, T, [usage(1000, 2000, 100000, 10000)], profile('moonshot/kimi-k3')), // $0.123
-    ...chat(R2, 'claude', ALIAS, T + 1000, [usage(0, 1000, 0, 0)], profile('moonshot/kimi-k3')), // $0.015
-    ...chat(S, 'claude', ALIAS, T + 2000, [usage(10, 20, 0, 0)], profile('z-ai/glm-5.3')), // not in the list: no price
-    ...chat(O, 'claude', ALIAS, T + 3000, [usage(10, 20, 0, 0)], profile('moonshot/kimi-k3')), // an Ollama profile: no price
-    ...chat(P, 'claude', ALIAS, T + 4000, [usage(10, 20, 0, 0)], profile('gone')), // its profile record is gone: as before
+    // Two chats on one OpenRouter model, which the agent calls by its own alias: one row under the model it ran.
+    ...chat(R, 'claude', ALIAS, T, [ran(usage(1000, 2000, 100000, 10000), 'openrouter', 'moonshot/kimi-k3')], profile), // $0.123
+    ...chat(R2, 'claude', ALIAS, T + 1000, [ran(usage(0, 1000, 0, 0), 'openrouter', 'moonshot/kimi-k3')], profile), // $0.015
+    ...chat(S, 'claude', ALIAS, T + 2000, [ran(usage(10, 20, 0, 0), 'openrouter', 'z-ai/glm-5.3')], profile), // not in the list: no price
+    ...chat(O, 'claude', ALIAS, T + 3000, [ran(usage(10, 20, 0, 0), 'ollama', 'moonshot/kimi-k3')], profile), // on Ollama: no price
+    // A turn from before turns recorded where they ran: no price, whatever its profile says now.
+    ...chat(P, 'claude', ALIAS, T + 4000, [usage(10, 20, 0, 0)], profile),
     ...chat(N, 'claude', OWN, T + 5000, [usage(1000, 0, 0, 0)]), // $0.004 at P9's own price
+    // A routing variant of a listed model: the list has no rate for it, and the row says so.
+    ...chat(V, 'claude', ALIAS, T + 6000, [ran(usage(10, 20, 0, 0), 'openrouter', 'moonshot/kimi-k3:nitro')], profile),
   ]) insert.run(conversation, type, JSON.stringify(data), at);
   const telemetry = startTelemetry({ ledgerFile, file });
   await telemetry.idle();
   await telemetry.close();
-  const chats = { [R]: { model: 'moonshot/kimi-k3', pool: 'openrouter' }, [R2]: { model: 'moonshot/kimi-k3', pool: 'openrouter' },
-    [S]: { model: 'z-ai/glm-5.3', pool: 'openrouter' }, [O]: { model: 'moonshot/kimi-k3', pool: 'ollama' } };
   const openRouter = { asOf: '2026-12-01', prices: { 'moonshot/kimi-k3': [3, 15, 0.3, 6] } };
-  const page = readTurns({ file, exists: true, days: 7, now: NOW, chats, openRouter });
+  const page = readTurns({ file, exists: true, days: 7, now: NOW, openRouter });
   assert.equal(page.openRouterPricesAsOf, '2026-12-01');
-  // [model, profile, pool, turns, priced]
-  assert.deepEqual(page.rows.map((row) => [row.model, row.profile, row.pool, row.turns, row.priced]), [
-    ['moonshot/kimi-k3', true, 'ollama', 1, 0], ['moonshot/kimi-k3', true, 'openrouter', 2, 2], [OWN, false, null, 1, 1],
-    [ALIAS, true, null, 1, 0], ['z-ai/glm-5.3', true, 'openrouter', 1, 0]]);
-  const [ollama, routed, own, gone, unlisted] = page.rows;
+  // [model, profile, pool, turns, priced, variant]
+  assert.deepEqual(page.rows.map((row) => [row.model, row.profile, row.pool, row.turns, row.priced, row.variant]), [
+    ['moonshot/kimi-k3', true, 'ollama', 1, 0, false], ['moonshot/kimi-k3', true, 'openrouter', 2, 2, false],
+    ['moonshot/kimi-k3:nitro', true, 'openrouter', 1, 0, true], [OWN, false, null, 1, 1, false],
+    [ALIAS, true, null, 1, 0, false], ['z-ai/glm-5.3', true, 'openrouter', 1, 0, false]]);
+  const [ollama, routed, nitro, own, older, unlisted] = page.rows;
   close(routed.usd, 0.138, 'OpenRouter: 1000 x $3 + 3000 x $15 + 100000 x $0.30 + 10000 x $6, per 1M');
   close(routed.cost.cacheWrite, 0.06, 'its cache write: 10000 x $6 / 1M');
   close(routed.saved, 0.24, 'its net cache saving: 110000 x $3 - 100000 x $0.30 - 10000 x $6, per 1M');
   close(own.usd, 0.004, 'a Claude chat keeps P9\'s own price');
-  assert.deepEqual([ollama.usd, gone.usd, unlisted.usd, unlisted.total], [null, null, null, 30], 'no price is null, never $0; the tokens still show');
-  assert.equal(readTurns({ file, exists: true, days: 7, now: NOW, chats }).rows[1].usd, null, 'no price list yet: no price');
+  assert.deepEqual([ollama.usd, nitro.usd, older.usd, unlisted.usd, unlisted.total], [null, null, null, null, 30], 'no price is null, never $0; the tokens still show');
+  assert.equal(readTurns({ file, exists: true, days: 7, now: NOW }).rows[1].usd, null, 'no price list yet: no price');
   assert.ok(!JSON.stringify(page).includes(R), 'no chat id in the answer');
 });
 
@@ -225,55 +229,95 @@ test('A3: the daemon answers /usage/turns from its own telemetry.db', { timeout:
   assert.ok(!JSON.stringify(page).includes(chat), 'no chat id in the answer');
 });
 
-test('OpenRouter\'s model list gives $ per million per model; it is fetched once a day, and a failure keeps the last list', async () => {
+test('OpenRouter\'s model list gives $ per million per model; a kept list answers at once while a new one is fetched', async () => {
   const body = { data: [
     { id: 'moonshot/kimi-k3', pricing: { prompt: '0.000003', completion: '0.000015', input_cache_read: '0.0000003', input_cache_write: '0.00000375' } },
     { id: 'z-ai/glm-5.3', pricing: { prompt: '0.0000006', completion: '0.0000022' } }, // no cache price: those tokens at the input price
     { id: 'openrouter/auto', pricing: { prompt: '-1', completion: '-1' } }, // a router: no one price
-    { id: 'broken', pricing: {} }, { pricing: { prompt: '0', completion: '0' } }] };
-  assert.deepEqual(parseOpenRouterPrices(body), { 'moonshot/kimi-k3': [3, 15, 0.3, 3.75], 'z-ai/glm-5.3': [0.6, 2.2, 0.6, 0.6] });
+    { id: 'broken', pricing: {} }, { pricing: { prompt: '0', completion: '0' } },
+    // Not a price: blank, infinite or out of range. A bad cache price falls back to the input price.
+    { id: 'blank', pricing: { prompt: ' ', completion: '0.000001' } }, { id: 'infinite', pricing: { prompt: 'Infinity', completion: '0' } },
+    { id: 'huge', pricing: { prompt: '1e400', completion: '0' } }, { id: 'bad-cache', pricing: { prompt: '0.000001', completion: '0.000002', input_cache_read: ' ' } }] };
+  assert.deepEqual(parseOpenRouterPrices(body), { 'moonshot/kimi-k3': [3, 15, 0.3, 3.75], 'z-ai/glm-5.3': [0.6, 2.2, 0.6, 0.6], 'bad-cache': [1, 2, 1, 1] });
   assert.deepEqual(parseOpenRouterPrices(null), {});
   let clock = T, calls = [], answer = () => Response.json(body);
   const prices = createOpenRouterPrices({ base: 'http://127.0.0.1:1', now: () => clock, log: () => {}, fetchFn: async (url, init) => { calls.push([url, init.headers]); return answer(); } });
-  const [one, two] = await Promise.all([prices(), prices()]);
+  const [one, two] = await Promise.all([prices(5000), prices(5000)]);
   assert.equal(one, two, 'two asks at once share one fetch');
   assert.deepEqual([calls.length, calls[0][0], calls[0][1].Authorization], [1, 'http://127.0.0.1:1/api/v1/models', undefined], 'one fetch, no key sent');
   assert.equal(one.asOf, new Date(T).toLocaleDateString('sv'));
   clock += DAY - 1; await prices();
   assert.equal(calls.length, 1, 'within a day: the kept list');
-  clock += 1; answer = () => new Response('', { status: 503 });
+  // A day on, with OpenRouter not answering: the kept list comes back at once, and the fetch runs on behind it.
+  clock += 1; let release; answer = () => new Promise((resolve) => { release = () => resolve(new Response('', { status: 503 })); });
+  assert.equal(await prices(5000), one, 'a stale list answers at once');
+  assert.equal(calls.length, 2, 'and a new fetch has started');
+  release(); await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(await prices(), one, 'a failed refetch keeps the last list');
   clock += 60000; await prices();
   assert.equal(calls.length, 2, 'and waits before the next try');
-  clock += 600000; answer = () => Response.json(body);
-  assert.notEqual(await prices(), one, 'ten minutes on, it tries again');
-  assert.equal(calls.length, 3);
+  clock += 600000; answer = () => Response.json(body); await prices();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.length, 3, 'ten minutes on, it tries again');
+  assert.notEqual(await prices(), one, 'and keeps the new list');
+  // No list yet and OpenRouter not answering: null after the wait, not after the fetch's own timeout.
+  const cold = createOpenRouterPrices({ base: 'http://127.0.0.1:1', log: () => {}, fetchFn: () => new Promise(() => {}) });
+  const started = Date.now();
+  assert.equal(await cold(200), null);
+  assert.ok(Date.now() - started < 2000, 'answered after the wait');
 });
 
-test('the daemon prices an OpenRouter profile chat\'s turn from OpenRouter\'s list, under the profile\'s model', { timeout: 90000 }, async (t) => {
-  let listed = 0;
+test('the daemon prices a turn by where it ran, answers while the price list is slow, and keeps prices when a profile changes', { timeout: 120000 }, async (t) => {
+  let listed = 0, held = null;
+  const list = JSON.stringify({ data: [{ id: 'moonshot/kimi-k3', pricing: { prompt: '0.000003', completion: '0.000015', input_cache_read: '0.0000003', input_cache_write: '0.000006' } }] });
+  // The first ask for the list is held until the test lets it go: OpenRouter being slow.
   const api = createServer((req, res) => {
     if (req.url !== '/api/v1/models') { res.writeHead(404).end(); return; }
     listed += 1;
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'moonshot/kimi-k3', pricing: { prompt: '0.000003', completion: '0.000015', input_cache_read: '0.0000003', input_cache_write: '0.000006' } }] }));
+    const send = () => res.writeHead(200, { 'content-type': 'application/json' }).end(list);
+    if (listed === 1) held = () => { held = null; send(); }; else send();
   });
   await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
-  t.after(() => api.close());
+  t.after(() => { held?.(); api.closeAllConnections(); api.close(); });
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')],
     env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } }));
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
     body: body && JSON.stringify(body) }).then((r) => JSON.parse(r.text));
+  // Every read answers within 5 s, whatever OpenRouter does (the desktop gives a request 10 s).
+  const read = async () => { const started = Date.now(), page = await call('/usage/turns?days=1'); assert.ok(Date.now() - started < 5000, `answered in ${Date.now() - started} ms`); return page; };
+  const turns = async (until) => { let page; for (let i = 0; i < 80; i += 1) { page = await read(); if (until(page)) return page; await new Promise((resolve) => setTimeout(resolve, 250)); } return page; };
+  const rows = (page) => page.rows.map((row) => [row.model, row.pool, row.turns, row.priced]);
   assert.equal((await call('/usage/turns?days=1')).openRouterPricesAsOf, null);
-  assert.equal(listed, 0, 'no OpenRouter profile chat: the list is not fetched');
-  const { profile } = await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['moonshot/kimi-k3'], key: 'tok-or-prices' });
-  const chat = (await call('/chat', 'POST', { provider: 'claude', profile: profile.id, model: 'moonshot/kimi-k3' })).conversation;
+  assert.equal(listed, 0, 'no OpenRouter turn: the list is not fetched');
+  const save = (body) => call('/profiles', 'POST', { models: ['moonshot/kimi-k3'], ...body });
+  const { profile: routed } = await save({ name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', key: 'tok-or-prices' });
+  const chat = (await call('/chat', 'POST', { provider: 'claude', profile: routed.id, model: 'moonshot/kimi-k3' })).conversation;
   await call(`/chat/${chat}/prompt`, 'POST', { text: 'spend 2 all' });
-  let page;
-  for (let i = 0; i < 80 && !page?.rows?.length; i += 1) { page = await call('/usage/turns?days=1'); if (!page?.rows?.length) await new Promise((resolve) => setTimeout(resolve, 250)); }
-  const [row] = page.rows;
-  assert.deepEqual([page.rows.length, row.model, row.profile, row.pool, row.priced, page.openRouterPricesAsOf], [1, 'moonshot/kimi-k3', true, 'openrouter', 1, new Date().toLocaleDateString('sv')], JSON.stringify(page));
-  close(row.usd, 0.009006, '2000 x $3 + 200 x $15 + 20 x $0.30, per 1M');
-  assert.equal(listed, 1, 'fetched once for both reads');
-  assert.ok(!JSON.stringify(page).includes(chat) && !JSON.stringify(page).includes('tok-or'), 'no chat id or key in the answer');
+  // OpenRouter does not answer: the tokens come back within the wait, unpriced, while the list is still on its way.
+  await turns((page) => page.rows?.length);
+  const slow = await read();
+  assert.deepEqual([rows(slow), slow.rows[0].total, listed], [[['moonshot/kimi-k3', 'openrouter', 1, 0]], 2220, 1], JSON.stringify(slow));
+  held();
+  let page = await turns((p) => p.rows?.[0]?.priced);
+  assert.deepEqual([rows(page), page.openRouterPricesAsOf], [[['moonshot/kimi-k3', 'openrouter', 1, 1]], new Date().toLocaleDateString('sv')], JSON.stringify(page));
+  close(page.rows[0].usd, 0.009006, '2000 x $3 + 200 x $15 + 20 x $0.30, per 1M');
+  // The profile now points at a local server. The running chat still talks to OpenRouter, so its next turn is priced too.
+  await save({ id: routed.id, name: 'OpenRouter', baseUrl: 'http://127.0.0.1:9' });
+  await call(`/chat/${chat}/prompt`, 'POST', { text: 'spend 1 all' });
+  page = await turns((p) => p.rows?.[0]?.turns === 2);
+  assert.deepEqual(rows(page), [['moonshot/kimi-k3', 'openrouter', 2, 2]], JSON.stringify(page));
+  // A local profile's turn, its profile then pointed at OpenRouter: still no price. Its row stays apart from OpenRouter's.
+  const { profile: local } = await save({ name: 'Local', baseUrl: 'http://127.0.0.1:9', key: 'tok-local' });
+  const other = (await call('/chat', 'POST', { provider: 'claude', profile: local.id, model: 'moonshot/kimi-k3' })).conversation;
+  await call(`/chat/${other}/prompt`, 'POST', { text: 'spend 1 all' });
+  await save({ id: local.id, name: 'Local', baseUrl: 'https://openrouter.ai/api', key: 'tok-local' });
+  page = await turns((p) => p.rows?.length === 2);
+  assert.deepEqual(rows(page), [['moonshot/kimi-k3', null, 1, 0], ['moonshot/kimi-k3', 'openrouter', 2, 2]], JSON.stringify(page));
+  // Removing a profile changes no past price.
+  await call(`/profiles/${routed.id}`, 'DELETE');
+  await call(`/profiles/${local.id}`, 'DELETE');
+  assert.deepEqual(rows(await read()), [['moonshot/kimi-k3', null, 1, 0], ['moonshot/kimi-k3', 'openrouter', 2, 2]]);
+  assert.equal(listed, 1, 'one fetch for every read');
+  assert.ok(!JSON.stringify(page).includes(chat) && !JSON.stringify(page).includes('tok-'), 'no chat id or key in the answer');
 });
