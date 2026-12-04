@@ -963,6 +963,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, { id: 'codex', name: 'Codex', modes: [] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
@@ -982,11 +983,25 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const pop = page.locator('[data-slot="model-menu-popover"]');
   await pop.getByText('Quick', { exact: true }).waitFor();
   assert.equal(await pop.getByText('Model Large', { exact: false }).count(), 0, 'no fake model');
-  assert.equal(await pop.locator('[data-slot="permissions-trigger"], [data-effort]').count(), 0, 'no Permission or Effort the agent does not offer');
+  assert.equal(await pop.locator('[data-effort]').count(), 0, 'no Effort the agent does not offer');
   await pop.getByText('Quick', { exact: true }).click();
   await page.locator('[data-slot="model-menu-note"]').getByText('Quick pending: it applies with your next message.').waitFor();
   await page.keyboard.press('Escape');
   assert.equal((await trigger.innerText()).trim(), 'Quick');
+  // The Permission control is the agent's modes (PR 4a2); a loosened one asks first, in red, and Cancel keeps the mode.
+  await trigger.click();
+  await pop.locator('[data-slot="permissions-trigger"]').click();
+  const panel = pop.locator('[data-slot="permissions-panel"]');
+  assert.deepEqual(await panel.locator('[title]').evaluateAll(b => b.map(x => x.title)), ['Ask', 'Free']);
+  await panel.locator('[title="Free"]').click();
+  const askDlg = page.locator('[data-slot="mode-ask"]');
+  await askDlg.waitFor();
+  assert.equal(await askDlg.locator('h2').innerText(), 'Turn on Free for Claude?');
+  assert.match(await askDlg.innerText(), /acts without asking first/);
+  await askDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await askDlg.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode:claude')), null, 'Cancel picks nothing');
+  if (await pop.isVisible()) await page.keyboard.press('Escape');
   // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
   await box.fill('send me');
