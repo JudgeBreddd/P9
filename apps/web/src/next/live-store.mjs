@@ -111,8 +111,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
-  // Busy: a turn runs, a question waits or a send is out, so a message may wait behind another (sent with when: 'queue').
-  const busy = s => s.working || s.pending || sending.get(s.id);
+  // Busy: a turn runs, a question waits, a send is out or a message is held, so a pick of what the
+  // chat is on now may still be needed (a held message can change it before the next send).
+  const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
@@ -189,7 +190,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
   // /next's one rule for a pick, before each draw and after each report and history read (with the picks from before it,
   // as a history's older report can end one the menu still offers): a pick ends when the chat reports it is on it after a send
-  // took it (s.taken) or while it is idle, so a report from the running turn cannot end a pick made for a message still waiting; one
+  // carrying it was accepted (s.taken) or while it is idle, so a report from the running turn cannot end a pick made for a message still waiting; one
   // the menu no longer offers moves, by the setting it was for ('' for the model, else the picker id), to the notice and
   // is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a send
   // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
@@ -374,7 +375,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
   const send = (id, text, files = []) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
-    const s = chats.get(id), when = busy(s) ? 'queue' : undefined;
+    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
     // Codex's collaboration value as the menu shows it (Plan or not), so Plan picked again before the chat reports leaving it
@@ -383,7 +384,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { modelPick: model, pick, modePick, planP, plan, planOn, own0 } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || own0),
       config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
-    s.taken = { ...pick, '': model };
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
@@ -400,7 +400,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (files.length && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
       if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files); }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
-      const c = chats.get(id); if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
+      const c = chats.get(id); if (!why && c) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
       if (!stopped) emit();
       return why;
     });
