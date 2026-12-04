@@ -750,7 +750,12 @@ test('Code colours on the phone: a ts, python, json and shell reply coloured in 
 test('O180: the last reply line stays in view when the pinned chip row appears', { timeout: 150000 }, async (t) => {
   const { page, server } = await phoneOn(t);
   const id = await newChat(page, 'claude');
-  const send = async (text) => { await page.fill('#prompt', text); await page.click('#composer button'); };
+  // The phone takes one send at a time (a tap while one is on its way is refused), so each send waits until the phone has
+  // dropped its p9-sending key: the tap writes it before its first await, and the send's end clears it just before the guard.
+  const send = async (text) => {
+    await page.fill('#prompt', text); await page.click('#composer button');
+    await page.waitForFunction((key) => localStorage.getItem(key) === null, 'p9-sending:' + id, { timeout: 15000 });
+  };
   await send('mcp');
   let entry;
   await until(async () => (entry = (await server.desk('/chat/events?after=0&only=' + id)).body.events.find((e) => e.data?.content?.text?.startsWith('mcp:'))), 'mcp entry');
@@ -759,10 +764,6 @@ test('O180: the last reply line stays in view when the pinned chip row appears',
   await client.connect(new StdioClientTransport({ command: mcp.command, args: mcp.args, env: Object.fromEntries(mcp.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   await send(Array.from({ length: 60 }, (_, i) => 'line ' + (i + 1) + ' of a message taller than the phone').join('\n')); // a chat that scrolls
-  // The phone takes one send at a time (a tap while one is on its way is refused), so the next waits for this one to finish:
-  // the daemon has it, and the phone has dropped its p9-sending key (cleared in the same run of code that ends the send).
-  await until(async () => (await server.desk('/chat/events?after=0&only=' + id)).body.events.some((e) => e.type === 'user' && e.data?.text?.startsWith('line 1 of')), '60-line message sent');
-  await page.waitForFunction((key) => localStorage.getItem(key) === null, 'p9-sending:' + id, { timeout: 15000 });
   await send('many steps');
   await page.waitForFunction(() => /All steps done\./.test(document.querySelector('#events')?.lastElementChild?.textContent ?? ''), null, { timeout: 30000 });
   assert.ok(await page.locator('#chips').isHidden(), 'no chip row before the card');
