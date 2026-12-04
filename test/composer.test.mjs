@@ -519,6 +519,21 @@ test('A2 step 6: a selection in a reply, or its Quote button, opens a box under 
   // Follow-up (owner): the selection only shows a small Comment button beside it, and stays selected (Copy works); the
   // button opens the box.
   const pop = page.locator('.comment-pop');
+  // #621 r1 #3: a selection over two lines opens the button and the box at its first line's start, not at its overall left.
+  const two = await reply.evaluate((m) => { const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.includes('first sentence'));
+    n.parentElement.style.width = '120px'; const at = n.data.indexOf('first'), r = document.createRange(); r.setStart(n, at); r.setEnd(n, n.data.indexOf('second') + 6);
+    getSelection().removeAllRanges(); getSelection().addRange(r); m.closest('.hist').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    const f = [...r.getClientRects()].find((x) => x.width); return { first: f.left, left: r.getBoundingClientRect().left }; });
+  assert.ok(two.first > two.left + 10, 'set up: the selection starts right of its overall left ' + JSON.stringify(two));
+  await pop.waitFor({ timeout: 5000 }); await page.waitForTimeout(300);
+  const twoPop = await pop.evaluate((b) => b.getBoundingClientRect().left);
+  assert.ok(Math.abs(twoPop - two.first) < 1, 'the button sits under the first line\'s start ' + JSON.stringify({ twoPop, ...two }));
+  await pop.click(); await box.waitFor({ timeout: 5000 });
+  const twoBox = await box.evaluate((b) => b.getBoundingClientRect().left);
+  assert.ok(Math.abs(twoBox - two.first) < 1, 'the box opens under the first line\'s start ' + JSON.stringify({ twoBox, ...two }));
+  await page.keyboard.press('Escape'); await until(async () => await box.count() === 0, 'Esc closes the box', 5000);
+  await reply.evaluate((m) => { m.querySelectorAll('[style]').forEach((e) => e.style.removeProperty('width')); getSelection().removeAllRanges(); });
+  assert.equal(await chips.count(), 0, 'Esc made no chip');
   const sel = await select();
   await pop.waitFor({ timeout: 5000 }); await page.waitForTimeout(300);
   assert.equal(await box.count(), 0, 'a selection alone opens no box');
