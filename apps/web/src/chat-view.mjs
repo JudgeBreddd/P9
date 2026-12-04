@@ -407,7 +407,7 @@ const modelNext = s => s.live && s.models && s.modelPick && s.modelPick !== s.mo
 const pickers = s => s.live && (s.pickers || outer.lastPickers[s.agent]) || [];
 const pickerOf = (s, kind) => pickers(s).find(p => outer.pickerKind(p) === kind);
 const pickVal = (s, p) => s.pick?.[p.id] ?? p.current;
-const setPick = (s, p, v) => { s.pick ||= {}; if (v === p.current) delete s.pick[p.id]; else s.pick[p.id] = v; };
+const setPick = (s, p, v) => { s.pick ||= {}; if (v === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = v; };
 const effortList = s => pickerOf(s, 'effort')?.options || [...new Set([s.effort, 'High', 'Low'])].map(v => ({ value: v, name: v }));
 const effortName = s => { const p = pickerOf(s, 'effort'); if (!p) return s.effort; const v = s.pickers ? p.current : pickVal(s, p); return optName(s, p.options, p.id, v) || v; };
 const effortNext = s => { const p = s.pickers && pickerOf(s, 'effort'), v = p && s.pick?.[p.id]; return v ? optName(s, p.options, p.id, v) || v : ''; };
@@ -587,7 +587,7 @@ function pillPick(item) {
   if (item.dataset.mode) { closePill(); return pickMode(s, item.dataset.mode); }
   if (item.dataset.agent) { closePill(); return pickAgent(s, item.dataset.agent); }
   if (item.dataset.profile) { const p = outer.profiles.find(x => x.id === item.dataset.profile); closePill(); if (p && !started(s) && p.id !== s.profile?.id) return replaceEmpty(s, 'claude', s.project ? '' : s.folder, s.project, p, p.models[0]); return; }
-  if (item.hasAttribute('data-model')) { if (s.profile && !started(s) && v !== s.profile.model) { closePill(); return replaceEmpty(s, s.agent, s.project ? '' : s.folder, s.project, s.profile, v); } if (s.live) s.modelPick = v === s.models?.current ? null : v; else s.model = v; }
+  if (item.hasAttribute('data-model')) { if (s.profile && !started(s) && v !== s.profile.model) { closePill(); return replaceEmpty(s, s.agent, s.project ? '' : s.folder, s.project, s.profile, v); } if (s.live) s.modelPick = v === s.models?.current && !busy(s) ? null : v; else s.model = v; }
   else if (item.dataset.pick !== undefined) { const p = pickers(s).find(x => x.id === item.dataset.pick); if (p) setPick(s, p, v); else s.effort = v; }
   closePill(); renderChats();
 }

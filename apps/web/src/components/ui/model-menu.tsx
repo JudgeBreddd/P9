@@ -131,7 +131,7 @@ export function ModelMenu({
   // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
   const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
   const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : undefined)
-  const currentPerm = permissions.find((p) => p.value === config.permission) ?? (config.permission ? { label: config.permission, hint: "", tier: 1 } : { label: "Mode", hint: "", tier: 1 })
+  const currentPerm = permissions.find((p) => p.value === config.permission) ?? (config.permission ? { label: config.permission, hint: "", tier: 1 } : { label: "Mode", hint: "the chat keeps its saved mode until you pick one.", tier: 1 })
   const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
