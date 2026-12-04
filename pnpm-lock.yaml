@@ -174,7 +174,7 @@ settings:
 overrides:
   '@peculiar/x509': 3.1.0
   '@peculiar/asn1-android': 3.1.0
-  '@peculiar/asn1-asym-key': 3.0.0
+  '@peculiar/asn1-asym-key': 3.1.0
   '@peculiar/asn1-cms': 3.1.0
   '@peculiar/asn1-csr': 3.0.0
   '@peculiar/asn1-ecc': 3.0.0
@@ -1553,8 +1553,8 @@ packages:
     peerDependencies:
       '@peculiar/asn1-schema': 3.0.0
 
-  '@peculiar/asn1-asym-key@3.0.0':
-    resolution: {integrity: sha512-zq7C4L3mGT+Ax8RN2ss8uIGx6OyDjxgKCywCV5pQjGRRtndPXWgWHJAoZxjDc1aAlX9f2/TqU09TPOyLkfSUXg==}
+  '@peculiar/asn1-asym-key@3.1.0':
+    resolution: {integrity: sha512-7wnoQf0UFnt5EN1fK5EYGmWnH+rRP7WjCLSxRflvLvnLfImnLBrY755H0dNURWK0+3kSaP1LHuq0cFBOwrI/Ng==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@peculiar/asn1-schema': 3.0.0
@@ -6142,7 +6142,7 @@ snapshots:
     dependencies:
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
 
-  '@peculiar/asn1-asym-key@3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)':
+  '@peculiar/asn1-asym-key@3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)':
     dependencies:
       '@peculiar/asn1-pkcs8': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
@@ -6220,7 +6220,7 @@ snapshots:
 
   '@peculiar/asn1-x509-post-quantum@3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)':
     dependencies:
-      '@peculiar/asn1-asym-key': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
+      '@peculiar/asn1-asym-key': 3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
       '@peculiar/asn1-x509': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
     transitivePeerDependencies:
