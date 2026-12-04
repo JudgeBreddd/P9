@@ -194,6 +194,9 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   await until(store, () => a().earlierError);
   assert.equal(a().earlierError, 'Cannot load chats (daemon-unavailable). Press Show earlier to try again.');
   assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
+  // Review #707 (split) r1 #4: a send is what the line under the box is about now; the old failure goes.
+  const refusal = await store.sendMessage(A, 'now this');
+  assert.deepEqual([a().earlierError, a().sendError], [null, refusal]);
   b.fail.delete('history');
   store.showEarlier(A);
   await until(store, () => a().messages.length === 449);
@@ -257,7 +260,7 @@ test('live store: a refused send comes back with the old screen\'s words', async
 });
 
 test('live store: an approval is answered once, by the option clicked', async (t) => {
-  const ask = ev(9, A, 'approval', { request: 7, toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+  const ask = ev(9, A, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
@@ -268,7 +271,7 @@ test('live store: an approval is answered once, by the option clicked', async (t
   assert.equal(store.answerApproval(A, card.id, 'Allow'), false, 'a second click sends nothing');
   await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
   const answers = b.calls.filter(([act]) => act === 'answer').map(([, body]) => body);
-  assert.deepEqual(answers.map(({ op, ...x }) => [typeof op, x]), [['string', { id: A, request: 7, answer: { optionId: 'reject' } }]]);
+  assert.deepEqual(answers.map(({ op, ...x }) => [typeof op, x]), [['string', { id: A, request: 'r7', answer: { optionId: 'reject' } }]]);
   assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
 });
 
@@ -289,7 +292,7 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
 
 // Review #707 (cut) r1: a retried answer that goes through clears the failed one's words; a sprint pause says so.
 test('live store: an answer retried after a failure clears the failure', async (t) => {
-  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
+  const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
   let n = 0;
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && (n++ ? { status: 200, body: {} } : { status: 409, body: { error: 'not-waiting' } }) });
   const store = await opened(b);
@@ -305,9 +308,9 @@ test('live store: an answer retried after a failure clears the failure', async (
 // Review #707 (cut) r2: a success clears only its own request's failure, never another card's.
 test('live store: one card\'s answer going through leaves another card\'s failure shown', async (t) => {
   const opt = [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }];
-  const asks = [ev(9, A, 'approval', { request: 8, toolCall: { title: 'One' }, options: opt }), ev(10, A, 'approval', { request: 9, toolCall: { title: 'Two' }, options: opt })];
+  const asks = [ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'One' }, options: opt }), ev(10, A, 'approval', { request: 'r9', toolCall: { title: 'Two' }, options: opt })];
   let ok;
-  const b = bridge({ history: [...HISTORY, ...asks], act: (a, body) => a === 'answer' && (body.request === 9 ? { status: 409, body: { error: 'not-waiting' } } : new Promise(r => { ok = r; })) });
+  const b = bridge({ history: [...HISTORY, ...asks], act: (a, body) => a === 'answer' && (body.request === 'r9' ? { status: 409, body: { error: 'not-waiting' } } : new Promise(r => { ok = r; })) });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   const [one, two] = store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask);
@@ -320,13 +323,38 @@ test('live store: one card\'s answer going through leaves another card\'s failur
   assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Could not send your answer (not-waiting).', 'card two\'s failure stays');
 });
 
+// Review #707 (split) r1 #1, #3: an approval shows what it asks to approve; its card answers its own request, even
+// after the transcript before it changed.
+test('toMessages: an approval shows its plan or its diff, under an ID naming its request', () => {
+  const m = toMessages({ id: 'x', agent: 'claude', events: [
+    { t: 'approval', request: 'r1', title: 'Approve Plan', options: [['ok', 'Yes', 'allow_once']], diff: [], plan: '# Plan\n1. Do it' },
+    { t: 'approval', request: 'r2', title: 'Edit a.ts', options: [['ok', 'Yes', 'allow_once']], diff: [['hunk', '@@ -1 +1 @@'], ['del', 'old'], ['add', 'new'], ['ctx', 'same']] },
+  ] });
+  assert.deepEqual(m.map(x => [x.id, x.text]), [['x:ask:r1', '# Plan\n1. Do it'], ['x:ask:r2', '@@ -1 +1 @@\n− old\n+ new\n  same']]);
+});
+
+test('live store: a card answers its own request after the one before it went', async (t) => {
+  const opt = [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }];
+  const asks = [ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'One' }, options: opt }), ev(10, A, 'approval', { request: 'r9', toolCall: { title: 'Two' }, options: opt })];
+  const b = bridge({ history: [...HISTORY, ...asks], act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const two = store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask)[1];
+  b.push(ev(11, A, 'answered', { request: 'r8', answer: { outcome: { outcome: 'selected', optionId: 'y' } } }));
+  await until(store, s => s.chats.find(c => c.id === A).messages.filter(m => m.ask).length === 1);
+  assert.equal(store.answerApproval(A, two.id, 'Allow'), true);
+  await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
+  assert.deepEqual(b.calls.filter(([act]) => act === 'answer').map(([, body]) => body.request), ['r9']);
+  assert.equal(store.answerApproval(A, `${A}:ask:r8`, 'Allow'), false, 'a request already answered sends nothing');
+});
+
 test('toMessages: a message held by a paused sprint waits for the sprint', () => {
   const m = toMessages({ id: 'x', agent: 'codex', events: [], held: [{ id: 'h', text: 'later', when: 'pause' }, { id: 'q', text: 'next', when: 'queue' }] });
   assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
 });
 
 test('live store: a suffix never takes a label already in use', async (t) => {
-  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }, { optionId: 'b', name: 'Allow', kind: 'allow_once' }, { optionId: 'c', name: 'Allow (2)', kind: 'allow_always' }] });
+  const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }, { optionId: 'b', name: 'Allow', kind: 'allow_once' }, { optionId: 'c', name: 'Allow (2)', kind: 'allow_always' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
@@ -338,7 +366,7 @@ test('live store: a suffix never takes a label already in use', async (t) => {
 });
 
 test('live store: two options with one label answer by the one clicked', async (t) => {
-  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Allow', kind: 'allow_always' }] });
+  const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Allow', kind: 'allow_always' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
@@ -387,7 +415,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'prompt' && !body.text.startsWith('refuse')) return { status: 202, body: {} };
-      if (action === 'prompt') { await (window.__hold ||= new Promise(r => { window.__release = r; })); return { status: 409, body: { error: 'turn-running' } }; }
+      if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -409,13 +437,27 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await box.press('Enter');
   await box.fill('refuse b');
   await box.press('Enter');
-  await page.waitForFunction(() => window.__release);
+  const refuseNext = async () => { await page.waitForFunction(() => window.__holds?.length); await page.evaluate(() => window.__holds.shift()()); };
+  const boxHas = text => page.waitForFunction(t => document.querySelector('[data-slot="chat-dock"] textarea').value.includes(t), text);
+  await page.waitForFunction(() => window.__holds?.length);
   await box.fill('new');
-  await page.evaluate(() => window.__release());
+  await refuseNext();
   await page.getByText('Not sent: the agent is busy; it is back in the box.').waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value.includes('refuse b'));
+  await refuseNext();
+  await boxHas('refuse b');
   assert.equal(await box.inputValue(), 'refuse a\nrefuse b\nnew');
   assert.deepEqual(await prompts(), ['send me', 'refuse a', 'refuse b']);
+  // Review #707 (split) r1 #2: the user goes on typing on a line that came back; the next one back never splits it.
+  await box.fill('refuse c');
+  await box.press('Enter');
+  await box.fill('refuse d');
+  await box.press('Enter');
+  await refuseNext();
+  await boxHas('refuse c');
+  await box.fill((await box.inputValue()) + ' after review');
+  await refuseNext();
+  await boxHas('refuse d');
+  assert.equal(await box.inputValue(), 'refuse c after review\nrefuse d');
   assert.deepEqual(errors, []);
 });
 
@@ -467,6 +509,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await box.fill('second from next');
   await box.press('Enter');
   await page.getByText('echo:second from next', { exact: true }).waitFor({ timeout: 30000 });
+  // An approval from the real agent, answered by a click in /next (review #707 split r1 #5).
+  await box.fill('permission');
+  await box.press('Enter');
+  await page.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 30000 });
+  await page.getByText('permission:allow', { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await page.evaluate(() => window.p9.chat('create', { provider: 'claude' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();

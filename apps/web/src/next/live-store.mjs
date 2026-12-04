@@ -49,7 +49,10 @@ export function toMessages(s, titleOf = () => null) {
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: labels(e.options ?? []) } });
+    // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
+    // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
+    // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
+    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: { question: e.title, options: labels(e.options ?? []) } });
   });
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
   for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
@@ -201,7 +204,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const send = (id, text) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
-    refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
+    s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     const go = async () => {
       const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
@@ -232,7 +236,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
     // drawn as forms yet, so not answered here.
     answerApproval(chatId, messageId, choice) {
-      const s = chats.get(chatId), e = s?.events[Number(String(messageId).split(':').pop())];
+      const req = String(messageId).split(':ask:')[1], e = chats.get(chatId)?.events.find(x => x.t === 'approval' && String(x.request) === req);
       const option = e?.t === 'approval' && e.options[labels(e.options).indexOf(choice)];
       const key = chatId + ':' + e?.request;
       if (!option || answered.has(key)) return false;

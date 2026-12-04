@@ -255,9 +255,11 @@ export default function NextApp() {
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
   React.useEffect(() => store.onPutBack?.((id: string, text: string) => setDrafts((all) => {
+    // A line of the block the user went on typing stays whole: the next comes after the end of that line.
     const d = all[id] ?? { text: "", chips: [] }, keep = !!d.back && d.text.startsWith(d.back)
-    const back = keep ? `${d.back}\n${text}` : text
-    const rest = keep ? d.text.slice(d.back!.length) : d.text ? `\n${d.text}` : ""
+    const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
+    const back = keep ? `${d.text.slice(0, end)}\n${text}` : text
+    const rest = keep ? d.text.slice(end) : d.text ? `\n${d.text}` : ""
     return { ...all, [id]: { ...d, text: back + rest, back } }
   })), [store])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
@@ -868,7 +870,7 @@ export default function NextApp() {
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
               {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? activeChat?.sendError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
+                  {liveError ?? activeChat?.loadError ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
               {activeChat?.goal && (
