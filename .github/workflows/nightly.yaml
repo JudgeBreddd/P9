@@ -160,7 +160,7 @@ jobs:
           on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" -q .status)
           if ! refusal=$(node scripts/nightly.mjs publish-check "$TAG" "$HEAD_SHA" "$releases" "$compare" "$on_main"); then
             url=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url -q .url) || url='its URL unread'
-            echo "::error::Draft $TAG ($url) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
+            echo "::error::This run does not publish $TAG ($url): ${refusal:-the check failed}. Nothing was deleted."
             exit 1
           fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
