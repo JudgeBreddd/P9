@@ -148,5 +148,17 @@
     "name": "phone: an empty chat shows and changes its starting folder",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/daemon-version.test.mjs",
+    "name": "O135: a daemon older than /health from still has its version named",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/model-lists.test.mjs",
+    "name": "window: New chat lists each agent's models before any chat; opening an old chat never puts its old list back; a dropped model is said so; defaults are named",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
