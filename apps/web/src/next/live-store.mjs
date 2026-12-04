@@ -124,16 +124,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Speed toggle, and no row is marked Default yet.
   // The chat's lists as the old screen reads them (chat-view.mjs liveModels): a profile chat has its one model; otherwise its
   // own report, with the agent's newer list's options when that is newer. A pick the lists no longer offer, or one that is
-  // what the chat is on already, is no pick: it is not shown pending and not sent.
+  // what the chat reported it is on, is no pick: it is not shown pending and not sent.
   // ponytail: a profile chat offers only its own model; choosing another of the profile's before the first message waits for 4a3.
   const live = s => {
     const a = s.agent, kept = lastModels[a], m = s.profile?.model;
     const own = s.profile ? m ? { current: m, options: [{ value: m, name: m }] } : null
       : s.models && kept && (s.modelsAt || 0) < (listsAt[a] || 0) ? { current: s.models.current, options: kept.options } : s.models || kept || null;
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
-    const modelPick = s.modelPick && s.modelPick !== own?.current && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
-    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && v !== p.current && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    return { own, options, pk, modelPick, pick };
+    // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
+    // agent's default, not on what another chat last reported).
+    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
+    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && !(s.pickers && v === p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
+    return { own, options, pk, modelPick, pick, mine };
   };
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {} } = s ? live(s) : {};
@@ -353,15 +355,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
-    // A pick in the model menu, for the open chat: kept until its next send (the old screen's pillPick). Picking what the
-    // chat is on already clears the pick; another agent's model is not offered here.
+    // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
+    // the chat itself reported it is on clears the pick; another agent's model is not offered here.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
-      const { own, options, pk } = live(s);
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === own.current ? null : patch.modelId;
+      const { options, pk, mine } = live(s);
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine ? null : patch.modelId;
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       emit();
     },

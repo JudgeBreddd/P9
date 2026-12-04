@@ -652,7 +652,7 @@ test('live store: the model menu shows the agent\'s live models and effort, and 
   assert.deepEqual(store.getState().models.map(m => m.favorite), [true]);
 });
 
-test('live store: the model menu reads every agent\'s list, keeps a profile chat on its model, and a pick survives a slow history', async (t) => {
+test('live store: the model menu reads every agent\'s list, keeps a profile chat on its model, a pick survives a slow history, and only the chat\'s own report ends a pick', async (t) => {
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
   const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
   const F = 'chat-f', D = 'chat-d', E = 'chat-e';
@@ -682,12 +682,21 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
   s = await until(store, s => s.modelMenu.efforts.length === 0);
   assert.equal(await store.sendMessage(F, 'Go'), null);
   assert.deepEqual([sends(b)[0].model, sends(b)[0].config], ['deep', undefined], 'the pick goes; the setting no longer offered does not');
+  // The dropped setting is gone for good: the picker coming back does not bring the old choice with it.
+  b.push(ev(10, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 2);
+  assert.deepEqual([s.modelConfig.effort, s.modelMenu.note], ['high', 'Deep pending: it applies with your next message.']);
+  await store.sendMessage(F, 'Again');
+  assert.deepEqual([sends(b)[1].model, sends(b)[1].config], ['deep', undefined], 'no effort goes the chat was not given again');
   // An agent outside Claude and Codex: its list from the list reply, picked before its first message; its current model is no pick.
   store.selectChat(D);
   s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third');
   assert.deepEqual(s.models.map(m => m.id), ['tone', 'ttwo']);
+  // A chat that has not reported starts on the agent's default, not on what the list last reported: picking that one is a pick.
   store.setModelConfig({ modelId: 'tone' });
-  assert.equal(store.getState().modelMenu.note, '', 'picking the model it is on is no pick');
+  assert.equal(store.getState().modelMenu.note, 'Tone pending: it applies with your next message.');
+  assert.equal(await store.sendMessage(D, 'First'), null);
+  assert.equal(sends(b).at(-1).model, 'tone', 'the first message carries the model picked for it');
   // A profile chat offers only its own model, by the profile's name; another agent's model is not taken.
   store.selectChat(E);
   s = await until(store, s => s.activeChatId === E);

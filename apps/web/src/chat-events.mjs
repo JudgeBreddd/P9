@@ -136,8 +136,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
     case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
       s.modelsAt = ev.at; if (!into && !s.profile) on.lists?.(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
-      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current) s.modelPick = null; }
-      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const p of d.pickers) if (s.pick?.[p.id] === p.current) delete s.pick[p.id]; }
+      // A pick ends when the chat reports it as current, or reports it no longer offered (so it cannot come back later).
+      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current || !d.model.options.some(o => o.value === s.modelPick)) s.modelPick = null; }
+      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const k in s.pick ?? {}) { const p = d.pickers.find(x => x.id === k); if (!p || s.pick[k] === p.current || !p.options.some(o => o.value === s.pick[k])) delete s.pick[k]; } }
       break;
     case 'update':
       // Claude Code also runs turns nobody prompted (the continuation after a compaction, a background task's report): no
