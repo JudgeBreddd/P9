@@ -1234,15 +1234,15 @@ test('live store: an agent change whose delete answer never came still moves the
 
 test('live store: a star on another agent\'s row stars it under that agent, also when both agents list that model ID', async (t) => {
   const E = 'chat-s8';
-  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], also: [{ value: 'm', name: 'M' }, { value: 'q', name: 'M (Other)' }, { value: 'r', name: 'M (Other)' }] });
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], also: [{ value: 'm', name: 'M' }, { value: 'q', name: 'M (Other)' }, { value: 'r', name: 'M (Other)' }, { value: 's', name: 'X ' }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === E && s.models.some(m => m.id === 'other\nm'));
   const rows = () => store.getState().models.map(m => [m.agentId, m.id, !!m.favorite]);
   assert.deepEqual(rows().filter(([, id]) => id.endsWith('m')).map(([a, id]) => [a, id]), [['codex', 'm'], ['other', 'other\nm']], 'only the chat\'s own row has its model\'s bare ID');
   const names = store.getState().models.map(m => m.name);
-  assert.deepEqual(names, ['M', 'X', 'Y', 'M (Other)', 'M (Other) (Other)', 'M (Other) (Other 2)'], 'the keyboard tells the rows apart by name');
-  assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(names, ['M', 'X', 'Y', 'M (Other)', 'M (Other) (Other)', 'M (Other) (Other 2)', 'X (Other)'], 'the keyboard tells the rows apart by name, spaces at the ends aside (the menu trims them)');
+  assert.equal(new Set(names.map(n => n.trim())).size, names.length);
   store.toggleFavoriteModel('other\nm');
   assert.deepEqual(rows().filter(r => r[2]).map(([a, id]) => [a, id]), [['other', 'other\nm']]);
   store.toggleFavoriteModel('other\nm'); store.toggleFavoriteModel('m');
