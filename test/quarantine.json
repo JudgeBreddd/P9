@@ -1,17 +1,5 @@
 [
   {
-    "file": "test/desktop.test.mjs",
-    "name": "Floating terminal: dragging the title bar moves it with the cursor and selects nothing; the corner resizes it",
-    "row": "O278",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/commands.test.mjs",
-    "name": "Commands in the window: Ctrl K rows show their keys; each key and its row do the same thing; when() hides a row and its key",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/remote.test.mjs",
     "name": "Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order",
     "row": "O339",
@@ -36,92 +24,8 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/daemon-version.test.mjs",
-    "name": "O135: a daemon of another version is named in the status bar, with where it runs from",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/composer-o267.test.mjs",
-    "name": "O267: a send with an unknown outcome asks again with its own operation ID, then goes back in the box unsure",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/shell-regressions.test.mjs",
     "name": "Phase 4 round 1 shell regressions in actual Electron",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/artifacts.test.mjs",
-    "name": "artifacts (O27): a panel artifact stays open while its chat is in view; the user's Pin button pins it",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/profiles.test.mjs",
-    "name": "window: a profile typed in Settings puts its models in the New chat menu; its chat runs on that one model and leaves Claude's list alone; the page never holds the key after Save; a removed profile says so",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/chat-finished-held.test.mjs",
-    "name": "O260: a chat that ends twice in one poll (its held message ran a whole turn there) makes one finished notice",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/projects-page.test.mjs",
-    "name": "projects: New project (three places, adopt offer, shared folder), the page, MC-18",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/composer.test.mjs",
-    "name": "CP9: answering a question with Enter in its text box leaves the chat updating",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/phone-continue.test.mjs",
-    "name": "O267b: a chat whose read was refused as signed out does not read again on a later redraw",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/phone-projects.test.mjs",
-    "name": "phone: an empty chat shows and changes its starting folder",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/daemon-version.test.mjs",
-    "name": "O135: a daemon older than /health from still has its version named",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/model-lists.test.mjs",
-    "name": "window: New chat lists each agent's models before any chat; opening an old chat never puts its old list back; a dropped model is said so; defaults are named",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/connecting-hole.test.mjs",
-    "name": "D20: the connecting screen draws the P9 black hole inline, moving, and still with reduced motion",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/agent-warning.test.mjs",
-    "name": "Agent warnings, desktop: a grey line above the reply, not in it; its i says what it means",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/daemon-version.test.mjs",
-    "name": "O135: the same version still says Daemon connected",
     "row": "O339",
     "since": "2026-12-03"
   },
