@@ -25,6 +25,8 @@ export function installGit(outer, { renderChats }) {
     // missing or a read that failed all hide them until the next read (the turn's end, an action).
     const ok = r.status === 200 && Array.isArray(r.body?.files);
     g.st = ok ? r.body : null; g.hidden = !ok; g.loaded = true;
+    // A daemon that did not answer (503) is read again in 15 s, so a short drop does not hide the rows for good.
+    if (r.status === 503) outer.setTimeout(() => refresh(s), 15000);
     renderChats(); refillMenu(s);
   }
 
@@ -47,16 +49,23 @@ export function installGit(outer, { renderChats }) {
   // One action: commit opens the dialog; the rest go straight to the daemon (a default-branch push asks first).
   async function go(s, action, opts = {}) {
     const g = one(s.id), st = g.st; if (!st || g.run) return;
-    if (action === 'view') { const u = quickAction(st).url; if (/^https:\/\//.test(u ?? '')) Promise.resolve(window.p9?.openLink(u)).catch(() => outer.toast({ kind: 'git', txt: 'Link not opened', level: 'warn' }, true)); return; }
+    if (action === 'view') { const u = st.pr?.url; if (/^https:\/\//.test(u ?? '')) Promise.resolve(window.p9?.openLink(u)).catch(() => outer.toast({ kind: 'git', txt: 'Link not opened', level: 'warn' }, true)); return; }
     if (action.startsWith('commit')) return commitDialog(s, action);
     if (st.isDefault && ['push', 'push_pr'].includes(action) && !(await ask(`Push to ${st.branch}?`, `${st.branch} is this repository's default branch. The push goes straight to it, with no PR.`, 'Push to ' + st.branch))) return;
-    return send(s, { action, branch: st.branch, ...(st.isDefault && { confirmDefault: true }), ...opts });
+    return send(s, { action, root: st.root, branch: st.branch, ...(st.isDefault && { confirmDefault: true }), ...opts });
   }
 
   async function send(s, act) {
     const g = one(s.id); g.run = { commit: 'Committing…', commit_push: 'Committing…', commit_push_pr: 'Committing…', push: 'Pushing…', push_pr: 'Pushing…', pull: 'Pulling…', pr: 'Opening PR…' }[act.action];
     renderChats();
-    const r = await call('gitAct', { id: s.id, act });
+    let r = await call('gitAct', { id: s.id, act });
+    // The remote named its default branch as the push's target, or could not say which it is: ask, then send again.
+    if (r.body?.error === 'default-branch' && r.body.target && !act.confirmDefault) {
+      g.run = null; renderChats();
+      const t = r.body.target, yes = await ask(`Push to ${t}?`, r.body.known ? `${t} is the remote's default branch. The push goes straight to it, with no PR.` : `The remote did not say which branch is its default, so ${t} may be it.`, 'Push to ' + t);
+      if (!yes) { refresh(s); return r; }
+      return send(s, { ...act, confirmDefault: true, ...(r.body.done?.includes('commit') && { action: act.action.replace(/^commit_/, ''), branch: act.newBranch || act.branch, files: undefined, message: undefined, newBranch: undefined }) });
+    }
     g.run = null;
     if (r.status === 200) {
       g.st = r.body.git ?? g.st;
@@ -85,7 +94,7 @@ export function installGit(outer, { renderChats }) {
   function commitDialog(s, action) {
     const st = one(s.id).st, dlg = dialog(), label = { commit: 'Commit', commit_push: 'Commit & push', commit_push_pr: 'Commit, push & open PR' }[action] ?? 'Commit';
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Commit</h2>
-      <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : ''}. Repository hooks run.</p>
+      <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}" checked><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy">${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does"></textarea></label>
       <label class="git-nb" hidden>New branch<input data-slot="input" name="nb" maxlength="255" spellcheck="false" placeholder="feature/name"></label>
@@ -102,7 +111,7 @@ export function installGit(outer, { renderChats }) {
       if (!message.trim()) return say(GIT_WHY['bad-message']);
       if (!nb.hidden && !newBranch) return say('Name the new branch.');
       // A new branch is not the default branch; on the default branch with no new one, the button already named it.
-      const act = { action, branch: st.branch, message, files, ...(newBranch ? { newBranch } : st.isDefault ? { confirmDefault: true } : {}) };
+      const act = { action, root: st.root, branch: st.branch, message, files, ...(newBranch ? { newBranch } : st.isDefault ? { confirmDefault: true } : {}) };
       // A new branch has no PR context of its own yet: commit there, then push and open the PR as the action named.
       f.querySelector('fieldset')?.setAttribute('disabled', ''); ok.disabled = true; say('');
       dlg.close(); await send(s, act);
@@ -137,7 +146,7 @@ export function installGit(outer, { renderChats }) {
   // The command registry: each step as a palette row for the focused chat's folder, off when the menu has it off.
   function commands(chatAt) {
     const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
-      return action === 'pull' ? st.behind > 0 && !st.ahead : action === 'view' ? !!st.pr?.url : !menuItems(st).find(i => i.action === action)?.disabled; } }];
+      return action === 'view' ? !!st.pr?.url : !menuItems(st).find(i => i.action === action)?.disabled; } }];
     outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: Pull', 'pull'), row('Git: Open PR', 'pr'), row('Git: View PR', 'view')]);
   }
 

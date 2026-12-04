@@ -11,7 +11,7 @@ import path from 'node:path';
 import { quickAction, menuItems } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
 const ST = (o = {}) => ({ branch: 'feat', isDefault: false, files: [], upstream: 'origin/feat', ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', gh: 'ok', pr: null, ...o });
 const one = [{ path: 'a.txt' }];
@@ -41,13 +41,14 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
 
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one, ahead: 1, upstream: 'origin/feat' }), { commit: 'on', push: 'on', pr: 'Push the branch first.' });
-  assert.deepEqual(m({}), { commit: 'No changes to commit.', push: 'Nothing to push.', pr: 'on' });
+  assert.deepEqual(m({ files: one, ahead: 1, upstream: 'origin/feat' }), { commit: 'on', push: 'on', pull: 'on', pr: 'Push the branch first.' });
+  assert.deepEqual(m({}), { commit: 'No changes to commit.', push: 'Nothing to push.', pull: 'on', pr: 'on' });
   assert.match(m({ behind: 1 }).push, /behind/);
   assert.match(m({ gh: 'signed-out' }).pr, /gh auth login/);
   assert.match(m({ isDefault: true }).pr, /default branch/);
   assert.match(m({ pr: { state: 'open' } }).pr, /already has an open PR/);
   assert.match(m({ branch: null }).commit, /Detached/);
+  assert.match(m({ upstream: null }).pull, /no upstream/);
 });
 
 test('Git actions: porcelain v2 parse keeps renames whole and spaces in names', () => {
@@ -81,7 +82,8 @@ esac
   await chmod(path.join(bin, 'gh'), 0o755);
   const id = randomUUID();
   const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo } });
-  return { top, repo, bare, bin, id, git, g, ghLog: async () => (await readFile(path.join(top, 'gh.log'), 'utf8').catch(() => '')) };
+  const root = g(repo, 'rev-parse', '--show-toplevel').trim(); // the folder the card shows and every action names
+  return { top, repo, root, bare, bin, id, git, g, ghLog: async () => (await readFile(path.join(top, 'gh.log'), 'utf8').catch(() => '')) };
 }
 
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
@@ -94,30 +96,33 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   assert.equal(st.status, 200); assert.equal(st.branch, 'main'); assert.equal(st.isDefault, true); assert.equal(st.defaultBranch, 'main');
   assert.deepEqual(st.files.map(f => f.path).sort(), ['a.txt', 'b.txt']);
   // The default branch needs the person's yes; nothing changes without it.
-  let r = await git.act(id, { action: 'commit', branch: 'main', message: 'add a', files: ['a.txt'] });
+  let r = await git.act(id, { root: s.root, action: 'commit', branch: 'main', message: 'add a', files: ['a.txt'] });
   assert.equal(r.status, 409); assert.equal(r.error, 'default-branch');
   // The card showed another branch: nothing changes.
-  r = await git.act(id, { action: 'commit', branch: 'feat', message: 'add a', files: ['a.txt'], confirmDefault: true });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'add a', files: ['a.txt'], confirmDefault: true });
   assert.equal(r.error, 'branch-moved'); assert.equal(g(repo, 'rev-list', '--count', 'HEAD').trim(), '1');
   // A path the status did not list is refused.
-  r = await git.act(id, { action: 'commit', branch: 'main', message: 'x', files: ['../etc/passwd'], confirmDefault: true });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'main', message: 'x', files: ['../etc/passwd'], confirmDefault: true });
   assert.equal(r.error, 'file-not-changed');
+  // The card showed another folder: nothing changes.
+  r = await git.act(id, { root: path.join(s.top, 'elsewhere'), action: 'commit', branch: 'main', message: 'x', files: ['a.txt'], confirmDefault: true });
+  assert.equal(r.error, 'folder-moved'); assert.equal(g(repo, 'rev-list', '--count', 'HEAD').trim(), '1');
   // Commit on a new branch: only a.txt goes in; b.txt stays untracked, and a staged c.txt stays staged and out.
   await writeFile(path.join(repo, 'c.txt'), 'c\n'); g(repo, 'add', 'c.txt');
-  r = await git.act(id, { action: 'commit', branch: 'main', message: 'add a', files: ['a.txt'], newBranch: 'feat' });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'main', message: 'add a', files: ['a.txt'], newBranch: 'feat' });
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['branch', 'commit']);
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
   assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'HEAD').trim(), 'add a\n\na.txt');
   assert.match(g(repo, 'status', '--porcelain'), /^A {2}c\.txt$/m); assert.match(g(repo, 'status', '--porcelain'), /^\?\? b\.txt$/m);
-  r = await git.act(id, { action: 'commit', branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'feat' });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'feat' });
   assert.equal(r.error, 'branch-exists');
-  r = await git.act(id, { action: 'commit', branch: 'feat', message: 'x', files: ['b.txt'], newBranch: '-bad' });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'x', files: ['b.txt'], newBranch: '-bad' });
   assert.equal(r.error, 'bad-branch');
-  r = await git.act(id, { action: 'commit', branch: 'feat', message: '  ', files: ['b.txt'] });
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: '  ', files: ['b.txt'] });
   assert.equal(r.error, 'bad-message');
   // Detached HEAD refuses.
   g(repo, 'stash', '-q', '-u'); g(repo, 'checkout', '-q', '--detach');
-  r = await git.act(id, { action: 'push', branch: 'feat' });
+  r = await git.act(id, { root: s.root, action: 'push', branch: 'feat' });
   assert.equal(r.error, 'detached');
 });
 
@@ -127,7 +132,7 @@ test('Git actions: a failing hook stops the commit and its output comes back', a
   await writeFile(path.join(s.repo, '.git/hooks/pre-commit'), '#!/bin/sh\necho "lint says no" >&2\nexit 1\n'); await chmod(path.join(s.repo, '.git/hooks/pre-commit'), 0o755);
   s.g(s.repo, 'switch', '-q', '-c', 'feat');
   await writeFile(path.join(s.repo, 'a.txt'), 'a\n');
-  const r = await s.git.act(s.id, { action: 'commit', branch: 'feat', message: 'a', files: ['a.txt'] });
+  const r = await s.git.act(s.id, { root: s.root, action: 'commit', branch: 'feat', message: 'a', files: ['a.txt'] });
   assert.equal(r.status, 409); assert.equal(r.error, 'step-failed'); assert.equal(r.step, 'commit'); assert.match(r.output, /lint says no/);
   assert.equal(s.g(s.repo, 'rev-list', '--count', 'HEAD').trim(), '1');
 });
@@ -143,18 +148,18 @@ test('Git actions: commit, push and open PR in one go; the open PR is reused, un
   assert.equal(quickAction(st).action, 'commit_push_pr');
   // PR before a push: refused, nothing created.
   g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'local');
-  let r = await git.act(id, { action: 'pr', branch: 'feat' });
+  let r = await git.act(id, { root: s.root, action: 'pr', branch: 'feat' });
   assert.equal(r.error, 'unpushed'); assert.doesNotMatch(await s.ghLog(), /pr create/);
   await writeFile(path.join(repo, 'b.txt'), 'b\n');
-  r = await git.act(id, { action: 'commit_push_pr', branch: 'feat', message: 'add b', files: ['b.txt'] });
+  r = await git.act(id, { root: s.root, action: 'commit_push_pr', branch: 'feat', message: 'add b', files: ['b.txt'] });
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'push', 'pr']);
   assert.equal(r.pr.number, 7); assert.equal(r.pr.url, 'https://github.com/example/repo/pull/7');
   assert.equal(g(bare, 'rev-parse', 'refs/heads/feat').trim(), g(repo, 'rev-parse', 'HEAD').trim());
   assert.equal(g(repo, 'rev-parse', '--abbrev-ref', '@{u}').trim(), 'origin/feat');
-  assert.match(await s.ghLog(), /^pr create --head feat --base main --fill$/m);
+  assert.match(await s.ghLog(), /^pr create --repo example\/repo --head feat --base main --fill$/m);
   // Now the button shows the PR, and a second open reuses it.
   st = await git.status(id); assert.equal(quickAction(st).label, 'View PR');
-  r = await git.act(id, { action: 'pr', branch: 'feat' });
+  r = await git.act(id, { root: s.root, action: 'pr', branch: 'feat' });
   assert.equal(r.reused, true); assert.equal((await s.ghLog()).match(/pr create/g).length, 1);
   // Behind its upstream: Pull fast-forwards.
   const other = path.join(s.top, 'other'); g(s.top, 'clone', '-q', '-b', 'feat', bare, other);
@@ -162,7 +167,7 @@ test('Git actions: commit, push and open PR in one go; the open PR is reused, un
   await writeFile(path.join(other, 'c.txt'), 'c\n'); g(other, 'add', '.'); g(other, 'commit', '-qm', 'c'); g(other, 'push', '-q');
   g(repo, 'fetch', '-q');
   st = await git.status(id); assert.equal(st.behind, 1); assert.equal(quickAction(st).action, 'pull');
-  r = await git.act(id, { action: 'pull', branch: 'feat' });
+  r = await git.act(id, { root: s.root, action: 'pull', branch: 'feat' });
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.status === 200 && (await git.status(id)).behind, 0);
 });
 
@@ -176,7 +181,48 @@ test('Git actions: no gh, or gh signed out, says so and opens no PR', async (t) 
   await rm(path.join(s.bin, 'gh'));
   process.env.PATH = s.bin + path.delimiter + '/usr/bin' + path.delimiter + '/bin'; // git, no gh
   const st = await s.git.status(s.id);
-  if (st.gh !== 'missing') t.skip('a real gh is on /usr/bin here'); else assert.equal(menuItems(st)[2].disabled, true);
+  if (st.gh !== 'missing') t.skip('a real gh is on /usr/bin here'); else assert.equal(menuItems(st).find(i => i.action === 'pr').disabled, true);
+});
+
+test('Git actions: a picked name is never a pattern, a refused commit keeps the staging, reads run no filter, a package folder commits its repo path, a push onto the remote default asks', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s;
+  g(repo, 'switch', '-q', '-c', 'feat');
+  // notes[1].txt picked, notes1.txt not: as a pattern the brackets would match notes1.txt too.
+  await writeFile(path.join(repo, 'notes[1].txt'), 'x\n'); await writeFile(path.join(repo, 'notes1.txt'), 'y\n');
+  let r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'n', files: ['notes[1].txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'notes[1].txt');
+  assert.match(g(repo, 'status', '--porcelain'), /^\?\? notes1\.txt$/m);
+  // A refused commit: the half-staged file keeps its staged copy, and the new file is not left in the index.
+  await writeFile(path.join(repo, 'base.txt'), 'staged\n'); g(repo, 'add', 'base.txt'); await writeFile(path.join(repo, 'base.txt'), 'working\n');
+  await writeFile(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\nexit 1\n'); await chmod(path.join(repo, '.git/hooks/pre-commit'), 0o755);
+  r = await git.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'b', files: ['base.txt', 'notes1.txt'] });
+  assert.equal(r.error, 'step-failed');
+  assert.equal(g(repo, 'show', ':base.txt'), 'staged\n'); assert.match(g(repo, 'status', '--porcelain'), /^\?\? notes1\.txt$/m);
+  await rm(path.join(repo, '.git/hooks/pre-commit')); g(repo, 'reset', '-q'); g(repo, 'checkout', '-q', '--', 'base.txt');
+  // A content filter on a file whose stat changed: the status read must not run it.
+  const mark = path.join(s.top, 'filter-ran');
+  g(repo, 'config', 'filter.mark.clean', `sh -c 'touch "${mark}"; cat'`); await writeFile(path.join(repo, '.gitattributes'), 'f.txt filter=mark\n');
+  await writeFile(path.join(repo, 'f.txt'), 'f\n'); g(repo, 'add', '.gitattributes', 'f.txt'); g(repo, 'commit', '-qm', 'f'); await rm(mark, { force: true });
+  const later = new Date(Date.now() + 5000); await import('node:fs/promises').then(fs => fs.utimes(path.join(repo, 'f.txt'), later, later));
+  assert.equal((await git.status(id)).status, 200);
+  await assert.rejects(readFile(mark), { code: 'ENOENT' }, 'the status read ran the clean filter');
+  // A chat linked to a package folder: the card lists the repository path, and the commit takes it.
+  await mkdir(path.join(repo, 'pkg')); await writeFile(path.join(repo, 'pkg', 'x.txt'), 'x\n');
+  const pkg = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => path.join(repo, 'pkg') } });
+  const ps = await pkg.status(id); assert.equal(ps.root, s.root); assert.ok(ps.files.some(f => f.path === 'pkg/x.txt'), JSON.stringify(ps.files));
+  r = await pkg.act(id, { root: s.root, action: 'commit', branch: 'feat', message: 'pkg', files: ['pkg/x.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'pkg/x.txt');
+  // A branch tracking the remote's default (main): the remote says main is its default, so the push asks; nothing is pushed.
+  const before = g(s.bare, 'rev-parse', 'refs/heads/main').trim();
+  g(repo, 'switch', '-q', '-c', 'work', '--track', 'origin/main'); await writeFile(path.join(repo, 'w.txt'), 'w\n'); g(repo, 'add', 'w.txt'); g(repo, 'commit', '-qm', 'w');
+  r = await git.act(id, { root: s.root, action: 'push', branch: 'work' });
+  assert.equal(r.error, 'default-branch'); assert.equal(r.target, 'main'); assert.equal(r.known, true);
+  assert.equal(g(s.bare, 'rev-parse', 'refs/heads/main').trim(), before);
+  r = await git.act(id, { root: s.root, action: 'push', branch: 'work', confirmDefault: true });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(s.bare, 'rev-parse', 'refs/heads/main').trim(), g(repo, 'rev-parse', 'HEAD').trim());
+  assert.equal(g(s.bare, 'branch', '--list', 'work').trim(), '');
 });
 
 // The card in the desktop window, on the real daemon: the rows follow the folder's status, and an unticked file stays out.
@@ -205,8 +251,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await versionSeen(profile);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  t.after(async () => { await closeApp(app); await rm(path.dirname(profile), { recursive: true, force: true }); });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(2000, 900));
