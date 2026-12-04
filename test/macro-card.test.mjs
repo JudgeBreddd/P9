@@ -298,6 +298,19 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(360, 500)); // the desktop's 720 px floor; a phone has none
   for (const w of [390, 900, 1100, 1300, 1500, 1600]) { await sizeTo(app, w, 800); await settle(page, w); await frames(); await clear(w + ' px'); }
   if (!process.env.GITHUB_ACTIONS) { await sizeTo(app, 390, 800); await settle(page, 390); await frames(); await shot('macro-card-phone-clear'); }
+  // #756 r2 #3: a repaint clears the pane's room for the card; it must be back before the scroll is restored, or a reader at
+  // the bottom ends up the room's height short of the newest reply.
+  await sizeTo(app, 390, 800); await settle(page, 390); await frames();
+  const cid = await narrow.evaluate(c => c.closest('.pane').dataset.id);
+  await page.evaluate(id => { const ev = []; for (let i = 0; i < 60; i++) ev.push(i % 2 ? { t: 'agent', text: `reply ${i}.` } : { t: 'user', text: `msg ${i}.` });
+    window.__r3 = ev; window.__sprint.set(id, { events: ev }); }, cid);
+  await frames();
+  const gapAfter = async (text) => { await narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }); });
+    await page.evaluate(([id, text]) => { window.__r3.push({ t: 'agent', text }); window.__sprint.set(id, { events: window.__r3 }); }, [cid, text]);
+    return narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); return { gap: Math.round(h.scrollHeight - h.scrollTop - h.clientHeight), pad: getComputedStyle(h.querySelector('.col')).paddingTop }; }); };
+  const g = await gapAfter('The newest reply.');
+  console.log('#756 r2 #3 ' + JSON.stringify(g));
+  assert.ok(g.pad !== '0px' && g.gap <= 2, `a reader at the bottom is left short of the newest reply ${JSON.stringify(g)}`);
   assert.deepEqual(errors, []);
 });
 
