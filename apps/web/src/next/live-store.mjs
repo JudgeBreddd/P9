@@ -109,8 +109,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const take = ev => {
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     // A chat moved in from another P9 comes as its whole old history (its 'created' named the old project), then 'moved-in':
-    // the chat is the destination's row from the list, stopped and in no project, its transcript read the normal way.
-    if (ev.type === 'moved-in') { movedIn(ev.conversation); return; }
+    // the chat is the destination's row from the list, stopped and in no project, its transcript read the normal way. It also
+    // applies as any event (stopped, its notice), so a list read that fails leaves it stopped, its project the old name until the next.
+    if (ev.type === 'moved-in') movedIn(ev.conversation);
     if (ev.type === 'created') { const d = ev.data ?? {}; if (!chats.has(ev.conversation)) chats.set(ev.conversation, { ...stubOf({ id: ev.conversation, ...d, created: ev.at }), loaded: true }); return; }
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);

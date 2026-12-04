@@ -118,7 +118,8 @@ test('live store: a chat moved in shows with its new project and state, its tran
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   list.push({ id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0 + 13000, state: 'stopped' });
   b.push(...old);
-  let s = await until(store, s => s.chats.find(c => c.id === M)?.state === 'stopped');
+  // The list's row replaces the stub (its 'created' named p1): in no project here.
+  let s = await until(store, s => s.chats.find(c => c.id === M)?.projectId === null);
   assert.deepEqual((({ projectId, projectName, loading }) => ({ projectId, projectName, loading }))(s.chats.find(c => c.id === M)), { projectId: null, projectName: 'No project', loading: false });
   assert.ok(store.selectChat(M));
   s = await until(store, s => s.chats.find(c => c.id === M).messages.some(m => m.text === 'carry this over'));
@@ -126,6 +127,19 @@ test('live store: a chat moved in shows with its new project and state, its tran
   assert.equal(m.state, 'stopped');
   assert.ok(m.messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice, from the history read');
   assert.ok(b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its history was read, not taken from the live events');
+});
+
+test('live store: a moved-in chat whose list read fails is still stopped, its old project kept until the next read', async (t) => {
+  const M = '44444444-4444-4444-8444-444444444444';
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  b.fail.add('list');
+  b.push(ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'x' }), ev(11, M, 'turn-end', { stopReason: 'end_turn' }), ev(12, M, 'moved-in', { from: 'laptop' }));
+  await b.polled(12);
+  await waitFor(() => b.calls.filter(([a]) => a === 'list').length >= 2, 'the list read after the move');
+  const m = store.getState().chats.find(c => c.id === M);
+  assert.deepEqual([m.state, m.projectId], ['stopped', 'p1']);
 });
 
 test('live store: an event that lands while a chat loads applies once, on top of its history', async (t) => {
