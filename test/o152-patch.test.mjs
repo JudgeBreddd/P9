@@ -81,3 +81,22 @@ test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the
   }, ['<div data-key="plan">Plan</div>' + row, row]);
   assert.deepEqual(kept, [true, 1, true], 'the × keeps focus and stays the same node');
 });
+
+// The macro card loads after the chat's first draw and is drawn first in the pane. Without a key, morph paired the pane's
+// children by position, so the chat's .hist node was patched into the header row (a reader's scroll and a test's read of the
+// chat landed on the header). The card's own opening tag, and the text pane() writes around it, are read from the shipped
+// source: whitespace there splits into one more text node when the card is drawn, which shifts the pairing again.
+test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s node', { timeout: 30000 }, async (t) => {
+  const card = /<aside class="pcard"[^>]*>/.exec(await readFile(path.join(root, 'apps/web/src/macro-card.mjs'), 'utf8'))[0].replace(/\$\{[^}]*\}/g, 'x');
+  const [, pre, post] = /chat">(\s*)\$\{\(sprintDoor\(\), macroCard\(s, bare\)\)\}(\s*)<div class="ptool">/.exec(await readFile(path.join(root, 'apps/web/src/chat-view.mjs'), 'utf8'));
+  const page = await open(t);
+  const chat = post + '<div class="ptool">Long chat</div>\n    <div class="hist">answer 300.</div>\n    <div class="bottom">box</div>';
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    window.setHTML(box, before);
+    const was = box.querySelector('.hist'), bottom = box.querySelector('.bottom');
+    window.setHTML(box, after);
+    return [box.querySelector('.hist') === was, was.className, was.textContent, box.querySelector('.bottom') === bottom];
+  }, [pre + chat, pre + card + 'Macros</aside>' + chat]);
+  assert.deepEqual(kept, [true, 'hist', 'answer 300.', true], 'the chat and its composer stay the same nodes under the card');
+});
