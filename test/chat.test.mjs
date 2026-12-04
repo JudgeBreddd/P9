@@ -1075,7 +1075,7 @@ test('Stop ends everything the session started, setsid children included, inside
   assert.ok(scope, 'the chat runs in its own scope');
   const ours = () => units().split('\n').filter((row) => / loaded active/.test(row)).map((row) => row.split(' ')[0])
     .filter((name) => !before.has(name) && name.startsWith(scope[1]));
-  assert.ok(ours().length > 0, 'the chat runs in its own scope');
+  assert.ok(ours().length > 0, 'systemd lists the chat scope as active');
   const began = Date.now();
   const stopped = await json(call(instance, `/chat/${id}/stop`, 'POST'));
   const took = Date.now() - began;
