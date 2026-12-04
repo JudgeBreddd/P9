@@ -317,7 +317,9 @@ test('O335: a history read that starts while a jump reads the head and list is n
   const marker = page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'marker-686' });
   await marker.first().waitFor({ timeout: 20000 });
   await page.waitForTimeout(1000);
-  assert.equal(await marker.count(), 1, 'the triggering page\'s reply was drawn ' + await marker.count() + ' times');
+  // Counted in the text, not by bubble: consecutive agent chunks join one bubble, so a replayed chunk shows twice inside it.
+  const drawn = (await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent').allTextContents()).join('\n').split('marker-686').length - 1;
+  assert.equal(drawn, 1, 'the triggering page\'s reply was drawn ' + drawn + ' times');
   const polls = (await app.evaluate(() => globalThis.o335.polls)).slice(from);
   assert.ok(polls.length >= 2 && polls[0].n > 0, 'no page and poll after it: ' + JSON.stringify(polls));
   for (let i = 1; i < polls.length; i += 1) assert.equal(polls[i].after, polls[i - 1].cursor, 'a live poll did not start at the last page\'s cursor: ' + JSON.stringify(polls));
