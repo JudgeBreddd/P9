@@ -161,7 +161,7 @@
     {
       "path": "apps/web/src/components/ui/model-menu.tsx",
       "source": "p9/composed/model-menu",
-      "sha256": "72e1318f5111b95d86bcdac0dd88b3187f93145521df83b5e5589e297dc6fb40"
+      "sha256": "c4897e66e431c39349b9d3b56171122ed564a5731fb65351b85db3c8e4c24c54"
     },
     {
       "path": "apps/web/src/components/ui/project-switcher.tsx",

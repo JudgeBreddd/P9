@@ -146,13 +146,15 @@ export function ModelMenu({
   const [showMore, setShowMore] = React.useState(false)
   const [permOpen, setPermOpen] = React.useState(false)
 
-  const currentModel = models.find((m) => m.id === config.modelId) ?? models[0]
-  const currentEffort = efforts.find((e) => e.value === config.effort) ?? efforts[Math.min(2, efforts.length - 1)]
+  // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
+  const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : models[0])
+  const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : efforts[Math.min(2, efforts.length - 1)])
   const currentPerm = PERMISSIONS.find((p) => p.value === config.permission) ?? PERMISSIONS[1]
   const PermIcon = currentPerm.icon
 
-  // Nothing starred yet: the rail opens on the chat's own agent, not an empty Favorites list.
-  const rail = railFilter === "favorites" && !models.some((m) => m.favorite) && config.agentId ? config.agentId : railFilter
+  // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
+  const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite
     return m.agentId === rail

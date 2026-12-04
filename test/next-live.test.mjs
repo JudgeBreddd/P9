@@ -652,6 +652,58 @@ test('live store: the model menu shows the agent\'s live models and effort, and 
   assert.deepEqual(store.getState().models.map(m => m.favorite), [true]);
 });
 
+test('live store: the model menu reads every agent\'s list, keeps a profile chat on its model, and a pick survives a slow history', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
+  const F = 'chat-f', D = 'chat-d', E = 'chat-e';
+  const list = [
+    { id: F, provider: 'claude', title: 'Slow one', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: D, provider: 'third', title: 'Third agent', folder: '/w', created: T0, used: T0 + 5000, state: 'idle' },
+    { id: E, provider: 'claude', title: 'Profile chat', folder: '/w', created: T0, used: T0 + 4000, state: 'idle', profile: { id: 'pr1', name: 'Lab', model: 'lab-1' } },
+  ];
+  const lists = () => ({ claude: { state: 'ok', at: 1, model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] },
+    third: { state: 'ok', at: 1, model: { current: 'tone', options: o('tone', 'ttwo') }, pickers: [] } });
+  // The chat was on deep, then moved to quick; its history is held while a pick is made.
+  const history = [ev(1, F, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }),
+    ev(2, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }), ev(3, F, 'user', { text: 'Hi' })];
+  let release; const slow = new Promise(r => { release = r; });
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'third', name: 'Third' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === F && s.models.length === 2);
+  store.setModelConfig({ modelId: 'deep' });
+  release();
+  let s = await until(store, s => s.chats.find(c => c.id === F)?.messages.length);
+  assert.equal(s.modelMenu.note, 'Deep pending: it applies with your next message.', 'an old report in the history does not clear a pick made since');
+  // A setting the chat stops offering is dropped from the menu and from the send.
+  store.setModelConfig({ effort: 'low' });
+  b.push(ev(9, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 0);
+  assert.equal(await store.sendMessage(F, 'Go'), null);
+  assert.deepEqual([sends(b)[0].model, sends(b)[0].config], ['deep', undefined], 'the pick goes; the setting no longer offered does not');
+  // An agent outside Claude and Codex: its list from the list reply, picked before its first message; its current model is no pick.
+  store.selectChat(D);
+  s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third');
+  assert.deepEqual(s.models.map(m => m.id), ['tone', 'ttwo']);
+  store.setModelConfig({ modelId: 'tone' });
+  assert.equal(store.getState().modelMenu.note, '', 'picking the model it is on is no pick');
+  // A profile chat offers only its own model, by the profile's name; another agent's model is not taken.
+  store.selectChat(E);
+  s = await until(store, s => s.activeChatId === E);
+  assert.deepEqual([s.models.map(m => m.id), s.modelConfig.modelId, s.agents[0].name], [['lab-1'], 'lab-1', 'Lab']);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(store.getState().modelConfig.modelId, 'lab-1');
+});
+
+test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
+  const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const asked = [...new Set([...src.matchAll(/\b(?:call|liveCall)\([^)]{0,20}'([a-z][a-zA-Z]*)'/g)].map(m => m[1]))];
+  const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
+  assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
+  assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -667,7 +719,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] } } } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
@@ -874,6 +926,16 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const withFile = await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt' && c[1].text === 'see the log')[1]);
   assert.equal(withFile.text, 'see the log');
   assert.deepEqual(withFile.files.map(f => [f.name, atob(f.data)]), [['slow.txt', 'slow']], 'the text and the file go together');
+  // The rail picked on one chat does not empty another agent's menu; a model the agent no longer lists is named as it is.
+  await trigger.click();
+  await pop.getByRole('button', { name: 'Claude', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByText('Old chat', { exact: true }).first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'gone');
+  await trigger.click();
+  await pop.getByText('Fresh', { exact: true }).waitFor();
+  assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
 });
 
