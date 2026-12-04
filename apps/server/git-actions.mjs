@@ -18,8 +18,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // that reads exit 1 as an answer never mistakes a stopped process for it.
 function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
   return new Promise((resolve) => {
+    // The environment names each written out (an unset one is left out): every value is a constant or a path this file built.
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
-      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', ...env } },
+      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: env.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: env.GIT_NO_LAZY_FETCH,
+        GIT_ALLOW_PROTOCOL: env.GIT_ALLOW_PROTOCOL, GIT_DIR: env.GIT_DIR, GIT_COMMON_DIR: env.GIT_COMMON_DIR, GIT_WORK_TREE: env.GIT_WORK_TREE,
+        GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: env.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: env.GIT_INDEX_FILE,
+        GIT_EDITOR: env.GIT_EDITOR, GIT_LITERAL_PATHSPECS: env.GIT_LITERAL_PATHSPECS } },
     (err, stdout = '', stderr = '') => {
       const out = (String(stdout) + String(stderr)).slice(-LIMITS.output);
       resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });

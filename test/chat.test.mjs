@@ -922,7 +922,11 @@ test('every process the server starts gets childEnv(); only launchTree adds name
     // MC-15 shell-edits.mjs: its snapshot's private git folder; the values are paths it builds or constants, none read from the repo.
     GIT_NO_LAZY_FETCH: 'MC-15: a snapshot fetches no missing object', GIT_DIR: 'MC-15: the snapshot\'s private git folder',
     GIT_WORK_TREE: 'MC-15: the repo folder found from the chat\'s folder', GIT_OBJECT_DIRECTORY: 'O241: the snapshot\'s private object store', GIT_ALTERNATE_OBJECT_DIRECTORIES: 'O241: the repo\'s .git/objects, for diff only (reads)',
-    GIT_CONFIG_NOSYSTEM: 'MC-15: no system git config', GIT_CONFIG_GLOBAL: 'MC-15: no global git config (the null device)' };
+    GIT_CONFIG_NOSYSTEM: 'MC-15: no system git config', GIT_CONFIG_GLOBAL: 'MC-15: no global git config (the null device)',
+    // git-actions.mjs: the card's status read and commit; each value a constant or a path it builds.
+    GIT_ALLOW_PROTOCOL: 'Git actions: a read uses no transport (empty list)', GIT_COMMON_DIR: 'Git actions: the frozen config\'s repository folder',
+    GIT_INDEX_FILE: 'Git actions: commit builds its tree in its own index file', GIT_EDITOR: 'Git actions: a hook never opens an editor',
+    GIT_LITERAL_PATHSPECS: 'Git actions: a picked name is never a pattern' };
   const WITH = (list) => 'childEnv(process.env, process.platform, ' + list + ')';
   const TOOLS = { 'server.mjs': WITH('TOOL_NAMES'), 'update.mjs': WITH('names'), 'setup-routes.mjs': WITH('FETCH_NAMES') };
   const KNOWN = []; // [file, words in the start's line, what is wrong with it exactly]: open question, held to that shape
