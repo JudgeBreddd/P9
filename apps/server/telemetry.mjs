@@ -3,7 +3,8 @@
 // at start. telemetry.db holds only what the ledger can rebuild, so a damaged or out-of-date one is renamed aside (kept)
 // and rebuilt. Off the chat path: push() only projects an event and queues it; a worker thread writes, so a locked,
 // read-only, slow or corrupt file drops rows (counted) and never delays a chat or the ledger.
-// Privacy: project() is the gate. Rows hold ids, provider, model alias, a profile flag, stop reason, error code and tool kind; never prompt
+// Privacy: project() is the gate. Rows hold ids, provider, model alias, a profile flag and where a profile turn ran (account
+// pool and model id), stop reason, error code and tool kind; never prompt
 // text, file contents, paths or keys. The schema's CHECKs refuse anything else (telemetry.test's privacy check).
 // Resources (phase 3): CPU and peak memory per live turn from the chat's cgroup, a 60 s sample of the daemon and p9.slice,
 // coverage gaps and the watcher's own cost go to telemetry-samples.db, which nothing can rebuild: it is never rebuilt or
@@ -18,10 +19,10 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { AGENT_IDS } from './agents.mjs';
 
-export const SCHEMA = 3; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt (3: agy provider in CHECK)
+export const SCHEMA = 4; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
 // the whole history (usage-turns.mjs says 'rebuilding'); a start that finds 0 replays into it and then sets SCHEMA.
-export const DERIVER = 2; // bump when derive() changes what it writes, so rows say which rules made them (2: counted, profile, side_calls)
+export const DERIVER = 3; // bump when derive() changes what it writes, so rows say which rules made them
 export const SAMPLES_SCHEMA = 1; // PRAGMA user_version of telemetry-samples.db; another value is renamed aside, never rebuilt
 const GAP_MS = 180000; // samples further apart than this (sleep, restart, a stalled worker) leave a gap row
 
@@ -39,10 +40,12 @@ const ENDS = new Set(['turn-end', 'error', 'exited', 'interrupted']);
 const RELEVANT = new Set([...ENDS, 'user', 'update', 'config', 'created', 'approval', 'question', 'answered', 'deleted']);
 const UUID = /^[0-9a-f-]{36}$/;
 const ALIAS = /^[A-Za-z0-9._:[\]-]{1,64}$/;
+// A model id is a name or vendor/name (OpenRouter's form), never a path.
+const POOL = /^[a-z0-9-]{1,32}$/, POOL_MODEL = /^(?=.{1,128}$)[A-Za-z0-9._:-]+(\/[A-Za-z0-9._:-]+)?$/;
 const list = (values) => values.map((value) => "'" + value + "'").join(', ');
 
 export const COLUMNS = ['key', 'conversation', 'end_cursor', 'deriver', 'outcome', 'unprompted', 'steers', 'stop_reason', 'error_code',
-  'provider', 'model', 'model_source', 'profile', 'folder_id', 'turn_number', 'start_at', 'end_at', 'first_output_ms', 'total_ms', 'tool_count',
+  'provider', 'model', 'model_source', 'profile', 'pool', 'pool_model', 'folder_id', 'turn_number', 'start_at', 'end_at', 'first_output_ms', 'total_ms', 'tool_count',
   'tool_ms', 'approval_wait_ms', ...KINDS.map((kind) => 'tools_' + kind), 'usage', 'side_calls', ...USAGE.map(([, column]) => column),
   'cache_read_share', 'layers'];
 
@@ -62,6 +65,9 @@ CREATE TABLE IF NOT EXISTS turns (
   model TEXT CHECK (length(model) <= 64 AND model NOT GLOB '*[^][A-Za-z0-9._:-]*'),
   model_source TEXT NOT NULL CHECK (model_source IN ('set', 'carried', 'missing')),
   profile INTEGER NOT NULL CHECK (profile IN (0, 1)),
+  pool TEXT CHECK (length(pool) <= 32 AND pool NOT GLOB '*[^a-z0-9-]*'),
+  pool_model TEXT CHECK (length(pool_model) BETWEEN 1 AND 128 AND pool_model NOT GLOB '*[^A-Za-z0-9._:/-]*' AND pool_model NOT GLOB '/*'
+    AND pool_model NOT GLOB '*/' AND pool_model NOT GLOB '*/*/*'),
   folder_id TEXT CHECK (length(folder_id) = 16 AND folder_id NOT GLOB '*[^0-9a-f]*'),
   turn_number INTEGER NOT NULL,
   start_at INTEGER NOT NULL,
@@ -96,7 +102,7 @@ export function project(event) {
     case 'created': return { ...base, provider: AGENT_IDS.includes(data.provider) ? data.provider : null,
       // '' is the chat's default workspace: it gets an id of its own, so NULL means only "unknown".
       folder: typeof data.folder === 'string' ? createHash('sha256').update(data.folder).digest('hex').slice(0, 16) : null,
-      profile: Boolean(data.profile) }; // a provider profile's chat: another service, so its tokens get no Claude price (A3)
+      profile: Boolean(data.profile) }; // a provider profile's chat: another service, so its tokens get no Claude price
     case 'config': {
       const current = data.model?.current;
       return { ...base, model: typeof current !== 'string' ? null : ALIAS.test(current) ? current : 'other' };
@@ -122,8 +128,12 @@ export function project(event) {
       // sideCalls: counted is more than the reply's own usage, so the turn's counts include calls outside its main loop
       // (a compaction, a subagent, a side call), which may have run on another model than the chat's.
       const sideCalls = Boolean(counted) && COUNTED.some((field) => counted[field] !== (data.usage?.[field] ?? 0));
+      // origin: where a profile chat's turn ran, the account pool (provider-usage.mjs ACCOUNTS, null for any other address)
+      // and the model id the profile sent; the Cost view prices the turn by these, not by the profile as it is later.
+      const pool = typeof data.origin?.pool === 'string' && POOL.test(data.origin.pool) ? data.origin.pool : null;
+      const poolModel = typeof data.origin?.model === 'string' && POOL_MODEL.test(data.origin.model) ? data.origin.model : null;
       return { ...base, stop: data.stopReason == null ? null : STOPS.includes(data.stopReason) ? data.stopReason : 'other',
-        unprompted: data.unprompted === true, usage: usage && Object.values(usage).some((n) => n !== null) ? usage : null, sideCalls };
+        unprompted: data.unprompted === true, usage: usage && Object.values(usage).some((n) => n !== null) ? usage : null, sideCalls, pool, poolModel };
     }
     case 'error': {
       const message = String(data.message ?? '');
@@ -201,6 +211,7 @@ function close(chat, turn, event, outcome, end, unprompted = event.unprompted ==
     steers: turn.steers, stop_reason: event.type === 'turn-end' ? event.stop : null,
     error_code: event.type === 'error' ? event.code : event.type === 'exited' ? 'exited' : null,
     provider: chat.provider, model: turn.model, model_source: turn.set ? 'set' : turn.model === null ? 'missing' : 'carried', profile: chat.profile ? 1 : 0,
+    pool: event.type === 'turn-end' ? event.pool ?? null : null, pool_model: event.type === 'turn-end' ? event.poolModel ?? null : null,
     folder_id: chat.folder, turn_number: chat.turns, start_at: turn.start, end_at: end,
     first_output_ms: turn.output === null ? null : turn.output - turn.start, total_ms: end - turn.start,
     tool_count: turn.tools.size, tool_ms: toolMs, approval_wait_ms: waitMs, ...kinds,

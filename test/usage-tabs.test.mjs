@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
@@ -18,20 +19,27 @@ const HOUR = 3600000, DAY = 24 * HOUR;
 const id = (n) => n.repeat(8) + '-0000-4000-8000-' + n.repeat(12);
 const usage = (inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens) =>
   ({ stopReason: 'end_turn', usage: { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, totalTokens: inputTokens + outputTokens + cachedReadTokens + cachedWriteTokens } });
-const chat = (conversation, provider, model, at, turns) => [[conversation, 'created', { provider, title: 't', folder: '' }, at],
+const chat = (conversation, provider, model, at, turns, created = {}) => [[conversation, 'created', { provider, title: 't', folder: '', ...created }, at],
   [conversation, 'config', { model: { current: model, options: [{ value: model }] }, pickers: [] }, at + 1],
   ...turns.flatMap((end, i) => [[conversation, 'user', { text: 'x' }, at + 10 + i * 100], [conversation, 'turn-end', end, at + 50 + i * 100]])];
 // Hand-worked, opus at $4 / $20 / $0.20 / $8 per million (input, output, cache read, cache write), sonnet $2 / $10:
 // 7 days: opus 23,500 + 44,500 and the codex provider's 62,000 = 130,000 tokens over 3 turns in 2 chats; cost
 // (4,000 + 10,000 + 4,000 + 16,000 + 12,000 + 30,000 + 8,000) / 1e6 = $0.084, the codex turn no price; cache savings
 // (62,000 x 4 - 60,000 x 0.2 - 2,000 x 8) / 1e6 = $0.22. 30 days adds sonnet's 3,000 tokens and $0.014: 133,000, $0.098.
+// 90 days adds an OpenRouter profile chat: 1,000 input tokens at $3 per million ($0.003), and a :nitro turn with no price.
+const routed = (model) => ({ ...usage(1000, 0, 0, 0), origin: { pool: 'openrouter', model } });
 const seed = (now) => [
   ...chat(id('a'), 'claude', 'opus', now - 2 * HOUR, [usage(1000, 500, 20000, 2000), usage(3000, 1500, 40000, 0)]),
   ...chat(id('b'), 'codex', 'gpt-6.1-sol', now - 3 * DAY, [usage(10000, 2000, 50000, 0)]),
   ...chat(id('c'), 'claude', 'sonnet', now - 10 * DAY, [usage(2000, 1000, 0, 0)]),
+  ...chat(id('d'), 'claude', 'moonshot/kimi-k3', now - 40 * DAY, [routed('moonshot/kimi-k3'), routed('moonshot/kimi-k3:nitro')], { profile: true }),
 ];
+const priceList = JSON.stringify({ data: [{ id: 'moonshot/kimi-k3', pricing: { prompt: '0.000003', completion: '0.000015' } }] });
 
 test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telemetry.db, by range', { timeout: 180000 }, async (t) => {
+  const api = createServer((req, res) => { if (req.url === '/api/v1/models') res.writeHead(200, { 'content-type': 'application/json' }).end(priceList); else res.writeHead(404).end(); });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => { api.closeAllConnections(); api.close(); });
   const instance = await daemon(t, undefined, false, async (paths) => {
     const dir = path.join(paths.directory, 'ownership');
     await mkdir(dir, { mode: 0o700 });
@@ -39,7 +47,7 @@ test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telem
     const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
     for (const [conversation, type, data, at] of seed(Date.now())) insert.run(conversation, type, JSON.stringify(data), at);
     ledger.db.close();
-    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir] };
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir], env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } };
   });
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-usage-tabs-')), 'profile');
   await mkdir(profile); await versionSeen(profile);
@@ -94,6 +102,20 @@ test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telem
   await body.locator('[data-utab="tokens"]').click();
   await total.filter({ hasText: '133K' }).waitFor();
   await shot(body, 'usage-tokens-30d-by-day');
+
+  // 90 days reaches the OpenRouter profile chat: its row names the pool and is priced from OpenRouter's list; the :nitro
+  // turn says why it has none.
+  await body.locator('[data-utab="cost"]').click();
+  await body.locator('[data-uh-by="model"]').click();
+  await body.locator('[data-uh-days="90"]').click();
+  await body.getByText('routing variant').waitFor();
+  shown = await text();
+  for (const want of ['moonshot/kimi-k3 (profile · OpenRouter)', 'OpenRouter prices as of', '1 turn on an OpenRouter routing variant (such as :nitro or :floor) has no price'])
+    assert.ok(shown.includes(want), `Cost tab shows ${want}:\n${shown}`);
+  assert.match(await body.locator('.uh-table tbody tr', { hasText: /moonshot\/kimi-k3 \(/ }).innerText(), /<\$0\.01/, 'priced from the list');
+  await body.getByText('routing variant').scrollIntoViewIfNeeded();
+  await shot(body, 'usage-cost-90d-openrouter');
+  await body.locator('[data-uh-days="30"]').click();
 
   // Limits is the tab it was: the plan windows, unchanged.
   await body.locator('[data-utab="limits"]').click();
@@ -286,6 +308,20 @@ test('A3 (2): a missing count is a dash, never 0; a partial one is marked everyw
   assert.match(cost, /unknown 1 chat 100% <\$0\.01 1\/2 /, 'the unknown provider has its chat; the sub-cent cost is <$0.01, marked 1 of 2 priced');
   assert.match(cost, /Estimated cost <\$0\.01 1 of 2 turns Input <\$0\.01 1 of 2 turns/, 'each dollar total says its priced turns');
   assert.match(cost, /Input <\$0\.01 1\/2 Cache read/, 'and so does the legend');
+  assert.doesNotMatch(cost, /OpenRouter prices/, 'no OpenRouter row priced: no OpenRouter date');
+  const routed = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [priced, { ...priced, provider: 'p', profile: true, pool: 'openrouter' }] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(routed, /prices as of 2026-11-03 · OpenRouter prices as of 2026-12-01/, 'a priced OpenRouter profile row names the date of that list too');
+  // One model on OpenRouter and on another profile: two rows, the OpenRouter one named and priced, the other with no price.
+  const other = { ...priced, provider: 'p', model: 'm/x', profile: true, pool: null, priced: 0, usd: null, cost: null };
+  const both = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [{ ...other, pool: 'openrouter', priced: 1, usd: 0.5 }, other] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(both, / 1 m\/x \(profile · OpenRouter\) \$0\.50 /, 'the OpenRouter row, priced');
+  assert.match(both, / 2 m\/x \(profile\) no price /, 'the other profile\'s row, apart');
+  // A routing variant of a listed model is told apart from a model with no price.
+  const variant = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [{ ...other, model: 'm/x:nitro', pool: 'openrouter', variant: true }] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(variant, /2 turns on an OpenRouter routing variant \(such as :nitro or :floor\) have no price: OpenRouter lists a price only for the model itself\./);
   // A daemon from before from/to (the route as first merged): the chart runs from this desktop's start to the last row.
   const { from, to, ...older } = page;
   const old = historyHtml({ tab: 'tokens', days: 7, by: 'model', page: older }, esc, {});

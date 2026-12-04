@@ -121,7 +121,7 @@ async function fetchJson(fetchFn, url, key, signal) {
   let res;
   try {
     res = await fetchFn(url, {
-      headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+      headers: { ...(key && { Authorization: 'Bearer ' + key }), Accept: 'application/json' },
       signal: combined,
       redirect: 'error',
     });
@@ -146,6 +146,46 @@ async function readOllama(key, { fetchFn, base, signal }) {
 async function readOpenRouter(key, { fetchFn, base, signal, now }) {
   const keyBody = await fetchJson(fetchFn, (base || 'https://openrouter.ai') + '/api/v1/key', key, signal);
   return classifyOpenRouterKey(keyBody, now ? now() : Date.now());
+}
+
+// OpenRouter's public model list (GET /api/v1/models, no key) -> { model id: [input, output, cache read, cache write] } in
+// dollars per million tokens, the shape usage-turns.mjs prices with. A model with no cache price is charged its input price
+// for those tokens; one with no, a negative or a malformed price (a router that picks the model per call) is left out.
+export function parseOpenRouterPrices(body) {
+  const perMillion = (v) => ((typeof v === 'string' && v.trim()) || typeof v === 'number') && Number.isFinite(Number(v)) ? Math.round(Number(v) * 1e12) / 1e6 : NaN;
+  const out = {};
+  for (const m of Array.isArray(body?.data) ? body.data : []) {
+    const p = m?.pricing ?? {}, input = perMillion(p.prompt), output = perMillion(p.completion);
+    if (typeof m?.id !== 'string' || !(input >= 0) || !(output >= 0)) continue;
+    const read = perMillion(p.input_cache_read), write = perMillion(p.input_cache_write);
+    out[m.id] = [input, output, read >= 0 ? read : input, write >= 0 ? write : input];
+  }
+  return out;
+}
+
+// The OpenRouter price list for the Cost view, fetched only when asked (server.mjs asks only when a turn ran on OpenRouter).
+// A list is kept a day; an older one still answers at once while a new one is fetched behind it. A failed fetch keeps the
+// last list, and the next try waits ten minutes. prices(wait) resolves { asOf: the local date fetched, prices } or null;
+// with no list yet it waits up to wait ms for the fetch, so a slow OpenRouter never holds a Usage read longer than that.
+export function createOpenRouterPrices({ fetchFn = globalThis.fetch, base, now = Date.now, log = (line) => console.error(line) } = {}) {
+  let list = null, at = 0, tried = -Infinity, pending = null;
+  return (wait = 0) => {
+    const t = now();
+    if (!pending && !(list && t - at < 86400000) && t - tried >= 600000) {
+      tried = t;
+      pending = fetchJson(fetchFn, (base || 'https://openrouter.ai') + '/api/v1/models', null)
+        .then((body) => {
+          const prices = parseOpenRouterPrices(body);
+          if (Object.keys(prices).length) { list = { asOf: new Date(t).toLocaleDateString('sv'), prices }; at = t; }
+          else log('openrouter prices: bad response');
+          return list;
+        }, (err) => { log('openrouter prices: ' + categorizeError(err)); return list; })
+        .finally(() => { pending = null; });
+    }
+    if (list || !pending || !(wait > 0)) return Promise.resolve(list);
+    let timer;
+    return Promise.race([pending, new Promise((resolve) => { timer = setTimeout(resolve, wait, null); })]).finally(() => clearTimeout(timer));
+  };
 }
 
 // One list of profile-backed accounts; every rollup and poll reads from here.

@@ -55,7 +55,7 @@ export function historyHtml(U, esc, names) {
 
   // Top: the total, and one line per provider (its chats, its share, its dollars).
   const providers = [...groupBy(rows, (row) => row.provider)].sort(([, a], [, b]) => (value(b) ?? -1) - (value(a) ?? -1));
-  const head = `<div class="uh-head"><div class="uh-total"><b data-uh-total>${shown(grand)}</b><span>${isCost ? `API estimate · prices as of ${esc(page.pricesAsOf)}` : `${plural(turns, 'turn')} · ${plural(chats, 'chat')}`}</span></div>`
+  const head = `<div class="uh-head"><div class="uh-total"><b data-uh-total>${shown(grand)}</b><span>${isCost ? `API estimate · prices as of ${esc(page.pricesAsOf)}${page.openRouterPricesAsOf && rows.some((row) => row.pool === 'openrouter' && row.priced) ? ` · OpenRouter prices as of ${esc(page.openRouterPricesAsOf)}` : ''}` : `${plural(turns, 'turn')} · ${plural(chats, 'chat')}`}</span></div>`
     + `<ul class="uh-provs">${providers.map(([provider, list]) => `<li><span class="dot" data-agent="${esc(provider)}"></span><b>${name(provider)}</b><span>${plural(page.chats?.[provider] ?? 0, 'chat')}</span><span>${share(value(list))}</span><span>${fig(list)}</span></li>`).join('')}</ul></div>`;
 
   // The daily chart: a column a day, stacked by provider.
@@ -80,20 +80,22 @@ export function historyHtml(U, esc, names) {
     + `<ul class="uh-legend">${parts.map(([type, label, v]) => `<li><i data-type="${type}"></i>${label} <b>${shown(v)}${mark(rows, isCost ? 'usd' : type)}</b></li>`).join('')}</ul>` : '';
 
   // Breakdown by model or day, largest first; a group with no price sorts last on the Cost tab.
-  const groups = [...groupBy(rows, U.by === 'day' ? (row) => row.day : (row) => `${row.provider}\u0000${row.model}\u0000${row.profile}`)]
+  const groups = [...groupBy(rows, U.by === 'day' ? (row) => row.day : (row) => `${row.provider}\u0000${row.model}\u0000${row.profile}\u0000${row.pool}`)]
     .map(([, list]) => ({ list, v: value(list), t: count(list, 'total') }))
     .sort((a, b) => (U.by === 'day' ? (a.list[0].day < b.list[0].day ? 1 : -1) : (b.v ?? -1) - (a.v ?? -1) || (b.t ?? -1) - (a.t ?? -1)));
   const label = ({ list: [row] }) => (U.by === 'day' ? esc(row.day)
-    : `<span class="dot" data-agent="${esc(row.provider)}"></span>${esc(row.model ?? 'unknown model')}${row.profile ? ' <span class="muted">(profile)</span>' : ''}`);
+    : `<span class="dot" data-agent="${esc(row.provider)}"></span>${esc(row.model ?? 'unknown model')}${row.profile ? ` <span class="muted">(profile${row.pool ? ' · ' + esc(row.pool === 'openrouter' ? 'OpenRouter' : row.pool) : ''})</span>` : ''}`);
   const by = `<div class="uh-by"><h4 class="uh-h">Breakdown</h4><div role="group" aria-label="Breakdown by">${[['model', 'Model'], ['day', 'Day']].map(([id, text]) => `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-uh-by="${id}" aria-pressed="${U.by === id}">${text}</button>`).join('')}</div></div>`
     + `<table class="uh-table"><thead><tr><th>#</th><th>${U.by === 'day' ? 'Day' : 'Model'}</th><th>Cost</th><th>Share of ${isCost ? 'priced cost' : 'reported tokens'}</th><th>Tokens</th></tr></thead><tbody>${groups.map((g, i) => `<tr><td>${i + 1}</td><td>${label(g)}</td><td>${dollars(cost(g.list))}${mark(g.list, 'usd')}</td><td>${share(g.v)}</td><td>${g.t == null ? '—' : tokens(g.t)}${mark(g.list, 'total')}</td></tr>`).join('')}</tbody></table>`;
 
   // What the figures cover.
   const counted = sum(rows, (row) => row.known?.total), priced = sum(rows, (row) => row.priced), estimated = sum(rows, (row) => row.estimated);
+  const variants = sum(rows, (row) => (row.variant ? row.turns : 0));
   const notes = [counted < turns && `${counted.toLocaleString()} of ${plural(turns, 'turn')} reported a token total.`,
-    isCost && `${priced.toLocaleString()} of ${plural(turns, 'turn')} have a price. Turns on a model with no price, in a profile chat, or missing a count are left out.`,
+    isCost && `${priced.toLocaleString()} of ${plural(turns, 'turn')} have a price. Turns on a model with no price, in a profile chat not on OpenRouter, or missing a count are left out.`,
     (partOf(rows, 'total') || partOf(rows, 'usd') || TYPES.some(([type]) => partOf(rows, type))) && `A figure with "k/N" or "k of N turns" beside it counts only k of its N turns; — means none reported it. Shares are of the ${isCost ? 'priced cost' : 'reported tokens'}.`,
-    isCost && estimated && `${plural(estimated, 'priced turn')} include work outside the main reply (compactions, subagents), priced at the chat's model.`]
+    isCost && estimated && `${plural(estimated, 'priced turn')} include work outside the main reply (compactions, subagents), priced at the chat's model.`,
+    isCost && variants && `${plural(variants, 'turn')} on an OpenRouter routing variant (such as :nitro or :floor) ${variants === 1 ? 'has' : 'have'} no price: OpenRouter lists a price only for the model itself.`]
     .filter(Boolean).map((line) => `<p class="sm muted">${line}</p>`).join('');
   return range + head + chart + totals + bar + by + notes;
 }
