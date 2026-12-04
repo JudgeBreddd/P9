@@ -4,10 +4,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import net from 'node:net';
-import { daemon, remoteDaemon, http } from './helpers.mjs';
+import { daemon, remoteDaemon, http, closeApp, stopChild } from './helpers.mjs';
 
 test('startDaemon passes this file\'s per-file TMPDIR through, so the daemon\'s temp files land where the run empties them', { skip: process.platform !== 'linux' && 'reads /proc/<pid>/environ', timeout: 60000 }, async (t) => {
   const instance = await daemon(t);
@@ -45,4 +46,41 @@ test('remoteDaemon retries on EADDRINUSE when the port freePort picked was taken
   const server = await remoteDaemon(t, { port: taken });
   assert.notEqual(server.port, taken, 'the first attempt lost the port to the blocker; the retry bound a fresh one');
   assert.equal((await server.desk('/health')).status, 200, 'the retried daemon answers on its socket');
+});
+
+test('remoteDaemon keeps a setup error that merely mentions EADDRINUSE; only the daemon\'s own start marker is retried', { timeout: 60000 }, async (t) => {
+  let calls = 0;
+  await assert.rejects(remoteDaemon(t, { setup: () => { calls += 1; throw new Error('EADDRINUSE named in an unrelated setup step'); } }),
+    /EADDRINUSE named in an unrelated setup step/);
+  assert.equal(calls, 1, 'the setup ran once; its error was kept, not retried as a lost port');
+});
+
+test('a beforeStop callback that throws skips nothing: the later callbacks run and the daemon still stops', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t);
+  instance.beforeStop(() => { throw new Error('a cleanup callback that throws'); });
+  let ran = false;
+  instance.beforeStop(() => { ran = true; });
+  // Registered after the daemon's own hook, so by the time this runs the throwing callback has been survived.
+  t.after(() => {
+    assert.equal(ran, true, 'the callback registered after the throwing one still ran');
+    assert.ok(instance.child.exitCode !== null || instance.child.signalCode !== null, 'the daemon stopped anyway');
+  });
+});
+
+test('closeApp waits for an app that only dies after SIGTERM, and for one that closed cleanly', { timeout: 30000 }, async (t) => {
+  // The close rejects at once (teardown must not fail the test with it) while the child — once its handler is up,
+  // which it says on stdout, so the signal cannot race the handler's registration — exits 700 ms after SIGTERM,
+  // and a teardown that only signals and moves on (kill() confirms nothing) returns while the app still runs.
+  const stubborn = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => setTimeout(() => process.exit(0), 700)); process.stdout.write("ready"); setInterval(() => {}, 60000);']);
+  await once(stubborn.stdout, 'data');
+  t.after(() => stopChild(stubborn).catch(() => {}));
+  const before = Date.now();
+  await closeApp({ process: () => stubborn, close: () => Promise.reject(new Error('close failed')) });
+  assert.ok(Date.now() - before >= 400, 'teardown waited for the exit, not the signal');
+  assert.ok(stubborn.exitCode !== null || stubborn.signalCode !== null, 'the app is gone before teardown returns');
+  // A close that resolves on its own still goes through the same door: the process is awaited, the timer cleared.
+  const quick = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000);']);
+  t.after(() => stopChild(quick).catch(() => {}));
+  await closeApp({ process: () => quick, close: () => Promise.resolve() });
+  assert.ok(quick.exitCode !== null || quick.signalCode !== null, 'a clean close still waits for the exit');
 });

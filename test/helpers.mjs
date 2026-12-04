@@ -58,6 +58,20 @@ export async function stopChild(child, ms = 10000, killMs = 5000) {
     exited.catch(() => {});
   }
 }
+// Ends a Playwright-launched Electron app bounded: close() has no limit of its own, so a hung close would hold the
+// test until its own timeout, and a rejecting close in a finally would replace the test's real failure — race it
+// against 15 s and clear that timer once it settles (it must not outlive a good close), then wait for the process to
+// actually be gone before the caller's cleanup runs: kill() only signals, and a profile removed or a daemon stopped
+// around a child still writing is the race this closes.
+export async function closeApp(app, ms = 15000) {
+  const proc = app.process();
+  let late;
+  try {
+    await Promise.race([Promise.resolve().then(() => app.close()).catch(() => {}),
+      new Promise((resolve) => { late = setTimeout(resolve, ms); })]);
+  } finally { clearTimeout(late); }
+  await stopChild(proc).catch(() => {});
+}
 export async function daemon(t, entry = 'apps/server/main.mjs', nested = false, setup) {
   const fixturePaths = await fixture();
   if (nested) {
@@ -119,7 +133,10 @@ async function startDaemon(t, entry, fixturePaths, extra) {
   // beforeStop and runs first. Each callback bounds itself (the existing ones do: http()'s timeout, openFirst's 15 s
   // race) and is best-effort, so a failed one cannot leave the daemon alive.
   const beforeStop = [];
-  t.after(async () => { for (const stop of beforeStop) await Promise.resolve(stop()).catch(() => {}); await stopChild(child); });
+  // Each callback is caught around its own await — a synchronous throw (Promise.resolve(stop()) called stop before
+  // any catch existed) used to skip the later callbacks — and the stop itself sits in a finally, so nothing above
+  // can leave the daemon alive.
+  t.after(async () => { try { for (const stop of beforeStop) { try { await stop(); } catch {} } } finally { await stopChild(child); } });
   await ready;
   const credentials = JSON.parse(await readFile(path.join(fixturePaths.state, 'desktop.json'), 'utf8'));
   return { ...fixturePaths, child, credentials, extra, beforeStop: (stop) => beforeStop.push(stop) };
@@ -166,7 +183,13 @@ export async function remoteDaemon(t, extra = {}) {
           ...(configured.args ?? []), ...(extra.args ?? [])] };
       });
       break;
-    } catch (error) { if (attempt >= 2 || !String(error).includes('EADDRINUSE')) throw error; }
+    } catch (error) {
+      // Retry only the daemon's own failed start on a taken port — the exact P9_START_FAILED_CODE EADDRINUSE marker
+      // on a daemon-exit rejection — never an error from this file's setup, or a timeout, that merely mentions the
+      // code in its diagnostic text.
+      const lostPort = /^Error: daemon-exit-/.test(String(error)) && String(error).includes('P9_START_FAILED_CODE EADDRINUSE');
+      if (attempt >= 2 || !lostPort) throw error;
+    }
   }
   const desk = async (route, method = 'GET', body) => {
     const result = await http({ socketPath: instance.credentials.socketPath, route, method,
