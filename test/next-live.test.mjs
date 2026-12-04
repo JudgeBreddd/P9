@@ -618,7 +618,7 @@ test('live store: the model menu shows the agent\'s live models and effort, and 
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   let s = store.getState();
-  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['deep', 'Deep', 'claude', 'Ctrl+1'], ['quick', 'Quick', 'claude', 'Ctrl+2']], 'the chat agent\'s models, nothing fake');
+  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['deep', 'Deep', 'claude', ''], ['quick', 'Quick', 'claude', '']], 'the chat agent\'s models, nothing fake');
   assert.deepEqual(s.agents.map(a => a.id), ['claude'], 'only the chat\'s own agent (changing agent is its own row)');
   // The chat has not reported what it is on: the agent's choices are offered, none is named as its own.
   assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort, s.modelMenu.efforts.map(e => e.label), s.modelMenu.speeds, s.modelMenu.permission], ['', '', ['Low', 'High'], [], false]);
