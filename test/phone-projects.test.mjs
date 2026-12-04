@@ -129,8 +129,10 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
   // O293 batch 5: the retry read is held; until it answers, the line still says unavailable (the 5 s timer deleted the
   // answer, so the line showed the older folder event meanwhile and a slow runner's check could land there).
-  let retried; await page.route(/\/chat\/[^/]+\/folder$/, (route) => { retried = route; }, { times: 1 });
-  await page.route(/\/chat\/[^/]+\/folder$/, (route) => route.abort(), { times: 1 }); // the newer route answers first
+  // Only original's reads: the phone's load may read another chat's folder first (same race as plainFolder, O339).
+  const originalFolder = (url) => url.pathname === '/chat/' + original + '/folder';
+  let retried; await page.route(originalFolder, (route) => { retried = route; }, { times: 1 });
+  await page.route(originalFolder, (route) => route.abort(), { times: 1 }); // the newer route answers first
   await page.locator(`[data-chat="${original}"]`).click();
   await page.locator('#events', { hasText: 'Folder unavailable' }).waitFor({ timeout: 15000 });
   await until(async () => !!retried, 'the retry read, held', 15000);
