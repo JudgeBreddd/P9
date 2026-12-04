@@ -690,7 +690,7 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
   assert.deepEqual([sends(b)[1].model, sends(b)[1].config], ['deep', undefined], 'no effort goes the chat was not given again');
   // An agent outside Claude and Codex: its list from the list reply, picked before its first message; its current model is no pick.
   store.selectChat(D);
-  s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third');
+  s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third' && s.chats.find(c => c.id === D).loading === false);
   assert.deepEqual(s.models.map(m => m.id), ['tone', 'ttwo']);
   // A chat that has not reported starts on the agent's default, not on what the list last reported: picking that one is a pick.
   store.setModelConfig({ modelId: 'tone' });

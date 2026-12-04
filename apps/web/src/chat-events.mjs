@@ -100,6 +100,8 @@ export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 // remove no chat (on.turn, on.lists, on.deleted), while the macro, mode, command, usage and queue hooks still run.
 // The user's own message: not one an agent or P9 sent (from), a note (info) or a command (the goal buttons). As chat.mjs list's said.
 const mine = d => !d.from && !d.info && !d.command;
+// A pick still waiting: one the chat's list offers that is not already what it is on.
+const offered = (l, v) => l.options.some(o => o.value === v && v !== l.current);
 export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
@@ -137,8 +139,8 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
       s.modelsAt = ev.at; if (!into && !s.profile) on.lists?.(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
       // A pick ends when the chat reports it as current, or reports it no longer offered (so it cannot come back later).
-      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current || !d.model.options.some(o => o.value === s.modelPick)) s.modelPick = null; }
-      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const k in s.pick ?? {}) { const p = d.pickers.find(x => x.id === k); if (!p || s.pick[k] === p.current || !p.options.some(o => o.value === s.pick[k])) delete s.pick[k]; } }
+      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (!offered(d.model, s.modelPick)) s.modelPick = null; }
+      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const k in s.pick) if (!d.pickers.some(p => p.id === k && offered(p, s.pick[k]))) delete s.pick[k]; }
       break;
     case 'update':
       // Claude Code also runs turns nobody prompted (the continuation after a compaction, a background task's report): no

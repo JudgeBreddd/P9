@@ -71,7 +71,7 @@ const $ = s => document.querySelector(s);
     
     get lastArt() { return lastArt; }, set lastArt(v) { lastArt = v; }, get lastCards() { return lastCards; }, set lastCards(v) { lastCards = v; },
     get lastCommands() { return lastCommands; }, lastModels, get takeLists() { return takeLists; }, get refreshDefaults() { return refreshDefaults; }, newLists, listsAt, listState, listDef, get isDefault() { return isDefault; },
-    pickerKind, get defaultModel() { return defaultModel; }, get profiles() { return profiles; }, get loadProfiles() { return loadProfiles; }, get loadStarts() { return loadStarts; }, get saveStarts() { return saveStarts; }, get defaultEffort() { return defaultEffort; },
+    pickerKind, get defaultModel() { return defaultModel; }, get profiles() { return profiles; }, loadProfiles, loadStarts, saveStarts, get defaultEffort() { return defaultEffort; },
     get claimFresh() { return claimFresh; }, get usedAgent() { return usedAgent; },
     get lastOverview() { return lastOverview; }, set lastOverview(v) { lastOverview = v; }, lastPickers,
     get leave() { return leave; }, get lifetime() { return lifetime; }, get live() { return live; }, get liveChat() { return liveChat; },
