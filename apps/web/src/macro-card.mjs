@@ -234,6 +234,7 @@ function macroCard(s, bare) {
 }
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
 // centered text column.
+const ROOM = new Map(); // chat id: the room its folded card last needed above the text
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
@@ -241,6 +242,8 @@ function placeSprints() {
   if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
     const sp = p.querySelector(':scope > .pcard'); if (!sp) continue;
+    // Hidden (another page shown), it measures 0: keep the room it had, so the text does not move when it shows again.
+    if (!p.getClientRects().length) { p.style.setProperty('--pc-room', ROOM.get(p.dataset.id) ?? '0px'); continue; }
     spObs.observe(p);
     const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
     let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
@@ -256,7 +259,8 @@ function placeSprints() {
     const open = sp.dataset.folded === 'false';
     // A folded card over the text column moves the column's start below it, so it never hides the chat's first lines.
     const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
-    p.style.setProperty('--pc-room', !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
+    ROOM.set(p.dataset.id, !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
+    p.style.setProperty('--pc-room', ROOM.get(p.dataset.id));
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }
