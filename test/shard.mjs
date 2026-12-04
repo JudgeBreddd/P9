@@ -1,6 +1,6 @@
 // CI's Tests job runs on several runners at once (0.1.8 F1): this prints the test files for one shard. Files go longest
-// first to the least loaded shard, by test/timings.json (seconds per file, summed from one CI run's log; a file not in it
-// counts 8 s). node test/shard.mjs <index> <count>. node scripts/refresh-timings.mjs rebuilds timings.json from a green main
+// first to the least loaded shard, by test/timings.json (seconds per file, its wall time in one CI run; a file not in it
+// counts 8 s). node test/shard.mjs <index> <count>. node scripts/refresh-timings.mjs rebuilds timings.json from a green Tests
 // run; quick's test/timings.test.mjs fails once more than 10 shard files have no time.
 // O208: a file that times the app runs alone, never beside other files: `node test/shard.mjs together|alone <files>` prints
 // the files of the list that run together, or the ones that each run alone after them (test.yaml). shell-bundle's warm usable
