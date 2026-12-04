@@ -391,8 +391,9 @@ test('a pinned worker keeps its group and lead in sight, in a closed project too
   await until(async () => (await shown()).length === 5, 'the owner opened the group');
   await togglePin('worker2');
   await until(async () => hide.isDisabled(), 'the pinned worker holds the group');
-  // Dispatched on the label: the browser gives a real click on a disabled button to no handler, so only this reaches the
-  // panel's own check (the case it guards is a click landing before the redraw disables the row).
+  // Dispatched on the label: the browser gives a real click on a disabled button to no handler, so only a dispatched event
+  // reaches the panel's own check while Hide is disabled. A click that lands before the redraw disables the row is not
+  // covered here.
   await hide.locator('.t').dispatchEvent('click'); await page.waitForTimeout(200);
   await togglePin('worker2');
   await until(async () => !(await hide.isDisabled()), 'unpinned again');

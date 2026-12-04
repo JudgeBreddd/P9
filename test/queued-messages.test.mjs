@@ -421,6 +421,19 @@ test('A2 step 5: the agent\'s goal shows above the box with its status, follows 
   const fit = await line().evaluate(el => { const r = el.getBoundingClientRect(), st = el.querySelector('.st').getBoundingClientRect(), cut = el.querySelector('.truncate');
     return { cut: cut.scrollWidth > cut.clientWidth, shown: st.width > 0 && st.left >= r.left && st.right <= r.right + 0.5 }; });
   assert.deepEqual(fit, { cut: true, shown: true }, 'the objective is cut and the status stays visible');
+  // O310 (owner, 2026-11-30): a cut goal opens in place on a click (it takes focus), the whole objective wrapped, and
+  // shuts when the focus leaves it. The hover title is not there on a phone. Tab reaches it too.
+  const obj = line().locator('.truncate');
+  const shape = () => line().evaluate(el => { const cut = el.querySelector('.truncate');
+    return { cut: cut.scrollWidth > cut.clientWidth, tall: el.getBoundingClientRect().height > 40 }; });
+  await obj.click();
+  await until(async () => !(await shape()).cut, 'the click opened the goal');
+  assert.deepEqual(await shape(), { cut: false, tall: true }, 'the open goal shows the whole objective, wrapped');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o310-goal-open ' + (await chat.pane.locator('.bottom').screenshot({ type: 'png' })).toString('base64'));
+  await chat.pane.locator('.composer textarea').click();
+  await until(async () => (await shape()).cut, 'leaving the goal shut it');
+  assert.deepEqual(await shape(), { cut: true, tall: false }, 'shut, the objective is cut again');
+  assert.equal(await obj.getAttribute('tabindex'), '0', 'the keyboard reaches the goal');
   await chat.send('goal null'); await until(async () => await ends() === 8 && await replies() === 3, 'the second clear sent and drawn');
   // Review round 2: the history is older than the list. A goal in it the list no longer gives (here written into the ledger
   // while the window is shut, as a clear landing between the page's two reads leaves it) is not drawn again.

@@ -456,7 +456,9 @@ details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overf
 .notice{font-size:12.5px;color:var(--muted-foreground);text-align:center;padding:4px}
 .working{display:flex;align-items:center;gap:8px;color:var(--muted-foreground);font-size:12.5px}
 .bottom .goal{display:flex;color:var(--muted-foreground);font-size:12.5px}
-.bottom .goal .truncate{min-width:0}
+.bottom .goal .truncate{min-width:0;cursor:pointer}
+/* A cut goal opens in place while it has focus (a click, a tap or Tab): the hover title is not there on a phone. */
+.bottom .goal:has(.truncate:focus){align-items:flex-start}.bottom .goal .truncate:focus{white-space:normal;overflow-wrap:anywhere}
 .bottom .goal .st{flex:none;white-space:pre}
 .bottom .goal button{flex:none;border:0;background:none;color:inherit;cursor:pointer;padding:0 2px;margin-left:6px;font:inherit;display:grid;place-items:center}
 .bottom .goal button:hover{color:var(--foreground)}
