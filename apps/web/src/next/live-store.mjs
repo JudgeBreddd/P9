@@ -217,7 +217,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     const go = async () => {
-      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
+      const body = async () => ({ id, text, ...(when && { when }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
+      const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
