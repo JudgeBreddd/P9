@@ -55,6 +55,7 @@ DUWOP.init(); shareLook(lifetime.signal);
 const $ = s => document.querySelector(s);
 
   // outer: mountShell's names that the modules split out of it (F9) read and set; getters and setters keep them live.
+  const lastCommands = {};
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
     get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; }, get cmds() { return cmds; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
@@ -135,7 +136,6 @@ const $ = s => document.querySelector(s);
 // O47: the model and picker lists are the daemon's (GET /chat's lists: what a running agent last reported there, read
 // fresh once per daemon run with no chat), so each P9 this window talks to has its own, and they outlive a restart.
 // The lists themselves, and which report wins, are model-lists.mjs's (shared with /next).
-const lastCommands = {};
 for (const a of Object.keys(modes)) for (const k of ['models', 'pickers']) try { localStorage.removeItem(`p9-${k}:` + a); } catch {} // 0.1.8's per-computer copy, which mixed this P9's lists with a remote's
 const takeLists = l => take(l, Object.keys(modes));
 // O131: "(Default)" marks what a new chat made here starts on: the user's Settings default (startDefaults) while the agent still
