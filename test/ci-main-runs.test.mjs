@@ -7,6 +7,7 @@ import path from 'node:path';
 import { root } from './helpers.mjs';
 
 const yaml = await readFile(path.join(root, '.github/workflows/test.yaml'), 'utf8');
+const checkQuick = await readFile(path.join(root, 'scripts/check-quick.mjs'), 'utf8');
 const lines = yaml.split('\n');
 const block = (name, indent) => {
   const at = lines.findIndex((line) => line === `${' '.repeat(indent)}${name}:`);
@@ -63,7 +64,10 @@ test('C3: every PR runs Tests (no paths filter), a draft runs only quick, and ma
   const quick = block('quick', 2).join('\n');
   // #574 r2: a run by hand naming files skips quick, so those tests start at once.
   assert.ok(quick.includes('if: ${{ !inputs.bare && !inputs.files }}'), quick);
-  assert.match(quick, /--test-reporter=\.\/test\/file-limit\.mjs --test-reporter-destination=stderr \$\(node test\/shard\.mjs quick\)/, quick);
+  // The quick job runs scripts/check-quick.mjs, which runs the quick shard with the file-limit reporter.
+  assert.ok(quick.includes('run: node scripts/check-quick.mjs'), quick);
+  assert.match(checkQuick, /\['test\/shard\.mjs', 'quick'\]/, 'check-quick.mjs runs the quick shard');
+  assert.match(checkQuick, /'--test-reporter=\.\/test\/file-limit\.mjs', '--test-reporter-destination=stderr'/, 'with the file-limit reporter (P9_PASS lines)');
   const [x, y] = [run('refs/pull/7/merge', 301), run('refs/pull/7/merge', 302)];
   assert.equal(x.cancel, 'true', 'a new push to a PR cancels the run it replaces');
   assert.equal(x.group, y.group);
