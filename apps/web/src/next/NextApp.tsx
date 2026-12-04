@@ -268,13 +268,15 @@ export default function NextApp() {
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
-  // Its files come back the same way: after the files marked back at the front, in front of any attached since. A mark
-  // stays until its chip goes, whatever happens to the text: a message of files alone puts back no text.
+  // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
+  // belong to that block: an edit that breaks it unmarks them too, so the next text and its files both go first. A message
+  // of files alone puts back no text, so no edit can break its marks.
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
-    const files = was.files ?? [], n = files.findIndex((f) => !f.back)
+    const broke = !!was.back && !keep
+    const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
     const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
-    const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)] }
+    const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], ...(broke ? { back: undefined } : {}) }
     if (!text) return { ...all, [id]: d }
     // A line of the block the user went on typing stays whole: the next comes after the end of that line.
     const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0

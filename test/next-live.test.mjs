@@ -755,6 +755,25 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 2);
   assert.deepEqual(await chipNames(), ['refuse1.txt', 'refuse2.txt']);
   for (const n of ['refuse1.txt', 'refuse2.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  // Review #718 r2c: the user edits a returned message so it no longer starts the box; the next one back puts its text
+  // and its file first together, never its text first and its file second.
+  for (const n of ['j', 'k']) {
+    await put('paste', [{ name: n + '.txt', type: 'text/plain', text: n }]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+    await box.fill('refuse ' + n);
+    await box.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 0);
+  }
+  await refuseNext();
+  await boxHas('refuse j');
+  await box.fill('changed j');
+  await refuseNext();
+  await boxHas('refuse k');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 2);
+  assert.equal(await box.inputValue(), 'refuse k\nchanged j');
+  assert.deepEqual(await chipNames(), ['k.txt', 'j.txt']);
+  for (const n of ['j.txt', 'k.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  await box.fill('');
   await put('paste', [{ name: 'keep.txt', type: 'text/plain', text: 'k' }]);
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
   await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));
