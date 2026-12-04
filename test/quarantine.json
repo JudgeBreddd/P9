@@ -54,12 +54,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/macro-card.test.mjs",
-    "name": "U11 card: a failed card load on an empty chat with no project is a toast once and keeps the folder picker",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/composer-o267.test.mjs",
     "name": "O267: a send with an unknown outcome asks again with its own operation ID, then goes back in the box unsure",
     "row": "O339",

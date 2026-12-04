@@ -318,17 +318,15 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
 
 // #645 review: a macro card that fails to load on an empty chat with no project says so in a toast, once; it never adds a
 // notice to the chat's history, so the welcome screen and its starting-folder picker stay. The window loads over p9://,
-// which page.route does not see: the main process's session holds the chunk, and a reload gives a window that imports it fresh.
+// which page.route does not see: the main process's session holds the chunk from the first window on (u11-hold.cjs).
 test('U11 card: a failed card load on an empty chat with no project is a toast once and keeps the folder picker', { timeout: 120000 }, async (t) => {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  const app = await _electron.launch({ args: ['-r', path.join(root, 'test/u11-hold.cjs'), path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
   t.after(async () => { await app.close(); await rm(profile, { recursive: true, force: true }); });
   const page = await app.firstWindow({ timeout: 15000 });
-  await shellReady(page, { timeout: 15000 });
-  await app.evaluate(({ session }) => { globalThis.u11Held = []; session.defaultSession.webRequest.onBeforeRequest((d, cb) => /\/macro-card[^/]*\.m?js(\?|$)/.test(d.url) ? globalThis.u11Held.push(cb) : cb({})); });
   const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
-  await page.reload(); await shellReady(page, { timeout: 15000 });
+  await shellReady(page, { timeout: 15000 });
   await page.evaluate(() => window.__setup({ writable: false }));
   assert.equal(await app.evaluate(() => new Promise(r => { const t0 = Date.now(), go = () => globalThis.u11Held.length || Date.now() - t0 > 8000 ? r(globalThis.u11Held.length > 0) : setTimeout(go, 50); go(); })), true, 'the card\'s chunk was never requested');
   // The first chat shown becomes an empty, live chat with no project while its card is still loading.
