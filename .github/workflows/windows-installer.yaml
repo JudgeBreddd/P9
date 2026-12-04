@@ -15,7 +15,7 @@
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
 # A nightly (nightly.yaml calls this): its tag, its <x.y.z>-beta.<n> version and the update list for its what's-new. A tag
 # built by hand or by a tag push must be the source's own version (scripts/candidate-version.mjs), so a nightly's tag is
-# never rebuilt with other feeds.
+# never rebuilt with other feeds. A nightly uploads only to its draft: each upload first checks it is still one.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
