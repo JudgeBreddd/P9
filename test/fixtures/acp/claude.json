@@ -1,7 +1,7 @@
 {
  "provider": "claude",
  "package": "@agentclientprotocol/claude-agent-acp",
- "version": "0.112.0",
+ "version": "0.113.0",
  "lines": [
   {
    "dir": "in",
@@ -10,7 +10,7 @@
     "id": 0,
     "method": "initialize",
     "params": {
-     "protocolVersion": 2,
+     "protocolVersion": 1,
      "clientCapabilities": {
       "fs": {
        "readTextFile": false,
@@ -24,15 +24,6 @@
      "clientInfo": {
       "name": "p9",
       "version": "0"
-     },
-     "info": {
-      "name": "p9",
-      "version": "0"
-     },
-     "capabilities": {
-      "elicitation": {
-       "form": {}
-      }
      }
     }
    }
@@ -43,39 +34,45 @@
     "jsonrpc": "2.0",
     "id": 0,
     "result": {
-     "protocolVersion": 2,
-     "info": {
-      "name": "@agentclientprotocol/claude-agent-acp",
-      "title": "Claude Agent",
-      "version": "0.112.0"
-     },
-     "capabilities": {
-      "session": {
-       "prompt": {
-        "image": {},
-        "embeddedContext": {}
-       },
-       "mcp": {
-        "stdio": {},
-        "http": {},
-        "acp": {}
-       },
+     "protocolVersion": 1,
+     "agentCapabilities": {
+      "promptCapabilities": {
+       "image": true,
+       "embeddedContext": true
+      },
+      "mcpCapabilities": {
+       "http": true,
+       "sse": true,
+       "acp": true
+      },
+      "auth": {
+       "logout": {},
+       "status": {}
+      },
+      "providers": {},
+      "loadSession": true,
+      "sessionCapabilities": {
+       "additionalDirectories": {},
+       "close": {},
        "delete": {},
        "fork": {},
-       "additionalDirectories": {},
+       "list": {},
+       "options": {},
+       "resume": {},
+       "status": {},
        "systemPrompt": {
         "mode": {
          "override": {}
         }
        },
-       "status": {},
-       "options": {},
-       "title": {}
-      },
-      "providers": {},
-      "auth": {
-       "status": {}
+       "title": {},
+       "subagents": {}
       }
+     },
+     "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.113.0"
      },
      "authMethods": []
     }
@@ -91,27 +88,30 @@
      "cwd": "/workspace",
      "mcpServers": [
       {
+       "type": "http",
        "name": "p9",
-       "command": "node",
-       "args": [
-        "/p9/apps/server/mcp-relay.mjs"
-       ],
-       "env": [
+       "url": "http://127.0.0.1:42781/mcp",
+       "headers": [
         {
-         "name": "P9_MCP_SOCKET",
-         "value": "/scratch/state/daemon.sock"
-        },
-        {
-         "name": "P9_MCP_TOKEN",
-         "value": "03c6976d84aa7455ddd4991bb43e31f196caf0075bc693ad69bdd7dba16b78b6"
+         "name": "x-p9-mcp",
+         "value": "f1799a01a7e434e88591f0af2c59dba30c3f425a7d3cb2ccdfd786f48f1c4e5c"
         }
-       ],
-       "type": "stdio"
+       ]
       }
      ],
      "additionalDirectories": [
-      "/scratch/.local/state/p9-foundation/attachments/c34c817f-2dd1-4108-a455-aac68cfbf4a7"
-     ]
+      "/scratch/.local/state/p9-foundation/attachments/4bd2e669-c55a-43c4-a53b-987638543578",
+      "/scratch/.local/state/p9-foundation/tmp/4bd2e669c55a"
+     ],
+     "systemPrompt": {
+      "mode": "append",
+      "content": [
+       {
+        "type": "text",
+        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/4bd2e669c55a\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running."
+       }
+      ]
+     }
     }
    }
   },
@@ -121,9 +121,40 @@
     "jsonrpc": "2.0",
     "id": 1,
     "result": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
+     "modes": {
+      "currentModeId": "auto",
+      "availableModes": [
+       {
+        "id": "default",
+        "name": "Manual",
+        "description": "Always ask before making changes"
+       },
+       {
+        "id": "acceptEdits",
+        "name": "Accept edits",
+        "description": "Automatically accept all file edits"
+       },
+       {
+        "id": "plan",
+        "name": "Plan",
+        "description": "Create a plan before making changes"
+       },
+       {
+        "id": "auto",
+        "name": "Auto",
+        "description": "Claude handles permission decisions"
+       },
+       {
+        "id": "bypassPermissions",
+        "name": "Bypass permissions",
+        "description": "Accepts all permissions"
+       }
+      ]
+     },
      "configOptions": [
       {
+       "id": "model",
        "name": "Model",
        "description": "AI model to use",
        "category": "model",
@@ -200,10 +231,10 @@
          "name": "Sonnet 4.6",
          "description": "Efficient for routine tasks"
         }
-       ],
-       "configId": "model"
+       ]
       },
       {
+       "id": "effort",
        "name": "Effort",
        "description": "Available effort levels for this model",
        "category": "thought_level",
@@ -234,26 +265,46 @@
          "value": "max",
          "name": "Max"
         }
-       ],
-       "configId": "effort"
+       ]
       },
       {
+       "id": "fast",
        "name": "Fast mode",
        "description": "Faster responses on supported models",
        "category": "speed",
-       "type": "boolean",
-       "currentValue": false,
-       "configId": "fast"
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "off",
+         "name": "Off"
+        },
+        {
+         "value": "on",
+         "name": "On"
+        }
+       ]
       },
       {
+       "id": "ultracode",
        "name": "Ultracode",
        "description": "Dynamic workflows on every task, at any effort level",
        "category": "model_config",
-       "type": "boolean",
-       "currentValue": false,
-       "configId": "ultracode"
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "on",
+         "name": "On"
+        },
+        {
+         "value": "off",
+         "name": "Off"
+        }
+       ]
       },
       {
+       "id": "mode",
        "name": "Mode",
        "description": "Session permission mode",
        "category": "mode",
@@ -285,15 +336,7 @@
          "name": "Bypass permissions",
          "description": "Accepts all permissions"
         }
-       ],
-       "configId": "mode"
-      }
-     ],
-     "availableCommands": [
-      {
-       "name": "example",
-       "description": "Placeholder for the recorded command list",
-       "input": null
+       ]
       }
      ]
     }
@@ -306,10 +349,9 @@
     "id": 2,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "configId": "mode",
-     "value": "default",
-     "type": "id"
+     "value": "default"
     }
    }
   },
@@ -319,176 +361,30 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "sessionUpdate": "config_option_update",
-      "configOptions": [
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
        {
-        "name": "Model",
-        "description": "AI model to use",
-        "category": "model",
-        "type": "select",
-        "currentValue": "opus",
-        "options": [
-         {
-          "value": "default",
-          "name": "Default (recommended)",
-          "description": "Opus 5.5"
-         },
-         {
-          "value": "opus",
-          "name": "Opus 5.5",
-          "description": "For complex work and everyday tasks"
-         },
-         {
-          "value": "fable",
-          "name": "Fable 5.2",
-          "description": "For your toughest challenges"
-         },
-         {
-          "value": "sonnet",
-          "name": "Sonnet 5.5",
-          "description": "Most efficient for simpler tasks"
-         },
-         {
-          "value": "haiku",
-          "name": "Haiku 5.5",
-          "description": "Fastest for quick answers"
-         },
-         {
-          "value": "claude-fable-5-1",
-          "name": "Fable 5.1",
-          "description": "Most capable for your hardest and longest-running tasks"
-         },
-         {
-          "value": "claude-haiku-4-5-20251001",
-          "name": "Haiku 4.5",
-          "description": "Fastest for quick answers"
-         },
-         {
-          "value": "claude-sonnet-5",
-          "name": "Sonnet 5",
-          "description": "Efficient for routine tasks"
-         },
-         {
-          "value": "claude-opus-5",
-          "name": "Opus 5",
-          "description": "Best for everyday, complex tasks"
-         },
-         {
-          "value": "claude-fable-5",
-          "name": "Fable 5",
-          "description": "Most capable for your hardest and longest-running tasks"
-         },
-         {
-          "value": "claude-opus-4-8",
-          "name": "Opus 4.8",
-          "description": "Best for everyday, complex tasks"
-         },
-         {
-          "value": "claude-opus-4-7",
-          "name": "Opus 4.7",
-          "description": "Best for everyday, complex tasks"
-         },
-         {
-          "value": "claude-opus-4-6",
-          "name": "Opus 4.6",
-          "description": "Best for everyday, complex tasks"
-         },
-         {
-          "value": "claude-sonnet-4-6",
-          "name": "Sonnet 4.6",
-          "description": "Efficient for routine tasks"
-         }
-        ],
-        "configId": "model"
-       },
-       {
-        "name": "Effort",
-        "description": "Available effort levels for this model",
-        "category": "thought_level",
-        "type": "select",
-        "currentValue": "default",
-        "options": [
-         {
-          "value": "default",
-          "name": "Default"
-         },
-         {
-          "value": "low",
-          "name": "Low"
-         },
-         {
-          "value": "medium",
-          "name": "Medium"
-         },
-         {
-          "value": "high",
-          "name": "High"
-         },
-         {
-          "value": "xhigh",
-          "name": "Xhigh"
-         },
-         {
-          "value": "max",
-          "name": "Max"
-         }
-        ],
-        "configId": "effort"
-       },
-       {
-        "name": "Fast mode",
-        "description": "Faster responses on supported models",
-        "category": "speed",
-        "type": "boolean",
-        "currentValue": false,
-        "configId": "fast"
-       },
-       {
-        "name": "Ultracode",
-        "description": "Dynamic workflows on every task, at any effort level",
-        "category": "model_config",
-        "type": "boolean",
-        "currentValue": false,
-        "configId": "ultracode"
-       },
-       {
-        "name": "Mode",
-        "description": "Session permission mode",
-        "category": "mode",
-        "type": "select",
-        "currentValue": "default",
-        "options": [
-         {
-          "value": "default",
-          "name": "Manual",
-          "description": "Always ask before making changes"
-         },
-         {
-          "value": "acceptEdits",
-          "name": "Accept edits",
-          "description": "Automatically accept all file edits"
-         },
-         {
-          "value": "plan",
-          "name": "Plan",
-          "description": "Create a plan before making changes"
-         },
-         {
-          "value": "auto",
-          "name": "Auto",
-          "description": "Claude handles permission decisions"
-         },
-         {
-          "value": "bypassPermissions",
-          "name": "Bypass permissions",
-          "description": "Accepts all permissions"
-         }
-        ],
-        "configId": "mode"
+        "name": "example",
+        "description": "Placeholder for the recorded command list",
+        "input": null
        }
       ]
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
+     "update": {
+      "sessionUpdate": "current_mode_update",
+      "currentModeId": "default"
      }
     }
    }
@@ -501,6 +397,7 @@
     "result": {
      "configOptions": [
       {
+       "id": "model",
        "name": "Model",
        "description": "AI model to use",
        "category": "model",
@@ -577,10 +474,10 @@
          "name": "Sonnet 4.6",
          "description": "Efficient for routine tasks"
         }
-       ],
-       "configId": "model"
+       ]
       },
       {
+       "id": "effort",
        "name": "Effort",
        "description": "Available effort levels for this model",
        "category": "thought_level",
@@ -611,26 +508,46 @@
          "value": "max",
          "name": "Max"
         }
-       ],
-       "configId": "effort"
+       ]
       },
       {
+       "id": "fast",
        "name": "Fast mode",
        "description": "Faster responses on supported models",
        "category": "speed",
-       "type": "boolean",
-       "currentValue": false,
-       "configId": "fast"
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "off",
+         "name": "Off"
+        },
+        {
+         "value": "on",
+         "name": "On"
+        }
+       ]
       },
       {
+       "id": "ultracode",
        "name": "Ultracode",
        "description": "Dynamic workflows on every task, at any effort level",
        "category": "model_config",
-       "type": "boolean",
-       "currentValue": false,
-       "configId": "ultracode"
+       "type": "select",
+       "currentValue": "off",
+       "options": [
+        {
+         "value": "on",
+         "name": "On"
+        },
+        {
+         "value": "off",
+         "name": "Off"
+        }
+       ]
       },
       {
+       "id": "mode",
        "name": "Mode",
        "description": "Session permission mode",
        "category": "mode",
@@ -662,8 +579,7 @@
          "name": "Bypass permissions",
          "description": "Accepts all permissions"
         }
-       ],
-       "configId": "mode"
+       ]
       }
      ]
     }
@@ -676,7 +592,7 @@
     "id": 3,
     "method": "session/prompt",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "prompt": [
       {
        "type": "text",
@@ -692,52 +608,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "user_message",
-      "messageId": "bd196bba-51ed-4d53-9a41-45eebbbd650b",
-      "content": [
-       {
-        "text": "Create a file named hello.txt in the current directory containing exactly one line: hello from P9. Use your Write tool, then reply with one short sentence.",
-        "type": "text"
-       }
-      ]
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "id": 3,
-    "result": {
-     "messageId": "bd196bba-51ed-4d53-9a41-45eebbbd650b"
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "state_update",
-      "state": "running",
-      "background": []
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -757,11 +628,11 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "session_info_update",
-      "title": "Hello.txt file creation",
-      "updatedAt": "2026-11-26T04:19:19.023Z"
+      "title": "Create hello.txt file",
+      "updatedAt": "2026-12-04T02:58:23.416Z"
      }
     }
    }
@@ -772,10 +643,30 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
+     "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+       {
+        "name": "example",
+        "description": "Placeholder for the recorded command list",
+        "input": null
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36639,
+      "used": 36971,
       "size": 200000
      }
     }
@@ -787,17 +678,16 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
+      "toolCallId": "toolu_015PtNrCXmQgauxnS42m17Rh",
+      "sessionUpdate": "tool_call",
       "name": "Write",
-      "rawInput": {},
       "status": "pending",
       "title": "Preparing file…",
       "kind": "edit",
-      "locations": [],
       "content": [],
-      "sessionUpdate": "tool_call_update"
+      "locations": []
      }
     }
    }
@@ -808,19 +698,16 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
-      "rawInput": {
-       "file_path": "/workspace/hello.txt"
-      },
+      "toolCallId": "toolu_015PtNrCXmQgauxnS42m17Rh",
+      "sessionUpdate": "tool_call_update",
       "title": "Write hello.txt",
       "locations": [
        {
         "path": "/workspace/hello.txt"
        }
-      ],
-      "sessionUpdate": "tool_call_update"
+      ]
      }
     }
    }
@@ -831,74 +718,21 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
+      "toolCallId": "toolu_015PtNrCXmQgauxnS42m17Rh",
+      "sessionUpdate": "tool_call_update",
       "rawInput": {
-       "file_path": "/workspace/hello.txt",
-       "content": "hello from P9\n"
+       "file_path": "/workspace/hello.txt"
       },
-      "sessionUpdate": "tool_call_update"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "usage_update",
-      "used": 36721,
-      "size": 200000
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "usage_update",
-      "used": 36721,
-      "size": 200000
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
       "content": [
        {
         "type": "diff",
-        "changes": [
-         {
-          "operation": "add",
-          "path": "/workspace/hello.txt",
-          "fileType": "text"
-         }
-        ],
-        "patch": {
-         "format": "git_patch",
-         "text": "diff --git /workspace/hello.txt /workspace/hello.txt\nnew file mode 100644\n--- /dev/null\n+++ /workspace/hello.txt\n@@ -0,0 +1 @@\n+hello from P9\n"
-        }
+        "path": "/workspace/hello.txt",
+        "oldText": null,
+        "newText": "hello from P9\n"
        }
-      ],
-      "sessionUpdate": "tool_call_update"
+      ]
      }
     }
    }
@@ -909,11 +743,26 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "sessionUpdate": "state_update",
-      "state": "requires_action",
-      "background": []
+      "sessionUpdate": "usage_update",
+      "used": 37083,
+      "size": 200000
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 37083,
+      "size": 200000
      }
     }
    }
@@ -925,40 +774,11 @@
     "id": 0,
     "method": "session/request_permission",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "title": "Write hello.txt",
-     "subject": {
-      "type": "tool_call",
-      "toolCall": {
-       "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
-       "name": "Write",
-       "rawInput": {
-        "file_path": "/workspace/hello.txt",
-        "content": "hello from P9\n"
-       },
-       "title": "Write hello.txt",
-       "kind": "edit",
-       "locations": [
-        {
-         "path": "/workspace/hello.txt"
-        }
-       ],
-       "content": [
-        {
-         "type": "diff",
-         "changes": [
-          {
-           "operation": "add",
-           "path": "/workspace/hello.txt",
-           "fileType": "text"
-          }
-         ],
-         "patch": {
-          "format": "git_patch",
-          "text": "diff --git /workspace/hello.txt /workspace/hello.txt\nnew file mode 100644\n--- /dev/null\n+++ /workspace/hello.txt\n@@ -0,0 +1 @@\n+hello from P9\n"
-         }
-        }
-       ]
+     "toolCall": {
+      "toolCallId": "toolu_015PtNrCXmQgauxnS42m17Rh",
+      "title": "Write hello.txt",
+      "rawInput": {
+       "file_path": "/workspace/hello.txt"
       }
      },
      "options": [
@@ -977,7 +797,8 @@
        "name": "No",
        "kind": "reject_once"
       }
-     ]
+     ],
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0"
     }
    }
   },
@@ -1000,27 +821,12 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
-      "sessionUpdate": "state_update",
-      "state": "running",
-      "background": []
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "toolCallId": "toolu_01Lo7fPNWADnXVwh5QDc1He5",
+      "toolCallId": "toolu_015PtNrCXmQgauxnS42m17Rh",
+      "sessionUpdate": "tool_call_update",
       "status": "completed",
-      "rawOutput": "File created successfully at: /workspace/hello.txt (file state is current in your context — no need to Read it back)",
-      "sessionUpdate": "tool_call_update"
+      "rawOutput": "File created successfully at: /workspace/hello.txt (file state is current in your context — no need to Read it back)"
      }
     }
    }
@@ -1031,10 +837,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36820,
+      "used": 37194,
       "size": 200000
      }
     }
@@ -1046,14 +852,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
        "text": "I created `hello.txt"
       },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
+      "messageId": "msg_011ChfwFtWjdBqXoKDC1YuPx"
      }
     }
    }
@@ -1064,14 +870,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "` in `"
+       "text": "` in the current directory with the"
       },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
+      "messageId": "msg_011ChfwFtWjdBqXoKDC1YuPx"
      }
     }
    }
@@ -1082,14 +888,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "/tmp/p9-"
+       "text": " single"
       },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
+      "messageId": "msg_011ChfwFtWjdBqXoKDC1YuPx"
      }
     }
    }
@@ -1100,14 +906,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "test-7L40lE/"
+       "text": " line \"hello from P9\"."
       },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
+      "messageId": "msg_011ChfwFtWjdBqXoKDC1YuPx"
      }
     }
    }
@@ -1118,46 +924,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": "workspace` with the single line"
-      },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": " `hello from P9`."
-      },
-      "messageId": "msg_011ChQtxTSbVT7RNhhDrP1Cq"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36820,
+      "used": 37194,
       "size": 1000000
      }
     }
@@ -1167,15 +937,9 @@
    "dir": "out",
    "msg": {
     "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362",
-     "update": {
-      "sessionUpdate": "state_update",
-      "state": "idle",
-      "stopReason": "end_turn",
-      "background": []
-     }
+    "id": 3,
+    "result": {
+     "stopReason": "end_turn"
     }
    }
   },
@@ -1186,7 +950,7 @@
     "id": 4,
     "method": "session/close",
     "params": {
-     "sessionId": "497ab22d-433d-476e-bce7-0a053a292362"
+     "sessionId": "c71c8705-9db1-4a5b-b098-ef065ab589a0"
     }
    }
   },
