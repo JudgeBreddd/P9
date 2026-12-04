@@ -171,6 +171,8 @@ export default function NextApp() {
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
+  // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
+  const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
   const [stackFits, setStackFits] = React.useState(true)
   const floatStack = isDesktop && stackFits
@@ -198,7 +200,7 @@ export default function NextApp() {
     setPrevFloat(floatStack)
     if (!floatStack && cardsPref) setCardsPref(null)
   }
-  const cardsOpen = cardsPref ?? floatStack
+  const cardsOpen = cardsPref ?? (floatStack && roomy)
   const navOpen = mobileDrawer === "nav" && !isDesktop
   const cardsDrawer = cardsOpen && !floatStack
   const drawerOpen = navOpen || cardsDrawer

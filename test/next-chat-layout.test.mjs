@@ -538,6 +538,19 @@ test('review #683 r2 #17: Ctrl+K is not swallowed (the shortcut is cut until sea
   assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no shortcut hint without a shortcut');
 });
 
+test('side cards start closed below 1400px and the header button opens them; 1440 starts open', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1280, height: 800 });
+  const toggle = page.locator('button[aria-label="Toggle side cards"]');
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'no cards at 1280 on start');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await toggle.click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the button opens them');
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'they float, not a drawer, at 1280');
+  const { page: wide } = await openNext(t, { width: 1440, height: 900 });
+  assert.equal(await wide.locator('[data-slot="right-panel-column"]').count(), 1, 'cards open at 1440 on start');
+});
+
 test('review #683 r2 #18: widening the window closes the drawer its floating twin replaces', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 900, height: 800 });
   await page.click('button[aria-label="Toggle side cards"]');
