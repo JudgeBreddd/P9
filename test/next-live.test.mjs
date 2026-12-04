@@ -1002,11 +1002,10 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await askDlg.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode:claude')), null, 'Cancel picks nothing');
   // "Turn on, don't show again" picks it and sets the old dialog's key, which Settings' warning switch clears.
-  // The menu may still be closing behind the dialog: shut it for sure, then open it and its Permission panel again.
-  if (await pop.isVisible()) await page.keyboard.press('Escape');
-  await pop.waitFor({ state: 'hidden' });
-  await trigger.click();
-  await pop.locator('[data-slot="permissions-trigger"]').click();
+  // Open the menu again if the dialog shut it; the Permission panel keeps its open state, so open it only if it is shut.
+  if (!await pop.isVisible()) await trigger.click();
+  const permBtn = pop.locator('[data-slot="permissions-trigger"]');
+  if (await permBtn.getAttribute('aria-expanded') !== 'true') await permBtn.click();
   await panel.locator('[title="Free"]').click();
   await askDlg.getByRole('button', { name: "Turn on, don't show again" }).click();
   await askDlg.waitFor({ state: 'detached' });
