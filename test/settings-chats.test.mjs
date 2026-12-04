@@ -1498,6 +1498,10 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
     const stand = Array.from({ length: 500 }, () => ({ type: 'noop', conversation: '00000000-0000-4000-8000-000000000000', data: {} }));
     ipcMain.handle('p9:chat', async (e, action, body) => {
       const r = await h(e, action, body), j = action === 'events' ? global.__jump : null; // after: a long poll may have started before the test set it
+      // The newest check's live event is kept, so the dismissal part below can send it again late (__late).
+      const arch = action === 'events' && r?.body?.events?.find((ev) => ev.type === 'archived' && ev.data?.auto);
+      if (arch) global.__lastArch = arch;
+      if (global.__late && action === 'events' && body?.wait && global.__lastArch) { global.__late = false; return { ...r, body: { ...r.body, events: [...(r.body.events ?? []), global.__lastArch] } }; }
       // The poll that brings the check's own events is held a moment (__hold, set with the stand-in page), so the read lands
       // first; a chat's own history fetched meanwhile is not that page.
       const held = action === 'events' && body?.wait && global.__hold && r?.body?.events?.some((ev) => ev.type === 'archived');
@@ -1551,6 +1555,30 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await bell();
   await lines('Archived 1 chat ').nth(1).waitFor({ timeout: 15000 });
   assert.equal(await app.evaluate(() => global.__failRead), false, 'the read did not fail first');
+  await shut();
+  // #623 r2 #3: a dismissed line stays gone. Both 'Archived 1 chat' lines are dismissed; a late event of the newest check,
+  // then the read after the next jump (which names both checks again), bring neither back; only the new check gets a line.
+  await bell();
+  for (let i = 0; i < 2; i += 1) {
+    await lines('Archived 1 chat ').first().click();
+    await page.click('#mdlFoot [data-dismiss]');
+    await page.locator('#mdlT:text-is("Notification Center")').waitFor();
+  }
+  assert.equal(await lines('Archived 1 chat ').count(), 0, 'a dismissed line is still listed');
+  await shut();
+  await app.evaluate(() => { global.__late = true; });
+  await old(3); // its events end the long poll, which then carries the late event
+  for (let i = 0; i < 100 && await app.evaluate(() => global.__late); i += 1) await page.waitForTimeout(100);
+  assert.equal(await app.evaluate(() => global.__late), false, 'the late event was not sent');
+  await page.waitForTimeout(1000);
+  await bell();
+  assert.equal(await lines('Archived 1 chat ').count(), 0, 'a late event of a dismissed check brought its line back');
+  await shut();
+  await jumped(1, false);
+  await page.waitForTimeout(3000); // the read after the jump
+  await bell();
+  await lines('Archived 1 chat ').first().waitFor({ timeout: 15000 });
+  assert.equal(await lines('Archived 1 chat ').count(), 1, 'the read after a jump brought a dismissed line back');
   await shut();
   // B1: a P9 without the setting (an older remote) is asked once per opening of Settings, and the row says so.
   await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__asked = 0;
