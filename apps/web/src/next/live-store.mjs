@@ -299,17 +299,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   })();
   // GET /agents names the agents (a failed read, the daemon still starting, asks again every 10 s); favorites are this
   // computer's. While the daemon reads an agent's models fresh, the list is asked again every 1.5 s until it is done.
-  let agentList = null, asking = false, agentsBusy = false;
+  let agentList = null, asking = false, agentsAsk = 0;
   // Each agent's modes as GET /agents lists them ({ name, tier }); fillAgents fills the shared tables (modes, LOOSE).
   const agentModes = {};
   const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
+  // Every call reads (the old screen's loadAgents), and only the newest call's answer is kept: a mode list reported while
+  // a read is out is read again, never overwritten by the older answer.
   const loadAgents = async () => {
-    if (agentsBusy) return; agentsBusy = true;
-    try { for (;;) {
+    const me = ++agentsAsk;
+    for (;;) {
       const r = await call('agents', {});
-      if (stopped) return;
+      if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
         agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
@@ -317,7 +319,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         emit(); return;
       }
       await pause(10000);
-    } } finally { agentsBusy = false; }
+      if (me !== agentsAsk) return;
+    }
   };
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
@@ -363,9 +366,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
-    // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one.
+    // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
+    // Codex's collaboration value as the menu shows it (Plan or not), so Plan picked again before the chat reports leaving it
+    // is still sent.
     settle(s);
-    const { modelPick: model, pick: config, modePick } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || s.mode || startMode(s.agent));
+    const { modelPick: model, pick, modePick, planP, plan, planOn } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || s.mode || startMode(s.agent)),
+      config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);

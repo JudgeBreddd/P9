@@ -981,6 +981,39 @@ test('live store: a chat with no mode report starts as a new chat does, Codex\'s
   assert.deepEqual(menu().permissions.map(p => p.value), ['Read only', 'Workspace', 'Wide', 'Plan']);
 });
 
+test('live store: a mode list reported while the agents are read is read again, and a Codex send carries the collaboration value shown', async (t) => {
+  const A = 'chat-m14';
+  const list = [{ id: A, provider: 'codex', title: 'Fourteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const collab = cur => ({ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: cur, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] });
+  const agents = modes => ({ status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes } ] } });
+  let release, n = 0;
+  const held = new Promise(r => { release = r; });
+  const old = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }], wide = [...old, { name: 'Wide', tier: 3 }];
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [collab('plan')] })], act: a => a === 'agents' ? (n++ ? agents(wide) : held.then(() => agents(old))) : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A);
+  // The agent reports its new list while the first read is still out: the stale answer lands, and the agents are read again.
+  b.push(ev(20, A, 'config', { modes: wide.map(m => m.name) }));
+  await b.polled(20);
+  release();
+  await until(store, s => s.modelMenu.permissions?.some(p => p.value === 'Wide'));
+  assert.deepEqual(store.getState().modelMenu.permissions.map(p => p.value), ['Read only', 'Workspace', 'Wide', 'Plan']);
+  const mode = () => store.getState().modelConfig.permission, last = () => sends(b).at(-1);
+  assert.equal(mode(), 'Plan');
+  // Every send carries the collaboration value the menu shows, as it carries the mode: going back to Plan before the
+  // chat reports leaving it still sends Plan.
+  assert.equal(await store.sendMessage(A, 'Plan it'), null);
+  assert.deepEqual(last().config, { collab: 'plan' });
+  store.setModelConfig({ permission: 'Workspace' });
+  assert.equal(await store.sendMessage(A, 'Edit it'), null);
+  assert.deepEqual([last().mode, last().config], ['Workspace', { collab: 'default' }]);
+  store.setModelConfig({ permission: 'Plan' });
+  assert.equal(mode(), 'Plan');
+  assert.equal(await store.sendMessage(A, 'Plan again'), null);
+  assert.deepEqual(last().config, { collab: 'plan' });
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
