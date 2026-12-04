@@ -43,10 +43,12 @@ export function toMessages(s, titleOf = () => null) {
     if (e.t === 'thought' || e.t === 'plan') return;
     steps = null;
     if (e.t === 'user') {
-      const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(e.images ?? []).map((_, k) => `picture ${k + 1}`)];
+      // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
+      const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
+      const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
+      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
@@ -78,7 +80,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // answered, and the words of an answer that failed (cleared when its retry goes through).
   const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
-  const back = (id, text) => { for (const fn of backs) fn(id, text); };
+  const back = (id, text, files = []) => { for (const fn of backs) fn(id, text, files); };
+  // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
+  // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
+  // on its way; a new message with that picture starts over, and the older read's answer is dropped.
+  const imgs = new Map(), tries = new Map(), gone = new Set(), reads = new Map();
+  // A held send's files wait with it (carry: held ID -> files) until the daemon sends it or hands it back. One handed back
+  // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
+  // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
+  const carry = new Map(), taken = new Map();
+  // A message handed back while a send with files still waits for its answer may be that send: its text waits (parked:
+  // held ID -> chat and text) so text and files go back in one piece, never text alone to be sent again without them.
+  // filing: chat -> sends with files not yet answered. Unclaimed once they all answered, the text goes back alone.
+  // They go back in the order the daemon handed them back: one claimed by its 202 waits behind an earlier one still parked.
+  const parked = new Map(), filing = new Map();
+  const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? []); } };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -113,7 +129,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
-    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
+    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
+      const h = ev.data.id, text = ev.data.text ?? '';
+      // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
+      if (carry.has(h)) { parked.set(h, { chat: ev.conversation, text, files: carry.get(h) }); flush(ev.conversation, false); }
+      else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text); }
+    }
+    if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
+    if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
     // rest of this poll's events go to the read's buffer), not kept from the live events.
@@ -208,20 +231,25 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A send: one operation ID for as long as it keeps asking (liveCall), so a slow or dropped answer never sends it twice.
   // While a run goes it waits in the daemon behind it ('queue', as the box says). Resolves to null once the daemon took
   // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
-  const send = (id, text) => {
+  const send = (id, text, files = []) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
-      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
+      const body = async () => ({ id, text, ...(when && { when }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
+      const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
+      if (r.status === 202 && files.length && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, files); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
-      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text); }
+      if (files.length && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
+      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files); }
       if (!stopped) emit();
       return why;
     });
@@ -235,7 +263,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
-    sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
+    // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
+    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) ? send(chatId, text, files) : null; },
+    // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
+    // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
+    // minute, and a picture no longer drawn asks nothing.
+    imageOf(chatId, hash) {
+      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call('image', { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); if (r?.status === 200 && r.body?.data) { imgs.set(hash, `data:${r.body.mimeType};base64,${r.body.data}`); emit(); } else if (r?.status === 404) gone.add(hash); else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
+      return imgs.get(hash);
+    },
     // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
     // needs its own design. The old screen's Stop still works.
     toggleThreadState: () => false,

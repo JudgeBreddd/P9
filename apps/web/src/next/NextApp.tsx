@@ -45,6 +45,7 @@ import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
+import { pastedFiles } from "../helpers.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -68,6 +69,7 @@ type ChatMessage = {
   divider?: string
   text?: string
   attached?: string[]
+  images?: string[] // a live chat's sent pictures, by hash (store.imageOf draws them)
   steps?: Step[]
   ask?: {
     question: string
@@ -78,7 +80,10 @@ type ChatMessage = {
 }
 
 // back: the text a live chat put back at the top of the box (onPutBack), so the next put-back goes after it.
-type Draft = { text: string; chips: string[]; back?: string }
+// files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
+// a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
+type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[] }
 
 type ChatThread = {
   id: string
@@ -249,20 +254,103 @@ export default function NextApp() {
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
+  const files = drafts[activeId]?.files ?? []
+  const draftsRef = React.useRef(drafts)
+  draftsRef.current = drafts
+  const activeIdRef = React.useRef(activeId)
+  activeIdRef.current = activeId
+  // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
+  // it, so one shown is newer than the chat's sendError and is said first.
+  const [attachSay, setAttachSay] = React.useState<string | null>(null)
+  React.useEffect(() => setAttachSay(null), [activeId])
   const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
-  React.useEffect(() => store.onPutBack?.((id: string, text: string) => setDrafts((all) => {
+  // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
+  // belong to that block: an edit that breaks it unmarks them too, so the next text and its files both go first. A message
+  // of files alone puts back no text, so no edit can break its marks.
+  React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
+    const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
+    const broke = !!was.back && !keep
+    const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
+    const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
+    const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], ...(broke ? { back: undefined } : {}) }
+    if (!text) return { ...all, [id]: d }
     // A line of the block the user went on typing stays whole: the next comes after the end of that line.
-    const d = all[id] ?? { text: "", chips: [] }, keep = !!d.back && d.text.startsWith(d.back)
     const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
     const back = keep ? `${d.text.slice(0, end)}\n${text}` : text
     const rest = keep ? d.text.slice(end) : d.text ? `\n${d.text}` : ""
     return { ...all, [id]: { ...d, text: back + rest, back } }
   })), [store])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
+  // Paperclip, paste and drop on a live chat: each file read and checked as the old screen does (attach.mjs), against the
+  // box as it is when that file is read; a refused one says why and the rest still attach.
+  // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
+  // while one reads, so no message leaves without the file just picked. true: every file attached.
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  const addFiles = (picked: File[]): Promise<boolean> => {
+    if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
+    const id = activeChat.id, adding = addingRef.current
+    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
+    adding.set(id, run)
+    run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
+    return run
+  }
+  const attachNow = async (id: string, picked: File[]) => {
+    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there.
+    const say = (words: string | null) => { if (activeIdRef.current === id) setAttachSay(words) }
+    const m = await import("../attach.mjs").catch(() => null)
+    if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
+    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = []
+    for (const file of picked) {
+      const full = m.attachFull(file, now())
+      if (full) { why.push(full + "."); continue }
+      try {
+        const got = (await m.readAttachment(file, now())) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
+        if (late) throw new Error(late)
+        draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
+        setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
+      } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
+    }
+    say(why.length ? `Not attached: ${why.join(" ")}` : null)
+    return !why.length
+  }
+  // The paperclip: the system's own file picker (no input in the page; next-drift keeps raw controls out).
+  const pickFiles = () => {
+    const el = Object.assign(document.createElement("input"), { type: "file", multiple: true })
+    el.onchange = () => void addFiles([...(el.files ?? [])])
+    el.click()
+  }
+  // A paste of pictures or files, or a very long text, attaches it (helpers.mjs pastedFiles: over its size a paste is
+  // pasted.txt); a paste over selected text, or with Ctrl+Shift+V, stays text. A big paste that cannot attach (four files
+  // already, or too big) goes into the box as text where it was pasted, or after what was typed since: never lost.
+  const plainPaste = React.useRef(false)
+  const onDockKey = (e: React.KeyboardEvent) => {
+    plainPaste.current = e.type === "keydown" && !e.nativeEvent.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === "KeyV"
+  }
+  const onPasteFiles = (e: React.ClipboardEvent) => {
+    const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
+    plainPaste.current = false
+    if (!isLive || !activeChat || ta.tagName !== "TEXTAREA") return
+    const got = pastedFiles(e.clipboardData, plain || ta.selectionStart !== ta.selectionEnd) as File[]
+    if (!got.length) return
+    e.preventDefault()
+    const id = activeChat.id, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
+    void addFiles(got).then((ok) => {
+      if (ok || !text) return
+      setDrafts((all) => {
+        const d = all[id] ?? { text: "", chips: [] }, now = d.text
+        return { ...all, [id]: { ...d, text: now === was ? was.slice(0, at) + text + was.slice(at) : now + (now ? "\n" : "") + text } }
+      })
+    })
+  }
+  const onDropFiles = (e: React.DragEvent) => {
+    if (!isLive || !e.dataTransfer?.files?.length) return
+    e.preventDefault()
+    void addFiles([...e.dataTransfer.files])
+  }
 
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
   // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
@@ -384,12 +472,15 @@ export default function NextApp() {
 
   const handleSend = (text: string) => {
     const trimmed = text.trim()
-    if (!trimmed || !activeChat) return
+    if ((!trimmed && !(isLive && files.length)) || !activeChat) return
+    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still attaching a file. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }) })
     if (!sent) return
-    // ponytail: a live send carries text only until PR 3b, so its chips stay in the box rather than vanish unsent.
-    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [] }))
+    // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
+    // ponytail: a live chat's text chips (plan.md · L14-19) are not sent yet; they stay in the box rather than vanish unsent.
+    setAttachSay(null)
+    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [], files: [] }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -654,6 +745,8 @@ export default function NextApp() {
       <main
         ref={chatMainRef}
         data-slot="chat-main"
+        onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
+        onDrop={onDropFiles}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {/* Breadcrumb row: clean title + Resume only when stopped */}
@@ -798,6 +891,18 @@ export default function NextApp() {
                           {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
+                        {msg.images && msg.images.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {msg.images.map((hash, k) => {
+                              const src = store.imageOf?.(activeId, hash)
+                              return src ? (
+                                <img key={`${hash}-${k}`} src={src} alt="Sent picture" className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
+                              ) : (
+                                <Tag key={`${hash}-${k}`} className="text-[11px]">picture</Tag>
+                              )
+                            })}
+                          </div>
+                        )}
                         {msg.attached && msg.attached.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {msg.attached.map((item) => (
@@ -859,6 +964,10 @@ export default function NextApp() {
         {snap.focus === "chat" && (
           <div
             data-slot="chat-dock"
+            onPaste={onPasteFiles}
+            onKeyDown={onDockKey}
+            onKeyUp={onDockKey}
+            onBlur={() => { plainPaste.current = false }}
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
           >
             <div
@@ -868,9 +977,9 @@ export default function NextApp() {
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || activeChat?.sending) && (
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
+                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
               {activeChat?.goal && (
@@ -881,6 +990,7 @@ export default function NextApp() {
                 value={draft}
                 onValueChange={setDraft}
                 onSubmit={handleSend}
+                canSubmit={draft.trim().length > 0 || (isLive && files.length > 0)}
                 running={!isLive && activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
@@ -900,8 +1010,20 @@ export default function NextApp() {
                   />
                 }
                 above={
-                  chips.length > 0 ? (
+                  chips.length > 0 || files.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {files.map((f, k) => (
+                        <Tag
+                          key={`${k}:${f.name}`}
+                          data-slot="attach-chip"
+                          icon={f.file ? undefined : <img src={`data:${f.mimeType};base64,${f.data}`} alt="" className="size-4 rounded-sm object-cover" />}
+                          removeLabel={`Remove ${f.name}`}
+                          onRemove={() => patchDraft((d) => ({ ...d, files: (d.files ?? []).filter((_, j) => j !== k) }))}
+                          className="rounded-md border-border bg-card text-[11.5px]"
+                        >
+                          {f.name}
+                        </Tag>
+                      ))}
                       {chips.map((chip) => (
                         <Tag
                           key={chip}
@@ -921,6 +1043,8 @@ export default function NextApp() {
                     size="icon-xs"
                     aria-label="Attach file"
                     onClick={() => {
+                      // A live chat attaches from disk; the fake store's paperclip opens its Files panel.
+                      if (isLive) return pickFiles()
                       setShowFiles(true)
                       setCardsPref(true)
                     }}
