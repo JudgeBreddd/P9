@@ -135,10 +135,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // agent's default, not on what another chat last reported).
     const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
     for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    return { own, options, pk, modelPick, pick, mine };
+    // A pick a newer list no longer offers: said in the note, and ended by the next send (it is not sent).
+    const lost = [s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) && s.modelPick,
+      ...pk.map(p => { const v = s.pick?.[p.id]; return v !== undefined && !p.options.some(o => o.value === v) && v; })].filter(Boolean);
+    return { own, options, pk, modelPick, pick, mine, lost };
   };
   const menu = s => {
-    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine } = s ? live(s) : {};
+    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [] } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
@@ -147,10 +150,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const note = !s ? '' : gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`
-      : [status, next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
+      : [status, lost.length && `${lost.join(', ')} is no longer offered: your next message goes without it. Pick again.`,
+        next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
-      models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: i < 9 ? `Ctrl+${i + 1}` : '' })),
+      models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
       modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: 'ask' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: false, note },
     };
@@ -257,7 +261,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const readLists = async lists => {
     if (!takeLists(lists, ids(lists)) || asking) return;
     asking = true;
-    for (let i = 0; i < 60 && !stopped; i++) { await pause(1500); const l = await call('list', {}); if (stopped) break; if (l?.status === 200 && !takeLists(l.body.lists, ids(l.body.lists))) break; }
+    // Each read is drawn as it comes: an agent whose list is in shows it while another's still loads.
+    for (let i = 0; i < 60 && !stopped; i++) { await pause(1500); const l = await call('list', {}); if (stopped) break; if (l?.status === 200) { const more = takeLists(l.body.lists, ids(l.body.lists)); emit(); if (!more) break; } }
     asking = false; if (!stopped) emit();
   };
   const run = async () => {
@@ -296,7 +301,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's.
-    const { modelPick: model, pick: config } = live(s);
+    const { modelPick: model, pick: config, lost } = live(s);
+    if (lost.length) { if (lost.includes(s.modelPick)) s.modelPick = null; s.pick = Object.fromEntries(Object.entries(s.pick ?? {}).filter(([, v]) => !lost.includes(v))); }
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);

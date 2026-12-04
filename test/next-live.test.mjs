@@ -757,6 +757,29 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   assert.equal(store.getState().modelMenu.note, "Reading Fifth's models… Ftwo pending: it applies with your next message.");
 });
 
+test('live store: an agent\'s list is drawn as it comes while another still loads, and a pick its newer list drops is said and not sent', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const X = 'chat-x';
+  const list = [{ id: X, provider: 'sixth', title: 'Sixth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' }];
+  // Sixth's list finishes on the third read without sb; Seventh's keeps loading, so the reads go on.
+  let reads = 0;
+  const lists = () => (++reads, { sixth: reads < 3 ? { state: 'loading', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sb') }, pickers: [] }
+    : { state: 'ok', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sc') }, pickers: [] },
+    seventh: { state: 'loading', at: 9.5e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
+  const b = bridge({ list, lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'sixth', name: 'Sixth' }, { id: 'seventh', name: 'Seventh' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2);
+  store.setModelConfig({ modelId: 'sb' });
+  assert.equal(store.getState().modelMenu.note, "Reading Sixth's models… Sb pending: it applies with your next message.");
+  s = await until(store, s => s.models.some(m => m.id === 'sc'));
+  assert.equal(s.modelMenu.note, 'sb is no longer offered: your next message goes without it. Pick again.');
+  assert.ok(s.models.every(m => m.shortcut === ''), 'no shortcut is printed that nothing answers');
+  assert.equal(await store.sendMessage(X, 'Go'), null);
+  assert.equal(sends(b).at(-1).model, undefined, 'the dropped pick is not sent');
+  assert.equal(store.getState().modelMenu.note, '', 'and it ended with the send');
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
