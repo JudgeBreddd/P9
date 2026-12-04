@@ -396,6 +396,7 @@ test('test 9 (R2c): a tmux that never fills the status or signal still ends the 
   assert.deepEqual((({ state, code }) => [state, code])(await ended(s, macros, first.run.id)), ['failed', 128]);
   // The next run exits; a poll sees it dead with no status (not ended yet), then Stop: it still ends failed, not stopped.
   const second = await go(s, macros, m);
+  stripped = 0; // the first run's reads counted too
   for (let i = 0; i < 50 && !stripped; i++) { stripped = 0; await macros.tick().catch(() => {}); if (!stripped) await wait(50); }
   assert.ok(stripped > 0, 'no poll saw the second pane dead');
   assert.equal((await macros.stop(s.chat, m.id)).run.state, 'failed');

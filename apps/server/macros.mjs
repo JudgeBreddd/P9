@@ -215,7 +215,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       for (const id of unreaped.keys()) if (!listed.has(id)) unreaped.delete(id); // gone panes; ids restart at %0 with the server
       return { sessions: new Set(lines.map((l) => l[1])), panes: listed };
     } catch (error) {
-      if (await gone(error)) return { sessions: new Set(), panes: new Map() };
+      if (await gone(error)) { unreaped.clear(); return { sessions: new Set(), panes: new Map() }; }
       throw error;
     }
   }
