@@ -25,7 +25,8 @@ export function installGit(outer, { renderChats }) {
 
   async function refresh(s) {
     const g = one(s.id); if (g.reading) return; g.reading = true;
-    const r = await call('gitStatus', { id: s.id }); g.reading = false; g.at = Date.now();
+    // The read's start time, not its end: a return to Chat Focus while it was out reads again on the next draw.
+    const t = Date.now(); const r = await call('gitStatus', { id: s.id }); g.reading = false; g.at = t;
     // Only a real status shows the rows: the phone (403), a chat with no folder, a folder that is not a repository, git
     // missing or a read that failed all hide them until the next read (the turn's end, an action).
     const ok = r.status === 200 && Array.isArray(r.body?.files);

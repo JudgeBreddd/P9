@@ -74,7 +74,8 @@ export function parsePorcelain(text) {
     else if (r.startsWith('# branch.upstream ')) out.upstream = r.slice(18);
     else if (r.startsWith('# branch.ab ')) { const [a, b] = r.slice(12).split(' '); out.ahead = Math.abs(+a) || 0; out.behind = Math.abs(+b) || 0; }
     else if (r[0] === '1') { const f = r.split(' '); out.files.push({ path: f.slice(8).join(' '), xy: f[1] }); }
-    else if (r[0] === '2') { const f = r.split(' '); out.files.push({ path: f.slice(9).join(' '), xy: f[1], from: recs[++i] }); }
+    // A copy (status.renames=copies) is a new file; its source stays as it is, so only a rename keeps its old name.
+    else if (r[0] === '2') { const f = r.split(' '), from = recs[++i]; out.files.push({ path: f.slice(9).join(' '), xy: f[1], ...(f[8][0] === 'R' ? { from } : {}) }); }
     else if (r[0] === 'u') { const f = r.split(' '); out.files.push({ path: f.slice(10).join(' '), xy: f[1], unmerged: true }); }
     else if (r[0] === '?') out.files.push({ path: r.slice(2), xy: '??' });
   }
@@ -237,6 +238,11 @@ export function createGit({ link }) {
       const changed = d.stdout.split('\0').filter(Boolean), extra = changed.filter(p => !paths.includes(p));
       if (!changed.length) return refuse(409, 'nothing-to-commit');
       if (extra.length) return refuse(409, 'hook-added', { files: extra.slice(0, 20) });
+      // A rename's old name not ticked must stay out of the tree: a hook that added a file back there added an unticked file.
+      const rest = gone.length ? await git(['ls-tree', '-z', '--name-only', tree, '--', ...gone], { env: own }) : null;
+      if (rest && rest.code !== 0) return fail('commit', rest);
+      const readded = rest ? rest.stdout.split('\0').filter(Boolean) : [];
+      if (readded.length) return refuse(409, 'hook-added', { files: readded.slice(0, 20) });
       const sign = (await look(cwd, ['config', '--type=bool', '--get', 'commit.gpgsign'])).stdout.trim() === 'true' ? ['-S'] : [];
       const ct = await git(['commit-tree', tree, ...(b.head ? ['-p', b.head] : []), ...sign], { input: text }); if (ct.code !== 0) return fail('commit', ct);
       const commit = ct.stdout.trim(), subject = 'commit: ' + text.split('\n')[0];

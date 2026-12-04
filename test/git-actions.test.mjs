@@ -35,11 +35,11 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
-test('Git actions: porcelain v2 parse keeps renames whole and spaces in names', () => {
+test('Git actions: porcelain v2 parse keeps renames whole, copies as new files, and spaces in names', () => {
   const t = ['# branch.oid abc', '# branch.head feat', '# branch.upstream origin/feat', '# branch.ab +2 -1',
-    '1 .M N... 100644 100644 100644 a b my file.txt', '2 R. N... 100644 100644 100644 a b R100 new.txt', 'old.txt', '? un tracked.md', ''].join('\0');
+    '1 .M N... 100644 100644 100644 a b my file.txt', '2 R. N... 100644 100644 100644 a b R100 new.txt', 'old.txt', '2 A. N... 000000 100644 100644 0 b C100 copy.txt', 'src.txt', '? un tracked.md', ''].join('\0');
   assert.deepEqual(parsePorcelain(t), { branch: 'feat', head: 'abc', upstream: 'origin/feat', ahead: 2, behind: 1, files: [
-    { path: 'my file.txt', xy: '.M' }, { path: 'new.txt', xy: 'R.', from: 'old.txt' }, { path: 'un tracked.md', xy: '??' }] });
+    { path: 'my file.txt', xy: '.M' }, { path: 'new.txt', xy: 'R.', from: 'old.txt' }, { path: 'copy.txt', xy: 'A.' }, { path: 'un tracked.md', xy: '??' }] }, 'a copy keeps no old name: committing it alone must not delete its source');
   assert.equal(parsePorcelain('# branch.head (detached)\0').branch, null); assert.equal(parsePorcelain('# branch.oid (initial)\0').head, null);
 });
 
@@ -346,6 +346,13 @@ test('Git actions: a rename whose old name holds a new or ignored file, a filter
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'ls-tree', '--name-only', 'HEAD', 'moved.txt').trim(), '', 'the ignored file was committed');
   assert.equal(g(repo, 'show', 'HEAD:m2.txt'), 'base\n');
   await writeFile(path.join(repo, '.git', 'info', 'exclude'), ''); await rm(path.join(repo, 'moved.txt')); g(repo, 'mv', 'm2.txt', 'moved.txt'); g(repo, 'commit', '-qm', 'back');
+  // A hook that stages everything puts the unticked file at a rename's old name back: refused, nothing moves.
+  g(repo, 'mv', 'moved.txt', 'm3.txt'); await writeFile(path.join(repo, 'moved.txt'), 'replacement\n');
+  await writeFile(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\ngit add -A\n'); await chmod(path.join(repo, '.git/hooks/pre-commit'), 0o755);
+  const h3 = s.head(); r = await act(['m3.txt'], 'mv3');
+  assert.equal(r.error, 'hook-added', JSON.stringify(r)); assert.ok(r.files.includes('moved.txt'), JSON.stringify(r)); assert.equal(s.head(), h3);
+  await rm(path.join(repo, '.git/hooks/pre-commit')); await rm(path.join(repo, 'moved.txt')); g(repo, 'mv', 'm3.txt', 'moved.txt');
+  assert.equal(g(repo, 'status', '--porcelain'), '', 'the refused commit left the checkout changed');
   // A file with a content filter whose stat changed: listed, marked as maybe changed; a plain edit is not marked.
   g(repo, 'config', 'filter.up.clean', 'tr a-z A-Z'); g(repo, 'config', 'filter.up.smudge', 'cat');
   await writeFile(path.join(repo, '.gitattributes'), '*.up filter=up\n'); await writeFile(path.join(repo, 'x.up'), 'abc\n');
@@ -388,7 +395,11 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
 const shot = async (page, app, name) => { await page.waitForTimeout(400); const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png); };
 
 test('Git actions window: the card shows the branch and changes, and Commit with one file unticked commits only the other', { timeout: 180000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  // A git that, while the marker file is there, holds a status answer 3 s after git took it (a slow read).
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-git-bin-')), slow = path.join(bin, 'slow'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *status*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep 3; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], path: bin + path.delimiter + process.env.PATH }));
   const repo = path.join(instance.workspace, 'repo'), g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
   await mkdir(repo); g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
   await writeFile(path.join(repo, 'base.txt'), 'base\n'); g('add', '.'); g('commit', '-qm', 'base'); g('switch', '-q', '-c', 'feat');
@@ -460,11 +471,16 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(g('log', '-1', '--format=%s').trim(), 'add a');
   // A file saved in another focus: back in Chat Focus, the card reads the folder again at once.
   await writeFile(path.join(repo, 'd.txt'), 'd\n');
-  await page.keyboard.press('Control+2'); await page.keyboard.press('Control+1');
+  await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1');
   await git.locator('[data-git-changes="3"]').waitFor({ timeout: 4000 });
+  // A return while a read is still out: that read's answer is older than the return, so the card reads again.
+  await writeFile(slow, ''); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); // a slow read starts
+  await page.waitForTimeout(800); await writeFile(path.join(repo, 'd2.txt'), 'd\n');
+  await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); await rm(slow);
+  await git.locator('[data-git-changes="4"]').waitFor({ timeout: 7000 });
   // A file changed in this focus (a terminal): drawn again 10 s on, the card reads the folder again.
   await writeFile(path.join(repo, 'e.txt'), 'e\n'); await page.waitForTimeout(10500);
   await page.locator(`#navList [data-chat="${chat}"]`).click();
-  await git.locator('[data-git-changes="4"]').waitFor({ timeout: 15000 });
+  await git.locator('[data-git-changes="5"]').waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

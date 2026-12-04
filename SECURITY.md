@@ -1872,7 +1872,8 @@ folder.
   another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
   takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
   it; its old name is only taken out of the commit with `update-index --force-remove`, never added from disk, so a file now at that name,
-  listed, ignored or past the listed rows, goes only if ticked, and stays staged as it was), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
+  listed, ignored or past the listed rows, goes only if ticked, and stays staged as it was; a hook that puts a file back
+  there is refused like any hook-added file; a copy is a new file and leaves its source alone), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
   private index (`read-tree --reset` of the seen commit's tree plus those files as they are on disk, `GIT_INDEX_FILE` in
   the repository's git folder, removed after), then `write-tree`, `commit-tree` and `update-ref`: no porcelain command
   runs, so a merge's MERGE_HEAD or ORIG_HEAD is never cleared. If the hooks leave a path in the tree that was not ticked,
