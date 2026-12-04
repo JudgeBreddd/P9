@@ -280,10 +280,37 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await shot('macro-card-phone-sheet');
   await page.keyboard.press('Escape');
   await shot('macro-card-phone-folded');
+  // #647 phone width: the folded card never hides the first lines of the chat. Scrolled to the top, the first message starts
+  // below the card, or the card sits clear of the text column. Checked in the split pane, a phone-wide window and desktop widths.
+  const clear = async (label) => { const r = await narrow.evaluate(c => { const pane = c.closest('.pane'), h = pane.querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTop = 0;
+    const b = c.getBoundingClientRect(), col = h.querySelector('.col'), first = col && [...col.children].find(e => e.getBoundingClientRect().height > 0), cr = col?.getBoundingClientRect();
+    return { folded: c.dataset.folded, w: Math.round(b.width), h: Math.round(b.height), pane: Math.round(pane.getBoundingClientRect().width), first: !!first, pad: getComputedStyle(col).paddingTop, beside: b.left >= cr.right - 0.5, ok: !!first && (b.bottom <= first.getBoundingClientRect().top + 0.5 || b.left >= cr.right - 0.5) }; });
+    console.log('#647 ' + label + ' ' + JSON.stringify(r)); assert.ok(r.first && r.ok, `${label}: the folded card covers the chat's first lines ${JSON.stringify(r)}`)
+    if (r.beside) assert.equal(r.pad, '0px', `${label}: a card beside the column adds no room above it`); };
+  await clear('split 1000');
   // A fold the person chose is kept across a resize: open it by hand at phone width, then widen and narrow again.
   await narrow.locator('[data-sprint-fold]').click();
   await sizeTo(app, 1100, 800); await settle(page, 1100); await frames();
   assert.deepEqual([await narrow.getAttribute('data-auto'), await narrow.getAttribute('data-folded')], ['false', 'false'], 'a fold the person chose is not kept');
+  // Back to the default fold: one pane, phone-wide, then desktop widths.
+  await narrow.locator('[data-sprint-fold]').click(); await page.click('#chats .pane [data-tool="split"]');
+  await page.waitForFunction(() => document.querySelectorAll('#chats .pane').length === 1, null, { timeout: 5000 });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(360, 500)); // the desktop's 720 px floor; a phone has none
+  for (const w of [390, 900, 1100, 1300, 1500, 1600]) { await sizeTo(app, w, 800); await settle(page, w); await frames(); await clear(w + ' px'); }
+  if (!process.env.GITHUB_ACTIONS) { await sizeTo(app, 390, 800); await settle(page, 390); await frames(); await shot('macro-card-phone-clear'); }
+  // #756 r2 #3: a repaint clears the pane's room for the card; it must be back before the scroll is restored, or a reader at
+  // the bottom ends up the room's height short of the newest reply.
+  await sizeTo(app, 390, 800); await settle(page, 390); await frames();
+  const cid = await narrow.evaluate(c => c.closest('.pane').dataset.id);
+  await page.evaluate(id => { const ev = []; for (let i = 0; i < 60; i++) ev.push(i % 2 ? { t: 'agent', text: `reply ${i}.` } : { t: 'user', text: `msg ${i}.` });
+    window.__r3 = ev; window.__sprint.set(id, { events: ev }); }, cid);
+  await frames();
+  const gapAfter = async (text) => { await narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }); });
+    await page.evaluate(([id, text]) => { window.__r3.push({ t: 'agent', text }); window.__sprint.set(id, { events: window.__r3 }); }, [cid, text]);
+    return narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); return { gap: Math.round(h.scrollHeight - h.scrollTop - h.clientHeight), pad: getComputedStyle(h.querySelector('.col')).paddingTop }; }); };
+  const g = await gapAfter('The newest reply.');
+  console.log('#756 r2 #3 ' + JSON.stringify(g));
+  assert.ok(g.pad !== '0px' && g.gap <= 2, `a reader at the bottom is left short of the newest reply ${JSON.stringify(g)}`);
   assert.deepEqual(errors, []);
 });
 
