@@ -18,7 +18,7 @@ export function installGit(outer, { renderChats }) {
 
   async function refresh(s) {
     const g = one(s.id); if (g.reading) return; g.reading = true;
-    const r = await call('gitStatus', { id: s.id }); g.reading = false;
+    const r = await call('gitStatus', { id: s.id }); g.reading = false; g.at = Date.now();
     // Only a real status shows the rows: the phone (403), a chat with no folder, a folder that is not a repository, git
     // missing or a read that failed all hide them until the next read (the turn's end, an action).
     const ok = r.status === 200 && Array.isArray(r.body?.files);
@@ -32,6 +32,9 @@ export function installGit(outer, { renderChats }) {
     const g = one(s.id), working = s.state === 'running';
     if (!g.loaded && !g.reading) refresh(s);
     else if (g.was && !working) refresh(s); // the turn ended: the agent may have changed files
+    // Drawn again (back to this chat, or anything else redrew it) more than 10 s after the last read: files may have
+    // changed outside a turn (an editor save, a terminal).
+    else if (!working && !g.reading && !g.run && Date.now() - (g.at ?? 0) > 10_000) refresh(s);
     g.was = working;
     if (g.hidden || !g.st) return '';
     const st = g.st, q = g.run ? { label: g.run, disabled: true, why: 'Running' } : quickAction(st);
@@ -80,7 +83,7 @@ export function installGit(outer, { renderChats }) {
     const st = one(s.id).st, dlg = dialog(), label = 'Commit', was = drafts.get(s.id);
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Commit</h2>
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
-      <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy">${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
+      <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;

@@ -3,7 +3,7 @@
 // remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, chmod, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -300,8 +300,9 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
 });
 
 // A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
-test('Git actions: the status read of a partial clone fetches nothing', async () => {
-  const s = await setup(), marker = path.join(s.top, 'fetched');
+test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
+  const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') + '\n';
   await writeFile(path.join(s.repo, 'big.txt'), lines); s.g(s.repo, 'add', 'big.txt'); s.g(s.repo, 'commit', '-qm', 'big'); s.g(s.repo, 'push', '-q');
   s.g(s.bare, 'config', 'uploadpack.allowFilter', 'true');
@@ -313,8 +314,62 @@ test('Git actions: the status read of a partial clone fetches nothing', async ()
   s.g(pc, 'config', 'protocol.allow', 'always'); s.g(pc, 'config', 'protocol.ssh.allow', 'always'); // the repository allows every transport
   assert.match(s.g(pc, 'rev-list', '--objects', '--missing=print', 'HEAD'), new RegExp('^\\?' + s.g(s.repo, 'rev-parse', 'HEAD:big.txt').trim(), 'm')); // the old side is not here
   const id = randomUUID(), git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => pc } });
-  await git.status(id);
+  // At the process: the status runs with an empty transport allowlist and protocol.allow=never, whatever the config.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), seen = path.join(s.top, 'no-transport');
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *" status "*) if [ "\${GIT_ALLOW_PROTOCOL+x}" = x ] && [ -z "$GIT_ALLOW_PROTOCOL" ]; then case "$*" in *protocol.allow=never*) touch "${seen}" ;; esac; fi ;; esac\nexec "${real}" "$@"\n`);
+  await chmod(path.join(s.bin, 'git'), 0o755); process.env.PATH = s.bin + path.delimiter + PATH;
+  assert.equal((await git.status(id)).status, 200);
   assert.equal(existsSync(marker), false, 'the read started a fetch');
+  assert.equal(existsSync(seen), true, 'the status ran with transports allowed');
+});
+
+test('Git actions: a rename whose old name holds a new file, a filtered file, and a staging write-back that fails after the commit', async (t) => {
+  const s = await setup();
+  t.after(async () => { await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, act = async (files, message = 'x') => git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message, files });
+  g(repo, 'switch', '-q', '-c', 'feat');
+  // A rename whose old name now holds a new file: the rename alone would take that file too, so it is refused.
+  // Marked intent-to-add, the new file lists before the rename (status order), which once made it read as the rename.
+  g(repo, 'mv', 'base.txt', 'moved.txt'); await writeFile(path.join(repo, 'base.txt'), 'other\n'); g(repo, 'add', '-N', 'base.txt');
+  const st = await git.status(id);
+  assert.ok(st.files.some(f => f.from === 'base.txt' && f.path === 'moved.txt') && st.files.some(f => f.path === 'base.txt' && f.xy === '.A'), JSON.stringify(st.files));
+  let r = await act(['moved.txt'], 'mv');
+  assert.equal(r.error, 'rename-clash'); assert.deepEqual(r.files, ['base.txt']); assert.equal(g(repo, 'log', '-1', '--format=%s').trim(), 'base');
+  r = await act(['base.txt'], 'new base'); // the file at the old name alone: itself, not the rename
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'base.txt');
+  r = await act(['moved.txt'], 'mv');
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', 'HEAD:base.txt'), 'other\n'); assert.equal(g(repo, 'show', 'HEAD:moved.txt'), 'base\n');
+  // A file with a content filter whose stat changed: listed, marked as maybe changed; a plain edit is not marked.
+  g(repo, 'config', 'filter.up.clean', 'tr a-z A-Z'); g(repo, 'config', 'filter.up.smudge', 'cat');
+  await writeFile(path.join(repo, '.gitattributes'), '*.up filter=up\n'); await writeFile(path.join(repo, 'x.up'), 'abc\n');
+  g(repo, 'add', '.gitattributes', 'x.up'); g(repo, 'commit', '-qm', 'up');
+  const later = new Date(Date.now() + 5000); await utimes(path.join(repo, 'x.up'), later, later); await writeFile(path.join(repo, 'moved.txt'), 'base2\n');
+  const fs = (await git.status(id)).files;
+  assert.equal(fs.find(f => f.path === 'x.up')?.filtered, true, JSON.stringify(fs)); assert.equal(fs.find(f => f.path === 'moved.txt')?.filtered, undefined);
+  assert.doesNotMatch(g(repo, 'status', '--porcelain'), /x\.up/, 'git, running the filter, finds it unchanged');
+  g(repo, 'checkout', '-q', '--', 'moved.txt');
+  // Writing the staging back fails after the branch has the commit: the commit stands, says so, and the staging is untouched.
+  await writeFile(path.join(repo, 'staged.txt'), 's\n'); g(repo, 'add', 'staged.txt'); await writeFile(path.join(repo, 'w.txt'), 'w\n');
+  await writeFile(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\nmkdir "$GIT_INDEX_FILE.next"\n'); await chmod(path.join(repo, '.git/hooks/pre-commit'), 0o755);
+  const stamp = (await git.status(id)).stamp, before = await readFile(path.join(repo, '.git/index')), h0 = s.head();
+  r = await git.act(id, { stamp, root: s.root, action: 'commit', head: h0, branch: 'feat', message: 'w', files: ['w.txt'] });
+  assert.equal(r.status, 409, JSON.stringify(r)); assert.equal(r.step, 'index'); assert.deepEqual(r.done, ['commit']);
+  assert.notEqual(s.head(), h0); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'w.txt');
+  assert.deepEqual(await readFile(path.join(repo, '.git/index')), before, 'the staging changed');
+  assert.equal(existsSync(path.join(repo, '.git/index.lock')), false, 'the lock was left behind');
+  assert.deepEqual(readdirSync(path.join(repo, '.git')).filter(n => n.startsWith('p9-')), [], 'a private file was left behind');
+  // The staging cannot be read for a reason other than there being none: refused at step index, not taken as empty
+  // (which would write back only the committed path and drop staged.txt). Root reads any file, so not as root.
+  if (process.getuid?.() === 0 || process.platform === 'win32') return;
+  const ix = path.join(repo, '.git/index');
+  await rm(path.join(repo, '.git/hooks/pre-commit')); // made unreadable once the branch has the commit, as update-ref finishes
+  const rth = path.join(repo, '.git/hooks/reference-transaction');
+  await writeFile(rth, `#!/bin/sh\n[ "$1" = committed ] && chmod 000 "${ix}"\nexit 0\n`); await chmod(rth, 0o755); await writeFile(path.join(repo, 'v.txt'), 'v\n');
+  const stamp2 = (await git.status(id)).stamp, h1 = s.head();
+  r = await git.act(id, { stamp: stamp2, root: s.root, action: 'commit', head: h1, branch: 'feat', message: 'v', files: ['v.txt'] });
+  await chmod(ix, 0o644);
+  assert.equal(r.step, 'index', JSON.stringify(r)); assert.deepEqual(r.done, ['commit']); assert.notEqual(s.head(), h1);
+  assert.match(g(repo, 'diff', '--cached', '--name-only'), /staged\.txt/, 'the staged file was dropped');
 });
 
 // The card in the desktop window, on the real daemon: the rows follow the folder's status, and an unticked file stays out.
@@ -396,5 +451,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await shot(page, app, 'git-dialog-kept');
   await page.keyboard.press('Escape');
   assert.equal(g('log', '-1', '--format=%s').trim(), 'add a');
+  // A file changed outside a turn (an editor save): drawn again 10 s on, the card reads the folder again.
+  await writeFile(path.join(repo, 'd.txt'), 'd\n'); await page.waitForTimeout(10500);
+  await page.locator(`#navList [data-chat="${chat}"]`).click();
+  await git.locator('[data-git-changes="3"]').waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

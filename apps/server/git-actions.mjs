@@ -30,7 +30,7 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
 // Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
 // protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
-const look = (cwd, args, env = {}) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
+const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
@@ -99,9 +99,20 @@ export function createGit({ link }) {
     const root = top.stdout.trim(); cwd = root;
     const fz = await frozen(cwd); if (!fz) return { error: 'status-failed' };
     // dirty: a submodule's own edits are not read (that would run git inside it), its staged pointer change still lists.
-    const s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], fz.env).finally(fz.done);
-    if (s.code !== 0) return { error: 'status-failed' };
-    const st = parsePorcelain(s.stdout);
+    let s, st;
+    try {
+      s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], fz.env);
+      if (s.code !== 0) return { error: 'status-failed' };
+      st = parsePorcelain(s.stdout);
+      // A file with a content filter whose stat changed lists as changed (the filter does not run here), though git,
+      // running it, may find it unchanged: marked, so the card can say so. A listing that fails marks them all.
+      const wt = st.files.filter(f => f.xy[1] === 'M');
+      if (wt.length) {
+        const a = await look(cwd, ['check-attr', '-z', '--stdin', 'filter'], fz.env, wt.map(f => f.path).join('\0') + '\0'), on = new Set();
+        const p = a.stdout.split('\0'); for (let i = 0; i + 2 < p.length; i += 3) if (!['unspecified', 'unset'].includes(p[i + 2])) on.add(p[i]);
+        for (const f of wt) if (a.code !== 0 || on.has(f.path)) f.filtered = true;
+      }
+    } finally { await fz.done(); }
     // The staged entries (path, HEAD and index blob of each record staged), so Commit can tell the staging changed since.
     const stamp = createHash('sha256').update(s.stdout.split('\0').filter(r => /^[12u] [^.]/.test(r)).join('\0')).digest('hex').slice(0, 32);
     // An unfinished merge, rebase, cherry-pick or revert: a commit from here would not finish it the way git does.
@@ -184,8 +195,13 @@ export function createGit({ link }) {
       if (st.stamp !== b.stamp) return refuse(409, 'staging-changed');
       const done = [];
       const fail = (step, r, error = 'step-failed') => ({ status: 409, body: { error, step, output: r?.out ?? '', done } });
-      const listed = new Map(st.files.flatMap(x => [[x.path, x], ...(x.from ? [[x.from, x]] : [])]));
+      // A row's own path wins over a rename's old name, so a file now at a renamed file's old name is itself.
+      const listed = new Map([...st.files.filter(x => x.from).map(x => [x.from, x]), ...st.files.map(x => [x.path, x])]);
       if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed');
+      // A rename whose old name now holds another listed file: committing the rename whole would take that file too,
+      // so it goes only with that file picked as well.
+      const clash = b.files.map(p => listed.get(p)).filter(x => x.from && !b.files.includes(x.from) && st.files.some(o => o !== x && o.path === x.from));
+      if (clash.length) return refuse(409, 'rename-clash', { files: clash.map(x => x.from).slice(0, 20) });
       // The picked files plus a rename's other side, so a rename is committed whole.
       const paths = [...new Set(b.files.flatMap(p => { const x = listed.get(p); return [x.path, ...(x.from ? [x.from] : [])]; }))];
       if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
@@ -240,18 +256,20 @@ export function createGit({ link }) {
         return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
       }
       const next = index + '.next';
-      await copyFile(theirs, next).catch(() => {}); // none yet: a repository with no commit
-      const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' } });
-      if (sync.code !== 0) return fail('index', sync);
-      await held.writeFile(await readFile(next)); await held.close(); held = null;
-      const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
-      await rename(lock, theirs); lock = null;
+      try {
+        await copyFile(theirs, next).catch(e => { if (e.code !== 'ENOENT') throw e; }); // none yet: a repository with no commit
+        const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' } });
+        if (sync.code !== 0) return fail('index', sync);
+        await held.writeFile(await readFile(next)); await held.close(); held = null;
+        const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
+        await rename(lock, theirs); lock = null;
+      } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
       return { status: 200, body: { done, commit, git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {});
-      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { force: true })));
+      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true })));
       busy.delete(cwd);
     }
   }

@@ -1843,7 +1843,10 @@ folder.
   remote URL or program setting can be in what it reads, and an edit to the repository's config during the read changes
   nothing. `--ignore-submodules=dirty`: a submodule's own edits are not read (a staged pointer change still lists). A
   config git could not list, or a stand-in P9 could not make, stops the read (the rows hide). A daemon killed mid-read
-  can leave a `p9-status-*` folder in the git folder; git ignores it.
+  can leave a `p9-status-*` folder in the git folder; git ignores it. Because no filter runs, a file with a content
+  filter (LFS, for one) whose time changed lists as changed though git, running the filter, may find it the same: P9
+  asks `git check-attr filter` (same frozen config) for the files changed on disk and the dialog marks those "maybe
+  changed", with the reason on hover. A `check-attr` that fails marks them all.
 - **Commit runs the repository's hooks.** It runs the repository's own pre-commit, prepare-commit-msg, commit-msg and
   post-commit hooks through `git hook run` (git 2.36 or newer; older answers 409 `git-too-old`), as `git commit` would
   in a terminal; a pre-commit, prepare-commit-msg or commit-msg hook that fails stops it (step `hook`) and its last
@@ -1853,14 +1856,23 @@ folder.
   P9 holds the repository's `index.lock`, as `git commit` does; another program's `git add`, `git switch` or `git commit`
   in that checkout fails on it meanwhile, so neither the staging nor the branch changes under the commit. A lock already
   there answers 409 `index-locked`. A `git switch` lets go of the lock after writing the other branch's index and before
-  moving HEAD; the staging stamp (below) catches a commit started in that gap. A switch that needs no index (to a branch on the same commit, or `symbolic-ref`) is
-  not stopped by the lock: before update-ref it answers 409 `branch-moved`, after it the commit stays on the branch the
-  person saw and the staging is left as it is. A daemon killed mid-commit can leave `index.lock` behind, as a killed git
-  can; git then names the file to remove.
+  moving HEAD; the staging stamp (below) catches a commit whose reads fall on both sides of that gap. Known limits, all
+  of them a branch switch in another program racing a click: HEAD is checked before and after `update-ref`, not inside
+  it (folding HEAD into the ref update needs `symref-verify`, git 2.46). A switch that needs no index (to a branch on
+  the same commit, or `symbolic-ref`) is not stopped by the lock. Landing before the first check, it answers 409
+  `branch-moved`; between that check and `update-ref`, or between `update-ref` and the second check, the commit stays
+  on the branch the person saw and the staging is left as it is; after the second check and before the staging is
+  written back, the committed paths are written into the staging now under the other branch (staged as the new
+  commit's content; the files on disk are not touched). If both the card's read and the commit's own read land inside
+  one `git switch`'s gap, both see the same half-switched staging, so the stamp matches: the commit takes the ticked
+  files as the dialog listed them onto the branch the card showed, and the write-back lands in the other branch's
+  staging. A daemon killed mid-commit can leave `index.lock` behind, as a killed git can; git then names the file to
+  remove.
 - **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
   another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
   takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
-  it), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
+  it; a rename whose old name now holds another listed file goes only with that file ticked too, else 409
+  `rename-clash`, since the rename would take it), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
   private index (`read-tree --reset` of the seen commit's tree plus those files as they are on disk, `GIT_INDEX_FILE` in
   the repository's git folder, removed after), then `write-tree`, `commit-tree` and `update-ref`: no porcelain command
   runs, so a merge's MERGE_HEAD or ORIG_HEAD is never cleared. If the hooks leave a path in the tree that was not ticked,
@@ -1871,7 +1883,9 @@ folder.
   path with its HEAD and index blob); read again under the lock, a different stamp answers 409 `staging-changed` and
   changes nothing, so a commit never takes staging the card did not show. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
   The person's own index is touched only once the branch has the commit, and then only for the committed paths
-  (`git reset <the new commit> -- <paths>`, never HEAD; a failure there is step `index`, after `done: ['commit']`), so other staged work stays staged
+  (`git reset <the new commit> -- <paths>` on a copy, then renamed over it, never HEAD; any failure there, a copy that
+  fails for a reason other than no index yet included, is step `index`, after `done: ['commit']`, and the staging stays
+  as it was), so other staged work stays staged
   and a refused hook leaves the staging exactly as it was. The message goes to the hooks in a file in the git folder
   (removed after) and to `commit-tree` on stdin, never as an argument. A commit on the default branch is
   refused 409 `default-branch` unless the request says `confirmDefault: true`, which the card sends only from the dialog
