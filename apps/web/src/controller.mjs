@@ -1,4 +1,5 @@
 import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK } from './helpers.mjs';
+import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take, newLists, pickerKind } from './model-lists.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
 import { DUWOP, shareLook } from './theme-picker';
@@ -133,20 +134,10 @@ const $ = s => document.querySelector(s);
 // Each agent's last model, picker and command lists, so a new chat has them before its own session starts.
 // O47: the model and picker lists are the daemon's (GET /chat's lists: what a running agent last reported there, read
 // fresh once per daemon run with no chat), so each P9 this window talks to has its own, and they outlive a restart.
-// listsAt: when the kept list was reported; only a newer report replaces it (takeLists, newLists), so replaying an old
-// chat never puts an old list back. listState: 'loading' | 'ok' | 'failed' | 'kept'. listDef (MC-16): what a new
-// session of that agent starts on, { model, pickers: { id: value } }.
-const lastModels = {}, lastCommands = {}, lastPickers = {}, listsAt = {}, listState = {}, listDef = {};
+// The lists themselves, and which report wins, are model-lists.mjs's (shared with /next).
+const lastCommands = {};
 for (const a of Object.keys(modes)) for (const k of ['models', 'pickers']) try { localStorage.removeItem(`p9-${k}:` + a); } catch {} // 0.1.8's per-computer copy, which mixed this P9's lists with a remote's
-function takeLists(lists) {
-  let loading = false;
-  for (const a of Object.keys(modes)) { const l = lists?.[a]; if (!l) continue;
-    listState[a] = l.state; loading ||= l.state === 'loading'; if (l.def) listDef[a] = l.def;
-    if (Array.isArray(l.model?.options) && l.at >= (listsAt[a] || 0)) { lastModels[a] = l.model; lastPickers[a] = Array.isArray(l.pickers) ? l.pickers : []; listsAt[a] = l.at; } }
-  return loading;
-}
-// A chat's own report (a 'config' event): kept as the agent's list only when it is newer than the one held.
-const newLists = (a, at, model, pickers) => { if (!(at >= (listsAt[a] || 0))) return; listsAt[a] = at; if (model) lastModels[a] = model; if (pickers) lastPickers[a] = pickers; };
+const takeLists = l => take(l, Object.keys(modes));
 // O131: "(Default)" marks what a new chat made here starts on: the user's Settings default (startDefaults) while the agent still
 // offers it, else the agent's own start value.
 const isDefault = (a, id, v) => {
@@ -154,10 +145,6 @@ const isDefault = (a, id, v) => {
   const p = id !== null && lastPickers[a]?.find(x => x.id === id), mine = id === null ? defaultModel(a) : p && pickerKind(p) === 'effort' ? defaultEffort(a) : '';
   return (mine && (id === null ? lastModels[a]?.options : p.options)?.some(o => o.value === mine) ? mine : id === null ? listDef[a]?.model : listDef[a]?.pickers?.[id]) === v;
 };
-// The agent's other settings (threat model row 22), told apart by category: Effort (thought_level), Fast mode (model_config, in
-// the Model menu) and Codex's plan switch (collaboration_mode, the Mode menu's Plan). A list without categories (an older
-// daemon on a remote) goes by name. The chat bar's pills that read them are in chat-view.mjs.
-const pickerKind = p => p.category === 'thought_level' || !p.category && /effort|thought/i.test(p.id + p.name) ? 'effort' : p.category === 'collaboration_mode' || !p.category && /collab/i.test(p.id) ? 'collab' : 'model';
 // Settings > New chats start in: Default model and Default effort per agent, applied to chats this window makes (startDefaults)
 // when the agent still offers them; a chat's own pick never changes them. fresh: the chats this window is creating, each
 // { agent, model: its New menu row's, op: the create's operation ID, id once known }. The daemon sends 'created' (carrying op)
