@@ -23,17 +23,36 @@ function daysOf({ from, to, since }, rows) {
   return out;
 }
 
+// The Cost view's stored account key spend (page.keySpend: { from, to, rows, gaps }, server usage-history.mjs readSpend),
+// one row per UTC day and account, over the named UTC days. It stands apart from the turns, so it shows while they
+// cannot be read. A day adds up every key sampled that day, so it is a recorded total across keys, never one key's.
+// gaps: an account whose key the poll cannot read, and why. Tokens per day need a management key, so the note says so.
+function keySpendHtml(page, esc) {
+  const { from, to, rows = [], gaps = [] } = page.keySpend ?? {};
+  if (!rows.length && !gaps.length) return '';
+  const day = (d) => `<span class="uh-day">${esc(d)}</span>`, days = (from === to ? day(to) : `${day(from)} to ${day(to)}`) + ' (UTC)', names = [...new Set([...rows, ...gaps].map((row) => row.name))].map(esc).join(' and ');
+  const why = gaps.map((gap) => `<p class="sm muted" data-uh-spend-gap>No ${esc(gap.name)} spend recorded: ${esc(gap.reason)}.</p>`).join('');
+  const head = `<h4 class="uh-h">Recorded spend across the ${names} keys P9 sampled, ${days}</h4>`;
+  if (!rows.length) return `<div data-uh-spend>${head}${why}</div>`;
+  const word = (row) => (row.partial ? ' <small class="muted">at least</small>' : row.today ? ' <small class="muted">so far</small>' : '');
+  return `<div data-uh-spend>${head}<table class="uh-table"><thead><tr><th>Day (UTC)</th><th>Keys</th><th>Spent</th></tr></thead><tbody>`
+    + rows.map((row) => `<tr><td>${esc(row.day)}</td><td>${Number(row.keys)}</td><td>${dollars(row.usd)}${word(row)}</td></tr>`).join('')
+    + `<tr><td colspan="2"><b>Recorded total, ${days}</b></td><td><b>${dollars(sum(rows, (row) => row.usd))}</b>${rows.some((row) => row.partial) ? ' <small class="muted">at least</small>' : ''}</td></tr></tbody></table>`
+    + `<p class="sm muted">What ${names} reports each key spent, in P9 or anywhere else it is used. P9 records it each time its usage poll reads the key. A day marked "at least" was last read before it ended. Days not read are left out. Tokens per day need a management key, which P9 does not use.</p>${why}</div>`;
+}
+
 // U: mission-view's UH ({ tab: 'tokens'|'cost', days, by: 'model'|'day', page }). names: agent id -> name.
 export function historyHtml(U, esc, names) {
   const range = `<div class="uh-range" role="group" aria-label="Range">${RANGES.map(([days, label]) => `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-uh-days="${days}" aria-pressed="${U.days === days}">${label}</button>`).join('')}</div>`;
   const page = U.page;
   if (page?.state === 'unsupported') return range + '<p class="empty" data-uh-state="unsupported">This P9 server is older than this app and keeps no usage history. Update it to see Tokens and Cost.</p>';
   if (!page || page.days !== U.days) return range + '<p class="sm muted">Loading…</p>';
-  if (page.state === 'rebuilding') return range + '<p class="empty" data-uh-state="rebuilding">Building the usage history from your chat records. This runs once after an update; it shows here when done.</p>';
-  if (page.state !== 'ok') return range + '<p class="empty" data-uh-state="unavailable">The usage history cannot be read right now. Try again in a minute.</p>';
+  const spend = U.tab === 'cost' ? keySpendHtml(page, esc) : '';
+  if (page.state === 'rebuilding') return range + '<p class="empty" data-uh-state="rebuilding">Building the usage history from your chat records. This runs once after an update; it shows here when done.</p>' + spend;
+  if (page.state !== 'ok') return range + '<p class="empty" data-uh-state="unavailable">The usage history cannot be read right now. Try again in a minute.</p>' + spend;
   // A turn with no provider is 'unknown', the key the daemon counts its chats under.
   const rows = (page.rows ?? []).map((row) => (row.provider == null ? { ...row, provider: 'unknown' } : row));
-  if (!rows.length) return range + '<p class="empty" data-uh-state="empty">No turns in this range.</p>';
+  if (!rows.length) return range + '<p class="empty" data-uh-state="empty">No turns in this range.</p>' + spend;
   // A token figure no turn reported is null (shown —), never 0; known[type] counts the turns that reported each.
   const known = (list, type) => sum(list, (row) => row.known?.[type]);
   const count = (list, type) => (known(list, type) ? sum(list, (row) => row[type]) : null);
@@ -97,5 +116,5 @@ export function historyHtml(U, esc, names) {
     isCost && estimated && `${plural(estimated, 'priced turn')} include work outside the main reply (compactions, subagents), priced at the chat's model.`,
     isCost && variants && `${plural(variants, 'turn')} on an OpenRouter routing variant (such as :nitro or :floor) ${variants === 1 ? 'has' : 'have'} no price: OpenRouter lists a price only for the model itself.`]
     .filter(Boolean).map((line) => `<p class="sm muted">${line}</p>`).join('');
-  return range + head + chart + totals + bar + by + notes;
+  return range + head + chart + totals + bar + by + notes + spend;
 }

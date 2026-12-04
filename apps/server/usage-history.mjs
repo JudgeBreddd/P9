@@ -1,13 +1,16 @@
-// O244 (b): P9's own record of plan use, for SQL and for copying into another database. Every tick writes one row per
+// P9's own record of plan use, for SQL and for copying into another database. Every tick writes one row per
 // provider and window of /usage's limits into usage-limits.db (STRICT table limits) beside the ledger: used %, when the
 // window resets, the projected % at that reset, the pace word, when the reading was taken and how old it was. Providers
 // and windows come from the readings themselves, so a catalog-only agent gets rows with no change here. A reading is
-// written once (key: provider, window, reading time): a tick that finds the same reading again writes nothing.
+// written once (key: provider, window, reading time): a tick that finds the same reading again writes nothing. Table
+// spend keeps an account key's dollars per UTC day (recordSpend, readSpend).
 import { DatabaseSync } from 'node:sqlite';
 import { paceState } from './limits.mjs';
 import { PACE_STATES } from '../../packages/protocol/index.mjs';
 
-const MIN = 60000;
+const MIN = 60000, DAY = 1440 * MIN;
+const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
+const nextDay = (day) => utcDay(Date.parse(day + 'T00:00:00Z') + DAY);
 // A window: a used % and a length; its reset may be unknown (then it has no projection and no pace).
 const isWindow = (w) => w && typeof w === 'object' && !Array.isArray(w) && Number.isFinite(w.usedPercent) && Number.isFinite(w.windowMins) && w.windowMins > 0;
 // The limits with fn(provider, win, w, asOf) in place of each window: each provider is an object key (null for none,
@@ -37,7 +40,7 @@ export function projectAt(w, now, base) {
 // file: the database; read: async () => /usage's limits; everyMs: the tick (0: none, the caller ticks). The database opens
 // at the first use, so a folder it cannot write costs a log line, never the daemon.
 export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.now, log = (line) => console.error(line) }) {
-  let db = null, base, add, said = '', closed = false;
+  let db = null, base, add, spendAdd, spendRows, said = '', closed = false;
   const open = () => {
     if (db) return;
     const opened = new DatabaseSync(file);
@@ -53,6 +56,15 @@ export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.n
       base = opened.prepare(`SELECT as_of AS at, used_pct AS used FROM limits WHERE provider = ? AND win = ? AND resets_at = ?
         AND as_of BETWEEN ? AND ? AND age_ms <= 600000 ORDER BY as_of DESC LIMIT 1`);
       add = opened.prepare('INSERT INTO limits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
+      // An account key's spend per UTC day, from its newest reading that day: start_usd is what the key had spent when the
+      // day began (its total less today's), so the next day's start makes a day exact even when its last reading was early.
+      // key: the start of the key's sha256, so a new key starts its own line and never subtracts from another's.
+      opened.exec(`CREATE TABLE IF NOT EXISTS spend (provider TEXT NOT NULL, key TEXT NOT NULL CHECK (length(key) = 16 AND key NOT GLOB '*[^0-9a-f]*'),
+        day TEXT NOT NULL CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), start_usd REAL NOT NULL, day_usd REAL NOT NULL,
+        as_of INTEGER NOT NULL, PRIMARY KEY (provider, key, day)) STRICT`);
+      spendAdd = opened.prepare(`INSERT INTO spend VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET start_usd = excluded.start_usd,
+        day_usd = excluded.day_usd, as_of = excluded.as_of WHERE excluded.as_of > spend.as_of`);
+      spendRows = opened.prepare('SELECT provider, key, day, start_usd AS start, day_usd AS usd, as_of AS at FROM spend WHERE day >= ? ORDER BY provider, key, day');
     } catch (error) { opened.close(); throw error; }
     db = opened;
   };
@@ -87,7 +99,32 @@ export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.n
       return n;
     } catch (error) { logOnce(error); return 0; }
   };
+  // A usage poll's reading of an account key's spend (provider-usage.mjs onSpend): written at once, as a later tick takes
+  // only the poll's last answer and would miss the readings between.
+  const recordSpend = ({ provider, keyHash, day, total, at }) => {
+    if (closed) return;
+    try { open(); spendAdd.run(provider, keyHash.slice(0, 16), utcDay(at), total - day, day, Math.round(at)); said = ''; } catch (error) { logOnce(error); }
+  };
+  // The last `days` UTC days, today included, as { from, to, rows }: whole days, so the range is named, never "past 24h".
+  // rows: each day with a stored reading, newest first: { provider, day, usd, keys, partial, today }. A day is exact when
+  // the same key has a reading the next day (the difference of the two starts); otherwise it is the day's last reading,
+  // partial unless the day is today (then it is so far). Each key sampled that day adds to it; keys counts them.
+  const readSpend = (days) => {
+    const today = utcDay(now()), range = { from: utcDay(now() - (days - 1) * DAY), to: today, rows: [] };
+    if (closed) return range;
+    let rows;
+    try { open(); rows = spendRows.all(range.from); } catch (error) { logOnce(error); return range; }
+    const out = new Map();
+    rows.forEach((row, i) => {
+      const next = rows[i + 1], diff = next && next.provider === row.provider && next.key === row.key && next.day === nextDay(row.day) ? next.start - row.start : null;
+      const exact = diff !== null && diff >= row.usd - 1e-9;
+      const key = row.provider + ' ' + row.day, had = out.get(key);
+      const usd = exact ? diff : row.usd, partial = !exact && row.day !== today;
+      out.set(key, { provider: row.provider, day: row.day, usd: (had?.usd ?? 0) + usd, keys: (had?.keys ?? 0) + 1, partial: Boolean(had?.partial) || partial, today: row.day === today });
+    });
+    return { ...range, rows: [...out.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0)) };
+  };
   const timer = everyMs > 0 ? setInterval(tick, everyMs) : null;
   timer?.unref?.();
-  return { tick, annotate, close() { closed = true; clearInterval(timer); db?.close(); db = null; } };
+  return { tick, annotate, recordSpend, readSpend, close() { closed = true; clearInterval(timer); db?.close(); db = null; } };
 }

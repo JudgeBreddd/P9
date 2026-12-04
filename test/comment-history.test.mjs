@@ -55,7 +55,6 @@ const ALLOW = {
   'apps/server/sprint-hooks.mjs': 40,
   'apps/server/telemetry.mjs': 3,
   'apps/server/update.mjs': 2,
-  'apps/server/usage-history.mjs': 1,
   'apps/server/worker-folders.mjs': 21,
   'apps/server/xfer.mjs': 1,
   'apps/web/public/duwop-boot.js': 1,
