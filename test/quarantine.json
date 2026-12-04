@@ -190,5 +190,11 @@
     "name": "review #683 r2b #10: cards reopened in the drawer stay open after widening",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/phone-continue.test.mjs",
+    "name": "O180: the last reply line stays in view when the pinned chip row appears",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
