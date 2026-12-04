@@ -724,9 +724,9 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   // H's history ends on a report with no effort and its turn ended; W's on quick, still working.
   const history = [cfg(1, H, [effort('high')]), cfg(2, H, []), ev(3, H, 'user', { text: 'Hi' }), cfg(4, W, []), ev(5, W, 'user', { text: 'Run' }), ev(6, H, 'turn-end', { stopReason: 'end_turn' })];
   let release; const slow = new Promise(r => { release = r; });
-  let refuse = false;
+  let refuse = false, hold = null;
   const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'fifth', name: 'Fifth' }] } }
-    : a === 'prompt' && (refuse ? (refuse = false, { status: 413, body: { error: 'too-long' } }) : { status: 202, body: {} }) });
+    : a === 'prompt' && (refuse ? (refuse = false, { status: 413, body: { error: 'too-long' } }) : hold ? hold.then(() => ({ status: 202, body: {} })) : { status: 202, body: {} }) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); release(); b.push(); });
   await until(store, s => s.activeChatId === H && s.modelMenu.efforts.length === 2);
@@ -788,7 +788,9 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   assert.equal(sends(b).at(-1).model, undefined);
   // A message for deep is held; quick, the model the chat is on, is picked for the next one. The turn's end does not end
   // that pick, as the held message switches the chat to deep before the next send.
+  store.setModelConfig({ modelId: 'deep' });
   assert.equal(await store.sendMessage(W, 'four'), null);
+  assert.equal(sends(b).at(-1).model, 'deep');
   b.push(ev(15, W, 'held', { id: 'h4', text: 'four', when: 'queue' }));
   store.setModelConfig({ modelId: 'quick' });
   b.push(ev(16, W, 'turn-end', { stopReason: 'end_turn' }));
@@ -806,6 +808,20 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   await until(store, s => s.modelConfig.effort === 'high');
   assert.equal(await store.sendMessage(W, 'six'), null);
   assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model]), [['six', 'deep']], 'the refused send did not use up the pick');
+  // Only the latest send's record ends a pick: while a send for quick awaits its answer, deep (accepted earlier and
+  // reported) is picked again, and the next report of deep does not end it.
+  b.push(ev(21, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  store.setModelConfig({ modelId: 'quick' });
+  let go; hold = new Promise(r => { go = r; });
+  t.after(() => go());
+  const seven = store.sendMessage(W, 'seven');
+  store.setModelConfig({ modelId: 'deep' });
+  b.push(ev(22, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  await until(store, s => s.modelConfig.effort === 'low');
+  hold = null; go();
+  assert.equal(await seven, null);
+  assert.equal(await store.sendMessage(W, 'eight'), null);
+  assert.deepEqual(sends(b).slice(-2).map(x => [x.text, x.model]), [['seven', 'quick'], ['eight', 'deep']], 'an older send\'s record did not end the fresh pick');
   // While the agent's list is read, a pick still says it is pending.
   store.selectChat(L);
   s = await until(store, s => s.activeChatId === L && s.models.length === 2);
