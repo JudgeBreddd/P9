@@ -38,8 +38,13 @@ function killTree(file) {
   return `killed its ${tree.length} processes`;
 }
 
+// The evidence lines scripts/retry-once.mjs and scripts/green-check.mjs read name a test by Node's own rerun identity:
+// `<file>:<line>:<column>`, then `:(n)` for the nth repeat of that place (a loop declaring tests), counted over pass and
+// fail events in order as --test-rerun-failures counts them. Paths are relative and always use forward slashes.
+const where = (file) => path.relative(process.cwd(), file).replaceAll('\\', '/');
+
 export default async function* fileLimit(source) {
-  const timers = new Map(), started = new Set(), reported = new Set(), killed = new Set();
+  const timers = new Map(), started = new Set(), reported = new Set(), killed = new Set(), seen = new Map();
   // The runner's command line: node --test [flags] files. Flags start with '-'; the files are the rest that exist.
   const files = process.argv.slice(1).filter((arg) => !arg.startsWith('-') && existsSync(arg) && statSync(arg).isFile()).map((arg) => path.resolve(arg));
   let named = false;
@@ -53,17 +58,27 @@ export default async function* fileLimit(source) {
   };
   process.once('exit', (code) => unreported('exit code ' + code));
   for await (const event of source) {
-    if (event.type === 'test:fail' && event.data.details?.error?.failureType !== 'subtestsFailed') {
-      const { name, file: where, line, details } = event.data, error = details?.error?.cause ?? details?.error;
-      const why = String(error?.stack || error?.message || error).split('\n').slice(0, 8).join('\n  ');
-      const exit = details?.error?.exitCode != null || details?.error?.signal ? ` exited with ${details.error.signal ? 'signal ' + details.error.signal : 'code ' + details.error.exitCode}` : '';
-      process.stderr.write(`✖ failed now: ${name} (${where ? path.relative(process.cwd(), where) : '?'}:${line ?? '?'})${exit}\n  ${why}\n`);
+    const { skip, todo, file: from, line, column, name, details } = event.data ?? {}, file = fileOf(event.data);
+    let id = null;
+    if ((event.type === 'test:pass' || event.type === 'test:fail') && from) {
+      const base = `${where(from)}:${line}:${column}`, n = seen.get(base);
+      seen.set(base, (n ?? 0) + 1);
+      id = n === undefined ? base : `${base}:(${n})`;
+    }
+    const error = details?.error, failure = error?.failureType;
+    // A file's own entry fails with subtestsFailed and exit code 1 when one of its tests failed; that test says so itself.
+    const fileExit = file && (error?.signal || error?.exitCode !== 1 || failure !== 'subtestsFailed');
+    if (event.type === 'test:fail' && (fileExit || (!file && failure !== 'subtestsFailed'))) {
+      const cause = error?.cause ?? error, why = String(cause?.stack || cause?.message || cause).split('\n').slice(0, 8).join('\n  ');
+      const exit = error?.exitCode != null || error?.signal ? ` exited with ${error.signal ? 'signal ' + error.signal : 'code ' + error.exitCode}` : '';
+      process.stderr.write(`✖ failed now: ${name} (${from ? where(from) : '?'}:${line ?? '?'})${exit}\n  ${why}\n`);
+      // P9_FAIL is one test that failed; P9_FAIL_FILE is a failure no single test explains (a load or setup failure, a
+      // file process that crashed or was killed, a failure with no place), which retry-once never retries.
+      process.stderr.write(file || line == null ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `P9_FAIL ${id} :: ${name}\n`);
     }
     // The green check (scripts/green-check.mjs): spec's ✔ lines carry no file, so each test that ran and passed is named
-    // here with its file; a skipped or todo test is not, nor one a --test-rerun-failures run skipped as passed before.
-    const { skip, todo, file: from, name, details } = event.data ?? {};
-    if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && from && !fileOf(event.data)) process.stderr.write(`P9_PASS ${path.relative(process.cwd(), from)} :: ${name}\n`);
-    const file = fileOf(event.data);
+    // here; a skipped or todo test is not, nor one a --test-rerun-failures run skipped as passed before.
+    if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && from && !file) process.stderr.write(`P9_PASS ${id} :: ${name}\n`);
     if (!file) continue;
     if (event.type === 'test:dequeue' && !timers.has(file)) {
       started.add(file);
@@ -79,4 +94,6 @@ export default async function* fileLimit(source) {
     }
   }
   unreported('its stream ended');
+  // The run finished: every file reported and the runner ended its stream (a crashed or killed runner never gets here).
+  if (files.every((f) => reported.has(f))) process.stderr.write('P9_RUN_DONE\n');
 }

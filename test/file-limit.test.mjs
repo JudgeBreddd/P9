@@ -115,6 +115,6 @@ test('the reporter names each passed test with its file, and no skipped or todo 
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stderr.on('data', (chunk) => { out += chunk; });
   assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0, out);
-  const lines = out.split('\n').filter((l) => l.startsWith('P9_PASS ')).map((l) => l.replace(/ \S*[/\\]([ab]\.test\.mjs) ::/, ' $1 ::')).sort();
+  const lines = out.split('\n').filter((l) => l.startsWith('P9_PASS ')).map((l) => l.replace(/ \S*\/([ab]\.test\.mjs):\d+:\d+ ::/, ' $1 ::')).sort();
   assert.deepEqual(lines, ['P9_PASS a.test.mjs :: kept a', 'P9_PASS b.test.mjs :: alpha works'], out);
 });

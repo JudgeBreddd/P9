@@ -3,10 +3,10 @@
 // be green"). A plan item names its agreed tests in a last clause, `Tests: <file>::<title words> | <file>::<title words>`
 // (the format is in the plan template, apps/server/sprint-files.mjs). Before a merge this script checks, for the item's
 // commit, that CI is complete and green and that each named test has exactly one passed line from its own file and no
-// failed (✖) line in the CI job logs. The passed lines are the "P9_PASS <file> :: <title>" lines test/file-limit.mjs (the CI
+// failed (✖) line in the CI job logs. The passed lines are the "P9_PASS <id> :: <title>" lines test/file-limit.mjs (the CI
 // Tests line's reporter) writes for each test that ran and passed; a skipped or todo test writes none, and spec's ✔ lines,
-// which carry no file, are not read. A test that failed and passed on its retry in the same job (a `P9_FLAKE <file> :: <title>`
-// line, scripts/retry-once.mjs) counts as passed there, and the green line names it. Anything it cannot read (no item, no
+// which carry no file, are not read. A failure (`P9_FAIL <id> :: <title>`) is cleared only by a `P9_FLAKE` line with the
+// same id in the same job (scripts/retry-once.mjs: it failed, then passed on its retry); the green line names it. Anything it cannot read (no item, no
 // Tests clause, a selector not "file::title", gh failing, more runs or jobs than one page, a missing log, a log with no
 // P9_PASS lines, a title matching no line or more than one) refuses: exit 1, and the last line names what is missing. It never passes by default.
 //
@@ -40,17 +40,37 @@ export function namedTests(row) {
 export function rowOf(plan, item) {
   return plan.split('\n').map((l) => /^\s*- \[[ xX]\] (.+)$/.exec(l)?.[1].trim()).find((t) => t && t.split(':')[0].trim() === item) ?? null;
 }
-// P9_PASS lines (file and title of a test that passed), P9_FLAKE lines (one that passed only on its retry) and ✖ lines
-// (spec's or file-limit's), without the log's timestamp and spec's "(12.3ms)".
+// test/file-limit.mjs's lines, `P9_<kind> <id> :: <title>` with id `<file>:<line>:<column>[:(n)]` (a P9_PASS may carry the
+// file alone): PASS (passed), FAIL (failed), FLAKE (passed only on its retry), FAIL_FILE (a failure no test explains,
+// which counts as an unknown ✖). Other ✖ lines (spec's, file-limit's) are failures with only a title. Without the log's
+// timestamp and spec's "(12.3ms)"; Windows' backslashes become slashes. file-limit's own `✖ failed now:` duplicates its P9_FAIL.
 export function results(log) {
   const out = [];
   for (const line of log.split('\n')) {
-    const pass = /^(?:\S+Z )?P9_PASS (\S+) :: (.+?)\s*$/.exec(line), flake = /^(?:\S+Z )?P9_FLAKE (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
-    if (pass) out.push({ ok: true, file: pass[1], title: pass[2] });
-    else if (flake) out.push({ flake: true, file: flake[1], title: flake[2] });
-    else if (fail) out.push({ ok: false, title: fail[1] });
+    const p9 = /^(?:\S+Z )?P9_(PASS|FAIL|FLAKE|FAIL_FILE) (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
+    if (p9 && p9[1] !== 'FAIL_FILE') {
+      const id = p9[2].replaceAll('\\', '/'), file = /^(.+?)(?::\d+:\d+(?::\(\d+\))?)?$/.exec(id)[1];
+      out.push({ ...{ PASS: { ok: true }, FAIL: { ok: false }, FLAKE: { flake: true } }[p9[1]], file, title: p9[3], ...(id !== file && { id }) });
+    } else if (p9) out.push({ ok: false, title: p9[3] });
+    else if (fail && !fail[1].startsWith('failed now: ')) out.push({ ok: false, title: fail[1] });
   }
   return out;
+}
+// The failures a job's retries do not explain. Each P9_FLAKE clears one P9_FAIL of its id; a ✖ line with only a title is
+// cleared when that job's failures of exactly that title all have ids and all were cleared.
+// ponytail: exact only while every CI test call has test/file-limit.mjs as a reporter (test.yaml), so each spec ✖ line has its P9 line.
+export function unexplained(seen) {
+  const left = [];
+  for (const job of Object.values(Object.groupBy(seen, (s) => s.job))) {
+    const flakes = Object.groupBy(job.filter((s) => s.flake), (s) => s.id), used = {}, open = [];
+    for (const s of job.filter((s) => s.ok === false && s.id)) {
+      used[s.id] = (used[s.id] ?? 0) + 1;
+      if (used[s.id] > (flakes[s.id]?.length ?? 0)) open.push(s);
+    }
+    const cleared = (title) => job.some((s) => s.ok === false && s.id && s.title === title) && !open.some((s) => s.title === title);
+    left.push(...open, ...job.filter((s) => s.ok === false && !s.id && !cleared(s.title)));
+  }
+  return left;
 }
 
 async function main() {
@@ -116,13 +136,12 @@ async function main() {
   };
   if (due.length && !due.some(heavyRan)) refuse(`item ${item}: the heavy jobs were due on ${commit.slice(0, 8)} and no run passed them (a draft's run skips them); mark the PR ready (gh pr ready) and wait for the full run`);
   if (!seen.some((s) => s.ok)) refuse(`item ${item}: the CI logs on ${commit.slice(0, 8)} have no P9_PASS lines (the per-test file evidence test/file-limit.mjs writes)`);
-  const retried = [];
+  const retried = [], failures = unexplained(seen);
   for (const t of tests) {
     const name = t.file + '::' + t.title;
-    // ponytail: a ✖ line has no file, so a failure of the same title in any file refuses; the safe side.
-    // A ✖ line in a job where this test passed on its retry is that first try.
+    // ponytail: a failure of a matching title in any file refuses, as a ✖ line has no file; the safe side.
     const hits = seen.filter((s) => s.title.includes(t.title)), ok = hits.filter((s) => s.ok && s.file === t.file);
-    const flakes = hits.filter((s) => s.flake && s.file === t.file), bad = hits.filter((s) => s.ok === false && !flakes.some((f) => f.job === s.job));
+    const flakes = hits.filter((s) => s.flake && s.file === t.file), bad = failures.filter((s) => s.title.includes(t.title));
     if (bad.length) refuse(`item ${item}: ${name} failed in CI (${bad.length} ✖ line${bad.length > 1 ? 's' : ''})`);
     if (!ok.length) refuse(`item ${item}: ${name} has no passed line in CI on ${commit.slice(0, 8)}`);
     // #574 r4-r5: one name must pick one test: one title across all jobs, and one line per job. The same test in two runs

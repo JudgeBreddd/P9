@@ -100,13 +100,16 @@ test('C1: `report <log>` says passed, failed or no result for each quarantined t
   const report = async (text) => { await writeFile(dir + '/tests.log', text); return execFileSync(process.execPath, [SHARD, 'report', dir + '/tests.log'], { encoding: 'utf8' }).trim().split('\n'); };
   const q = list[0];
   if (!q) return;
-  assert.match((await report(`2026-11-28T10:00:00.0000000Z P9_PASS ${q.file} :: ${q.name}\n`))[0], /^- passed: /);
-  assert.match((await report(`2026-11-28T10:00:00.0000000Z ✖ failed now: ${q.name} (${q.file}:12)\n  AssertionError\n`))[0], /^- failed: /);
+  assert.match((await report(`2026-11-28T10:00:00.0000000Z P9_PASS ${q.file}:12:3 :: ${q.name}\n`))[0], /^- passed: /);
+  assert.match((await report(`2026-11-28T10:00:00.0000000Z P9_FAIL ${q.file}:12:3 :: ${q.name}\n  AssertionError\n`))[0], /^- failed: /);
   // #580 r1: only the exact file and title count: a longer title's pass, another file's failure, spec's fileless ✖ line.
-  assert.match((await report(`P9_PASS test/other.test.mjs :: ${q.name}\n# a comment naming ${q.name}\n`))[0], /^- no result /, 'a pass from another file or a mention is no result');
-  assert.match((await report(`P9_PASS ${q.file} :: ${q.name}\n✖ failed now: ${q.name} (${q.file}:12)\n`))[0], /^- passed and failed: /, 'both lines');
-  assert.match((await report(`P9_PASS ${q.file} :: ${q.name} and more\n✖ failed now: ${q.name} (test/other.test.mjs:3)\n  ✖ ${q.name} (3.1s)\n`))[0], /^- no result /, 'a longer title, another file, a fileless line');
+  assert.match((await report(`P9_PASS test/other.test.mjs:1:1 :: ${q.name}\n# a comment naming ${q.name}\n`))[0], /^- no result /, 'a pass from another file or a mention is no result');
+  assert.match((await report(`P9_PASS ${q.file}:12:3 :: ${q.name}\nP9_FAIL ${q.file}:12:3 :: ${q.name}\n`))[0], /^- passed and failed: /, 'both lines');
+  assert.match((await report(`P9_PASS ${q.file}:12:3 :: ${q.name} and more\nP9_FAIL test/other.test.mjs:3:1 :: ${q.name}\n  ✖ ${q.name} (3.1s)\n`))[0], /^- no result /, 'a longer title, another file, a fileless line');
   // A pass on the second try in the same job (scripts/retry-once.mjs) is passed, and says so.
-  assert.match((await report(`✖ failed now: ${q.name} (${q.file}:12)\nP9_PASS ${q.file} :: ${q.name}\nP9_FLAKE ${q.file} :: ${q.name}\n`))[0], /^- passed on retry \(P9_FLAKE\): /);
+  const flaked = `P9_FAIL ${q.file}:12:3 :: ${q.name}\nP9_PASS ${q.file}:12:3 :: ${q.name}\nP9_FLAKE ${q.file}:12:3 :: ${q.name}\n`;
+  assert.match((await report(flaked))[0], /^- passed on retry \(P9_FLAKE\): /);
+  // A flake clears only its own failure: a second call that failed twice after it is still a failure.
+  assert.match((await report(flaked + `P9_FAIL ${q.file}:12:3 :: ${q.name}\nP9_FAIL ${q.file}:12:3 :: ${q.name}\n`))[0], /^- passed and failed: /);
   assert.equal((await report('')).length, list.length, 'one line per entry');
 });

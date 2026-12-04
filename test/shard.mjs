@@ -24,17 +24,18 @@ if (mode === 'pattern' || mode === 'quarantine') {
   console.log(mode === 'pattern' ? (mine.length ? `^(${mine.map((t) => esc(t.name)).join('|')})$` : '') : [...new Set(q.map((t) => t.file))].join(' '));
   process.exit(0);
 }
-// #573 r1 #4-#5, #580 r1 (O293): `report <log>` prints each entry's outcome in the quarantine job's log, by exact file and
-// title from test/file-limit.mjs's lines: passed (`P9_PASS <file> :: <title>`), failed (`✖ failed now: <title> (<file>:<line>)`),
-// or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file, so they are not read. A test that
-// failed and then passed on its retry (`P9_FLAKE <file> :: <title>`, scripts/retry-once.mjs) is passed on retry.
+// `report <log>` prints each entry's outcome in the quarantine job's log, by its exact file and title in test/file-limit.mjs's
+// lines (`P9_<kind> <file>:<line>:<column>[:(n)] :: <title>`): passed, failed, passed on retry (each failure of its place was
+// cleared by a P9_FLAKE of that place), both, or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file.
 if (mode === 'report') {
   const q = JSON.parse(readFileSync(new URL('quarantine.json', import.meta.url), 'utf8')), log = readFileSync(list[0], 'utf8').split('\n').map((l) => l.replace(/^\S+Z /, '').trimEnd());
   for (const t of q) {
-    // #580 r2: both lines (a retry, or two runs of one file) say so instead of passed.
-    const passed = log.includes(`P9_PASS ${t.file} :: ${t.name}`), failed = log.some((l) => l.startsWith(`✖ failed now: ${t.name} (${t.file}:`));
-    const flaked = log.includes(`P9_FLAKE ${t.file} :: ${t.name}`);
-    const outcome = flaked ? 'passed on retry (P9_FLAKE)' : passed && failed ? 'passed and failed' : passed ? 'passed' : failed ? 'failed' : 'no result (the test did not run: fix the entry)';
+    const ids = (kind) => log.flatMap((l) => { const m = /^P9_(\w+) (.+):\d+:\d+(?::\(\d+\))? :: (.+)$/.exec(l); return m?.[1] === kind && m[2] === t.file && m[3] === t.name ? [l.slice(kind.length + 4)] : []; });
+    const left = {}, flakes = ids('FLAKE'), passed = ids('PASS').length > 0;
+    for (const id of ids('FAIL')) left[id] = (left[id] ?? 0) + 1;
+    for (const id of flakes) left[id] = (left[id] ?? 0) - 1;
+    const failed = Object.values(left).some((n) => n > 0);
+    const outcome = failed ? (passed ? 'passed and failed' : 'failed') : flakes.length ? 'passed on retry (P9_FLAKE)' : passed ? 'passed' : 'no result (the test did not run: fix the entry)';
     console.log(`- ${outcome}: ${t.name} (${t.file}, ${t.row})`);
   }
   process.exit(0);

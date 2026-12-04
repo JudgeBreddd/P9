@@ -194,8 +194,8 @@ jobs:
           # open row (test/quarantine.json): the shards skip it, this job's quarantine shard runs it and reports. The quarantine
           # shard exits 0; its summary says which tests failed.
           # run() runs a failed test file once more, after the others, only its tests that have not passed
-          # (scripts/retry-once.mjs). A pass then is green and writes P9_FLAKE <file> :: <title> to the log and this summary;
-          # a test that fails twice fails the job. A test that fails twice in one job, on code that did not touch it, is quarantined.
+          # (scripts/retry-once.mjs). A pass then is green and writes P9_FLAKE <file>:<line>:<column> :: <title> to the log and
+          # this summary; a test that fails twice fails the job.
           if [ "$SHARD" = quarantine ]; then
             # #573 r1 #4, #580 r1 (O293): each call's exit code and each entry's outcome, so a call that dies before any result
             # shows. Each quarantined file runs alone with only its own entries' pattern, so a same-title test elsewhere never runs.

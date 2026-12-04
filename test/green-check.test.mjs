@@ -3,7 +3,7 @@
 // A fake gh on PATH serves the runs, jobs and logs from a fixture folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -226,13 +226,14 @@ test('green check: a run still going only for its quarantine job passes; one sti
 // passed: a pass then is green with one P9_FLAKE line in the log and the job summary; a second failure stays red. The green
 // check takes a P9_FLAKE test as passed and says so; one that failed twice it refuses.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-function retried(fixture) {
-  const dir = mkdtempSync(join(tmpdir(), 'retry-once-')), env = { ...process.env, TMPDIR: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
+// runner: the command before --test (node, or a stand-in runner, or with-tmp in front). count[name]: that fixture's run count.
+function retried(fixture, runner = [process.execPath]) {
+  const dir = mkdtempSync(join(tmpdir(), 'retry-once-')), env = { ...process.env, TMPDIR: dir, RETRY_COUNT_DIR: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
   delete env.NODE_TEST_CONTEXT; // set inside a test file; the child would skip running files
   try {
-    const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', process.execPath, '--test', 'test/fixtures/retry/' + fixture], { cwd: ROOT, env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', ...runner, '--test', 'test/fixtures/retry/' + fixture], { cwd: ROOT, env, encoding: 'utf8' });
     const read = (name) => { try { return readFileSync(join(dir, name), 'utf8'); } catch { return null; } };
-    return { status: r.status, log: r.stdout + r.stderr, summary: read('summary.md'), steady: read('steady'), flaky: read('flaky') };
+    return { status: r.status, log: r.stdout + r.stderr, summary: read('summary.md'), count: Object.fromEntries(readdirSync(dir).map((name) => [name, read(name)])), steady: read('steady'), flaky: read('flaky') };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const lines = (log, start) => log.split('\n').filter((l) => l.startsWith(start));
@@ -240,11 +241,11 @@ const lines = (log, start) => log.split('\n').filter((l) => l.startsWith(start))
 test('retry once: a test that fails once then passes is green with one P9_FLAKE line; one that always fails is red, twice', () => {
   const flaky = retried('flaky-once.test.mjs');
   assert.equal(flaky.status, 0, flaky.log);
-  assert.deepEqual(lines(flaky.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs :: flaky fails once'], flaky.log);
-  assert.equal(flaky.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/flaky-once.test.mjs :: flaky fails once\n');
+  assert.deepEqual(lines(flaky.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once'], flaky.log);
+  assert.equal(flaky.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once\n');
   assert.equal(flaky.flaky, '2');
   assert.equal(flaky.steady, '1', 'the test that passed ran again on the retry');
-  assert.equal(lines(flaky.log, 'P9_PASS test/fixtures/retry/flaky-once.test.mjs :: steady passes').length, 1, flaky.log);
+  assert.equal(lines(flaky.log, 'P9_PASS test/fixtures/retry/flaky-once.test.mjs:6:1 :: steady passes').length, 1, flaky.log);
   const broken = retried('always-fails.test.mjs');
   assert.notEqual(broken.status, 0, broken.log);
   assert.equal(lines(broken.log, '✖ failed now: broken always fails (test/fixtures/retry/always-fails.test.mjs:').length, 2, broken.log);
@@ -257,4 +258,50 @@ test('retry once: a test that fails once then passes is green with one P9_FLAKE 
   assert.equal(ok.status, 0, ok.out);
   assert.equal(ok.out, 'green: item O7, 2 named tests passed in CI on abcdef12; passed on retry (P9_FLAKE): test/fixtures/retry/flaky-once.test.mjs::flaky fails once');
   refused(run({ plan, logs: { 11: flaky.log + broken.log }, args: ['--item', 'O8', '--commit', SHA, '--repo', 'o/r', '--plan', 'sprint.md'] }), 'test/fixtures/retry/always-fails.test.mjs::broken always fails failed in CI (');
+  // Two tests declared at one place are two tests: each needs its own pass on the retry, matched by place and occurrence.
+  const twice = retried('same-site-flaky.test.mjs');
+  assert.equal(twice.status, 0, twice.log);
+  assert.deepEqual(lines(twice.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/same-site-flaky.test.mjs:7:25 :: twice declared',
+    'P9_FLAKE test/fixtures/retry/same-site-flaky.test.mjs:7:25:(1) :: twice declared'], twice.log);
+});
+
+// Retried only when every failure is one known test of a run that finished, and green only when each failed test, by its
+// place and occurrence, passed again; anything else stays red as it was.
+test('retry once stays red for a runner that died, a file that failed outside its tests, and a same-title test that skipped', () => {
+  const red = (r, why) => { assert.notEqual(r.status, 0, why + '\n' + r.log); assert.deepEqual(lines(r.log, 'P9_FLAKE'), [], why); };
+  const runner = [process.execPath, 'test/fixtures/retry/crash-runner.mjs'];
+  for (const [why, command] of [['the runner died by signal', runner], ['with-tmp turned the signal into exit 1', [process.execPath, 'scripts/with-tmp.mjs', ...runner]]]) {
+    const r = retried('flaky-once.test.mjs', command);
+    red(r, why);
+    assert.equal(r.count['crash-runner'], '1', why + ': no retry\n' + r.log);
+  }
+  const setup = retried('setup-fails-once.test.mjs');
+  red(setup, 'a load failure, then only a skip');
+  assert.equal(setup.count.setup, '1', 'a file that failed outside its tests is not retried\n' + setup.log);
+  const killed = retried('signal-after-fail.test.mjs');
+  red(killed, 'a failed test, then the file process died by signal');
+  assert.equal(killed.count.signal, '1', 'a file that died by signal is not retried\n' + killed.log);
+  red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
+  red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
+});
+
+// A retry's pass clears only its own failure: the same place and occurrence in the same job, once per P9_FLAKE line.
+test('green check: a P9_FLAKE clears only the failure it names, by place, not another test or a second failed call', () => {
+  const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/a.test.mjs::flaky one\n';
+  const flaked = ['P9_FAIL test/a.test.mjs:5:1 :: flaky one', '  ✖ flaky one (1ms)', 'P9_PASS test/a.test.mjs:5:1 :: flaky one', 'P9_FLAKE test/a.test.mjs:5:1 :: flaky one'].join('\n');
+  const ok = run({ plan, logs: { 11: flaked } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /passed on retry \(P9_FLAKE\): test\/a\.test\.mjs::flaky one$/);
+  refused(run({ plan, logs: { 11: flaked + '\nP9_FAIL test/b.test.mjs:9:1 :: flaky one too\n  ✖ flaky one too (2ms)' } }), 'test/a.test.mjs::flaky one failed in CI (');
+  refused(run({ plan, logs: { 11: flaked + '\n  ✖ flaky one too (2ms)' } }), 'test/a.test.mjs::flaky one failed in CI (');
+  refused(run({ plan, logs: { 11: flaked + '\nP9_FAIL test/a.test.mjs:5:1 :: flaky one\n  ✖ flaky one (1ms)\nP9_FAIL test/a.test.mjs:5:1 :: flaky one' } }), 'test/a.test.mjs::flaky one failed in CI (');
+  refused(run({ plan, logs: { 11: flaked.replace('P9_FAIL test/a.test.mjs:5:1', 'P9_FAIL test/a.test.mjs:8:1') } }), 'test/a.test.mjs::flaky one failed in CI (');
+});
+// Windows' reporter writes its paths with backslashes; the plan names files with slashes. Both are the same file.
+test('green check: a Windows path in a P9_PASS or P9_FLAKE line is the plan\'s slash-form file', () => {
+  const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/w.test.mjs::win case | test/v.test.mjs::win flake\n';
+  const log = ['P9_PASS test\\w.test.mjs:3:1 :: win case', 'P9_FAIL test\\v.test.mjs:4:1 :: win flake', 'P9_PASS test\\v.test.mjs:4:1 :: win flake', 'P9_FLAKE test\\v.test.mjs:4:1 :: win flake'].join('\n');
+  const ok = run({ plan, logs: { 11: log } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /passed on retry \(P9_FLAKE\): test\/v\.test\.mjs::win flake$/);
 });
