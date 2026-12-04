@@ -187,8 +187,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
       // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
       agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })),
+      // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
+      // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
       models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o]))]
-        .map(([g, o]) => ({ id: o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' })),
+        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' })),
       modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
@@ -365,9 +367,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder: s.folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
-    // An answer that never came (the connection dropped) may be a delete done: the box moves anyway, and the old chat, if
+    // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
     // it is still there, stays in the list rather than take the draft with it.
-    if (!s.gone && [400, 409, 500].includes(d?.status)) { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
+    if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
     const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
     swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
@@ -497,7 +499,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // replaces the chat; on a started one it is not offered, and is ignored.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s) return;
-      if (patch.agentId && patch.agentId !== s.agent) return void (!s.profile && fresh(s) && agentList?.some(x => x.id === patch.agentId) && replace(s, patch.agentId, patch.modelId ?? ''));
+      if (patch.agentId && patch.agentId !== s.agent) return void (!s.profile && fresh(s) && agentList?.some(x => x.id === patch.agentId) && replace(s, patch.agentId, (patch.modelId ?? '').replace(/^[^\n]*\n/, '')));
       if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, s.agent, patch.modelId, s.profile);
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
@@ -520,10 +522,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     toggleFavoriteModel(id) {
-      // The menu hands only the model's ID: it is the open chat's agent's when that agent lists it, else the first other agent's
-      // that does (an empty chat lists them all). ponytail: two other agents listing one ID star the first one's.
-      const m = menu(chats.get(active)).models, row = m.find(x => x.id === id && x.agentId === chats.get(active)?.agent) || m.find(x => x.id === id);
-      const k = (row?.agentId ?? chats.get(active)?.agent) + ':' + id; if (!favs.delete(k)) favs.add(k);
+      const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
       emit();
     },
