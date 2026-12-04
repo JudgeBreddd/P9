@@ -111,11 +111,12 @@ test('live store: live events apply to the open chat, new chats come in, a delet
 // 'created' naming the other computer's project, then 'moved-in'. It shows as the destination's row: stopped, in no project.
 test('live store: a chat moved in shows with its new project and state, its transcript read the normal way', async (t) => {
   const M = '44444444-4444-4444-8444-444444444444', list = [...LIST];
-  const old = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'carry this over' }), ev(11, M, 'moved-in', { from: 'laptop', to: '/w' })];
+  const old = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'carry this over' }), chunk(11, M, 'On it.'), ev(12, M, 'turn-end', { stopReason: 'end_turn' }), ev(13, M, 'moved-in', { from: 'laptop', to: '/w' })];
+  // A move is refused while a turn runs (move.mjs turn-running), so a moved history ends with its turn closed.
   const b = bridge({ list, history: [...HISTORY, ...old] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
-  list.push({ id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0 + 11000, state: 'stopped' });
+  list.push({ id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0 + 13000, state: 'stopped' });
   b.push(...old);
   let s = await until(store, s => s.chats.find(c => c.id === M)?.state === 'stopped');
   assert.deepEqual((({ projectId, projectName, loading }) => ({ projectId, projectName, loading }))(s.chats.find(c => c.id === M)), { projectId: null, projectName: 'No project', loading: false });
