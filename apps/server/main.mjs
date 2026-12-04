@@ -118,8 +118,9 @@ if (windows) {
   await unlink(path.join(state, 'desktop.json')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 } else {
   const socketName = path.basename(socketPath);
-  // editor.sock: Server mode's Dev Focus editor (server.mjs /dev/editor), left by a daemon that died; the next start replaces it.
-  if (stateEntries.some((name) => !['desktop.json', socketName, 'editor.sock'].includes(name))) throw new Error('state-directory-not-empty');
+  // editor.sock: Server mode's Dev Focus editor (server.mjs /dev/editor), and pv.sock (U11 macro preview), left by a
+  // daemon that died; the next start replaces them.
+  if (stateEntries.some((name) => !['desktop.json', socketName, 'editor.sock', 'pv.sock'].includes(name))) throw new Error('state-directory-not-empty');
   await unlink(path.join(state, 'desktop.json')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   await unlink(socketPath).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 }

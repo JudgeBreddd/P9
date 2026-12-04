@@ -5,6 +5,7 @@ import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
+import { openPreview } from './preview-panel.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
@@ -96,7 +97,7 @@ async function runMacro(s, m, trigger = 'click') {
   if (m.kind === 'prompt') { const sent = s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }); if (['macro-changed', 'unknown-macro'].includes(sent)) reloadList(s); return; } // #645 R2-2: any refusal of the shown macro
   if (!s.live) return;
   const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger }, { quiet: true });
-  if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); }
+  if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); if (m.openPreview && m.url) openPreview(outer, m); }
   // #645 fresh 6: a run's macros-need-tmux (one failed unit query can say it) is told, not kept: the next click asks again.
   else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }
   renderChats();
@@ -147,7 +148,7 @@ function fillMenu(menu, s) {
   const live = mid => s.mruns?.find(r => r.macro === mid && LIVE.includes(r.state))?.state, host = outer.serverInfo?.host;
   const dev = outer.focusOn?.('dev');
   menu.innerHTML = `<div class="lbl">${project ? 'Macros · ' + esc(project.name) : 'Macros'}</div>`
-    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button><button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
+    + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button>${m.url ? `<button class="pc-gear" data-pc-preview="${esc(m.id)}" data-pc-key="preview:${esc(m.id)}" title="Open preview: ${esc(m.url)}" aria-label="Open preview of ${esc(m.name)}">${svg.ext}</button>` : ''}<button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
     + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
@@ -158,6 +159,7 @@ function fillMenu(menu, s) {
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
   menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
+  menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
   menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));

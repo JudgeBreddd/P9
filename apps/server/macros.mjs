@@ -3,7 +3,7 @@
 // session in P9's own tmux server (terminals.mjs), so a run outlives a daemon restart. A failed run parks the end of its
 // output in the chat once. Prompt macros are stored here; sending them is the ordinary send path.
 import { createHash, randomUUID } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -11,7 +11,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
 import { hasUserBus } from './process-tree.mjs';
-import { canonKey } from '../../packages/protocol/index.mjs';
+import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const LIMITS = { macros: 50, text: 4000, live: 8, lines: 40, tail: 4000 };
@@ -26,9 +26,10 @@ const plain = (v) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v); // a name is one line: no
 // Ctrl, Alt or Meta with a letter, digit or F key (Shift alone would take a typed capital), or an F key alone.
 const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,4}(?:[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(k)
   && new Set(k.split('+')).size === k.split('+').length && (/(Ctrl|Alt|Meta)\+/.test(k) || /(^|\+)F\d+$/.test(k));
-// http(s) on this machine. With no port written, the port is the scheme's (80 or 443), as the URL itself means.
-const urlOk = (u) => { if (typeof u !== 'string') return false; try { const x = new URL(u); return u.length <= 2000 && ['http:', 'https:'].includes(x.protocol)
-  && ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) && !x.username && !x.password; } catch { return false; } };
+// A preview address with port 0, which saves took before previewUrl refused it: such an entry still lists, saves around
+// it and can be corrected or deleted, but no preview opens it (previewUrl refuses it everywhere else).
+// The limit is on the string as stored; only the address's fields are checked through previewUrl.
+const zeroPort = (u) => { try { const x = new URL(u); return u.length <= 2000 && x.port === '0' && (x.port = '1', !!previewUrl(new URL('/', x).href)); } catch { return false; } };
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';
@@ -38,7 +39,7 @@ export function macroError(m, stored = false) {
   if (!str(m[body], LIMITS.text)) return typeof m[body] === 'string' && m[body].length > LIMITS.text ? 'too-long' : 'request-refused';
   if (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon))) return 'request-refused';
   if (m.key !== undefined && !keyOk(m.key)) return 'bad-key';
-  if (m.url !== undefined && !urlOk(m.url)) return 'bad-url';
+  if (m.url !== undefined && !previewUrl(m.url) && !(stored && zeroPort(m.url))) return 'bad-url';
   // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent
   // and phone.
   if (m.kind === 'prompt' && (m.settle || m.afterTurn || m.stopOnSettle || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';
@@ -504,6 +505,14 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       await ready().catch(() => {});
       const results = await Promise.allSettled(liveRows().map((row) => stop(row.chat, row.macro)));
       return results.every((r) => r.status === 'fulfilled' && r.value.status === 200) ? 'stopped' : 'cleanup-failed';
+    },
+    // U11 preview (S9): a saved macro of any project has a preview address of exactly this host and port.
+    async previewAllowed(host, port) {
+      for (const id of home ? await readdir(home).catch(() => []) : []) {
+        if (!ID.test(id) || !await record(id)) continue;
+        if ((await read(id).catch(() => ({ macros: [] }))).macros.some((m) => { const u = previewUrl(m.url); return u?.host === host && u.port === port; })) return true;
+      }
+      return false;
     },
     tick, // tests: one poll now
     recovered: () => recovered,

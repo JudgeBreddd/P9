@@ -819,7 +819,7 @@ test('U11 PR6 approval text uncut: run_macro shows the whole command, URL and sw
   assert.equal((await call('run_macro', { id: m.id })).error, 'not-allowed');
   assert.ok(long.length > 3800 && asked[0].title.includes('Command: ' + JSON.stringify(long) + '\n'), 'the whole command, quoted');
   assert.match(asked[0].title, /^P9 macros: run "Build" from the project "Site" in the folder "[^"]+"\.\n/);
-  assert.match(asked[0].title, /\nPreview URL: "http:\/\/localhost:5173\/"\nSwitches: Run when the chat settles: off; Open preview on run: on \(stored only: P9 does not open the preview on a run yet\)$/);
+  assert.match(asked[0].title, /\nPreview URL: "http:\/\/localhost:5173\/"\nSwitches: Run when the chat settles: off; Open preview on run: on \(this run opens no preview: only a run from the card does\)$/);
   assert.equal(runs(s).length, 0, 'a no runs nothing');
   // Escaped for the approval, a command of newlines doubles: past 5000 characters it is refused, never cut.
   const lines = await saved(s, macros, { name: 'Lines', command: 'echo a' + '\n'.repeat(3000) + 'echo b' });

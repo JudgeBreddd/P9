@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros, LIMITS } from '../apps/server/macros.mjs';
+import { previewUrl } from '../packages/protocol/index.mjs';
 import { createTerminals } from '../apps/server/terminals.mjs';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 
@@ -194,8 +195,46 @@ test('a preview address is http(s) on this machine; with no port written, its po
   const { save } = await setup();
   for (const url of ['http://localhost', 'http://localhost:80', 'https://localhost:443', 'http://127.0.0.1:5173/app', 'http://[::1]:8080', 'http://localhost\\x:80'])
     assert.equal((await save({ url })).status, 200, url);
-  for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000'])
+  // An explicit port 0 is not the scheme's port; it is refused like any port outside 1-65535.
+  for (const url of ['http://example.com:3000', 'http://localhost.example.com:3000', 'http://user@localhost:3000', 'file:///etc/passwd', 'ws://localhost:3000', 'http://localhost:0', 'https://[::1]:00/', 'http://127.0.0.1:65536'])
     assert.equal((await save({ url })).error, 'bad-url', url);
+  // U11 preview (S8, S9): the same check gives the view its address and pv.sock its host and port.
+  assert.deepEqual(['http://localhost', 'https://localhost', 'http://[::1]:8080/x'].map((u) => { const p = previewUrl(u); return [p.host, p.port]; }),
+    [['localhost', 80], ['localhost', 443], ['::1', 8080]]);
+  for (const url of ['http://example.com:3000', 'http://user@localhost:3000', 'ws://localhost:3000', 'http://localhost/' + 'x'.repeat(2000), 'http://localhost:0/', 7]) assert.equal(previewUrl(url), null, url);
+});
+
+test('a saved preview address with port 0, taken before it was refused, keeps the file editable; no preview opens it', async () => {
+  const { project, macros, file, save } = await setup();
+  const a = (await save({ name: 'Zero', url: 'http://localhost:5173/' })).macro, b = (await save({ name: 'Other' })).macro;
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  const listed = await macros.list(project);
+  assert.ok(!listed.damaged, 'a port-0 entry made the file damaged');
+  const zero = listed.macros.find((m) => m.id === a.id);
+  assert.equal(zero.url, 'http://localhost:0/');
+  assert.equal((await macros.save(project, b.id, { name: 'Other 2', kind: 'command', command: 'true' }, b.rev)).status, 200, 'another macro could not be edited');
+  assert.equal((await save({ name: 'New' })).status, 200, 'a new macro could not be saved');
+  assert.equal((await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:0/' }, zero.rev)).error, 'bad-url', 'a save took port 0 again');
+  assert.equal(await macros.previewAllowed('localhost', 0), false);
+  assert.equal(await macros.previewAllowed('localhost', 80), false, 'port 0 counted as the scheme\'s port');
+  const fixed = await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:5173/' }, zero.rev);
+  assert.equal(fixed.status, 200, 'the entry could not be corrected');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  assert.equal((await macros.remove(project, a.id)).status, 200, 'the entry could not be deleted');
+  // A path that grows past the length limit when the URL is serialized (each é becomes %C3%A9): 419 characters stored.
+  const long = 'http://localhost:5173/' + 'é'.repeat(400);
+  const c = (await save({ name: 'Long', url: long })).macro;
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  const again = await macros.list(project);
+  assert.ok(!again.damaged, 'a long port-0 entry made the file damaged');
+  const longZero = again.macros.find((m) => m.id === c.id);
+  assert.equal(longZero.url, long.replace('5173', '0'));
+  const other = again.macros.find((m) => m.id === b.id);
+  assert.equal((await macros.save(project, b.id, { name: 'Other 3', kind: 'command', command: 'true' }, other.rev)).status, 200, 'another macro could not be edited');
+  const longFixed = await macros.save(project, c.id, { name: 'Long', kind: 'command', command: 'true', url: 'http://localhost:5173/' }, longZero.rev);
+  assert.equal(longFixed.status, 200, 'the long entry could not be corrected');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  assert.equal((await macros.remove(project, c.id)).status, 200, 'the long entry could not be deleted');
 });
 
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {

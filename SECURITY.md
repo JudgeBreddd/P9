@@ -1703,7 +1703,7 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one: saving another with that role takes it (setup with its wait) from the
   first, which keeps its trust only if it had it. An edit names the `rev` it opened, and a changed entry is refused 409. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
-  http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443). Prompt macros refuse the hook and preview switches.
+  http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443); port 0 is refused. Prompt macros refuse the hook and preview switches.
 - **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
   P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in
   the same tmux call that makes the session, so an instant exit keeps its code. Its folder is the chat's start folder,
@@ -1750,6 +1750,31 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
+- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as `p9:cards`). It loads
+  only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
+  preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
+  storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
+  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
+  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. It
+  closes with its panel, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
+  when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
+  and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
+- **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
+  folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
+  line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
+  host and port, and answers `refused` otherwise. It keeps reading the connection while it checks and connects, so one that
+  closes meanwhile never reaches the service. The desktop listens on no saved address: each open's own session gets a
+  SOCKS5 proxy on 127.0.0.1 at a random port, with bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`, so only that
+  view's loopback connections go to it and every other host goes direct. The proxy carries a connection only to that open's
+  exact host and port, and only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
+  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the saved
+  address and is refused by the proxy unless it runs as this user. The view loads the saved address unchanged, a port under
+  1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
+  fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
+  both ends. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
+  after what is queued for it is written; one that is cut (an error, or the proxy's close) is cut at the other. Only Linux has remote preview: elsewhere the connecting socket's owner is not checked, so the panel says it is
+  Linux only (Windows also carries no `pv.sock`: its tunnel forwards over loopback ports). A server from before the preview
+  has no `pv.sock`; the panel says so.
 - **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only (a project id passed as an argument is
   ignored): its macros, whether each changed outside P9, and that chat's latest runs. Both come back through explicit field
   lists, so a field the store gains later is not handed out unlisted. A macro keeps its command or prompt text, so the
@@ -1776,8 +1801,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
   role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet
   (that comes with the card's redesign), and trusted like any P9 save, so its settle hook runs (owner's choice,
-  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; P9 does not open a preview on a run
-  yet, and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
+  2026-11-30). Saving it in the form makes it the user's. `openPreview` is stored; an agent's run opens no preview (only
+  a run from the card does), and the approval says so beside the switch. `run_macro` runs command macros only, with the `rev` the approval showed, and hands back its own run with the
   end of its output. Its run is stored with trigger `agent`.
 - **Where the checks run.** Every macro save and delete, the user's too, publishes in one synchronous step once its
   file is staged: the request is still allowed (a revoked phone, a cancelled agent call), the add's checks, the file is

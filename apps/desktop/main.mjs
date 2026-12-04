@@ -34,6 +34,7 @@ import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { cardsIpc } from './cards-ipc.mjs';
+import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
@@ -865,7 +866,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!fromApp(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
     if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn };
     const mine = ++intent;
-    endDock();
+    endDock(); outer.closePreview(); // the preview's relay was the old machine's
     // O8: a Connect right after Disconnect waits for that stop, then starts P9 again, unless a newer ask came meanwhile.
     if (stopping.has(args[0])) { await stopping.get(args[0]); if (mine !== intent) return { ok: true, superseded: true }; }
     await useServer(args[0]);
@@ -883,7 +884,7 @@ export async function createDesktop({ state, open } = {}) {
     const host = serverHost;
     if (!host) return { ok: false };
     ++intent;
-    endDock();
+    endDock(); outer.closePreview();
     await useServer(null);
     devFolder = null; devServing = null; devRoot = null;
     if (devView) reopenDev();
@@ -1368,6 +1369,7 @@ export async function createDesktop({ state, open } = {}) {
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
   });
   cardsIpc(outer);
+  previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL

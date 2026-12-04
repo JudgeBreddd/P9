@@ -17,7 +17,7 @@ const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archiv
   ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
 const PROMPT_NO = 'A prompt macro sends on a click or its key only: turn off the other switches and clear the preview URL.';
 const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
-  'bad-url': 'The preview URL must be http or https on this computer (localhost, 127.0.0.1 or [::1]).',
+  'bad-url': 'The preview URL must be http or https on localhost, 127.0.0.1 or [::1].',
   'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
   'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
   'macros-file-changed': 'This project\'s macros file changed on disk while P9 wrote it, so nothing changed. Try again, or Cancel and open the form again to see the file as it is now.',
@@ -44,9 +44,9 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     <fieldset class="mf-kind"><legend>Kind</legend><div class="mf-seg">${['command', 'prompt'].map(k => `<label><input type="radio" name="kind" value="${k}"${m.kind === k ? ' checked' : ''}>${k === 'command' ? 'Command' : 'Prompt'}</label>`).join('')}</div></fieldset>
     <label>Key<input data-slot="input" name="key" readonly value="${esc(m.key ? canonKey(m.key) : '')}" placeholder="Press a shortcut"><span class="quiet">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span></label>
     <label><span data-mf-body-label>${m.kind === 'prompt' ? 'Prompt' : 'Command'}</span><textarea data-slot="textarea" name="body" maxlength="4000" rows="3" spellcheck="false">${esc((m.kind === 'prompt' ? m.text : m.command) ?? '')}</textarea></label>
-    <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page on this computer that the command serves.</span></label>
+    <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page the command serves, on the machine it runs on.</span></label>
     <fieldset class="mf-sws"><legend>When it runs</legend>${SWITCHES.map(([k, b, s]) => `<label class="mf-sw"><span><b>${b}</b><small>${s}</small></span><input type="checkbox" role="switch" name="${k}"${m[k] ? ' checked' : ''}></label>`).join('')}
-      <p class="quiet">P9 keeps Open preview with the macro. Opening the page comes in a later update.</p></fieldset>
+</fieldset>
     <div class="mf-foot"><p class="quiet" data-mf-roles hidden></p><p class="err" role="alert"></p>
     <div class="btns">${macro ? `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" class="mf-del" data-mf-delete>Delete</button>` : ''}<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-size="sm">Save</button></div>
     <div class="btns mf-ask" data-mf-ask hidden><span>Delete “${esc(m.name ?? '')}”? It goes from every chat in this project.</span><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mf-keep>Keep it</button><button type="button" data-slot="button" data-variant="destructive" data-size="sm" data-mf-confirm>Delete macro</button></div></div></fieldset></form>`;
