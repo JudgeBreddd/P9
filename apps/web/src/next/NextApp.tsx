@@ -274,6 +274,13 @@ export default function NextApp() {
   // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
   // belong to that block: an edit that breaks it unmarks them too, so the next text and its files both go first. A message
   // of files alone puts back no text, so no edit can break its marks.
+  // A chat replaced by one on another agent: its box (text, chips, files) moves over once a file still being read is in.
+  React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
+    await addingRef.current.get(old)?.catch(() => {})
+    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
+    draftsRef.current = move(draftsRef.current)
+    setDrafts(move)
+  }), [store])
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
     const broke = !!was.back && !keep

@@ -110,11 +110,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
   // an agent lists only once it has run show without a reload.
   const seenModes = {};
-  const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { chats.delete(s.id); if (active === s.id && !swaps.has(s.id)) queueMicrotask(() => show(pick())); }, lists: newLists,
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
   // Busy: a turn runs, a question waits, a send is out or a message is held, so a pick of what the
   // chat is on now may still be needed (a held message can change it before the next send).
   const sendNo = new Map();
+  // An empty chat (its whole history read, no message, nothing on its way) may still change agent, or a profile's model: the
+  // old screen's started() the other way round. swaps: chats being replaced; profiles: GET /profiles (ids, names, model names).
+  const swaps = new Set();
+  let profiles = [];
+  const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
@@ -127,20 +132,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
-    pickNote: s.id === active ? said(live(s).lost) : null,
+    pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });
   const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
-  // ponytail: only the open chat's agent is offered (changing agent waits for its own row), the first Fast-mode picker is the
-  // Speed toggle, and no row is marked Default yet.
+  // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
   // The chat's lists as the old screen reads them (chat-view.mjs liveModels): a profile chat has its one model; otherwise its
   // own report, with the agent's newer list's options when that is newer. A pick the lists no longer offer, or one that is
   // what the chat reported it is on, is no pick: it is not shown pending and not sent.
-  // ponytail: a profile chat offers only its own model; choosing another of the profile's before the first message waits for 4a3.
   const live = s => {
     const a = s.agent, kept = lastModels[a], m = s.profile?.model;
-    const own = s.profile ? m ? { current: m, options: [{ value: m, name: m }] } : null
+    const pm = s.profile && fresh(s) && profiles.find(p => p.id === s.profile.id)?.models?.filter(x => typeof x === 'string') || null;
+    const own = s.profile ? m ? { current: m, options: (pm?.includes(m) ? pm : [m]).map(x => ({ value: x, name: x })) } : null
       : s.models && kept && (s.modelsAt || 0) < (listsAt[a] || 0) ? { current: s.models.current, options: kept.options } : s.models || kept || null;
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
@@ -177,8 +181,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
-      agents: s ? [{ id: a, name, icon: 'bot' }] : [],
-      models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
+      // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
+      // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
+      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })),
+      models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o]))]
+        .map(([g, o]) => ({ id: o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' })),
       modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
@@ -333,6 +340,26 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (me !== agentsAsk) return;
     }
   };
+  // ponytail: read once at start; a profile saved later shows its other models after a reload.
+  const loadProfiles = async () => { const r = await call('profiles', {}); if (!stopped && r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); } };
+  // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
+  // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
+  // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown.
+  const replace = async (s, agent, model, profile = null) => {
+    const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    const r = await call('create', { provider: agent, ...(s.project ? { project: s.project } : s.folder && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
+    const id = r?.status === 201 && r.body?.conversation;
+    const fail = words => { swaps.delete(old); const c = chats.get(old); if (c) c.swapNote = words; emit(); };
+    if (!id) return fail(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
+    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder: s.folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
+    const d = await call('deleteChat', { id: old, empty: true });
+    if (d?.status !== 200) { call('deleteChat', { id, empty: true }); chats.delete(id); return fail(d?.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
+    const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
+    await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
+    swaps.delete(old); chats.delete(old);
+    if (active === old) show(id); else emit();
+  };
+  const swappers = new Set();
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
@@ -358,7 +385,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       await pause(2000);
     }
     error = null;
-    loadProjects(); loadAgents();
+    loadProjects(); loadAgents(); loadProfiles();
     show(pick());
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
@@ -388,7 +415,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
-    s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
@@ -419,7 +446,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
-    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) ? send(chatId, text, files) : null; },
+    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files) : null; },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.
@@ -448,10 +475,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
+    // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
+    onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
-    // the chat itself reported it is on clears the pick; another agent's model is not offered here.
+    // the chat itself reported it is on clears the pick. Another agent's model (or another of a profile's) on an empty chat
+    // replaces the chat; on a started one it is not offered, and is ignored.
     setModelConfig(patch) {
-      const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
+      const s = chats.get(active); if (!s) return;
+      if (patch.agentId && patch.agentId !== s.agent) return void (!s.profile && fresh(s) && agentList?.some(x => x.id === patch.agentId) && replace(s, patch.agentId, patch.modelId ?? ''));
+      if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, s.agent, patch.modelId, s.profile);
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {

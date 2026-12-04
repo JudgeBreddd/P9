@@ -815,12 +815,14 @@ export async function createDesktop({ state, open } = {}) {
   };
   // /next's chat actions so far: reading the list, events and projects, sending and approve (MIGRATION-PLAN Part 2 PR 3),
   // and a sent picture's copy (image, PR 3b). Each later PR adds the actions it wires (Stop, cancel, is PR 3d).
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents'];
+  // Part 2 PR 4a3: create, deleteChat and profiles, so an empty chat can change agent (or a profile's model). From /next a
+  // delete must carry empty: true: the page can drop only a chat with no message (the daemon checks it is empty).
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents', 'create', 'deleteChat', 'profiles'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && !NEXT_ACTIONS.includes(action)) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && (!NEXT_ACTIONS.includes(action) || action === 'deleteChat' && payload?.empty !== true)) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
