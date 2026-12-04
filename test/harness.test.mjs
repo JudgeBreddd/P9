@@ -67,17 +67,27 @@ test('a beforeStop callback that throws skips nothing: the later callbacks run a
   });
 });
 
-test('closeApp waits for an app that only dies after SIGTERM, and for one that closed cleanly', { timeout: 30000 }, async (t) => {
+test('closeApp waits for an app that only dies after SIGTERM', { skip: process.platform !== 'linux' && 'Windows has no catchable SIGTERM', timeout: 30000 }, async (t) => {
   // The close rejects at once (teardown must not fail the test with it) while the child — once its handler is up,
-  // which it says on stdout, so the signal cannot race the handler's registration — exits 700 ms after SIGTERM,
-  // and a teardown that only signals and moves on (kill() confirms nothing) returns while the app still runs.
+  // which it says on stdout — exits 700 ms after SIGTERM, and a teardown that only signals and moves on (kill()
+  // confirms nothing) returns while the app still runs. Linux-only: SIGTERM is the control here, and Windows
+  // terminates the child without running its handler, so the wait below cannot hold there.
   const stubborn = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => setTimeout(() => process.exit(0), 700)); process.stdout.write("ready"); setInterval(() => {}, 60000);']);
-  await once(stubborn.stdout, 'data');
   t.after(() => stopChild(stubborn).catch(() => {}));
+  // Bounded readiness wait — the child announces its handler on stdout; an exit before that or 10 s of silence
+  // fails the test instead of hanging it.
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the child never announced readiness within 10 s')), 10000);
+    stubborn.stdout.once('data', () => { clearTimeout(timer); resolve(); });
+    stubborn.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`the child exited before announcing readiness (code ${code}, signal ${signal})`)); });
+  });
   const before = Date.now();
   await closeApp({ process: () => stubborn, close: () => Promise.reject(new Error('close failed')) });
   assert.ok(Date.now() - before >= 400, 'teardown waited for the exit, not the signal');
   assert.ok(stubborn.exitCode !== null || stubborn.signalCode !== null, 'the app is gone before teardown returns');
+});
+
+test('closeApp waits for an app that closed cleanly', { timeout: 30000 }, async (t) => {
   // A close that resolves on its own still goes through the same door: the process is awaited, the timer cleared.
   const quick = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000);']);
   t.after(() => stopChild(quick).catch(() => {}));
