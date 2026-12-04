@@ -3,7 +3,7 @@
 // path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode macro preview".
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,7 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-preview-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
-  t.after(() => app.close());
+  t.after(async () => { await app.close(); await rm(profile, { recursive: true, force: true }); });
   const page = await app.firstWindow({ timeout: 15000 });
   const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
   await shellReady(page, { timeout: 15000 });

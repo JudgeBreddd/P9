@@ -27,8 +27,10 @@ function firstLine(socket) {
     socket.on('data', data).on('close', closed).setTimeout(10000, () => { socket.destroy(); done(null); });
   });
 }
-// Either end gone, the other goes too: a proxy's close reaches the page here, not only the tunnel.
-const join = (a, b) => { a.pipe(b).pipe(a); for (const [x, y] of [[a, b], [b, a]]) x.on('error', () => y.destroy()).on('close', () => y.destroy()); };
+// One end cut (an error, a reset, or destroyed here) cuts the other: a proxy's close reaches the page this way. One end that
+// only ended is passed on by pipe, which ends the other after what is queued for it is written.
+const tie = (x, y) => x.on('error', () => y.destroy()).on('close', () => { if (!x.readableEnded) y.destroy(); });
+const join = (a, b) => { a.pipe(b).pipe(a); tie(a, b); tie(b, a); };
 const LINE = /^(localhost|127\.0\.0\.1|::1) ([1-9]\d{0,4})$/;
 
 // allowed(host, port): a saved macro's preview address is exactly that host and port (macros.mjs previewAllowed).
@@ -45,11 +47,12 @@ export function previewSock(file, allowed, connect = net.connect) {
     client.on('data', hold).once('close', () => { gone = true; }).resume();
     if (!m || port > 65535 || !await allowed(m[1], port).catch(() => false)) return gone || client.end('refused\n');
     if (gone) return;
-    const far = connect(port, m[1]);
-    client.once('close', () => far.destroy());
+    const far = connect(port, m[1]), cut = () => far.destroy();
+    client.once('close', cut);
     far.once('error', () => client.end('down\n'));
     far.once('connect', () => {
       far.removeAllListeners('error');
+      client.off('close', cut);
       client.off('data', hold).pause();
       client.write('ok\n');
       far.write(Buffer.concat(held));
@@ -128,12 +131,14 @@ export function previewProxy(socket, host, port, uid = process.getuid?.()) {
     far.write(host + ' ' + port + '\n');
     if (ask.rest.length) far.write(ask.rest);
     // Read on while the daemon answers, so a page that gives up meanwhile ends the ask; what it sends waits at the daemon.
-    client.pipe(far); client.once('close', () => far.destroy());
+    const cut = () => far.destroy();
+    client.pipe(far); client.once('close', cut);
     const first = await firstLine(far);
     if (first?.line !== 'ok') { client.end(reply(first?.line === 'down' ? 5 : 2)); return far.destroy(); }
+    client.off('close', cut);
     client.write(reply(0));
     if (first.rest.length) client.write(first.rest);
-    far.pipe(client); far.once('close', () => client.destroy());
+    far.pipe(client); tie(client, far); tie(far, client);
   });
   const close = () => { listener.close(); for (const s of open) s.destroy(); };
   return new Promise((resolve, reject) => {

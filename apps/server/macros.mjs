@@ -26,6 +26,9 @@ const plain = (v) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v); // a name is one line: no
 // Ctrl, Alt or Meta with a letter, digit or F key (Shift alone would take a typed capital), or an F key alone.
 const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,4}(?:[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(k)
   && new Set(k.split('+')).size === k.split('+').length && (/(Ctrl|Alt|Meta)\+/.test(k) || /(^|\+)F\d+$/.test(k));
+// A preview address with port 0, which saves took before previewUrl refused it: such an entry still lists, saves around
+// it and can be corrected or deleted, but no preview opens it (previewUrl refuses it everywhere else).
+const zeroPort = (u) => { try { const x = new URL(u); return x.port === '0' && (x.port = '1', !!previewUrl(x.href)); } catch { return false; } };
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';
@@ -35,7 +38,7 @@ export function macroError(m, stored = false) {
   if (!str(m[body], LIMITS.text)) return typeof m[body] === 'string' && m[body].length > LIMITS.text ? 'too-long' : 'request-refused';
   if (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon))) return 'request-refused';
   if (m.key !== undefined && !keyOk(m.key)) return 'bad-key';
-  if (m.url !== undefined && !previewUrl(m.url)) return 'bad-url';
+  if (m.url !== undefined && !previewUrl(m.url) && !(stored && zeroPort(m.url))) return 'bad-url';
   // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent
   // and phone.
   if (m.kind === 'prompt' && (m.settle || m.afterTurn || m.stopOnSettle || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';

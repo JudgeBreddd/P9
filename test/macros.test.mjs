@@ -204,6 +204,25 @@ test('a preview address is http(s) on this machine; with no port written, its po
   for (const url of ['http://example.com:3000', 'http://user@localhost:3000', 'ws://localhost:3000', 'http://localhost/' + 'x'.repeat(2000), 'http://localhost:0/', 7]) assert.equal(previewUrl(url), null, url);
 });
 
+test('a saved preview address with port 0, taken before it was refused, keeps the file editable; no preview opens it', async () => {
+  const { project, macros, file, save } = await setup();
+  const a = (await save({ name: 'Zero', url: 'http://localhost:5173/' })).macro, b = (await save({ name: 'Other' })).macro;
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  const listed = await macros.list(project);
+  assert.ok(!listed.damaged, 'a port-0 entry made the file damaged');
+  const zero = listed.macros.find((m) => m.id === a.id);
+  assert.equal(zero.url, 'http://localhost:0/');
+  assert.equal((await macros.save(project, b.id, { name: 'Other 2', kind: 'command', command: 'true' }, b.rev)).status, 200, 'another macro could not be edited');
+  assert.equal((await save({ name: 'New' })).status, 200, 'a new macro could not be saved');
+  assert.equal((await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:0/' }, zero.rev)).error, 'bad-url', 'a save took port 0 again');
+  assert.equal(await macros.previewAllowed('localhost', 0), false);
+  assert.equal(await macros.previewAllowed('localhost', 80), false, 'port 0 counted as the scheme\'s port');
+  const fixed = await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:5173/' }, zero.rev);
+  assert.equal(fixed.status, 200, 'the entry could not be corrected');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  assert.equal((await macros.remove(project, a.id)).status, 200, 'the entry could not be deleted');
+});
+
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,

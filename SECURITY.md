@@ -1757,7 +1757,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
   on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. It
   closes with its panel, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
-  when one of those lands is dropped.
+  when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
+  and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
   folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
   line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
@@ -1770,7 +1771,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   address and is refused by the proxy unless it runs as this user. The view loads the saved address unchanged, a port under
   1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
   fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
-  both ends. Only Linux has remote preview: elsewhere the connecting socket's owner is not checked, so the panel says it is
+  both ends. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
+  after what is queued for it is written; one that is cut (an error, or the proxy's close) is cut at the other. Only Linux has remote preview: elsewhere the connecting socket's owner is not checked, so the panel says it is
   Linux only (Windows also carries no `pv.sock`: its tunnel forwards over loopback ports). A server from before the preview
   has no `pv.sock`; the panel says so.
 - **Agent tool (S4, PR6a).** `list_macros` reads the calling chat's project only (a project id passed as an argument is
