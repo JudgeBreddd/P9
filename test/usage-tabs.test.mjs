@@ -290,6 +290,16 @@ test('A3 (2): a missing count is a dash, never 0; a partial one is marked everyw
   const routed = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [priced, { ...priced, provider: 'p', profile: true, pool: 'openrouter' }] } }, esc, {})
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.match(routed, /prices as of 2026-11-03 · OpenRouter prices as of 2026-12-01/, 'a priced OpenRouter profile row names the date of that list too');
+  // One model on OpenRouter and on another profile: two rows, the OpenRouter one named and priced, the other with no price.
+  const other = { ...priced, provider: 'p', model: 'm/x', profile: true, pool: null, priced: 0, usd: null, cost: null };
+  const both = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [{ ...other, pool: 'openrouter', priced: 1, usd: 0.5 }, other] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(both, / 1 m\/x \(profile · OpenRouter\) \$0\.50 /, 'the OpenRouter row, priced');
+  assert.match(both, / 2 m\/x \(profile\) no price /, 'the other profile\'s row, apart');
+  // A routing variant of a listed model is told apart from a model with no price.
+  const variant = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [{ ...other, model: 'm/x:nitro', pool: 'openrouter', variant: true }] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(variant, /1 turn on an OpenRouter routing variant \(such as :nitro or :floor\) has no price: OpenRouter lists a price only for the model itself\./);
   // A daemon from before from/to (the route as first merged): the chart runs from this desktop's start to the last row.
   const { from, to, ...older } = page;
   const old = historyHtml({ tab: 'tokens', days: 7, by: 'model', page: older }, esc, {});
