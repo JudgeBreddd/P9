@@ -1,7 +1,7 @@
 // chat-events.mjs alone: one daemon event applied to one chat's state, with no window around it, the way /next uses it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, replay } from '../apps/web/src/chat-events.mjs';
+import { applyEvent } from '../apps/web/src/chat-events.mjs';
 
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
@@ -50,15 +50,4 @@ test('chat-events: reply pieces join; a turn end settles the chat, returns it an
   calls.length = 0;
   applyEvent(s, { conversation: 'c1', type: 'deleted', data: {}, at: 3 }, undefined, on);
   assert.deepEqual(calls, ['deleted']);
-});
-
-test('chat-events: a history replay keeps a pick an older report did not offer, and checks it once against the last report', () => {
-  const o = (...v) => v.map(x => ({ value: x }));
-  const cfg = (current, pickers) => ({ conversation: 'c1', type: 'config', data: { model: { current, options: o('a', 'b') }, pickers }, at: 1 });
-  const eff = { id: 'effort', current: 'high', options: o('low', 'high') };
-  const run = (last) => { const s = { ...chat(), modelPick: 'b', pick: { effort: 'low' } }; replay(s, () => { applyEvent(s, cfg('a', [])); applyEvent(s, last); }); return s; };
-  let s = run(cfg('a', [eff]));
-  assert.deepEqual([s.modelPick, s.pick], ['b', { effort: 'low' }], 'the last report offers both: both stay');
-  s = run(cfg('b', []));
-  assert.deepEqual([s.modelPick, s.pick], [null, {}], 'the last report is on b and offers no effort: both end');
 });

@@ -846,7 +846,7 @@ test('live store: a pick the menu offers outlives an older history report, a dro
   assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['na', lost], 'offered again, it is not picked again unasked');
   assert.equal(await store.sendMessage(A, 'Go'), 'Not sent: the agent is busy; it is back in the box.');
   assert.equal(sends(b).at(-1).model, undefined);
-  assert.equal(store.getState().chats.find(c => c.id === A).pickNote, lost, 'a refused send keeps the notice');
+  assert.deepEqual(['sendError', 'pickNote'].map(k => store.getState().chats.find(c => c.id === A)[k]), ['Not sent: the agent is busy; it is back in the box.', lost], 'a refused send keeps the notice, beside the refusal (each its own line above the box)');
   refuse = false;
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.deepEqual([sends(b).at(-1).model, store.getState().modelMenu.note, store.getState().chats.find(c => c.id === A).pickNote], [undefined, '', null], 'a taken send ends it');
@@ -861,6 +861,36 @@ test('live store: a pick the menu offers outlives an older history report, a dro
   assert.equal(s.chats.find(c => c.id === A).pickNote, lost, 'and offering it again does not pick it again unasked');
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.equal(sends(b).at(-1).model, undefined);
+});
+
+test('live store: a taken send ends only the notices it went without, not the same setting dropped again while it was sent', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high') };
+  const A = 'chat-e11';
+  const list = [{ id: A, provider: 'eleventh', title: 'Eleventh chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const lists = () => ({ eleventh: { state: 'ok', at: 9.8e12, model: { current: 'ea', options: o('ea') }, pickers: [effort] } });
+  const cfg = (n, pickers) => ev(n, A, 'config', { model: { current: 'ea', options: o('ea') }, pickers });
+  let take; const held = new Promise(r => { take = r; });
+  const b = bridge({ list, lists, history: [cfg(1, [effort])], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'eleventh', name: 'Eleventh' }] } } : a === 'prompt' && held });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); take({ status: 202, body: {} }); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.efforts.length === 2 && s.agents[0]?.name === 'Eleventh');
+  const lost = 'No longer offered: low. Your next message goes without it; pick again.', note = () => store.getState().chats.find(c => c.id === A).pickNote;
+  store.setModelConfig({ effort: 'low' });
+  b.push(cfg(20, []));
+  await until(store, s => s.chats.find(c => c.id === A).pickNote === lost);
+  const sent = store.sendMessage(A, 'Go');
+  await until(store, s => s.chats.find(c => c.id === A).sending);
+  b.push(cfg(21, [effort]));
+  await until(store, s => s.modelMenu.efforts.length === 2);
+  store.setModelConfig({ effort: 'low' });
+  assert.equal(note(), null, 'picked again, the notice ends');
+  b.push(cfg(22, []));
+  await until(store, s => s.chats.find(c => c.id === A).pickNote === lost);
+  take({ status: 202, body: {} });
+  assert.equal(await sent, null);
+  assert.equal(sends(b)[0].config, undefined);
+  assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {

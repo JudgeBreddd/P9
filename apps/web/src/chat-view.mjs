@@ -4,7 +4,7 @@ import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent,
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
-import { applyEvent, replay, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
+import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
 import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
@@ -1171,7 +1171,7 @@ function history(s, until = outer.liveChat.cursor) {
         // A daemon from before the list's goal (undefined, not null) leaves it to the history.
         const goal = s.goal;
         // A2 step 3: the open edit's own save (its op) in the replay settles it, as live; a replay's other events do not (carry).
-        replay(s, () => { for (const ev of r.body.events) { try { applyChat(ev); } catch {} if (ev.type === 'held-text' && ev.data?.op && ev.data.op === s.hedit?.op) editSeen(s, ev); } });
+        for (const ev of r.body.events) { try { applyChat(ev); } catch {} if (ev.type === 'held-text' && ev.data?.op && ev.data.op === s.hedit?.op) editSeen(s, ev); }
         if (was === 'stopping') s.state = was;
         if (goal !== undefined) s.goal = goal;
         // An ask loaded from history was there before: it goes to the bell without its notice (bell-notice.mjs). Review round

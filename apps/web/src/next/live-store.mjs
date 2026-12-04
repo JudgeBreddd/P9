@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (macros, usage, the Workspace card, question forms) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, replay, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
+import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed } from '../helpers.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
@@ -137,11 +137,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // agent's default, not on what another chat last reported).
     const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
     for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    // A stored pick the lists no longer offer (the shared prunePicks rule: its picker by id, or its option, is gone) is
-    // lost: named in the note, not sent, and ended by the next send.
+    // A stored pick the lists no longer offer (its picker by id, or its option, is gone) is lost: settle moves it to the
+    // notice.
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
-    const lost = [...new Set([...Object.values(s.unoffered ?? {}), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
+    const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds };
   };
   const menu = s => {
@@ -169,11 +169,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
-  // /next's one rule for a pick, before each draw and after each report and history read (the shared prunePicks ends picks by the
-  // chat's own report, which can be older than the agent list the menu offers): a pick ends when the chat reports it is on
-  // it; one the menu no longer offers moves, by the setting it was for ('' for the model, else the picker id), to the notice
-  // and is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a
-  // send is taken.
+  // /next's one rule for a pick, before each draw and after each report and history read (with the picks from before it,
+  // as a history's older report can end one the menu still offers): a pick ends when the chat reports it is on it; one
+  // the menu no longer offers moves, by the setting it was for ('' for the model, else the picker id), to the notice and
+  // is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a send
+  // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
+  // same value. The shared handler is main's: it ends only a pick the chat reports it is on.
   const settle = (s, was = picks(s)) => {
     if (!was.modelPick && !Object.keys(was.pick).length) return;
     s.modelPick = was.modelPick !== s.models?.current ? was.modelPick : null;
@@ -181,8 +182,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { lostModel, lostIds } = live(s);
     if (!lostModel && !lostIds.length) return;
     s.unoffered = { ...s.unoffered };
-    if (lostModel) { s.unoffered[''] = lostModel; s.modelPick = null; }
-    for (const k of lostIds) { s.unoffered[k] = s.pick[k]; delete s.pick[k]; }
+    if (lostModel) { s.unoffered[''] = { v: lostModel }; s.modelPick = null; }
+    for (const k of lostIds) { s.unoffered[k] = { v: s.pick[k] }; delete s.pick[k]; }
   };
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
@@ -231,11 +232,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
     const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
-    replay(f, () => {
-      for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
-      if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
-      for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
-    });
+    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
+    if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
