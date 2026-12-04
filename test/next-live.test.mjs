@@ -769,7 +769,7 @@ test('live store: an agent\'s list is drawn as it comes while another still load
   const b = bridge({ list, lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'sixth', name: 'Sixth' }, { id: 'seventh', name: 'Seventh' }] } } : a === 'prompt' && { status: 202, body: {} } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  let s = await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2);
+  let s = await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2 && s.agents[0]?.name === 'Sixth');
   store.setModelConfig({ modelId: 'sb' });
   assert.equal(store.getState().modelMenu.note, "Reading Sixth's models… Sb pending: it applies with your next message.");
   s = await until(store, s => s.models.some(m => m.id === 'sc'));
