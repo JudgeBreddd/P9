@@ -979,12 +979,14 @@ export default function NextApp() {
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, a pick no longer offered, or Sending…. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.pickNote || activeChat?.sending) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.sending ? "Sending…" : activeChat?.pickNote)}
+                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
+              {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
+              {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}

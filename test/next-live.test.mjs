@@ -822,10 +822,10 @@ test('live store: a pick the menu offers outlives an older history report, a dro
   const list = [{ id: A, provider: 'ninth', title: 'Ninth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
     { id: B, provider: 'ninth', title: 'Ninth other', folder: '/w', created: T0, used: T0 + 8000, state: 'idle' }];
   // The chat's own report (older) offers na only; Ninth's newer list offers nb too, then drops it, then offers it again.
-  // Tenth's keeps loading, so the reads go on.
+  // Tenth's loads until the last stage, so the reads go on until then.
   let stage = 0, reads = 0, refuse = true;
   const lists = () => (++reads, { ninth: { state: stage ? 'ok' : 'loading', at: 9.7e12 + stage, model: { current: 'na', options: stage === 1 ? o('na') : o('na', 'nb') }, pickers: [] },
-    tenth: { state: 'loading', at: 9.7e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
+    tenth: { state: stage > 1 ? 'ok' : 'loading', at: 9.7e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
   let release; const slow = new Promise(r => { release = r; });
   const history = [ev(1, A, 'config', { model: { current: 'na', options: o('na') }, pickers: [] })];
   const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'ninth', name: 'Ninth' }, { id: 'tenth', name: 'Tenth' }] } }
@@ -850,6 +850,17 @@ test('live store: a pick the menu offers outlives an older history report, a dro
   refuse = false;
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.deepEqual([sends(b).at(-1).model, store.getState().modelMenu.note, store.getState().chats.find(c => c.id === A).pickNote], [undefined, '', null], 'a taken send ends it');
+  // The other chat's report changes Ninth's list: it drops A's pick, then offers it again.
+  store.setModelConfig({ modelId: 'nb' });
+  const cfg = (n, at, ...v) => ({ ...ev(n, B, 'config', { model: { current: 'na', options: o(...v) }, pickers: [] }), at });
+  b.push(cfg(20, 9.8e12, 'na'));
+  s = await until(store, s => s.chats.find(c => c.id === A).pickNote);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['na', lost], "another chat's report drops it here too");
+  b.push(cfg(21, 9.9e12, 'na', 'nb'));
+  s = await until(store, s => s.models.length === 2);
+  assert.equal(s.chats.find(c => c.id === A).pickNote, lost, 'and offering it again does not pick it again unasked');
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).model, undefined);
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {

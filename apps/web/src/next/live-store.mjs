@@ -162,12 +162,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: false, note },
     };
   };
-  const emit = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
+  // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
+  // which can end or drop another chat's pick.
+  const emit = () => { for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap); };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
-  // /next's one rule for a pick, after each report, history read and list read (the shared prunePicks ends picks by the
+  // /next's one rule for a pick, before each draw and after each report and history read (the shared prunePicks ends picks by the
   // chat's own report, which can be older than the agent list the menu offers): a pick ends when the chat reports it is on
   // it; one the menu no longer offers moves, by the setting it was for ('' for the model, else the picker id), to the notice
   // and is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a
@@ -282,11 +284,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
   };
   const readLists = async lists => {
-    const more = takeLists(lists, ids(lists)); for (const s of chats.values()) settle(s);
+    const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
     asking = true;
     // Each read is drawn as it comes: an agent whose list is in shows it while another's still loads.
-    for (let i = 0; i < 60 && !stopped; i++) { await pause(1500); const l = await call('list', {}); if (stopped) break; if (l?.status === 200) { const more = takeLists(l.body.lists, ids(l.body.lists)); for (const s of chats.values()) settle(s); emit(); if (!more) break; } }
+    for (let i = 0; i < 60 && !stopped; i++) { await pause(1500); const l = await call('list', {}); if (stopped) break; if (l?.status === 200) { const more = takeLists(l.body.lists, ids(l.body.lists)); emit(); if (!more) break; } }
     asking = false; if (!stopped) emit();
   };
   const run = async () => {
