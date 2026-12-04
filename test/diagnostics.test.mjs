@@ -31,7 +31,7 @@ test('doctor allowlists output and real CLI bundle excludes credentials and sent
   const parsed = JSON.parse(actual);
   assert.equal(parsed.daemon.status, 'ok');
   assert.equal(parsed.daemon.recoveryRecordCount, 1);
-  assert.equal(parsed.node, '26.10.0');
+  assert.equal(parsed.node, '26.14.0');
   if (process.platform === 'linux') assert.ok(Number.isSafeInteger(parsed.watchLimit), 'O72: the bundle carries the watch limit');
   assert.equal(actual.includes(secret), false);
   assert.equal(actual.includes(instance.credentials.cookie), false);

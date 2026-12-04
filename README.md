@@ -42,7 +42,7 @@ admin), and a Claude and/or Codex account. P9 ships both CLIs and its setup wiza
 list, including what the install script asks your package manager for: [Requirements](#requirements).
 
 **Real cost:** P9 itself is free under PolyForm Shield (see [Licenses](#licenses)); you pay for your own
-Claude or Codex plan. Linux installs from source (`pnpm install` and `pnpm build`, Node 26.10.0 fetched if
+Claude or Codex plan. Linux installs from source (`pnpm install` and `pnpm build`, Node 26.14.0 fetched if
 missing); install time was not measured. Remote Connect, Send to remote and Send files to remote need a
 second Linux machine you can reach with `ssh`; P9 puts itself there on the first connect.
 
@@ -83,7 +83,7 @@ gh auth status >/dev/null 2>&1 || gh auth login -h github.com -p https --web && 
 ```
 
 It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools, builds, installs the Dev
-Focus editor server, starts the daemon and prints the command that opens P9. Without Node 26.10.0 it
+Focus editor server, starts the daemon and prints the command that opens P9. Without Node 26.14.0 it
 downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your
 system Node is left alone) and prints the PATH line to add to `~/.bashrc`. Without `tmux` it downloads
 P9's pinned static tmux 3.8 into P9's own folder (SHA-256 checked, no admin password) and asks your package
@@ -142,7 +142,7 @@ A mismatch means do not run it.
 - **Linux** (v1 is built and tested on Arch-based CachyOS) with a graphical session, systemd user services,
   `tmux` (P9 downloads its own pinned build if none is found), util-linux `flock`, and Chromium sandbox
   support (user namespaces). The AppImage also needs `libfuse2t64`.
-- **git**, **Node 26.10.0** and **pnpm 10.34.6** (the install steps add pnpm with npm; Node 25 and later no
+- **git**, **Node 26.14.0** and **pnpm 10.34.6** (the install steps add pnpm with npm; Node 25 and later no
   longer ship corepack).
 - For chat: a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own
   `bin` folder (no download, no admin password); the setup wizard's *Claude, Codex or both?* step installs
@@ -176,10 +176,10 @@ A mismatch means do not run it.
 ## Install on Linux (per user, from source)
 
 Check the tools first. Every line should print a path; install whatever is missing with your package
-manager (Node 26.10.0 from nodejs.org or your version manager; npm ships with Node):
+manager (Node 26.14.0 from nodejs.org or your version manager; npm ships with Node):
 
 ```sh
-node --version   # must print v26.10.0
+node --version   # must print v26.14.0
 for t in git npm tmux systemctl systemd-run curl sha256sum tar; do command -v $t || echo "MISSING $t"; done
 echo "${XDG_RUNTIME_DIR:?not set: log in to a normal desktop or ssh session}"
 ```

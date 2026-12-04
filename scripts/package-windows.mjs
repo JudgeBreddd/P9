@@ -8,13 +8,13 @@ import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const version = '26.10.0';
+const version = '26.14.0';
 // B9: one installer per architecture, each built on a runner of that architecture (windows-installer.yaml), so pnpm has
 // installed that architecture's codex, claude and build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
 const arch = process.env.P9_ARCH || process.arch;
 const archiveHash = {
-  x64: '9fef7eca6743a6b910989cd8e78712376b394fcb9b6e1e9c44a0799a287f90c5',
-  arm64: 'b778640d7271566bcaa9679912cdf0684c13e824c114e41a8b696fb14af7a7aa',
+  x64: '3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c',
+  arm64: '0ac064b041fe012ca8f95ee97f021f1d9538bb01b891d069a26a1874d1a17c20',
 }[arch];
 if (!archiveHash) throw new Error(`unsupported-windows-arch:${arch}`);
 const nodeName = `node-v${version}-win-${arch}`;

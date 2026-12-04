@@ -7,7 +7,7 @@ description: Verify P9 foundation Unix-socket API, guarded saves, login and doct
 
 ## Launch
 
-From the app root, with Node 26.10.0, pnpm 10.34.6, util-linux flock and gitleaks installed:
+From the app root, with Node 26.14.0, pnpm 10.34.6, util-linux flock and gitleaks installed:
 
     pnpm install --frozen-lockfile
     node --test test/diagnostics.test.mjs test/files.test.mjs test/server.test.mjs
