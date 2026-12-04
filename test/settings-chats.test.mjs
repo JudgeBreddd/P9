@@ -1558,6 +1558,7 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await shut();
   // #623 r2 #3: a dismissed line stays gone. Both 'Archived 1 chat' lines are dismissed; a late event of the newest check,
   // then the read after the next jump (which names both checks again), bring neither back; only the new check gets a line.
+  // The check right after the late event is early (the window may not have applied it yet); the one after the jump holds.
   await bell();
   for (let i = 0; i < 2; i += 1) {
     await lines('Archived 1 chat ').first().click();
@@ -1574,11 +1575,13 @@ test('Settings > Chats (O302): Archive unused chats after is read from P9 and sa
   await bell();
   assert.equal(await lines('Archived 1 chat ').count(), 0, 'a late event of a dismissed check brought its line back');
   await shut();
-  await jumped(1, false);
+  // The jump's check takes 2 chats, so its line is told apart from the dismissed ones; events apply in order, so once it is
+  // listed the late event and the read have both been applied.
+  await jumped(2, false);
   await page.waitForTimeout(3000); // the read after the jump
   await bell();
-  await lines('Archived 1 chat ').first().waitFor({ timeout: 15000 });
-  assert.equal(await lines('Archived 1 chat ').count(), 1, 'the read after a jump brought a dismissed line back');
+  await lines('Archived 2 chats').nth(1).waitFor({ timeout: 15000 });
+  assert.equal(await lines('Archived 1 chat ').count(), 0, 'a late event or the read after a jump brought a dismissed line back');
   await shut();
   // B1: a P9 without the setting (an older remote) is asked once per opening of Settings, and the row says so.
   await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); global.__asked = 0;
