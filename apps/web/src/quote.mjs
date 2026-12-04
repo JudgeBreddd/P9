@@ -36,7 +36,8 @@ export function commentButton({ range, raw, view, host = document.body, pick, al
   const place = () => { const rect = at(), v = view?.getBoundingClientRect();
     if ((!rect.width && !rect.height) || (v && (rect.bottom < v.top || rect.top > v.bottom))) return close(); // redrawn away, or scrolled out
     // #600 r1: inside what is visible (a phone keyboard or pinch zoom shrinks it), as quoteBox places itself; and inside the
-    // history (view), so it is never over the message box under it (O293 batch 5).
+    // history (view), so it stays off the message box under it, except when the history strip is too short for the button:
+    // then the last fallback below keeps it on screen and it can cover the message box.
     const vv = window.visualViewport, x0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : innerWidth, top0 = vv ? vv.offsetTop : 0;
     const y0 = Math.max(vv ? vv.offsetTop : 0, v ? v.top : -Infinity), y1 = Math.min(vv ? vv.offsetTop + vv.height : innerHeight, v ? v.bottom : Infinity);
     const bw = b.offsetWidth, bh = b.offsetHeight, start = [...range.getClientRects()].find(r => r.width) || rect;
