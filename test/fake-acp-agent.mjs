@@ -588,12 +588,13 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn', usage: zero, _meta: { quota: { token_count: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cachedWriteTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }, model_usage: [row('claude-haiku-5-5', 2242, 33491, 81, 692), row('claude-sonnet-5-5', 8, 100, 0, 8)] } } };
     }
     // "spend <n>": a turn that cost n dollars and n thousand input tokens, as the real adapters report it (O35's usage test).
-    const spend = /^spend (\d+)/.exec(text);
+    // "spend <n> all" also reports 0 cache writes, so the turn has all four counts and can be priced.
+    const spend = /^spend (\d+)( all)?/.exec(text);
     if (spend) {
       const n = Number(spend[1]);
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, cost: { amount: n, currency: 'USD' } } });
       await say('spent ' + n);
-      return { stopReason: 'end_turn', usage: { inputTokens: n * 1000, outputTokens: n * 100, cachedReadTokens: n * 10, totalTokens: n * 1110 } };
+      return { stopReason: 'end_turn', usage: { inputTokens: n * 1000, outputTokens: n * 100, cachedReadTokens: n * 10, ...(spend[2] && { cachedWriteTokens: 0 }), totalTokens: n * 1110 } };
     }
     // "limits <n>": the turn ends at once; a second later, with no prompt open, the agent reports its context and plan
     // use at n%. As Claude it carries the adapter's _claude/rateLimit window figures (a fraction); Codex has none (its

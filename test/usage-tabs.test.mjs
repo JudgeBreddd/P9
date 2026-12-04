@@ -286,6 +286,10 @@ test('A3 (2): a missing count is a dash, never 0; a partial one is marked everyw
   assert.match(cost, /unknown 1 chat 100% <\$0\.01 1\/2 /, 'the unknown provider has its chat; the sub-cent cost is <$0.01, marked 1 of 2 priced');
   assert.match(cost, /Estimated cost <\$0\.01 1 of 2 turns Input <\$0\.01 1 of 2 turns/, 'each dollar total says its priced turns');
   assert.match(cost, /Input <\$0\.01 1\/2 Cache read/, 'and so does the legend');
+  assert.doesNotMatch(cost, /OpenRouter prices/, 'no OpenRouter row priced: no OpenRouter date');
+  const routed = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, openRouterPricesAsOf: '2026-12-01', rows: [priced, { ...priced, provider: 'p', profile: true, pool: 'openrouter' }] } }, esc, {})
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(routed, /prices as of 2026-11-03 · OpenRouter prices as of 2026-12-01/, 'a priced OpenRouter profile row names the date of that list too');
   // A daemon from before from/to (the route as first merged): the chart runs from this desktop's start to the last row.
   const { from, to, ...older } = page;
   const old = historyHtml({ tab: 'tokens', days: 7, by: 'model', page: older }, esc, {});

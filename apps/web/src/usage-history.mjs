@@ -55,7 +55,7 @@ export function historyHtml(U, esc, names) {
 
   // Top: the total, and one line per provider (its chats, its share, its dollars).
   const providers = [...groupBy(rows, (row) => row.provider)].sort(([, a], [, b]) => (value(b) ?? -1) - (value(a) ?? -1));
-  const head = `<div class="uh-head"><div class="uh-total"><b data-uh-total>${shown(grand)}</b><span>${isCost ? `API estimate · prices as of ${esc(page.pricesAsOf)}` : `${plural(turns, 'turn')} · ${plural(chats, 'chat')}`}</span></div>`
+  const head = `<div class="uh-head"><div class="uh-total"><b data-uh-total>${shown(grand)}</b><span>${isCost ? `API estimate · prices as of ${esc(page.pricesAsOf)}${page.openRouterPricesAsOf && rows.some((row) => row.pool === 'openrouter' && row.priced) ? ` · OpenRouter prices as of ${esc(page.openRouterPricesAsOf)}` : ''}` : `${plural(turns, 'turn')} · ${plural(chats, 'chat')}`}</span></div>`
     + `<ul class="uh-provs">${providers.map(([provider, list]) => `<li><span class="dot" data-agent="${esc(provider)}"></span><b>${name(provider)}</b><span>${plural(page.chats?.[provider] ?? 0, 'chat')}</span><span>${share(value(list))}</span><span>${fig(list)}</span></li>`).join('')}</ul></div>`;
 
   // The daily chart: a column a day, stacked by provider.
@@ -91,7 +91,7 @@ export function historyHtml(U, esc, names) {
   // What the figures cover.
   const counted = sum(rows, (row) => row.known?.total), priced = sum(rows, (row) => row.priced), estimated = sum(rows, (row) => row.estimated);
   const notes = [counted < turns && `${counted.toLocaleString()} of ${plural(turns, 'turn')} reported a token total.`,
-    isCost && `${priced.toLocaleString()} of ${plural(turns, 'turn')} have a price. Turns on a model with no price, in a profile chat, or missing a count are left out.`,
+    isCost && `${priced.toLocaleString()} of ${plural(turns, 'turn')} have a price. Turns on a model with no price, in a profile chat not on OpenRouter, or missing a count are left out.`,
     (partOf(rows, 'total') || partOf(rows, 'usd') || TYPES.some(([type]) => partOf(rows, type))) && `A figure with "k/N" or "k of N turns" beside it counts only k of its N turns; — means none reported it. Shares are of the ${isCost ? 'priced cost' : 'reported tokens'}.`,
     isCost && estimated && `${plural(estimated, 'priced turn')} include work outside the main reply (compactions, subagents), priced at the chat's model.`]
     .filter(Boolean).map((line) => `<p class="sm muted">${line}</p>`).join('');

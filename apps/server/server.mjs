@@ -32,7 +32,7 @@ import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
-import { createAccountUsage } from './provider-usage.mjs';
+import { createAccountUsage, createOpenRouterPrices } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
@@ -634,13 +634,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), read: async () => (await usageNow(false)).limits,
     ...(process.env.P9_TEST_HOME && Number(process.env.P9_USAGE_HISTORY_MS) > 0 && { everyMs: Number(process.env.P9_USAGE_HISTORY_MS) }) });
   api.get('/usage', async (c) => c.json({ ...await usageNow(), telemetryTab: telemetryTab() }));
-  // A3: the Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs). ?days=1|7|30|90.
-  api.get('/usage/turns', (c) => {
+  // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs). ?days=1|7|30|90. Profile chats show
+  // their profile's model; OpenRouter's price list is fetched only when one of them is on OpenRouter.
+  const openRouterPrices = createOpenRouterPrices({ base: accountApi.openrouter });
+  api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
     let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
     try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
-    return c.json(readTurns({ file, exists, days: c.req.query('days') }));
+    const chats = chat.profileChats(), openRouter = Object.values(chats).some((p) => p.pool === 'openrouter') ? await openRouterPrices() : null;
+    return c.json(readTurns({ file, exists, days: c.req.query('days'), chats, openRouter }));
   });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));

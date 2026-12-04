@@ -731,9 +731,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // O48 (SECURITY.md "Provider profiles"): a Claude chat started on a profile keeps { id, name, model } in prefs under
   // profile:<chat>; the key stays in profiles.mjs. gone: the profile was removed, so the chat can be read, not continued.
   const profiles = createProfiles(ownership || state);
+  const keptProfile = (value) => { try { const kept = JSON.parse(value ?? 'null'); return kept && typeof kept.id === 'string' ? kept : null; } catch { return null; } };
   const profileOf = (id) => {
-    let kept; try { kept = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); } catch { kept = null; }
-    return kept && typeof kept.id === 'string' ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
+    const kept = keptProfile(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value);
+    return kept ? { id: kept.id, name: String(kept.name), model: String(kept.model), gone: !profiles.get(kept.id) } : null;
   };
   const profileError = (error, session) => (session.profile && error?.code === -32000 ? 'The provider did not accept the key of the profile "' + session.profile.name + '". Check it in Settings.' : agentError(error, session.provider));
   const recordAccountLimitHit = (account) => {
@@ -2956,6 +2957,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     recordAccountLimitHit,
     profileAccount,
     profileSavedKey: (id) => profiles.savedKey(id),
+    // Each profile chat -> { model, pool } for the Usage window (usage-turns.mjs): the profile's model, and the account pool
+    // of the profile as it is now, as a resumed chat runs on its profile's current address. A removed profile has no pool.
+    profileChats: () => Object.fromEntries(db.prepare("SELECT substr(key, 9) AS id, value FROM prefs WHERE key LIKE 'profile:%'").all()
+      .flatMap(({ id, value }) => { const kept = keptProfile(value); return kept ? [[id, { model: String(kept.model), pool: poolOfProfile(profiles.get(kept.id)) }]] : []; })),
     // O48, desktop only (server.mjs): what Settings and New chat show (never a key), save and remove.
     profiles: { list: () => ({ status: 200, profiles: profiles.list() }),
       // O48p: what a phone may read. Built field by field, never the shown row (it has the base URL and the key's kind).
