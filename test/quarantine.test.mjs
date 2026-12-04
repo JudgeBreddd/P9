@@ -111,5 +111,9 @@ test('C1: `report <log>` says passed, failed or no result for each quarantined t
   assert.match((await report(flaked))[0], /^- passed on retry \(P9_FLAKE\): /);
   // A flake clears only its own failure: a second call that failed twice after it is still a failure.
   assert.match((await report(flaked + `P9_FAIL ${q.file}:12:3 :: ${q.name}\nP9_FAIL ${q.file}:12:3 :: ${q.name}\n`))[0], /^- passed and failed: /);
+  // A failure that is not the test's own (a timeout, a hook) is a failure too, and a retry's pass never clears it.
+  const timedOut = `✖ failed now: ${q.name} (${q.file}:12)\n  test timed out after 30000ms\nP9_FAIL_FILE ${q.file}:12:3 :: ${q.name}\n`;
+  assert.match((await report(timedOut))[0], /^- failed: /);
+  assert.match((await report(timedOut + flaked))[0], /^- passed and failed: /);
   assert.equal((await report('')).length, list.length, 'one line per entry');
 });

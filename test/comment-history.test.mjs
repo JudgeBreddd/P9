@@ -111,7 +111,6 @@ const ALLOW = {
   'packages/files/win32.mjs': 13,
   'scripts/agents.mjs': 1,
   'scripts/gate.mjs': 7,
-  'scripts/green-check.mjs': 6,
   'scripts/launch-diag.mjs': 1,
   'scripts/mem-guard.mjs': 1,
   'scripts/package-windows.mjs': 2,

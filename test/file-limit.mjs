@@ -1,17 +1,14 @@
-// A per-file time limit for node --test, as a reporter (the Linux CI Tests line adds it beside spec). The hang row, 0.1.9
-// phase 4.5: a test file whose event loop is blocked (a synchronous child run) or that hangs outside any test never trips
-// --test-timeout, which runs inside that file's own process, and spec reports files in order, so the job log stopped at the
-// file before it and named nothing for up to 29 minutes. A reporter runs in the parent runner, which is not blocked: a
-// file still running after P9_FILE_LIMIT_S seconds is named here, and on Linux its process tree is killed so the runner
-// fails it by name and the files after it report. 600 s: settings.test.mjs alone ran 548 to 600 s of its own tests in
-// green Linux runs (n = 5; slowest test 87 s), so at 600 s it was right at the limit — O117 raised the limit to 1200 s
-// as a stopgap, and O120 split the file into area files (settings-{looks,wizard,modes,chats,pages}.test.mjs), each
-// well under 400 s, and put the limit back at 600 s: a real hang is still named well inside the 30 min job.
-// A failed test is also written here the moment it fails (dogfood 3.5 red, 0.1.9 phase 4.5): spec prints a failure's
-// assertion only in its end-of-run summary, so a runner that ended early (CI 43790793989 shard 4) left a bare ✖ and no cause.
+// A per-file time limit for node --test, as a reporter (CI's test command adds it beside spec). A test file whose event loop
+// is blocked (a synchronous child run) or that hangs outside any test never trips --test-timeout, which runs inside that
+// file's own process, and spec reports files in order, so the job log would stop at the file before it and name nothing.
+// A reporter runs in the parent runner, which is not blocked: a file still running after P9_FILE_LIMIT_S seconds is named
+// here, and on Linux its process tree is killed so the runner fails it by name and the files after it report. 600 s sits
+// well above the slowest file's own tests and still names a real hang well inside the 30 min job.
+// A failed test is also written here the moment it fails: spec prints a failure's assertion only in its end-of-run
+// summary, so a runner that ended early would leave a bare ✖ and no cause.
 // When the runner ends (its stream ends, or the process exits: --test-force-exit, a SIGTERM), every file on its command
-// line that never reported is named with how it ended (hang row, second part: CI 43790793989 shard 4 stopped after 24 of
-// 27 files and nothing said which 3), and a file whose process exited before reporting says its exit code when it fails.
+// line that never reported is named with how it ended, and a file whose process exited before reporting says its exit
+// code when it fails.
 // ponytail: a grandchild that left the tree (setsid then reparented) is not killed; --test-force-exit still ends the run.
 // ponytail: a runner killed with SIGKILL runs no handler, so it names nothing; the job log then ends at its last line.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -39,12 +36,15 @@ function killTree(file) {
 }
 
 // The evidence lines scripts/retry-once.mjs and scripts/green-check.mjs read name a test by Node's own rerun identity:
-// `<file>:<line>:<column>`, then `:(n)` for the nth repeat of that place (a loop declaring tests), counted over pass and
-// fail events in order as --test-rerun-failures counts them. Paths are relative and always use forward slashes.
+// `<file>:<line>:<column>`, then `:(n)` for the nth repeat of that place (a loop or a shared helper declaring tests). Node
+// numbers a place in the order its process creates the tests, which test:enqueue keeps (the report order can differ when
+// tests run at once), so it is counted here per entry file in that order. A test whose occurrence is unknown gets no
+// P9_PASS and fails as P9_FAIL_FILE, so it is never retried. Paths are relative and always use forward slashes.
+// ponytail: a test --test-name-pattern filters out still takes its number but sends no test:enqueue; both runs number alike.
 const where = (file) => path.relative(process.cwd(), file).replaceAll('\\', '/');
 
 export default async function* fileLimit(source) {
-  const timers = new Map(), started = new Set(), reported = new Set(), killed = new Set(), seen = new Map();
+  const timers = new Map(), started = new Set(), reported = new Set(), killed = new Set(), sites = new Map(), occurrences = new Map();
   // The runner's command line: node --test [flags] files. Flags start with '-'; the files are the rest that exist.
   const files = process.argv.slice(1).filter((arg) => !arg.startsWith('-') && existsSync(arg) && statSync(arg).isFile()).map((arg) => path.resolve(arg));
   let named = false;
@@ -58,13 +58,14 @@ export default async function* fileLimit(source) {
   };
   process.once('exit', (code) => unreported('exit code ' + code));
   for await (const event of source) {
-    const { skip, todo, file: from, line, column, name, details } = event.data ?? {}, file = fileOf(event.data);
-    let id = null;
-    if ((event.type === 'test:pass' || event.type === 'test:fail') && from) {
-      const base = `${where(from)}:${line}:${column}`, n = seen.get(base);
-      seen.set(base, (n ?? 0) + 1);
-      id = n === undefined ? base : `${base}:(${n})`;
+    const { skip, todo, file: from, line, column, name, details, testId, entryFile } = event.data ?? {}, file = fileOf(event.data);
+    const place = from && line != null && !file ? `${where(from)}:${line}:${column}` : null, key = (k) => `${entryFile ?? ''}\0${k}`;
+    if (event.type === 'test:enqueue' && place && testId !== undefined) {
+      const n = sites.get(key(place)) ?? 0;
+      sites.set(key(place), n + 1);
+      occurrences.set(key(testId), n ? `${place}:(${n})` : place);
     }
+    const id = place && testId !== undefined ? occurrences.get(key(testId)) : undefined;
     const error = details?.error, failure = error?.failureType;
     // A file's own entry is judged at test:complete, which Node always sends (it can drop that entry's test:fail after one
     // of the file's tests failed). It fails with subtestsFailed and exit code 1 when one of its tests failed; that test says so.
@@ -73,15 +74,17 @@ export default async function* fileLimit(source) {
       const cause = error?.cause ?? error, why = String(cause?.stack || cause?.message || cause).split('\n').slice(0, 8).join('\n  ');
       const exit = error?.exitCode != null || error?.signal ? ` exited with ${error.signal ? 'signal ' + error.signal : 'code ' + error.exitCode}` : '';
       process.stderr.write(`✖ failed now: ${name} (${from ? where(from) : '?'}:${line ?? '?'})${exit}\n  ${why}\n`);
-      // P9_FAIL is a test whose own code failed (an assertion, a throw); P9_FAIL_PARENT is a test that failed only because a
-      // test inside it did; P9_FAIL_FILE is any other failure (a load, hook or timeout failure, a cancelled test, an uncaught
-      // error, a file process that ended abnormally, a failure with no place), which retry-once never retries.
-      const kind = failure === 'subtestsFailed' ? 'P9_FAIL_PARENT' : failure === 'testCodeFailure' ? 'P9_FAIL' : null;
-      process.stderr.write(file || line == null || !kind ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `${kind} ${id} :: ${name}\n`);
+      // P9_FAIL is a test whose own code failed (an assertion, a throw), with P9_FAIL_ENTRY naming the file Node ran it from;
+      // P9_FAIL_PARENT is a test that failed only because a test inside it did; P9_FAIL_FILE is any other failure (a load,
+      // hook or timeout failure, a cancelled test, an uncaught error, a file process that ended abnormally, a failure with no
+      // known occurrence), which retry-once never retries. Each names the test's place when it has one.
+      const kind = !id ? null : failure === 'subtestsFailed' ? 'P9_FAIL_PARENT' : failure === 'testCodeFailure' ? 'P9_FAIL' : null;
+      process.stderr.write(!kind ? `P9_FAIL_FILE ${id ?? place ?? (from ? where(from) : '?')} :: ${name}\n`
+        : `${kind} ${id} :: ${name}\n${kind === 'P9_FAIL' ? `P9_FAIL_ENTRY ${where(entryFile ?? from)}\n` : ''}`);
     }
     // The green check (scripts/green-check.mjs): spec's ✔ lines carry no file, so each test that ran and passed is named
     // here; a skipped or todo test is not, nor one a --test-rerun-failures run skipped as passed before.
-    if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && from && !file) process.stderr.write(`P9_PASS ${id} :: ${name}\n`);
+    if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && id) process.stderr.write(`P9_PASS ${id} :: ${name}\n`);
     // A file finished when its own process sent its summary, which Node does only once all its tests ended (not after an
     // early exit or a kill). The runner's summary of the whole run names no file.
     if (event.type === 'test:summary' && event.data?.file) process.stderr.write(`P9_FILE_DONE ${where(event.data.file)}\n`);

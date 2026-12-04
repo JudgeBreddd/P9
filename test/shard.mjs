@@ -25,16 +25,17 @@ if (mode === 'pattern' || mode === 'quarantine') {
   process.exit(0);
 }
 // `report <log>` prints each entry's outcome in the quarantine job's log, by its exact file and title in test/file-limit.mjs's
-// lines (`P9_<kind> <file>:<line>:<column>[:(n)] :: <title>`): passed, failed, passed on retry (each failure of its place was
-// cleared by a P9_FLAKE of that place), both, or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file.
+// lines (`P9_<kind> <file>[:<line>:<column>[:(n)]] :: <title>`): passed, failed, passed on retry (each P9_FAIL or
+// P9_FAIL_PARENT of its place was cleared by a P9_FLAKE of that place; a P9_FAIL_FILE, such as a timeout, never is), both,
+// or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file.
 if (mode === 'report') {
   const q = JSON.parse(readFileSync(new URL('quarantine.json', import.meta.url), 'utf8')), log = readFileSync(list[0], 'utf8').split('\n').map((l) => l.replace(/^\S+Z /, '').trimEnd());
   for (const t of q) {
-    const ids = (kind) => log.flatMap((l) => { const m = /^P9_(\w+) (.+):\d+:\d+(?::\(\d+\))? :: (.+)$/.exec(l); return m?.[1] === kind && m[2] === t.file && m[3] === t.name ? [l.slice(kind.length + 4)] : []; });
+    const ids = (...kinds) => log.flatMap((l) => { const m = /^P9_(\w+) (.+?)(?::\d+:\d+(?::\(\d+\))?)? :: (.+)$/.exec(l); return kinds.includes(m?.[1]) && m[2] === t.file && m[3] === t.name ? [l.slice(m[1].length + 4)] : []; });
     const left = {}, flakes = ids('FLAKE'), passed = ids('PASS').length > 0;
-    for (const id of ids('FAIL')) left[id] = (left[id] ?? 0) + 1;
+    for (const id of ids('FAIL', 'FAIL_PARENT')) left[id] = (left[id] ?? 0) + 1;
     for (const id of flakes) left[id] = (left[id] ?? 0) - 1;
-    const failed = Object.values(left).some((n) => n > 0);
+    const failed = ids('FAIL_FILE').length > 0 || Object.values(left).some((n) => n > 0);
     const outcome = failed ? (passed ? 'passed and failed' : 'failed') : flakes.length ? 'passed on retry (P9_FLAKE)' : passed ? 'passed' : 'no result (the test did not run: fix the entry)';
     console.log(`- ${outcome}: ${t.name} (${t.file}, ${t.row})`);
   }

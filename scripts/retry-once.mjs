@@ -3,9 +3,10 @@
 // Windows steps wrap their test command in it. Both runs share one --test-rerun-failures state file, so the second run
 // runs only the tests that have not passed. A run is retried only on positive evidence, from test/file-limit.mjs's lines
 // (added as a reporter when the command names none): the runner finished (P9_RUN_DONE, an exit code, no signal), every
-// failure is a test's own (P9_FAIL), none is anything else (P9_FAIL_FILE), and each file with a failure finished
-// (P9_FILE_DONE). The second run is green only when the same holds for it, it exits 0, and each failed test, by its place
-// and occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
+// failure is a test's own (P9_FAIL), none is anything else (P9_FAIL_FILE), and each file Node ran a failed test from
+// finished (P9_FAIL_ENTRY, P9_FILE_DONE; the test itself may be declared in a helper that file imports). The second run
+// reruns those files, and is green only when the same holds for it, it exits 0, and each failed test, by its place and
+// occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
 // each parent of theirs (P9_FAIL_PARENT) that has a fresh P9_PASS.
 // Anything else stays red as it was, with both runs in the log.
 // node scripts/retry-once.mjs <command ... --test [flags] files>
@@ -36,16 +37,15 @@ function run(list) {
   });
 }
 const marked = (lines, mark) => lines.filter((l) => l.startsWith(mark + ' ')).map((l) => l.slice(mark.length + 1));
-// `<file>:<line>:<column>[:(n)] :: <title>` -> its file.
-const fileOf = (entry) => /^(.+):\d+:\d+(?::\(\d+\))? :: /.exec(entry)?.[1];
 
 // A run that finished with no failure but tests' own, and each of these files finished in it.
 const clean = (r, list) => r.done && !marked(r.lines, 'P9_FAIL_FILE').length && list.every((f) => marked(r.lines, 'P9_FILE_DONE').includes(f));
 
 const first = await run(files);
-let code = first.code;
-const failed = marked(first.lines, 'P9_FAIL'), again = [...new Set(failed.map(fileOf))];
-if (code !== 0 && failed.length && clean(first, again)) {
+// Off Linux the per-file limit names a file without killing it, so a run with a P9_FAIL_FILE can still exit 0: it is red.
+let code = first.code || (marked(first.lines, 'P9_FAIL_FILE').length ? 1 : 0);
+const failed = marked(first.lines, 'P9_FAIL'), again = [...new Set(marked(first.lines, 'P9_FAIL_ENTRY'))];
+if (code !== 0 && failed.length && again.length && clean(first, again)) {
   console.log(`\nretry-once: ${failed.length} failed test${failed.length > 1 ? 's' : ''}; running ${again.join(' ')} once more, only what has not passed`);
   const second = await run(again), passed = new Set(marked(second.lines, 'P9_PASS'));
   // A test the second run skipped instead of passing has no fresh pass line, so it is still red.

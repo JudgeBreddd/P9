@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { namedTests, results, rowOf } from '../scripts/green-check.mjs';
+import { namedTests, results, rowOf, unexplained } from '../scripts/green-check.mjs';
 import fileLimit from './file-limit.mjs';
 import { isPlan } from '../apps/server/sprint-files.mjs';
 
@@ -238,6 +238,7 @@ function retried(fixture, runner = [process.execPath], extra = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const lines = (log, start) => log.split('\n').filter((l) => l.startsWith(start));
+const marked = (log, kind) => lines(log, kind + ' ').map((l) => l.slice(kind.length + 1));
 
 test('retry once: a test that fails once then passes is green with one P9_FLAKE line; one that always fails is red, twice', () => {
   const flaky = retried('flaky-once.test.mjs');
@@ -291,6 +292,9 @@ test('retry once stays red for a runner that died, a file that failed outside it
   const limitRunner = [process.execPath, 'test/fixtures/retry/limit-on-retry-runner.mjs'];
   red(retried('flaky-once.test.mjs', limitRunner), 'the retry passed but ran past the per-file limit');
   assert.equal(retried('flaky-once.test.mjs', limitRunner, { RETRY_LIMIT_ON_RETRY: '0' }).status, 0, 'the same retry without the limit line is green');
+  const limitFirst = retried('flaky-once.test.mjs', [process.execPath, 'test/fixtures/retry/limit-first-runner.mjs']);
+  red(limitFirst, 'a file ran past the per-file limit, then the runner exited 0');
+  assert.equal(limitFirst.count['limit-first-runner'], '1', 'a limit line is never retried\n' + limitFirst.log);
   red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
   red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
 });
@@ -302,6 +306,31 @@ test('retry once stays red for a file the per-file limit killed', { skip: proces
   assert.equal(hung.count.hang, '1', 'a file the per-file limit killed is not retried\n' + hung.log);
 });
 
+// The retry reruns the file Node ran, while the pass is matched by where the test was declared: here a helper it imports.
+test('retry once: a test declared in an imported helper is retried by its entry file and green under its own place', () => {
+  const r = retried('helper-entry.test.mjs');
+  assert.equal(r.status, 0, r.log);
+  assert.equal(r.count.helper, '2', r.log);
+  assert.deepEqual(lines(r.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/helper-fails-once.mjs:6:1 :: helper fails once'], r.log);
+});
+// Node numbers a repeated place in the order it creates the tests, not the order it reports them: two parents running at
+// once create their children in either order, and each failure carries Node's number. Only a fresh pass of that number is
+// green; the retry's replay of a passed parent can make Node renumber or replay the failed child, and that stays red.
+test('retry once: a repeated place created by two parents running at once is matched by Node\'s number, or stays red', () => {
+  const line = readFileSync(join(ROOT, 'test/fixtures/retry/concurrent-site.test.mjs'), 'utf8').split('\n').findIndex((l) => l.startsWith('const child')) + 1;
+  const at = (occurrence) => new RegExp(`^test/fixtures/retry/concurrent-site\\.test\\.mjs:${line}:\\d+${occurrence.replace(/[()]/g, '\\$&')} :: shared child$`);
+  // [slow parent, failing parent, its failure's number, green]: created in report order, then twice in reverse order.
+  for (const [slow, failing, occurrence, green] of [['second', 'second', ':(1)', true], ['first', 'first', ':(1)', false], ['first', 'second', '', false]]) {
+    const r = retried('concurrent-site.test.mjs', undefined, { RETRY_SLOW_PARENT: slow, RETRY_FAILING_PARENT: failing }), why = `${slow} slow, ${failing} fails\n` + r.log;
+    const failed = marked(r.log, 'P9_FAIL').filter((l) => l.endsWith(' :: shared child'));
+    assert.equal(failed.length, 1, why);
+    assert.match(failed[0], at(occurrence), why);
+    assert.equal(r.count['concurrent-site'], '2', why);
+    const flake = marked(r.log, 'P9_FLAKE').filter((l) => l.endsWith(' :: shared child'));
+    if (green) { assert.equal(r.status, 0, why); assert.equal(flake.length, 1, why); assert.match(flake[0], at(occurrence), why); }
+    else { assert.notEqual(r.status, 0, why); assert.deepEqual(flake, [], why); }
+  }
+});
 // A parent that failed only because its child did is green when both pass on the retry; one whose own setup fails stays red.
 test('retry once: a parent named in a plan is green when its child failed once; a parent whose setup fails is refused', () => {
   const flaky = retried('parent-flaky.test.mjs');
@@ -327,17 +356,45 @@ test('file limit: a file that exited abnormally after a failed test is a file fa
     try { for await (const _ of fileLimit((async function* () { yield* events; })())); } finally { process.stderr.write = write; }
     return out.join('').split('\n').filter((l) => l.startsWith('P9_FAIL'));
   };
-  const failed = { type: 'test:fail', data: { file, name: 'fails first', nesting: 0, line: 7, column: 1, details: { error: { failureType: 'testCodeFailure', cause: new Error('no') } } } };
-  const done = (error) => [{ type: 'test:dequeue', data: own }, failed, { type: 'test:complete', data: { ...own, details: { passed: false, error } } }];
+  const failed = { type: 'test:fail', data: { file, name: 'fails first', nesting: 0, line: 7, column: 1, testId: 1, entryFile: file, details: { error: { failureType: 'testCodeFailure', cause: new Error('no') } } } };
+  const enqueued = { type: 'test:enqueue', data: { ...failed.data, details: undefined } };
+  const done = (error) => [{ type: 'test:dequeue', data: own }, enqueued, failed, { type: 'test:complete', data: { ...own, details: { passed: false, error } } }];
   const fileFail = (n) => [...Array(n)].map(() => `P9_FAIL_FILE test/fixtures/retry/x.test.mjs :: ${file}`);
-  assert.deepEqual(await report(done(exit(1))), ['P9_FAIL test/fixtures/retry/x.test.mjs:7:1 :: fails first'], 'one failed test, then a normal exit');
-  assert.deepEqual((await report(done(exit(3)))).slice(1), fileFail(1), 'exit code 3 after a failed test');
-  assert.deepEqual((await report(done(exit(null, 'SIGKILL')))).slice(1), fileFail(1), 'killed after a failed test');
+  assert.deepEqual(await report(done(exit(1))), ['P9_FAIL test/fixtures/retry/x.test.mjs:7:1 :: fails first', 'P9_FAIL_ENTRY test/fixtures/retry/x.test.mjs'], 'one failed test, then a normal exit');
+  assert.deepEqual((await report(done(exit(3)))).slice(2), fileFail(1), 'exit code 3 after a failed test');
+  assert.deepEqual((await report(done(exit(null, 'SIGKILL')))).slice(2), fileFail(1), 'killed after a failed test');
   const both = done(exit(3));
   both.splice(2, 0, { type: 'test:fail', data: { ...own, details: { error: exit(3) } } });
-  assert.deepEqual((await report(both)).slice(1), fileFail(1), 'a Node that also sends the file\'s test:fail');
+  assert.deepEqual((await report(both)).slice(2), fileFail(1), 'a Node that also sends the file\'s test:fail');
   const hook = { ...failed, data: { ...failed.data, name: 'after a hook', details: { error: { failureType: 'hookFailed', cause: new Error('hook') } } } };
-  assert.deepEqual(await report([hook]), ['P9_FAIL_FILE test/fixtures/retry/x.test.mjs :: after a hook'], 'a hook failure is not one test\'s own failure');
+  assert.deepEqual(await report([enqueued, hook]), ['P9_FAIL_FILE test/fixtures/retry/x.test.mjs:7:1 :: after a hook'], 'a hook failure is not one test\'s own failure');
+});
+// Each failure line keeps its kind and place; a test whose occurrence is unknown fails as P9_FAIL_FILE and passes unnamed.
+test('file limit: a repeated place is numbered by test:enqueue order, per entry file; an unknown occurrence is never retried', async () => {
+  const file = join(ROOT, 'test/fixtures/retry/x.test.mjs'), entry = join(ROOT, 'test/fixtures/retry/entry.test.mjs'), out = [], write = process.stderr.write;
+  const at = (type, testId, extra) => ({ type, data: { file, name: 'shared child', nesting: 1, line: 4, column: 3, testId, entryFile: entry, details: {}, ...extra } });
+  const fail = (testId) => at('test:fail', testId, { details: { error: { failureType: 'testCodeFailure', cause: new Error('no') } } });
+  const report = async (events) => {
+    out.length = 0;
+    process.stderr.write = (chunk) => { out.push(String(chunk)); return true; };
+    try { for await (const _ of fileLimit((async function* () { yield* events; })())); } finally { process.stderr.write = write; }
+    return out.join('').split('\n').filter((l) => /^P9_(PASS|FAIL)/.test(l));
+  };
+  const place = 'test/fixtures/retry/x.test.mjs:4:3';
+  assert.deepEqual(await report([at('test:enqueue', 5), at('test:enqueue', 6), at('test:pass', 6), fail(5)]),
+    [`P9_PASS ${place}:(1) :: shared child`, `P9_FAIL ${place} :: shared child`, 'P9_FAIL_ENTRY test/fixtures/retry/entry.test.mjs'], 'created first, reported last');
+  assert.deepEqual(await report([at('test:enqueue', 6), at('test:enqueue', 5), at('test:pass', 6), fail(5)]),
+    [`P9_PASS ${place} :: shared child`, `P9_FAIL ${place}:(1) :: shared child`, 'P9_FAIL_ENTRY test/fixtures/retry/entry.test.mjs'], 'created last, reported last');
+  const other = { entryFile: join(ROOT, 'test/fixtures/retry/other.test.mjs') };
+  assert.deepEqual(await report([at('test:enqueue', 5), at('test:enqueue', 5, other), at('test:pass', 5, other)]), [`P9_PASS ${place} :: shared child`], 'each entry file is its own process');
+  assert.deepEqual(await report([at('test:pass', 7), fail(8)]), [`P9_FAIL_FILE ${place} :: shared child`], 'no test:enqueue: no pass line, and a failure never retried');
+});
+// One job's retry clears only a test's own failure: a P9_FAIL_FILE of the same title, from another file, still fails.
+test('green check: a P9_FAIL_FILE stays unexplained beside a P9_FLAKE of the same title', () => {
+  const log = ['P9_FAIL test/a.test.mjs:5:1 :: shared title', '  ✖ shared title (1ms)', 'P9_PASS test/a.test.mjs:5:1 :: shared title', 'P9_FLAKE test/a.test.mjs:5:1 :: shared title',
+    'P9_FAIL_FILE test/b.test.mjs:9:1 :: shared title', '  ✖ shared title (30000ms)'].join('\n');
+  const left = unexplained(results(log).map((s) => ({ ...s, job: 11 })));
+  assert.deepEqual(left.filter((s) => s.file).map((s) => s.file), ['test/b.test.mjs'], JSON.stringify(left));
 });
 // A file finished when its own process sent its summary: the runner's summary of the whole run names no file.
 test('file limit: P9_FILE_DONE comes only from a file\'s own summary', async () => {
