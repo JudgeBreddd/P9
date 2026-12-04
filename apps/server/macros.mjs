@@ -28,7 +28,8 @@ const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,
   && new Set(k.split('+')).size === k.split('+').length && (/(Ctrl|Alt|Meta)\+/.test(k) || /(^|\+)F\d+$/.test(k));
 // A preview address with port 0, which saves took before previewUrl refused it: such an entry still lists, saves around
 // it and can be corrected or deleted, but no preview opens it (previewUrl refuses it everywhere else).
-const zeroPort = (u) => { try { const x = new URL(u); return x.port === '0' && (x.port = '1', !!previewUrl(x.href)); } catch { return false; } };
+// The limit is on the string as stored; only the address's fields are checked through previewUrl.
+const zeroPort = (u) => { try { const x = new URL(u); return u.length <= 2000 && x.port === '0' && (x.port = '1', !!previewUrl(new URL('/', x).href)); } catch { return false; } };
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';

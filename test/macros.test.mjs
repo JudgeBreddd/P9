@@ -221,6 +221,20 @@ test('a saved preview address with port 0, taken before it was refused, keeps th
   assert.equal(fixed.status, 200, 'the entry could not be corrected');
   await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
   assert.equal((await macros.remove(project, a.id)).status, 200, 'the entry could not be deleted');
+  // A path that grows past the length limit when the URL is serialized (each é becomes %C3%A9): 419 characters stored.
+  const long = 'http://localhost:5173/' + 'é'.repeat(400);
+  const c = (await save({ name: 'Long', url: long })).macro;
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  const again = await macros.list(project);
+  assert.ok(!again.damaged, 'a long port-0 entry made the file damaged');
+  const longZero = again.macros.find((m) => m.id === c.id);
+  assert.equal(longZero.url, long.replace('5173', '0'));
+  const other = again.macros.find((m) => m.id === b.id);
+  assert.equal((await macros.save(project, b.id, { name: 'Other 3', kind: 'command', command: 'true' }, other.rev)).status, 200, 'another macro could not be edited');
+  const longFixed = await macros.save(project, c.id, { name: 'Long', kind: 'command', command: 'true', url: 'http://localhost:5173/' }, longZero.rev);
+  assert.equal(longFixed.status, 200, 'the long entry could not be corrected');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));
+  assert.equal((await macros.remove(project, c.id)).status, 200, 'the long entry could not be deleted');
 });
 
 test('the daemon routes: save, list and delete a project\'s macros', { timeout: 60000 }, async (t) => {
