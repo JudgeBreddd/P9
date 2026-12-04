@@ -26,7 +26,7 @@ const skip = process.platform === 'win32' ? 'Unix sockets and sh; Windows OpenSS
 // comes back. Wait for that load; a lost answer is only ever the navigation's (anything else still fails).
 async function switchServer(page, host) {
   const loaded = page.waitForEvent('load', { timeout: 20000 });
-  await page.evaluate((h) => window.p9.server(h), host).catch((e) => { if (!/Execution context was destroyed/.test(e.message)) throw e; });
+  await page.evaluate((h) => window.p9.server(h), host).catch((e) => { if (/Execution context was destroyed/.test(e.message)) return; loaded.catch(() => {}); throw e; });
   await loaded;
 }
 // The preview's proxy checks the connecting socket's owner in /proc/net/tcp, so remote preview runs on Linux only.
