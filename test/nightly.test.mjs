@@ -277,3 +277,14 @@ test('publish: an already public release is only checked; a draft goes out only 
   const fresh = await go({ DRAFT: 'true', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9-beta.23', true]]) });
   assert.equal(fresh.code, 0); assert.deepEqual(fresh.edits, ['release edit v0.1.9-beta.23 -R o/r --draft=false']);
 });
+
+test('every file the feed job downloads outlives a rerun: kept as long as GitHub allows one (30 days)', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const steps = yaml.split(/\n\s*- (?=uses:|name:)/);
+  const patterns = steps.filter((s) => s.startsWith('uses: actions/download-artifact')).map((s) => s.match(/pattern: (\S+)/)[1]);
+  assert.deepEqual(patterns, ['feed-*']);
+  const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.]/g, '\\.').replace(/\*/g, '.*')).join('|')})$`);
+  const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
+  assert.equal(uploads.length, 2, 'the Windows feed (per arch) and the Linux feed');
+  for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
+});

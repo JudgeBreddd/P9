@@ -114,13 +114,13 @@ jobs:
           if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
           cat dist/windows/SHA256SUMS-$P9_ARCH
           gh release upload "$TAG" dist/windows/*-$P9_ARCH.exe dist/windows/*-$P9_ARCH.exe.blockmap dist/windows/SHA256SUMS-$P9_ARCH --clobber
-      # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last.
+      # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
           name: feed-windows-${{ matrix.arch }}
           path: dist/windows/latest.yml
-          retention-days: 1
+          retention-days: 30
       - name: Show the check build
         if: env.TAG == '' && inputs.only != 'rollback'
         shell: bash
@@ -1089,7 +1089,7 @@ jobs:
         with:
           name: feed-linux-x64
           path: dist/linux/latest-linux.yml
-          retention-days: 1
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         if: env.TAG == ''
         with:
