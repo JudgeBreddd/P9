@@ -26,9 +26,12 @@ export function installGit(outer, { renderChats }) {
   const call = (action, payload) => outer.liveChat.call(action, payload, { quiet: true }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } }));
 
   async function refresh(s) {
-    const g = one(s.id); if (g.reading) return; g.reading = true;
+    // Asked while a read is out (a turn's end, an action done, a menu open): that read may have looked before the change,
+    // so its answer is dropped and the folder read again.
+    const g = one(s.id); if (g.reading) { g.again = true; return; } g.reading = true; g.again = false;
     // The 10 s redraw re-read counts from the read's end, so a read slower than 10 s does not start the next as it ends.
     g.ep = epoch; const r = await call('gitStatus', { id: s.id }); g.reading = false; g.end = Date.now();
+    if (g.again) return refresh(s);
     // Only a real status shows the rows: the phone (403), a chat with no folder, a folder that is not a repository, git
     // missing or a read that failed all hide them until the next read (the turn's end, an action).
     const ok = r.status === 200 && Array.isArray(r.body?.files);

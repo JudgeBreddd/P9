@@ -131,12 +131,13 @@ export function createGit({ link }) {
     const remote = remotes.includes(upRemote) ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] ?? null;
     let defaultBranch = null;
     if (remote) {
-      const h = await look(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`]);
-      if (h.code === 0) defaultBranch = h.stdout.trim().slice(remote.length + 1) || null;
+      // The full name: a short one is ambiguous beside a local branch named like it (origin/main).
+      const h = await look(cwd, ['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`]), at = `refs/remotes/${remote}/`, to = h.stdout.trim();
+      if (h.code === 0 && to.startsWith(at)) defaultBranch = to.slice(at.length) || null;
     }
     // Only the remote's own HEAD says which branch is the default; a branch named main or master is no proof, so with
     // no remote HEAD the default is unknown and Commit asks as it does on the default branch.
-    const base = defaultBranch && (remote ? `${remote}/${defaultBranch}` : defaultBranch);
+    const base = defaultBranch && `refs/remotes/${remote}/${defaultBranch}`;
     const n = base && st.branch ? await look(cwd, ['rev-list', '--count', `${base}..HEAD`]) : null;
     const aheadOfDefault = n?.code === 0 ? +n.stdout.trim() || 0 : 0;
     // No upstream: what a push would send is the branch's commits beyond the default branch.

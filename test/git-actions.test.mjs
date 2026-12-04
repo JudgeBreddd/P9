@@ -72,9 +72,13 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   let st = await git.status(id);
   assert.equal(st.status, 200); assert.equal(st.branch, 'main'); assert.equal(st.isDefault, true); assert.equal(st.defaultBranch, 'main');
   assert.deepEqual(st.files.map(f => f.path).sort(), ['a.txt', 'b.txt']);
+  // A local branch named like the remote's (origin/main) does not hide which branch is the default.
+  g(repo, 'branch', 'origin/main'); st = await git.status(id);
+  assert.equal(st.isDefault, true); assert.equal(st.defaultBranch, 'main');
   // The default branch needs the person's yes; nothing changes without it.
   let r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add a', files: ['a.txt'] });
   assert.equal(r.status, 409); assert.equal(r.error, 'default-branch');
+  g(repo, 'branch', '-D', 'origin/main');
   // The card showed another branch: nothing changes.
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'add a', files: ['a.txt'], confirmDefault: true });
   assert.equal(r.error, 'branch-moved'); assert.equal(g(repo, 'rev-list', '--count', 'HEAD').trim(), '1');
@@ -479,6 +483,12 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.waitForTimeout(4000); await writeFile(path.join(repo, 'd2.txt'), 'd\n'); // after its status ran (3 s), while its answer is held
   await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); await rm(slow);
   await git.locator('[data-git-changes="4"]').waitFor({ timeout: 7000 });
+  // The menu opened while a read is out (as a turn's end or a commit would ask): that read's answer is dropped and the
+  // folder read again, so the file saved after its status ran shows.
+  await writeFile(slow, '3'); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1');
+  await page.waitForTimeout(4000); await writeFile(path.join(repo, 'd3.txt'), 'd\n');
+  await git.locator('[data-git-menu]').click(); await rm(slow);
+  await git.locator('[data-git-changes="5"]').waitFor({ timeout: 7000 }); await page.keyboard.press('Escape');
   // A read slower than 10 s (two 6 s calls): asked once (no request timeout and retry on the way), and when it ends, the
   // redraw it causes starts no second read (the 10 s counts from its end); the return that started it is not counted twice.
   const reads = async () => (await readFile(path.join(bin, 'reads'), 'utf8')).length;
@@ -490,6 +500,6 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // A file changed in this focus (a terminal): drawn again 10 s on, the card reads the folder again.
   await writeFile(path.join(repo, 'e.txt'), 'e\n'); await page.waitForTimeout(10500);
   await page.locator(`#navList [data-chat="${chat}"]`).click();
-  await git.locator('[data-git-changes="5"]').waitFor({ timeout: 15000 });
+  await git.locator('[data-git-changes="6"]').waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });
