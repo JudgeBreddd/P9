@@ -51,3 +51,16 @@ test('chat-events: reply pieces join; a turn end settles the chat, returns it an
   applyEvent(s, { conversation: 'c1', type: 'deleted', data: {}, at: 3 }, undefined, on);
   assert.deepEqual(calls, ['deleted']);
 });
+
+test('chat-events: on /next a pick the chat reports it is on ends only after a send took it; the old screen ends it at once', () => {
+  const s = { ...chat(), taken: null, modelPick: 'a', pick: { effort: 'low' } };
+  const cfg = (at) => ({ conversation: 'c1', type: 'config', data: { model: { current: 'a', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] }, pickers: [{ id: 'effort', current: 'low', options: [{ value: 'low' }, { value: 'high' }] }] }, at });
+  applyEvent(s, cfg(1), true);
+  assert.deepEqual([s.modelPick, s.pick], ['a', { effort: 'low' }], 'made for a message still waiting: kept');
+  s.taken = { effort: 'low', '': 'a' };
+  applyEvent(s, cfg(2), true);
+  assert.deepEqual([s.modelPick, s.pick], [null, {}], 'sent, then reported: ended');
+  const old = { ...chat(), modelPick: 'a', pick: { effort: 'low' } };
+  applyEvent(old, cfg(3), true);
+  assert.deepEqual([old.modelPick, old.pick], [null, {}], 'the old screen keeps no record: its rule is as before');
+});

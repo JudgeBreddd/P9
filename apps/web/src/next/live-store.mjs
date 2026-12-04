@@ -66,7 +66,8 @@ export function toMessages(s, titleOf = () => null) {
 // A chat from the daemon's list, its events not read yet (the old screen's stubOf, the fields /next draws). named: the
 // title stays over the agent's. waiting: an ask not answered yet; turn or unprompted: a run is going (the daemon's state
 // 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
-const stubOf = c => ({ id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+// taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
+const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
 // The old screen's words for a read P9 refused or never answered.
@@ -111,6 +112,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
+  // Busy: a turn runs, a question waits, a send is out or a message is held, so a pick of what the
+  // chat is on now may still be needed (a held message can change it before the next send).
+  const sendNo = new Map();
+  const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
@@ -140,8 +145,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
     // agent's default, not on what another chat last reported).
-    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
-    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
+    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && (s.modelPick !== mine || s.taken?.[''] !== mine && busy(s)) && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
+    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current || s.taken?.[p.id] !== v && busy(s)) && p.options.some(o => o.value === v)) pick[p.id] = v; }
     // A stored pick the lists no longer offer (its picker by id, or its option, is gone) is lost: settle moves it to the
     // notice.
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
@@ -186,7 +191,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
   // /next's one rule for a pick, before each draw and after each report and history read (with the picks from before it,
-  // as a history's older report can end one the menu still offers): a pick ends when the chat reports it is on it; one
+  // as a history's older report can end one the menu still offers): a pick ends when the chat reports it is on it after the latest
+  // send carried it and was accepted (s.taken) or while it is idle, so a report from the running turn cannot end a pick made for a message still waiting; one
   // the menu no longer offers moves, by the setting it was for ('' for the model, else the picker id), to the notice and
   // is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a send
   // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
@@ -194,8 +200,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const settle = (s, was = picks(s)) => {
     if (s.modePick && s.modePick === s.mode) s.modePick = null;
     if (!was.modelPick && !Object.keys(was.pick).length) return;
-    s.modelPick = was.modelPick !== s.models?.current ? was.modelPick : null;
-    s.pick = {}; for (const k in was.pick) if (s.pickers?.find(p => p.id === k)?.current !== was.pick[k]) s.pick[k] = was.pick[k];
+    s.modelPick = was.modelPick !== s.models?.current || s.taken?.[''] !== was.modelPick && busy(s) ? was.modelPick : null;
+    s.pick = {}; for (const k in was.pick) if (s.pickers?.find(p => p.id === k)?.current !== was.pick[k] || s.taken?.[k] !== was.pick[k] && busy(s)) s.pick[k] = was.pick[k];
     const { lostModel, lostIds } = live(s);
     if (!lostModel && !lostIds.length) return;
     s.unoffered = { ...s.unoffered };
@@ -380,6 +386,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { modelPick: model, pick, modePick, planP, plan, planOn, own0 } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || own0),
       config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
+    // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
+    const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
@@ -396,7 +404,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (files.length && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
       if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files); }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
-      const c = chats.get(id); if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
+      const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
       if (!stopped) emit();
       return why;
     });
@@ -445,10 +453,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine ? null : patch.modelId; delete s.unoffered['']; }
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       if (patch.permission === 'Plan' && live(s).plan) setMode(s, 'Plan');
       else if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {

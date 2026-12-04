@@ -721,10 +721,12 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   const lists = () => ({ claude: { state: 'ok', at: 9e12, model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] },
     fifth: { state: 'loading', at: 9e12, model: { current: 'fone', options: o('fone', 'ftwo') }, pickers: [] } });
   const cfg = (c, conv, pickers) => ev(c, conv, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers });
-  // H's history ends on a report with no effort; W's on quick.
-  const history = [cfg(1, H, [effort('high')]), cfg(2, H, []), ev(3, H, 'user', { text: 'Hi' }), cfg(4, W, []), ev(5, W, 'user', { text: 'Run' })];
+  // H's history ends on a report with no effort and its turn ended; W's on quick, still working.
+  const history = [cfg(1, H, [effort('high')]), cfg(2, H, []), ev(3, H, 'user', { text: 'Hi' }), cfg(4, W, []), ev(5, W, 'user', { text: 'Run' }), ev(6, H, 'turn-end', { stopReason: 'end_turn' })];
   let release; const slow = new Promise(r => { release = r; });
-  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'fifth', name: 'Fifth' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  let refuse = false, hold = null;
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'fifth', name: 'Fifth' }] } }
+    : a === 'prompt' && (refuse ? (refuse = false, { status: 413, body: { error: 'too-long' } }) : hold ? hold.then(() => ({ status: 202, body: {} })) : { status: 202, body: {} }) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); release(); b.push(); });
   await until(store, s => s.activeChatId === H && s.modelMenu.efforts.length === 2);
@@ -772,6 +774,54 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   store.setModelConfig({ modelId: 'deep' });
   assert.equal(await store.sendMessage(W, 'one'), null);
   assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model, x.when]), [['one', 'deep', 'queue']]);
+  // Then the model it is on, for the next queued message: a report from the running turn that changes only its effort
+  // does not end that pick, so the message cannot run on the deep one queued before it.
+  store.setModelConfig({ modelId: 'quick' });
+  b.push(ev(13, W, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  await until(store, s => s.modelMenu.efforts.length === 2);
+  assert.equal(await store.sendMessage(W, 'two'), null);
+  assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model, x.when]), [['two', 'quick', 'queue']]);
+  // Once a send took it, the chat's report of that model ends the pick: the next message goes without one.
+  b.push(ev(14, W, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  await until(store, s => s.modelConfig.modelId === 'quick' && s.modelMenu.note === '');
+  assert.equal(await store.sendMessage(W, 'three'), null);
+  assert.equal(sends(b).at(-1).model, undefined);
+  // A message for deep is held; quick, the model the chat is on, is picked for the next one. The turn's end does not end
+  // that pick, as the held message switches the chat to deep before the next send.
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(await store.sendMessage(W, 'four'), null);
+  assert.equal(sends(b).at(-1).model, 'deep');
+  b.push(ev(15, W, 'held', { id: 'h4', text: 'four', when: 'queue' }));
+  store.setModelConfig({ modelId: 'quick' });
+  b.push(ev(16, W, 'turn-end', { stopReason: 'end_turn' }));
+  await until(store, s => s.chats.find(c => c.id === W).state === 'idle');
+  b.push(ev(17, W, 'user', { text: 'four', held: ['h4'] }), ev(18, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  await until(store, s => s.chats.find(c => c.id === W).state === 'running');
+  assert.equal(await store.sendMessage(W, 'five'), null);
+  assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model]), [['five', 'quick']], 'the pick outlived the turn that ended with a message held');
+  // A refused send keeps its pick: deep, which the chat is on, is picked, the send is refused, a report of deep comes, and the retry still carries deep.
+  b.push(ev(19, W, 'held', { id: 'h6', text: 'five', when: 'queue' }));
+  store.setModelConfig({ modelId: 'deep' });
+  refuse = true;
+  assert.notEqual(await store.sendMessage(W, 'six'), null);
+  b.push(ev(20, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  await until(store, s => s.modelConfig.effort === 'high');
+  assert.equal(await store.sendMessage(W, 'six'), null);
+  assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model]), [['six', 'deep']], 'the refused send did not use up the pick');
+  // Only the latest send's record ends a pick: while a send for quick awaits its answer, deep (accepted earlier and
+  // reported) is picked again, and the next report of deep does not end it.
+  b.push(ev(21, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  store.setModelConfig({ modelId: 'quick' });
+  let go; hold = new Promise(r => { go = r; });
+  t.after(() => go());
+  const seven = store.sendMessage(W, 'seven');
+  store.setModelConfig({ modelId: 'deep' });
+  b.push(ev(22, W, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  await until(store, s => s.modelConfig.effort === 'low');
+  hold = null; go();
+  assert.equal(await seven, null);
+  assert.equal(await store.sendMessage(W, 'eight'), null);
+  assert.deepEqual(sends(b).slice(-2).map(x => [x.text, x.model]), [['seven', 'quick'], ['eight', 'deep']], 'an older send\'s record did not end the fresh pick');
   // While the agent's list is read, a pick still says it is pending.
   store.selectChat(L);
   s = await until(store, s => s.activeChatId === L && s.models.length === 2);
