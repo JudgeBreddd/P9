@@ -380,11 +380,8 @@ select option::checkmark{color:var(--primary)}
 .ptool .state[data-s="running"]::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .ptool .state[data-s="stopped"]::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted-foreground)}
 .hist{overflow:auto;padding:18px 20px 8px;scroll-behavior:smooth}
-/* A folded macro card that overlaps the text column (a narrow pane or window) would hide the first lines of the chat: the
-   column starts below it there. The card is 46px from the pane's top and one line tall; the column overlaps it below about
-   796px plus twice its width (237px folded). ponytail: a fixed width threshold, not the card's real overlap, which needs startup JS. */
-.hist{container-type:inline-size}
-@container (max-width:1280px){.pane:has(>.pcard[data-folded="true"]) .hist>.col{padding-top:44px}}
+/* Room above the text column for a folded macro card over it (--pc-room, set where the card is placed). */
+.hist>.col{padding-top:var(--pc-room,0)}
 .col{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .welcome{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;min-height:360px}
 /* the theme paints the title as a background clipped to the text, and a background stops at the box: room below for the g,

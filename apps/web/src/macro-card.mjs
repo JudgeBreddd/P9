@@ -254,6 +254,9 @@ function placeSprints() {
       sp.dataset.folded = String(pr.width - right - w < colRight && pr.width - right > colLeft);
     }
     const open = sp.dataset.folded === 'false';
+    // A folded card over the text column moves the column's start below it, so it never hides the chat's first lines.
+    const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
+    p.style.setProperty('--pc-room', !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }
