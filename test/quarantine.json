@@ -12,12 +12,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/settings-chats.test.mjs",
-    "name": "Models and slash commands: the Model pill lists the agent's own models, typing / lists its commands, a picked model reaches the agent",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/shell-regressions.test.mjs",
     "name": "Phase 4 round 1 shell regressions in actual Electron",
     "row": "O339",
