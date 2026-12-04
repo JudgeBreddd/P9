@@ -34,14 +34,14 @@ const LIST = [
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
 // with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
-// act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
-function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+// lists(): the agents' model lists the list reply carries. act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
+function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
     calls.push([action, body]);
     if (fail.has(action) || (action === 'events' && !body.only && fail.has('poll'))) return { status: 503, body: { error: 'daemon-unavailable' } };
-    if (action === 'list') return { status: 200, body: { conversations: list } };
+    if (action === 'list') return { status: 200, body: { conversations: list, ...(lists && { lists: lists() }) } };
     if (action === 'projects') return { status: 200, body: { projects: typeof projects === 'function' ? projects() : projects } };
     if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: Math.max(8, ...history.map(e => e.cursor)) } };
     if (action === 'events' && body.only) {
@@ -606,6 +606,52 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const distDir = path.join(root, 'apps/web/dist');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 
+// The model menu reads the live lists (model-lists.mjs, shared with the old screen): the chat's agent's models and effort,
+// a pick waiting on the chat until its next send carries it, and the old screen's notes for a list loading, failed, or no
+// longer offering the chat's model. The kept lists are this test file's one copy, so each report here is newer (at).
+test('live store: the model menu shows the agent\'s live models and effort, and a pick goes with the next send', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
+  let reads = 0, state = 'loading';
+  const lists = () => ({ claude: { state: ++reads > 1 ? state : 'loading', at: 100 + reads, model: { current: 'opus', options: o('opus', 'haiku') }, pickers: [effort('high')] } });
+  const b = bridge({ lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude Code', short: 'Claude' }, { id: 'codex', name: 'Codex' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  let s = store.getState();
+  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['opus', 'Opus', 'claude', 'Ctrl+1'], ['haiku', 'Haiku', 'claude', 'Ctrl+2']], 'the chat agent\'s models, nothing fake');
+  assert.deepEqual(s.agents.map(a => a.id), ['claude'], 'only the chat\'s own agent (changing agent is its own row)');
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort, s.modelMenu.efforts.map(e => e.label), s.modelMenu.speeds, s.modelMenu.permission], ['opus', 'high', ['Low', 'High'], [], false]);
+  assert.equal(s.modelMenu.note, "Reading Claude's models…", 'a list still loading says so');
+  state = 'ok';
+  s = await until(store, s => s.modelMenu.note === '');
+  assert.ok(b.calls.filter(([a]) => a === 'list').length >= 2, 'the list was asked again while it loaded');
+  // The chat reports its own lists; a pick is kept on it and shown as pending until the chat reports it.
+  b.push(ev(9, A, 'config', { model: { current: 'opus', options: o('opus', 'haiku') }, pickers: [effort('high')] }));
+  await b.polled(9);
+  store.setModelConfig({ modelId: 'haiku', effort: 'low' });
+  store.setModelConfig({ modelId: 'gpt-9' });
+  s = store.getState();
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort], ['haiku', 'low'], 'a model the agent does not list is not picked');
+  assert.equal(s.modelMenu.note, 'Haiku, Low pending: it applies with your next message.');
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  const [sent] = sends(b);
+  assert.deepEqual([sent.model, sent.config], ['haiku', { effort: 'low' }], 'the picks go with the send');
+  b.push(ev(10, A, 'config', { model: { current: 'haiku', options: o('opus', 'haiku') }, pickers: [effort('low')] }));
+  s = await until(store, s => s.modelMenu.note === '');
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort], ['haiku', 'low'], 'reported: the chat is on them, nothing pending');
+  await store.sendMessage(A, 'Again');
+  assert.deepEqual([sends(b)[1].model, sends(b)[1].config], [undefined, undefined], 'a pick the chat took is not sent again');
+  // Picking what the chat is on clears a pick; a model it no longer lists is named.
+  store.setModelConfig({ modelId: 'opus' }); store.setModelConfig({ modelId: 'haiku' });
+  assert.equal(store.getState().modelMenu.note, '');
+  b.push(ev(11, A, 'config', { model: { current: 'haiku', options: o('opus') } }));
+  s = await until(store, s => s.modelMenu.note.includes('no longer lists'));
+  assert.equal(s.modelMenu.note, 'This chat was on Haiku, which Claude no longer lists. Pick one of these.');
+  // A star is kept for that agent's model.
+  store.toggleFavoriteModel('opus');
+  assert.deepEqual(store.getState().models.map(m => m.favorite), [true]);
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -621,7 +667,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: LIST } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'opus', options: [{ value: 'opus', name: 'Opus' }, { value: 'haiku', name: 'Haiku' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
@@ -635,6 +681,18 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   for (const text of ['Read the deploy log', 'Reading it now.', 'Ran 2 steps', 'Turn ended: refusal', 'Deploy check', 'Old chat'])
     assert.ok(await page.getByText(text, { exact: true }).first().isVisible(), `shows ${text}`);
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake chat is drawn');
+  // The model menu shows the agent's live models (no fake ones, no Effort or Permission it does not have); a pick goes with the send.
+  const trigger = page.locator('[data-slot="model-menu-trigger"]');
+  assert.equal((await trigger.innerText()).trim(), 'Opus');
+  await trigger.click();
+  const pop = page.locator('[data-slot="model-menu-popover"]');
+  await pop.getByText('Haiku', { exact: true }).waitFor();
+  assert.equal(await pop.getByText('Model Large', { exact: false }).count(), 0, 'no fake model');
+  assert.equal(await pop.locator('[data-slot="permissions-trigger"], [data-effort]').count(), 0, 'no Permission or Effort the agent does not offer');
+  await pop.getByText('Haiku', { exact: true }).click();
+  await page.locator('[data-slot="model-menu-note"]').getByText('Haiku pending: it applies with your next message.').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal((await trigger.innerText()).trim(), 'Haiku');
   // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
   await box.fill('send me');
@@ -642,6 +700,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.equal(await box.inputValue(), '');
   assert.deepEqual(await prompts(), ['send me']);
+  assert.equal(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].model), 'haiku', 'the pick went with it');
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake reply');
   // Review #707 r1: two refused sends come back in the order sent, ahead of what was typed since.
   await box.fill('refuse a');

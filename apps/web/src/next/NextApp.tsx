@@ -1009,6 +1009,7 @@ export default function NextApp() {
                     config={snap.modelConfig as ModelConfig}
                     onChange={(patch) => store.setModelConfig(patch)}
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
+                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
                   />
                 }
                 above={

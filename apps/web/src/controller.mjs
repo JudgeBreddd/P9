@@ -70,10 +70,10 @@ const $ = s => document.querySelector(s);
     get guide() { return guide; }, set guide(v) { guide = v; }, get hideSteps() { return hideSteps; }, set hideSteps(v) { hideSteps = v; },
     
     get lastArt() { return lastArt; }, set lastArt(v) { lastArt = v; }, get lastCards() { return lastCards; }, set lastCards(v) { lastCards = v; },
-    get lastCommands() { return lastCommands; }, get lastModels() { return lastModels; }, get takeLists() { return takeLists; }, get refreshDefaults() { return refreshDefaults; }, get newLists() { return newLists; }, get listsAt() { return listsAt; }, get listState() { return listState; }, get listDef() { return listDef; }, get isDefault() { return isDefault; },
-    get pickerKind() { return pickerKind; }, get defaultModel() { return defaultModel; }, get profiles() { return profiles; }, get loadProfiles() { return loadProfiles; }, get loadStarts() { return loadStarts; }, get saveStarts() { return saveStarts; }, get defaultEffort() { return defaultEffort; },
+    get lastCommands() { return lastCommands; }, lastModels, get takeLists() { return takeLists; }, get refreshDefaults() { return refreshDefaults; }, newLists, listsAt, listState, listDef, get isDefault() { return isDefault; },
+    pickerKind, get defaultModel() { return defaultModel; }, get profiles() { return profiles; }, get loadProfiles() { return loadProfiles; }, get loadStarts() { return loadStarts; }, get saveStarts() { return saveStarts; }, get defaultEffort() { return defaultEffort; },
     get claimFresh() { return claimFresh; }, get usedAgent() { return usedAgent; },
-    get lastOverview() { return lastOverview; }, set lastOverview(v) { lastOverview = v; }, get lastPickers() { return lastPickers; },
+    get lastOverview() { return lastOverview; }, set lastOverview(v) { lastOverview = v; }, lastPickers,
     get leave() { return leave; }, get lifetime() { return lifetime; }, get live() { return live; }, get liveChat() { return liveChat; },
     get loadMission() { return loadMission; }, get loadPetLook() { return loadPetLook; }, get loadSetup() { return loadSetup; },
     get looseOk() { return looseOk; }, get maintain() { return maintain; }, get mdOf() { return mdOf; }, get mdl() { return mdl; },
