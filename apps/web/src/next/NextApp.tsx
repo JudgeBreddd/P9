@@ -16,7 +16,7 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import {
   Composer,
 } from "@/components/ui/composer"
@@ -1171,6 +1171,22 @@ export default function NextApp() {
             {renderChatStage()}
           </>
         )}
+        {/* A loosened mode asks first, in red, with the old screen's words and buttons (the live store's modeAsk). */}
+        {(() => { const ask = (snap as { modeAsk?: { title: string; text: string } | null }).modeAsk, answer = (a: string) => (store as { answerMode?: (a: string) => void }).answerMode?.(a)
+          return (
+            <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
+              <DialogContent data-slot="mode-ask" showCloseButton={false} className="sm:max-w-md">
+                <DialogTitle className="text-destructive">{ask?.title}</DialogTitle>
+                <DialogDescription>{ask?.text}</DialogDescription>
+                <p className="text-[12px] text-muted-foreground">The agent lock in Settings still overrides it. Mode changes back at any time.</p>
+                <DialogFooter>
+                  <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
+                  <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
+                  <Button variant="destructive" onClick={() => answer("yes")}>Turn on</Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          ) })()}
         <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
           <DialogContent
             showCloseButton={false}

@@ -893,6 +893,173 @@ test('live store: a taken send ends only the notices it went without, not the sa
   assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
 });
 
+// The Permission control is the chat's live mode (PR 4a2): the agent's modes from GET /agents, the chat's own from its
+// 'mode' event; a pick goes with the next send and ends when the chat reports it; a loosened mode asks first.
+test('live store: the Permission control offers the agent\'s modes, a pick goes with the next send, and a loosened one asks first', async (t) => {
+  const A = 'chat-m12';
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const menu = () => store.getState().modelMenu, mode = () => store.getState().modelConfig.permission;
+  assert.deepEqual(menu().permissions.map(p => [p.value, p.tier]), [['Look', 0], ['Ask', 1], ['Free', 4]]);
+  assert.equal(menu().permission, true);
+  assert.equal(mode(), 'Ask', 'the chat\'s own mode is checked');
+  assert.match(menu().permissions[2].hint, /acts without asking first/, 'a loosened mode is said by its warning');
+  // A pick is pending and goes with the next send, by name (the daemon maps it); a mode the agent does not list is not taken.
+  store.setModelConfig({ permission: 'Nope' });
+  assert.equal(mode(), 'Ask');
+  store.setModelConfig({ permission: 'Look' });
+  assert.equal(mode(), 'Look');
+  assert.match(menu().note, /Look pending: it applies with your next message\./);
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).mode, 'Look');
+  assert.match(menu().note, /Look pending/, 'pending until the chat reports it');
+  b.push(ev(20, A, 'mode', { mode: 'look', name: 'Look' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(mode(), 'Look');
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
+  // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
+  store.setModelConfig({ permission: 'Free' });
+  assert.deepEqual(store.getState().modeAsk, { title: 'Turn on Free for Twelfth?', text: menu().permissions[2].hint });
+  assert.equal(mode(), 'Look', 'nothing picked until the answer');
+  store.answerMode('no');
+  assert.equal(store.getState().modeAsk, null);
+  assert.equal(mode(), 'Look');
+  store.setModelConfig({ permission: 'Free' });
+  store.answerMode('yes');
+  assert.equal(store.getState().modeAsk, null);
+  assert.equal(mode(), 'Free');
+  assert.equal(await store.sendMessage(A, 'Free now'), null);
+  assert.equal(sends(b).at(-1).mode, 'Free');
+  // Back to the mode the chat reported, before it reports Free: no pick is left, and that mode goes by name.
+  store.setModelConfig({ permission: 'Look' });
+  assert.equal(mode(), 'Look');
+  assert.equal(await store.sendMessage(A, 'Look again'), null);
+  assert.equal(sends(b).at(-1).mode, 'Look');
+});
+
+// A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
+// collaboration picker's plan option, entered and left through that picker; a changed mode list reads GET /agents again.
+test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
+  const A = 'chat-m13';
+  const list = [{ id: A, provider: 'codex', title: 'Thirteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  const collab = cur => ({ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: cur, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] });
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [collab('default')] })], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: catalog }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const menu = () => store.getState().modelMenu, mode = () => store.getState().modelConfig.permission;
+  assert.deepEqual(menu().permissions.map(p => p.value), ['Read only', 'Workspace', 'Plan']);
+  assert.equal(mode(), 'Read only', 'no mode report: the start mode');
+  assert.equal(await store.sendMessage(A, 'First'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+  b.push(ev(20, A, 'config', { pickers: [collab('plan')] }));
+  await until(store, () => mode() === 'Plan');
+  // Another mode turns Plan off with it; Plan is a collaboration pick on top of the mode.
+  store.setModelConfig({ permission: 'Workspace' });
+  assert.equal(mode(), 'Workspace');
+  assert.equal(await store.sendMessage(A, 'Edit it'), null);
+  assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Workspace', { collab: 'default' }]);
+  b.push(ev(21, A, 'config', { pickers: [collab('default')] }), ev(22, A, 'mode', { mode: 'workspace', name: 'Workspace' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  store.setModelConfig({ permission: 'Plan' });
+  assert.equal(mode(), 'Plan');
+  assert.match(menu().note, /Plan pending/);
+  assert.equal(await store.sendMessage(A, 'Plan it'), null);
+  assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Workspace', { collab: 'plan' }]);
+  // The agent reports a new mode list: the agents are read again and the new mode is offered without a reload.
+  const asked = b.calls.filter(([a]) => a === 'agents').length;
+  catalog.push({ name: 'Wide', tier: 3 });
+  b.push(ev(23, A, 'config', { modes: catalog.map(m => m.name) }));
+  await until(store, s => s.modelMenu.permissions?.length === 4);
+  assert.ok(b.calls.filter(([a]) => a === 'agents').length > asked);
+  assert.deepEqual(menu().permissions.map(p => p.value), ['Read only', 'Workspace', 'Wide', 'Plan']);
+});
+
+test('live store: a mode list reported while the agents are read is read again, and a Codex send carries the collaboration value shown', async (t) => {
+  const A = 'chat-m14';
+  const list = [{ id: A, provider: 'codex', title: 'Fourteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const collab = cur => ({ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: cur, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] });
+  const agents = modes => ({ status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes } ] } });
+  let release, n = 0;
+  const held = new Promise(r => { release = r; });
+  const old = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }], wide = [...old, { name: 'Wide', tier: 3 }];
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [collab('plan')] })], act: a => a === 'agents' ? (n++ ? agents(wide) : held.then(() => agents(old))) : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A);
+  // The agent reports its new list while the first read is still out: the stale answer lands, and the agents are read again.
+  b.push(ev(20, A, 'config', { modes: wide.map(m => m.name) }));
+  await b.polled(20);
+  release();
+  await until(store, s => s.modelMenu.permissions?.some(p => p.value === 'Wide'));
+  assert.deepEqual(store.getState().modelMenu.permissions.map(p => p.value), ['Read only', 'Workspace', 'Wide', 'Plan']);
+  const mode = () => store.getState().modelConfig.permission, last = () => sends(b).at(-1);
+  assert.equal(mode(), 'Plan');
+  // Every send carries the collaboration value the menu shows, as it carries the mode: going back to Plan before the
+  // chat reports leaving it still sends Plan.
+  assert.equal(await store.sendMessage(A, 'Plan it'), null);
+  assert.deepEqual(last().config, { collab: 'plan' });
+  store.setModelConfig({ permission: 'Workspace' });
+  assert.equal(await store.sendMessage(A, 'Edit it'), null);
+  assert.deepEqual([last().mode, last().config], ['Workspace', { collab: 'default' }]);
+  store.setModelConfig({ permission: 'Plan' });
+  assert.equal(mode(), 'Plan');
+  assert.equal(await store.sendMessage(A, 'Plan again'), null);
+  assert.deepEqual(last().config, { collab: 'plan' });
+});
+
+test('live store: a sent chat whose mode is not in the events read sends none, so the daemon keeps its saved mode', async (t) => {
+  const A = 'chat-m15';
+  const list = [{ id: A, provider: 'codex', title: 'Fifteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  // The only mode event read is the lock's (not the chat's own); the chat has been sent to.
+  const history = [ev(1, A, 'mode', { mode: 'workspace', name: 'Workspace', lock: true }), ev(2, A, 'user', { text: 'Hi' })];
+  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Workspace', modes: catalog }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading === false && s.modelMenu.permissions?.filter(p => p.value !== 'Plan').length === 2);
+  assert.equal(store.getState().modelConfig.permission, '', 'not the start mode');
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, undefined);
+  store.setModelConfig({ permission: 'Read only' });
+  assert.equal(await store.sendMessage(A, 'Look only'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+});
+
+test('live store: before GET /agents answers, a first send starts in the start mode from the preload catalog', async (t) => {
+  const A = 'chat-m16';
+  const list = [{ id: A, provider: 'codex', title: 'Sixteenth chat', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  let release; const held = new Promise(r => { release = r; });
+  const b = bridge({ list, history: [], act: a => a === 'agents' ? held.then(() => ({ status: 503, body: {} })) : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: catalog }], local: true }).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading === false && s.modelMenu.permissions?.filter(p => p.value !== 'Plan').length === 2);
+  assert.equal(store.getState().modelConfig.permission, 'Read only');
+  assert.equal(await store.sendMessage(A, 'First'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+});
+
+test('live store: a mode list the lists\' read finds is offered once that read ends, with no chat event', async (t) => {
+  const A = 'chat-m17';
+  const list = [{ id: A, provider: 'codex', title: 'Seventeenth chat', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const old = [{ name: 'Read only', tier: 0 }], wide = [...old, { name: 'Wide', tier: 3 }];
+  let reads = 0, asked = 0;
+  const lists = () => (++reads, { codex: { state: reads < 2 ? 'loading' : 'ok', at: 9.6e12 + reads, model: { current: 'm', options: [{ value: 'm', name: 'M' }] }, pickers: [] } });
+  const b = bridge({ list, lists, history: [], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: asked++ ? wide : old }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 1);
+  await until(store, s => s.modelMenu.permissions?.some(p => p.value === 'Wide'));
+  assert.ok(reads >= 2);
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
@@ -919,6 +1086,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, { id: 'codex', name: 'Codex', modes: [] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
@@ -938,11 +1106,34 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const pop = page.locator('[data-slot="model-menu-popover"]');
   await pop.getByText('Quick', { exact: true }).waitFor();
   assert.equal(await pop.getByText('Model Large', { exact: false }).count(), 0, 'no fake model');
-  assert.equal(await pop.locator('[data-slot="permissions-trigger"], [data-effort]').count(), 0, 'no Permission or Effort the agent does not offer');
+  assert.equal(await pop.locator('[data-effort]').count(), 0, 'no Effort the agent does not offer');
   await pop.getByText('Quick', { exact: true }).click();
   await page.locator('[data-slot="model-menu-note"]').getByText('Quick pending: it applies with your next message.').waitFor();
   await page.keyboard.press('Escape');
   assert.equal((await trigger.innerText()).trim(), 'Quick');
+  // The Permission control is the agent's modes (PR 4a2); a loosened one asks first, in red, and Cancel keeps the mode.
+  await trigger.click();
+  await pop.locator('[data-slot="permissions-trigger"]').click();
+  const panel = pop.locator('[data-slot="permissions-panel"]');
+  assert.deepEqual(await panel.locator('[title]').evaluateAll(b => b.map(x => x.title)), ['Ask', 'Free']);
+  await panel.locator('[title="Free"]').click();
+  const askDlg = page.locator('[data-slot="mode-ask"]');
+  await askDlg.waitFor();
+  assert.equal(await askDlg.locator('h2').innerText(), 'Turn on Free for Claude?');
+  assert.match(await askDlg.innerText(), /acts without asking first/);
+  await askDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await askDlg.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode:claude')), null, 'Cancel picks nothing');
+  // "Turn on, don't show again" picks it and sets the old dialog's key, which Settings' warning switch clears.
+  // Open the menu again if the dialog shut it; the Permission panel keeps its open state, so open it only if it is shut.
+  if (!await pop.isVisible()) await trigger.click();
+  const permBtn = pop.locator('[data-slot="permissions-trigger"]');
+  if (await permBtn.getAttribute('aria-expanded') !== 'true') await permBtn.click();
+  await panel.locator('[title="Free"]').click();
+  await askDlg.getByRole('button', { name: "Turn on, don't show again" }).click();
+  await askDlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('p9-mode-ok:Free'), localStorage.getItem('p9-mode:claude')]), ['1', 'Free']);
+  if (await pop.isVisible()) await page.keyboard.press('Escape');
   // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
   await box.fill('send me');

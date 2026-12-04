@@ -65,6 +65,11 @@ export const freeLocked = (lock, protect) => lock === null || protect === null |
 // Review 14/15: the mode a prompt carries. Once the daemon in use has listed its modes, one it does not list (retired by an
 // update, kept by replay for display) is left out, so the chat stays in its current mode instead of the prompt being refused.
 // Before that (a remote's GET /agents not answered yet) the pick goes as is: this computer's catalog cannot judge it.
+// A new chat's mode (both screens): Settings > New chats start in (D2), else the agent's last pick (a loosened one only after
+// "don't show again"), else the catalog's first. ls: this device's storage (none in a test).
+const ls = k => globalThis.localStorage?.getItem(k);
+export const defaultMode = agent => { const m = ls('p9-mode-default:' + agent); return modes[agent]?.includes(m) ? m : ''; };
+export const startMode = agent => { const last = ls('p9-mode:' + agent), m = defaultMode(agent) || (!LOOSE[last] || ls('p9-mode-ok:' + last) ? last : ''); return modes[agent]?.includes(m) ? m : AUTO[agent] ?? ''; };
 export const sentMode = (agent, mode) => (!CATALOG.ours || modes[agent]?.includes(mode)) && mode || undefined;
 export const modesNote = () => CATALOG.ours ? SECURITY.noLoose : SECURITY.noModes;
 // Review 14: Unrestricted mode as one change of the daemon's two settings, File protection then the agent lock (desktop

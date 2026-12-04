@@ -51,14 +51,13 @@ export type ModelOption = {
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
 export type SpeedLevel = "standard" | "fast"
-export type PermissionMode = "read-only" | "ask" | "auto" | "full"
 
 export type ModelConfig = {
   agentId: string
   modelId: string
   effort: string
   speed: string
-  permission: PermissionMode
+  permission: string
 }
 
 // A live agent's own choices for a picker (value, label); the fixed lists below are the menu's own when none are given.
@@ -77,36 +76,16 @@ const EFFORTS: (MenuChoice & { value: EffortLevel })[] = [
   { value: "max", label: "Max" },
 ]
 
-const PERMISSIONS: {
-  value: PermissionMode
-  label: string
-  description: string
-  icon: React.ComponentType<{ className?: string }>
-}[] = [
-  {
-    value: "read-only",
-    label: "Read only",
-    description: "Inspect files and answer questions without making edits.",
-    icon: EyeIcon,
-  },
-  {
-    value: "ask",
-    label: "Ask before edits",
-    description: "Confirm with you before modifying files or running commands.",
-    icon: ShieldAlertIcon,
-  },
-  {
-    value: "auto",
-    label: "Auto edits",
-    description: "Apply workspace file edits automatically; confirm risky runs.",
-    icon: ShieldCheckIcon,
-  },
-  {
-    value: "full",
-    label: "Full access",
-    description: "Run edits and shell commands freely without pausing.",
-    icon: FlameIcon,
-  },
+// A mode's tier (the agent catalog's: 0 reads only, 1 asks before each action, 2 edits files, 3 acts with a reviewer, 4 acts
+// unasked) picks its icon; the fixed four below are the menu's own when a live agent gives none.
+const TIER_ICON = [EyeIcon, ShieldAlertIcon, ShieldCheckIcon, ZapIcon, FlameIcon]
+export type PermissionChoice = MenuChoice & { tier: number }
+
+const PERMISSIONS: PermissionChoice[] = [
+  { value: "read-only", label: "Read only", hint: "Inspect files and answer questions without making edits.", tier: 0 },
+  { value: "ask", label: "Ask before edits", hint: "Confirm with you before modifying files or running commands.", tier: 1 },
+  { value: "auto", label: "Auto edits", hint: "Apply workspace file edits automatically; confirm risky runs.", tier: 2 },
+  { value: "full", label: "Full access", hint: "Run edits and shell commands freely without pausing.", tier: 4 },
 ]
 
 function AgentGlyph({ icon, className }: { icon: ModelAgent["icon"]; className?: string }) {
@@ -124,6 +103,7 @@ export function ModelMenu({
   efforts = EFFORTS,
   speeds = SPEEDS,
   permission = true,
+  permissions = PERMISSIONS,
   note,
   className,
 }: {
@@ -135,8 +115,10 @@ export function ModelMenu({
   // An agent without an effort or speed picker passes an empty list: that part of the menu is left out.
   efforts?: MenuChoice[]
   speeds?: MenuChoice[]
-  // false: no Permission control (a live chat's mode is not this menu's yet).
+  // false: no Permission control (an agent that lists no modes).
   permission?: boolean
+  // A live agent's own modes; a value none of them is (a mode not listed yet) shows as it is.
+  permissions?: PermissionChoice[]
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
   className?: string
@@ -149,8 +131,8 @@ export function ModelMenu({
   // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
   const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
   const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : undefined)
-  const currentPerm = PERMISSIONS.find((p) => p.value === config.permission) ?? PERMISSIONS[1]
-  const PermIcon = currentPerm.icon
+  const currentPerm = permissions.find((p) => p.value === config.permission) ?? (config.permission ? { label: config.permission, hint: "", tier: 1 } : { label: "Mode", hint: "", tier: 1 })
+  const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
   const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
@@ -408,22 +390,24 @@ export function ModelMenu({
                 <ToggleGroup
                   value={[config.permission]}
                   onValueChange={(vals) => {
-                    const next = vals[0] as PermissionMode | undefined
+                    const next = vals[0] as string | undefined
                     if (next) onChange({ permission: next })
                   }}
                   variant="outline"
                   size="sm"
                   spacing={0}
                   aria-label="Permission mode"
-                  className="grid w-full grid-cols-4 rounded-lg border border-border bg-panel p-0.5"
+                  style={{ gridTemplateColumns: `repeat(${permissions.length}, minmax(0, 1fr))` }}
+                  className="grid w-full rounded-lg border border-border bg-panel p-0.5"
                 >
-                  {PERMISSIONS.map((p) => {
-                    const Icon = p.icon
+                  {permissions.map((p) => {
+                    const Icon = TIER_ICON[p.tier] ?? ShieldAlertIcon
                     return (
                       <ToggleGroupItem
                         key={p.value}
                         value={p.value}
                         aria-label={p.label}
+                        title={p.label}
                         className="h-7 rounded-md border-0 px-2 text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
                       >
                         <Icon className="size-3.5" />
@@ -433,7 +417,7 @@ export function ModelMenu({
                 </ToggleGroup>
                 <div className="px-0.5 text-[11.5px] text-muted-foreground">
                   <span className="font-medium text-foreground">{currentPerm.label}:</span>{" "}
-                  {currentPerm.description}
+                  {currentPerm.hint}
                 </div>
               </div>
             </CollapsibleContent>
