@@ -13,10 +13,20 @@ const OVERLAY_ROLES = new Set(['menu', 'menuitem', 'listbox', 'tooltip', 'dialog
 // The parsed source, not its lines: a tag or attribute split over lines, after a string with two slashes, or passed as a
 // spread object reads as it runs; text that only looks like markup (a string, a comment) is not markup.
 function scan(file, source) {
-  if (file.endsWith('.astro')) source = astro(source);
+  if (file.endsWith('.astro')) {
+    // A bundled <script> is a module the page loads: read it as TS on its own lines. Astro bundles one with no
+    // attributes (or only type="module"); any other attribute leaves it inline. One inside an HTML comment is not code.
+    const out = scan(file + '.tsx', astro(source)), live = source.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+    for (const m of live.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+      if (m[1].trim() && !/^type\s*=\s*["']module["']$/i.test(m[1].trim())) continue;
+      const at = m.index + m[0].indexOf('>') + 1, s2 = scan(file + '.ts', source.slice(0, at).replace(/[^\n]/g, '') + m[2]);
+      out.findings.push(...s2.findings); out.imports.push(...s2.imports);
+    }
+    return out;
+  }
   const kind = /\.(tsx|jsx|astro)$/.test(file) ? ts.ScriptKind.TSX : file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JSX;
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
-  const findings = [], imports = [], aliases = new Map();
+  const findings = [], imports = [];
   const add = (node, rule) => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
     findings.push({ line: line + 1, rule, snippet: node.getText(sf).replace(/\s+/g, ' ').slice(0, 100) });
@@ -28,19 +38,34 @@ function scan(file, source) {
     else if (name === 'popover') add(node, 'hand-rolled-popover');
     else if (name === 'aria-haspopup') add(node, 'hand-rolled-haspopup');
   };
-  const props = (o) => { if (o && ts.isObjectLiteralExpression(o)) for (const p of o.properties) if (ts.isPropertyAssignment(p)) attr(p, str(p.name) ?? p.name.getText(sf), str(p.initializer)); };
-  const tag = (node, name) => { if (RAW.has(name)) add(node, `raw-${name}`); };
-  // A capitalised tag held in a constant (const T = 'button'; <T />) is the tag it holds; a lowercase tag is always the
-  // element it names, whatever a constant of that name holds.
-  const collect = (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && str(node.initializer) !== undefined) aliases.set(node.name.text, str(node.initializer));
-    ts.forEachChild(node, collect);
+  const props = (o) => {
+    if (o && ts.isIdentifier(o)) o = bound(o, o.text);
+    if (o && ts.isObjectLiteralExpression(o)) for (const p of o.properties) if (ts.isPropertyAssignment(p)) attr(p, str(p.name) ?? p.name.getText(sf), str(p.initializer));
   };
-  collect(sf);
+  const tag = (node, name) => { if (RAW.has(name)) add(node, `raw-${name}`); };
+  // What a name is bound to where it is used: the nearest enclosing block, function or file that declares it (a
+  // parameter or a binding pattern shadows it with something unknown). Only a const/let/var initializer is read.
+  const binds = (n, name) => ts.isIdentifier(n) ? n.text === name
+    : (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) && n.elements.some((e) => !ts.isOmittedExpression(e) && binds(e.name, name));
+  const bound = (at, name) => {
+    for (let p = at.parent; p; p = p.parent) {
+      if (ts.isFunctionLike(p) && p.parameters?.some((q) => binds(q.name, name))) return undefined;
+      const stmts = ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p) ? p.statements : [];
+      for (const st of stmts) {
+        if (ts.isVariableStatement(st)) { const d = st.declarationList.declarations.find((x) => binds(x.name, name)); if (d) return ts.isIdentifier(d.name) ? d.initializer : undefined; }
+        if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name?.text === name) return undefined;
+        const c = ts.isImportDeclaration(st) && st.importClause;
+        if (c && (c.name?.text === name || (c.namedBindings && (ts.isNamespaceImport(c.namedBindings) ? c.namedBindings.name.text === name : c.namedBindings.elements.some((e) => e.name.text === name))))) return undefined;
+      }
+    }
+    return undefined;
+  };
   const visit = (node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const t = node.tagName;
-      const name = ts.isIdentifier(t) ? (/^[A-Z]/.test(t.text) ? aliases.get(t.text) ?? t.text : t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
+      // A capitalised tag held in a constant (const T = 'button'; <T />) is the tag it holds; a lowercase tag is always
+      // the element it names.
+      const name = ts.isIdentifier(t) ? (/^[A-Z]/.test(t.text) ? str(bound(node, t.text)) ?? t.text : t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
       if (name) tag(node, name);
       for (const a of node.attributes.properties) {
         if (ts.isJsxAttribute(a)) attr(a, a.name.getText(sf), str(a.initializer));
@@ -62,13 +87,10 @@ function scan(file, source) {
   return { findings, imports };
 }
 
-// An import or export of types only is gone at run time: it loads nothing.
+// `import type` / `export type` is gone at run time. An inline `{ type T }` is not: under verbatimModuleSyntax the
+// import stays and loads the module.
 function typeOnly(node) {
-  if (ts.isExportDeclaration(node)) return node.isTypeOnly || !!(node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length && node.exportClause.elements.every((e) => e.isTypeOnly));
-  const c = node.importClause;
-  if (!c) return false;
-  if (c.isTypeOnly) return true;
-  return !c.name && !!c.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly);
+  return ts.isExportDeclaration(node) ? node.isTypeOnly : !!node.importClause?.isTypeOnly;
 }
 
 // An .astro file as TSX, line for line: its frontmatter as code, then its markup as one fragment, with the doctype,
