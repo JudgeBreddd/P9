@@ -94,7 +94,7 @@ export function installGit(outer, { renderChats }) {
       if (!files.length) return say(GIT_WHY['no-files']);
       if (!message.trim()) return say(GIT_WHY['bad-message']);
       // On the default branch (or an unknown one) the button already named it.
-      const act = { action: 'commit', root: st.root, branch: st.branch, head: st.head ?? null, message, files, ...(onDefault(st) ? { confirmDefault: true } : {}) };
+      const act = { action: 'commit', root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(onDefault(st) ? { confirmDefault: true } : {}) };
       f.querySelector('fieldset')?.setAttribute('disabled', ''); ok.disabled = true; say('');
       dlg.close(); await send(s, act);
     };

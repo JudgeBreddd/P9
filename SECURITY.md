@@ -1832,11 +1832,18 @@ folder.
   a macro run uses), never a path from the request. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
-- **Reads run no repository code.** The status read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
-  every `filter.<name>` the repository's config names emptied (`clean`, `smudge`, `process`, `required=false`; status can
-  run a clean filter to compare a file), `--ignore-submodules=dirty` (a submodule's own edits are not read; a staged
-  pointer change still lists) and `GIT_OPTIONAL_LOCKS=0`, with a 10 s limit. A filter list git could not give stops the
-  read (the rows hide) rather than run with filters on.
+- **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
+  `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
+  whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
+  with a 10 s limit. The status read (status can run a clean filter to compare a file) reads a frozen copy of the config,
+  not the repository's: P9 lists the config once, keeps only a fixed allowlist of keys (core file-handling settings,
+  `extensions.*` but `worktreeConfig`, `index.*`, `status.*`, rename detection, branch upstreams and remote fetch
+  specs), writes them to a stand-in common git folder made beside the real one for that read (its folders link to the
+  real ones; removed after), and runs status there with the global and system config off. No filter, fsmonitor, hook,
+  remote URL or program setting can be in what it reads, and an edit to the repository's config during the read changes
+  nothing. `--ignore-submodules=dirty`: a submodule's own edits are not read (a staged pointer change still lists). A
+  config git could not list, or a stand-in P9 could not make, stops the read (the rows hide). A daemon killed mid-read
+  can leave a `p9-status-*` folder in the git folder; git ignores it.
 - **Commit runs the repository's hooks.** It runs the repository's own pre-commit, prepare-commit-msg, commit-msg and
   post-commit hooks through `git hook run` (git 2.36 or newer; older answers 409 `git-too-old`), as `git commit` would
   in a terminal; a pre-commit, prepare-commit-msg or commit-msg hook that fails stops it (step `hook`) and its last
@@ -1845,7 +1852,8 @@ folder.
 - **Commit holds the index lock.** From before the status is read again until the person's staging is written back,
   P9 holds the repository's `index.lock`, as `git commit` does; another program's `git add`, `git switch` or `git commit`
   in that checkout fails on it meanwhile, so neither the staging nor the branch changes under the commit. A lock already
-  there answers 409 `index-locked`. A switch that needs no index (to a branch on the same commit, or `symbolic-ref`) is
+  there answers 409 `index-locked`. A `git switch` lets go of the lock after writing the other branch's index and before
+  moving HEAD; the staging stamp (below) catches a commit started in that gap. A switch that needs no index (to a branch on the same commit, or `symbolic-ref`) is
   not stopped by the lock: before update-ref it answers 409 `branch-moved`, after it the commit stays on the branch the
   person saw and the staging is left as it is. A daemon killed mid-commit can leave `index.lock` behind, as a killed git
   can; git then names the file to remove.
@@ -1859,7 +1867,9 @@ folder.
   nothing is committed (409 `hook-added`, with the paths). The branch moves only from the commit the card saw: the
   request carries that commit (`head`), it must still be the branch's tip, HEAD must still name that branch, and
   `update-ref` is given it as the old value, so a commit or branch switch by anything else meanwhile answers 409
-  `branch-moved` and changes nothing. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
+  `branch-moved` and changes nothing. The request also carries the status's stamp of the staged entries (each staged
+  path with its HEAD and index blob); read again under the lock, a different stamp answers 409 `staging-changed` and
+  changes nothing, so a commit never takes staging the card did not show. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
   The person's own index is touched only once the branch has the commit, and then only for the committed paths
   (`git reset <the new commit> -- <paths>`, never HEAD; a failure there is step `index`, after `done: ['commit']`), so other staged work stays staged
   and a refused hook leaves the staging exactly as it was. The message goes to the hooks in a file in the git folder

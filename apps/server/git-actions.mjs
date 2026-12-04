@@ -3,8 +3,8 @@
 // reads elsewhere turn hooks off; these must not), with the person's git config. The folder
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { copyFile, open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -27,18 +27,40 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
     if (input !== undefined) child.stdin.end(input); else child.stdin?.end();
   });
 }
-// Reads: no hooks, no fsmonitor, no optional locks, and every content filter the repository names emptied (status can
-// run a clean filter to compare a file), so a status read runs no repository-configured program and blocks no commit.
-// No transport either: a partial clone missing a blob a rename check compares fails the read instead of fetching it.
+// Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
+// protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
-const look = (cwd, args, off = []) => run('git', [...QUIET, ...off, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } });
-// null when the listing failed: the read stops rather than run with filters left on. A clean exit 1 is "no filter set".
-async function filtersOff(cwd) {
-  const r = await look(cwd, ['config', '-z', '--get-regexp', '^filter\\.']);
-  if (r.code === 1 && !r.stdout) return [];
-  if (r.code !== 0) return null;
-  const names = new Set(r.stdout.split('\0').map(l => l.split('\n')[0].match(/^filter\.(.+)\.[^.]+$/)?.[1]).filter(Boolean));
-  return [...names].flatMap(n => ['clean', 'smudge', 'process'].flatMap(k => ['-c', `filter.${n}.${k}=`]).concat(['-c', `filter.${n}.required=false`]));
+const look = (cwd, args, env = {}) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
+
+// The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
+// holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
+// no filter, fsmonitor, hook, remote URL or program setting is ever in what it reads, and an edit to the repository's
+// config during the read changes nothing. Any key not named here is left out.
+const KEEP = /^(core\.(repositoryformatversion|ignorecase|precomposeunicode|autocrlf|eol|safecrlf|symlinks|filemode|trustctime|checkstat|excludesfile|protecthfs|protectntfs|longpaths|sparsecheckout|sparsecheckoutcone)|extensions\.(?!worktreeconfig$)[^.]+|index\.[^.]+|status\.[^.]+|diff\.(renames|renamelimit)|branch\..+\.(remote|merge)|remote\..+\.fetch)$/;
+const q = (v) => '"' + v.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\t/g, '\\t') + '"';
+export function frozenConfig(listing) {
+  return listing.split('\0').filter(Boolean).map(r => { const i = r.indexOf('\n'); return i < 0 ? [r, 'true'] : [r.slice(0, i), r.slice(i + 1)]; })
+    .filter(([k]) => KEEP.test(k))
+    .map(([k, v]) => { const a = k.indexOf('.'), z = k.lastIndexOf('.'); return `[${k.slice(0, a)}${a < z ? ' ' + q(k.slice(a + 1, z)) : ''}]\n\t${k.slice(z + 1)} = ${q(v)}\n`; }).join('');
+}
+// { env, done } for the status read, or null (the read stops) when the stand-in could not be made.
+async function frozen(cwd) {
+  const [c, d] = await Promise.all([look(cwd, ['config', '--list', '-z', '--includes']), look(cwd, ['rev-parse', '--absolute-git-dir', '--git-common-dir'])]);
+  if (c.code !== 0 || d.code !== 0) return null;
+  const [gitDir, rel] = d.stdout.trim().split('\n'), common = path.resolve(cwd, rel ?? '');
+  const dir = path.join(common, `p9-status-${randomUUID()}`), done = () => rm(dir, { recursive: true, force: true });
+  try {
+    await mkdir(path.join(dir, 'info'), { recursive: true });
+    await writeFile(path.join(dir, 'config'), frozenConfig(c.stdout));
+    for (const e of await readdir(common, { withFileTypes: true })) {
+      const from = path.join(common, e.name), to = path.join(dir, e.name);
+      if (e.isDirectory() && !['info', 'hooks'].includes(e.name) && !e.name.startsWith('p9-')) await symlink(from, to, 'junction');
+      else if (['packed-refs', 'shallow'].includes(e.name)) await link(from, to).catch(() => copyFile(from, to));
+    }
+    // Ignore rules and attributes (an attribute names a filter only by a config key, and none is copied).
+    for (const f of ['exclude', 'attributes']) await copyFile(path.join(common, 'info', f), path.join(dir, 'info', f)).catch(() => {});
+    return { done, env: { GIT_DIR: gitDir, GIT_COMMON_DIR: dir, GIT_WORK_TREE: cwd, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' } };
+  } catch { await done(); return null; }
 }
 
 // git status --porcelain=v2 --branch -z -> { branch, head (the commit; null when unborn), upstream, ahead, behind, files: [{ path, xy, from? }] }.
@@ -75,11 +97,13 @@ export function createGit({ link }) {
     if (top.code === 'missing') return { error: 'git-missing' };
     if (top.code !== 0) return { error: /not a git repository/i.test(top.out) ? 'not-a-repo' : 'status-failed' };
     const root = top.stdout.trim(); cwd = root;
-    const off = await filtersOff(cwd); if (!off) return { error: 'status-failed' };
+    const fz = await frozen(cwd); if (!fz) return { error: 'status-failed' };
     // dirty: a submodule's own edits are not read (that would run git inside it), its staged pointer change still lists.
-    const s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], off);
+    const s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], fz.env).finally(fz.done);
     if (s.code !== 0) return { error: 'status-failed' };
     const st = parsePorcelain(s.stdout);
+    // The staged entries (path, HEAD and index blob of each record staged), so Commit can tell the staging changed since.
+    const stamp = createHash('sha256').update(s.stdout.split('\0').filter(r => /^[12u] [^.]/.test(r)).join('\0')).digest('hex').slice(0, 32);
     // An unfinished merge, rebase, cherry-pick or revert: a commit from here would not finish it the way git does.
     const ops = { MERGE_HEAD: 'merge', 'rebase-merge': 'rebase', 'rebase-apply': 'rebase', CHERRY_PICK_HEAD: 'cherry-pick', REVERT_HEAD: 'revert' };
     const gp = await look(cwd, ['rev-parse', ...Object.keys(ops).flatMap(o => ['--git-path', o])]);
@@ -106,7 +130,7 @@ export function createGit({ link }) {
     // No upstream: what a push would send is the branch's commits beyond the default branch.
     if (!st.upstream && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
     const isDefault = !!st.branch && st.branch === defaultBranch;
-    return { ...st, root, op, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
+    return { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
       upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, defaultBranch, isDefault, aheadOfDefault };
   }
 
@@ -119,13 +143,15 @@ export function createGit({ link }) {
   const str = (v, max) => typeof v === 'string' && v.length <= max;
 
   // body: { action: 'commit', root, branch and head (the folder, branch and commit the card showed; head null when the
-  // branch has no commit yet), message, files (paths the card listed), confirmDefault? }
+  // branch has no commit yet), stamp (the status's, of the staging the card saw), message, files (paths the card listed),
+  // confirmDefault? }
   async function act(id, body) {
     const b = Object(body);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    if (!str(b.stamp, 64)) return refuse(400, 'bad-stamp');
     if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
     if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
     const f = await folderOf(id); if (!f.cwd) return f;
@@ -153,6 +179,9 @@ export function createGit({ link }) {
       if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
       if (st.unmerged) return refuse(409, 'unmerged'); // a conflict left with no operation file (cherry-pick --no-commit)
+      // The staging changed since the card read it: another git command ran, or a switch wrote the other branch's index
+      // and has not yet moved HEAD (git lets go of the index lock in between); the commit would take that branch's files.
+      if (st.stamp !== b.stamp) return refuse(409, 'staging-changed');
       const done = [];
       const fail = (step, r, error = 'step-failed') => ({ status: 409, body: { error, step, output: r?.out ?? '', done } });
       const listed = new Map(st.files.flatMap(x => [[x.path, x], ...(x.from ? [[x.from, x]] : [])]));
