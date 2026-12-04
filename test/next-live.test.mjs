@@ -1001,6 +1001,12 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await askDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await askDlg.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode:claude')), null, 'Cancel picks nothing');
+  // "Turn on, don't show again" picks it and sets the old dialog's key, which Settings' warning switch clears.
+  if (!await panel.isVisible()) { if (!await pop.isVisible()) await trigger.click(); await pop.locator('[data-slot="permissions-trigger"]').click(); }
+  await panel.locator('[title="Free"]').click();
+  await askDlg.getByRole('button', { name: "Turn on, don't show again" }).click();
+  await askDlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('p9-mode-ok:Free'), localStorage.getItem('p9-mode:claude')]), ['1', 'Free']);
   if (await pop.isVisible()) await page.keyboard.press('Escape');
   // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
