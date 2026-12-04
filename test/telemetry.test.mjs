@@ -107,8 +107,10 @@ function write(ledger, events) {
   const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
   for (const [conversation, type, data, at] of events) insert.run(conversation, type, JSON.stringify(data), at);
 }
+// O339: the daemon's first open switches a new telemetry.db to WAL under an exclusive lock (telemetry.mjs, journal_mode);
+// a reader with no busy timeout got 'database is locked' at once. timeout waits that lock out, as the writer's busy_timeout does.
 function rows(file) {
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
   try { return db.prepare('SELECT * FROM turns ORDER BY key').all().map((row) => ({ ...row })); } finally { db.close(); }
 }
 async function replay(ledgerFile, file, options = {}) {

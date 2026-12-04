@@ -18,12 +18,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/telemetry.test.mjs",
-    "name": "replay after a restart never records a turn twice: in process, and through the daemon's own start (main.mjs)",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/remote.test.mjs",
     "name": "Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order",
     "row": "O339",
