@@ -1,6 +1,7 @@
 // CI's Tests job runs on several runners at once (0.1.8 F1): this prints the test files for one shard. Files go longest
 // first to the least loaded shard, by test/timings.json (seconds per file, summed from one CI run's log; a file not in it
-// counts 8 s). node test/shard.mjs <index> <count>. ponytail: timings.json is a snapshot; refresh it when a shard runs long.
+// counts 8 s). node test/shard.mjs <index> <count>. node scripts/refresh-timings.mjs rebuilds timings.json from a green main
+// run; quick's test/timings.test.mjs fails once more than 10 shard files have no time.
 // O208: a file that times the app runs alone, never beside other files: `node test/shard.mjs together|alone <files>` prints
 // the files of the list that run together, or the ones that each run alone after them (test.yaml). shell-bundle's warm usable
 // median (300 ms budget; 221 ms on CI when it was set) went to 334-631 ms when a new file moved it into a busier shard (#398, #406).
@@ -10,7 +11,7 @@ import path from 'node:path';
 const ALONE = new Set(['shell-bundle.test.mjs']);
 // C2 (O287): convention tests that need no build and no browser run in CI's `quick` job, first, never in a shard.
 // `node test/shard.mjs quick` prints them. acp-contract is the fixture-version check (an adapter bump with a stale fixture).
-const QUICK = new Set(['inventory.test.mjs', 'agent-literals.test.mjs', 'acp-contract.test.mjs', 'ruleset-main.test.mjs', 'next-drift.test.mjs', 'renovate-config.test.mjs', 'comment-history.test.mjs', 'model-literals.test.mjs']);
+const QUICK = new Set(['inventory.test.mjs', 'agent-literals.test.mjs', 'acp-contract.test.mjs', 'ruleset-main.test.mjs', 'next-drift.test.mjs', 'renovate-config.test.mjs', 'comment-history.test.mjs', 'model-literals.test.mjs', 'timings.test.mjs']);
 const [mode, ...list] = process.argv.slice(2);
 // C1 (O286): test/quarantine.json lists flaky tests taken off the blocking path, { file, name, row, since }. `pattern` prints
 // one regex matching exactly their names (empty when there are none), for the quarantine job's --test-name-pattern;
