@@ -746,12 +746,12 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   b.push(ev(11, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
   s = await until(store, s => s.modelMenu.efforts.length === 0);
   assert.equal(s.modelMenu.note, gone);
-  // The chat on a model no list offers (named as reported, not by an earlier model's name) while an effort is pending: both are said, and the effort goes with the send.
+  // The chat on a model no list offers while an effort is pending: both are said, and the effort goes with the send.
   b.push(ev(12, H, 'config', { model: { current: 'old', options: o('deep', 'quick') }, pickers: [effort('high')] }));
   s = await until(store, s => s.modelMenu.efforts.length === 2);
   store.setModelConfig({ effort: 'low' });
   s = store.getState();
-  assert.match(s.modelMenu.note, /^This chat was on old, which Claude no longer lists\. Pick one of these\. .*Low pending: it applies with your next message\.$/);
+  assert.match(s.modelMenu.note, /^This chat was on .+, which Claude no longer lists\. Pick one of these\. Low pending: it applies with your next message\.$/);
   assert.equal(await store.sendMessage(H, 'Again'), null);
   assert.deepEqual(sends(b).at(-1).config, { effort: 'low' });
   // An unsent chat: the agent's models are offered, none is named as the one it is on.

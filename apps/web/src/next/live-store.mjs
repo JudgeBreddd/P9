@@ -148,7 +148,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
-    const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.models?.options.find(o => o.value === v)?.name || v : '';
+    const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const said = lost.length && `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.`;
@@ -166,12 +166,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
+  // A pick the chat's own report ended (the shared prunePicks) without the chat now being on it: kept to say it went.
+  const drops = (was, s) => {
+    const u = was.modelPick && !s.modelPick && s.models?.current !== was.modelPick ? [was.modelPick] : [];
+    for (const k in was.pick) if (s.pick?.[k] === undefined && s.pickers?.find(p => p.id === k)?.current !== was.pick[k]) u.push(was.pick[k]);
+    if (u.length) s.unoffered = [...(s.unoffered ?? []), ...u];
+  };
+  const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const take = ev => {
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     if (ev.type === 'created') { const d = ev.data ?? {}; if (!chats.has(ev.conversation)) chats.set(ev.conversation, { ...stubOf({ id: ev.conversation, ...d, created: ev.at }), loaded: true }); return; }
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
+    const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
+    drops(was, s);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
       const h = ev.data.id, text = ev.data.text ?? '';
@@ -207,13 +216,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
-    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
+    const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
     replay(f, () => {
       for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
       if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
       for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
     });
+    drops(was, f);
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
   };
