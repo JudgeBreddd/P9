@@ -198,12 +198,11 @@ export function createGit({ link }) {
       // A row's own path wins over a rename's old name, so a file now at a renamed file's old name is itself.
       const listed = new Map([...st.files.filter(x => x.from).map(x => [x.from, x]), ...st.files.map(x => [x.path, x])]);
       if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed');
-      // A rename whose old name now holds another listed file: committing the rename whole would take that file too,
-      // so it goes only with that file picked as well.
-      const clash = b.files.map(p => listed.get(p)).filter(x => x.from && !b.files.includes(x.from) && st.files.some(o => o !== x && o.path === x.from));
-      if (clash.length) return refuse(409, 'rename-clash', { files: clash.map(x => x.from).slice(0, 20) });
-      // The picked files plus a rename's other side, so a rename is committed whole.
-      const paths = [...new Set(b.files.flatMap(p => { const x = listed.get(p); return [x.path, ...(x.from ? [x.from] : [])]; }))];
+      // The picked files plus a rename's old name, so a rename is committed whole. The old name is only taken out
+      // (update-index --force-remove), never added from disk: a file now there (new, ignored, or past the listed rows) goes only if picked.
+      const picked = [...new Set(b.files.map(p => listed.get(p).path))];
+      const gone = [...new Set(b.files.map(p => listed.get(p).from).filter(f => f && !picked.includes(f)))];
+      const paths = [...picked, ...gone];
       if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
       // The commit is built apart and the branch moves last, only from the commit the person saw:
       // 1. a private index: the person's index, read back to that commit's tree (read-tree, which leaves the
@@ -219,7 +218,8 @@ export function createGit({ link }) {
       const hookEnv = { GIT_INDEX_FILE: index, GIT_EDITOR: ':' }, own = { ...hookEnv, GIT_LITERAL_PATHSPECS: '1' };
       if (b.head) await copyFile(theirs, index).catch(() => {}); // kept file timestamps: git does not read every file again
       const rt = await git(b.head ? ['read-tree', '--reset', b.head] : ['read-tree', '--empty'], { env: own }); if (rt.code !== 0) return fail('commit', rt);
-      const add = await git(['add', '-A', '--', ...paths], { env: own }); if (add.code !== 0) return fail('commit', add);
+      if (gone.length) { const out = await git(['update-index', '--force-remove', '--', ...gone], { env: own }); if (out.code !== 0) return fail('commit', out); }
+      const add = await git(['add', '-A', '--', ...picked], { env: own }); if (add.code !== 0) return fail('commit', add);
       const hook = (name, ...args) => git(['hook', 'run', '--ignore-missing', name, ...(args.length ? ['--', ...args] : [])], { env: hookEnv });
       const pre = await hook('pre-commit');
       // ponytail: git hook run needs git 2.36 (2022); older git is refused rather than committing past the hooks.
@@ -258,7 +258,16 @@ export function createGit({ link }) {
       const next = index + '.next';
       try {
         await copyFile(theirs, next).catch(e => { if (e.code !== 'ENOENT') throw e; }); // none yet: a repository with no commit
-        const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' } });
+        const env = { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' };
+        // A rename's old name is read back only where the staging still holds the seen commit's file there; anything
+        // the person staged at that name since (a new file, git add -N) stays staged.
+        let back = picked;
+        if (gone.length && b.head) {
+          const di = await git(['diff-index', '--cached', '--name-only', '-z', b.head, '--', ...gone], { env });
+          if (di.code !== 0) return fail('index', di);
+          const kept = new Set(di.stdout.split('\0').filter(Boolean)); back = [...picked, ...gone.filter(f => !kept.has(f))];
+        }
+        const sync = await git(['reset', '-q', commit, '--', ...back], { env });
         if (sync.code !== 0) return fail('index', sync);
         await held.writeFile(await readFile(next)); await held.close(); held = null;
         const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time

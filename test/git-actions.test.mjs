@@ -323,22 +323,29 @@ test('Git actions: the status read of a partial clone fetches nothing', async (t
   assert.equal(existsSync(seen), true, 'the status ran with transports allowed');
 });
 
-test('Git actions: a rename whose old name holds a new file, a filtered file, and a staging write-back that fails after the commit', async (t) => {
+test('Git actions: a rename whose old name holds a new or ignored file, a filtered file, and a staging write-back that fails after the commit', async (t) => {
   const s = await setup();
   t.after(async () => { await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s, act = async (files, message = 'x') => git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message, files });
   g(repo, 'switch', '-q', '-c', 'feat');
-  // A rename whose old name now holds a new file: the rename alone would take that file too, so it is refused.
-  // Marked intent-to-add, the new file lists before the rename (status order), which once made it read as the rename.
+  // A rename whose old name now holds a new file: the rename alone takes the rename only, and the file stays staged as
+  // it was. Marked intent-to-add, the new file lists before the rename (status order), which once made it read as the rename.
   g(repo, 'mv', 'base.txt', 'moved.txt'); await writeFile(path.join(repo, 'base.txt'), 'other\n'); g(repo, 'add', '-N', 'base.txt');
   const st = await git.status(id);
   assert.ok(st.files.some(f => f.from === 'base.txt' && f.path === 'moved.txt') && st.files.some(f => f.path === 'base.txt' && f.xy === '.A'), JSON.stringify(st.files));
   let r = await act(['moved.txt'], 'mv');
-  assert.equal(r.error, 'rename-clash'); assert.deepEqual(r.files, ['base.txt']); assert.equal(g(repo, 'log', '-1', '--format=%s').trim(), 'base');
-  r = await act(['base.txt'], 'new base'); // the file at the old name alone: itself, not the rename
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'base.txt');
-  r = await act(['moved.txt'], 'mv');
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', 'HEAD:base.txt'), 'other\n'); assert.equal(g(repo, 'show', 'HEAD:moved.txt'), 'base\n');
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', 'HEAD:moved.txt'), 'base\n');
+  assert.equal(g(repo, 'ls-tree', '--name-only', 'HEAD', 'base.txt').trim(), '', 'the file at the old name was committed');
+  assert.match(g(repo, 'status', '--porcelain', '--', 'base.txt'), /^ A base\.txt/m, 'the intent-to-add mark was dropped');
+  r = await act(['base.txt'], 'new base'); // the file at the old name: itself, not the rename
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'show', '--name-only', '--format=', 'HEAD').trim(), 'base.txt'); assert.equal(g(repo, 'show', 'HEAD:base.txt'), 'other\n');
+  // An ignored file now at a renamed file's old name: never listed, never committed.
+  g(repo, 'mv', 'moved.txt', 'm2.txt'); await writeFile(path.join(repo, 'moved.txt'), 'made again\n');
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'moved.txt\n');
+  r = await act(['m2.txt'], 'mv2');
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'ls-tree', '--name-only', 'HEAD', 'moved.txt').trim(), '', 'the ignored file was committed');
+  assert.equal(g(repo, 'show', 'HEAD:m2.txt'), 'base\n');
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), ''); await rm(path.join(repo, 'moved.txt')); g(repo, 'mv', 'm2.txt', 'moved.txt'); g(repo, 'commit', '-qm', 'back');
   // A file with a content filter whose stat changed: listed, marked as maybe changed; a plain edit is not marked.
   g(repo, 'config', 'filter.up.clean', 'tr a-z A-Z'); g(repo, 'config', 'filter.up.smudge', 'cat');
   await writeFile(path.join(repo, '.gitattributes'), '*.up filter=up\n'); await writeFile(path.join(repo, 'x.up'), 'abc\n');
@@ -451,9 +458,13 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await shot(page, app, 'git-dialog-kept');
   await page.keyboard.press('Escape');
   assert.equal(g('log', '-1', '--format=%s').trim(), 'add a');
-  // A file changed outside a turn (an editor save): drawn again 10 s on, the card reads the folder again.
-  await writeFile(path.join(repo, 'd.txt'), 'd\n'); await page.waitForTimeout(10500);
+  // A file saved in another focus: back in Chat Focus, the card reads the folder again at once.
+  await writeFile(path.join(repo, 'd.txt'), 'd\n');
+  await page.keyboard.press('Control+2'); await page.keyboard.press('Control+1');
+  await git.locator('[data-git-changes="3"]').waitFor({ timeout: 4000 });
+  // A file changed in this focus (a terminal): drawn again 10 s on, the card reads the folder again.
+  await writeFile(path.join(repo, 'e.txt'), 'e\n'); await page.waitForTimeout(10500);
   await page.locator(`#navList [data-chat="${chat}"]`).click();
-  await git.locator('[data-git-changes="3"]').waitFor({ timeout: 15000 });
+  await git.locator('[data-git-changes="4"]').waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

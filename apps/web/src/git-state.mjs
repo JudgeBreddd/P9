@@ -43,7 +43,6 @@ export const GIT_WHY = {
   busy: 'A git action is already running in this folder.',
   'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
   unmerged: 'Some files still have conflicts: resolve them first.',
-  'rename-clash': 'A renamed file\'s old name now holds another changed file: tick that file too, or leave the rename out.',
   'staging-changed': 'The staged changes in this folder changed after the dialog opened (another git command ran). Look at them and commit again.',
   'not-a-repo': 'This folder is not a git repository.',
 };

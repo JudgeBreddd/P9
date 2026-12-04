@@ -1,7 +1,8 @@
 // Git actions (SECURITY.md § Git actions): the card's git rows (branch, changes, the commit button and its menu) and the
 // commit dialog. macro-card.mjs imports it, so it loads with the card, never at startup. State is the daemon's answer
 // only (GET /chat/:id/git); a click changes nothing until the daemon answers, and every answer redraws.
-// Read again: when the card first draws for a chat, when its turn ends, after every action, and when the menu opens.
+// Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
+// on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
 import { quickAction, menuItems, onDefault, GIT_WHY } from './git-state.mjs';
 
@@ -14,6 +15,12 @@ const DONE = { commit: 'Committed' };
 export function installGit(outer, { renderChats }) {
   const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
   const one = id => G.get(id) ?? (G.set(id, {}), G.get(id));
+  // Back to the chat, from another focus (an editor save) or another window: every card reads again on its next draw.
+  let seen = 0;
+  const back = () => { seen = Date.now(); renderChats(); };
+  addEventListener('focus', back);
+  const shell = document.querySelector('.shell');
+  if (shell) new MutationObserver(() => { if (shell.dataset.focus === 'chat') back(); }).observe(shell, { attributes: true, attributeFilter: ['data-focus'] });
   const call = (action, payload) => outer.liveChat.call(action, payload, { quiet: true }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } }));
 
   async function refresh(s) {
@@ -32,9 +39,9 @@ export function installGit(outer, { renderChats }) {
     const g = one(s.id), working = s.state === 'running';
     if (!g.loaded && !g.reading) refresh(s);
     else if (g.was && !working) refresh(s); // the turn ended: the agent may have changed files
-    // Drawn again (back to this chat, or anything else redrew it) more than 10 s after the last read: files may have
-    // changed outside a turn (an editor save, a terminal).
-    else if (!working && !g.reading && !g.run && Date.now() - (g.at ?? 0) > 10_000) refresh(s);
+    // Files may have changed outside a turn: back from another focus or window since the last read, or drawn again
+    // (another chat, anything that redrew it) more than 10 s after it (a terminal in this focus).
+    else if (!working && !g.reading && !g.run && ((g.at ?? 0) <= seen || Date.now() - (g.at ?? 0) > 10_000)) refresh(s);
     g.was = working;
     if (g.hidden || !g.st) return '';
     const st = g.st, q = g.run ? { label: g.run, disabled: true, why: 'Running' } : quickAction(st);
