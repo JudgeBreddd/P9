@@ -292,7 +292,7 @@ test('install.sh: checks tools and Node, then installs, builds and starts the se
   // Wrong Node, good download: P9's own Node is pinned, unpacked, and runs the service install.
   const oldNode = run({ FAKE_NODE: 'v24.19.0', FAKE_SUM_OK: '1' });
   assert.equal(oldNode.status, 0, oldNode.stdout + oldNode.stderr);
-  assert.match(oldNode.log, new RegExp('^curl -fsSL -o \\S+/node\\.tar\\.gz https://nodejs\\.org/dist/v26\\.10\\.0/node-v26\\.10\\.0-linux-x64\\.tar\\.gz\n'
+  assert.match(oldNode.log, new RegExp('^curl -fsSL -o \\S+/node\\.tar\\.gz https://nodejs\\.org/dist/v26\\.14\\.0/node-v26\\.14\\.0-linux-x64\\.tar\\.gz\n'
     + 'sha256sum a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c  \\S+/node\\.tar\\.gz\ntar\np9node scripts/deps\\.mjs --place\npnpm install --frozen-lockfile\npnpm build\n'
     + 'p9node scripts/install-editor\\.mjs\np9node scripts/install-service\\.mjs ' + path.join(home, 'ws') + '\n$'));
   assert.deepEqual(left(), ['node-v26.14.0-linux-x64'], 'temp folder removed');
