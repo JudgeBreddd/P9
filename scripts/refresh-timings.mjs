@@ -29,7 +29,7 @@ export function fileTimes(log) {
 // The shard files with no time.
 export const untimed = (timings, files) => files.filter((n) => !(n in timings));
 
-// Why a run can't be used, or null. run: gh run view's { workflowName, conclusion, jobs }; logs: shard -> its tests.log.
+// Why a run can't be used, or null. run: gh run view's { workflowName, event, conclusion, jobs }; logs: shard -> its tests.log.
 // A full refresh needs all SHARDS shards; --add (add) needs the shards the run has. Each log must hold P9_RUN_DONE, which
 // file-limit writes only once every file on the call's command line reported, and so wrote its P9_TIME (the job is green
 // only when every call in it exited 0).
@@ -37,6 +37,8 @@ export function refusal(id, run, logs, add = false) {
   if (run.workflowName !== 'Tests' || run.conclusion !== 'success') return `run ${id} is not a green Tests run (${run.workflowName}, ${run.conclusion})`;
   const shards = add ? run.jobs.flatMap((j) => /^linux \((\d+)\)$/.exec(j.name)?.[1] ?? []).map(Number) : [...Array(SHARDS).keys()];
   if (!shards.length) return `run ${id} ran no Linux shard`;
+  // --add is the repair for named files, so only their run: a dispatch with the one shard linux (0). A full run is the full refresh's.
+  if (add && (run.event !== 'workflow_dispatch' || shards.join() !== '0')) return `run ${id} is not a Tests dispatch of named files (${run.event}, ${shards.length} shard${shards.length === 1 ? '' : 's'}); --add takes only that, so use ${SCRIPT} ${id}`;
   for (const i of shards) {
     if (run.jobs.find((j) => j.name === `linux (${i})`)?.conclusion !== 'success') return `run ${id} has no green linux (${i}) shard${add ? '' : ` (a run of named files has one shard: use --add)`}`;
     if (!logs[i]?.split('\n').some((l) => /^(?:\S+Z )?P9_RUN_DONE\s*$/.test(l))) return `run ${id}'s shard ${i} log is missing or never finished`;
@@ -56,7 +58,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const add = process.argv[2] === '--add', arg = process.argv[add ? 3 : 2];
   if (add && !arg) throw new Error(`usage: ${SCRIPT} --add <run id>`);
   const id = arg || gh('run', 'list', '--workflow', 'test.yaml', '--branch', 'main', '--event', 'push', '--status', 'success', '--limit', '1', '--json', 'databaseId', '-q', '.[0].databaseId');
-  const run = JSON.parse(gh('run', 'view', id, '--json', 'workflowName,conclusion,headBranch,headSha,jobs'));
+  const run = JSON.parse(gh('run', 'view', id, '--json', 'workflowName,event,conclusion,headBranch,headSha,jobs'));
   const dir = mkdtempSync(path.join(os.tmpdir(), 'timings-'));
   try {
     gh('run', 'download', id, '-p', 'tests-log-[0-9]*', '-D', dir);

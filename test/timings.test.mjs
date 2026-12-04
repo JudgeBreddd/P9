@@ -55,7 +55,7 @@ test('--add takes a green run of named files and adds only their times, which cl
   const names = ['kept.test.mjs', ...fresh11].sort();
   assert.equal(untimed(old, names).length, 11);
   // The dispatch naming them: one shard, no quick job, which a full refresh refuses.
-  const run = { workflowName: 'Tests', conclusion: 'success', jobs: [{ name: 'quick', conclusion: 'skipped' }, { name: 'linux (0)', conclusion: 'success' }] };
+  const run = { workflowName: 'Tests', event: 'workflow_dispatch', conclusion: 'success', jobs: [{ name: 'quick', conclusion: 'skipped' }, { name: 'linux (0)', conclusion: 'success' }] };
   const logs = { 0: fresh11.map((n, i) => `2026-12-04T09:00:00.0000000Z P9_TIME test/${n} ${(i + 1) * 1000}`).join('\n') + '\nP9_RUN_DONE\n' };
   assert.match(refusal(1, run, logs), /no green linux \(1\) shard \(a run of named files has one shard: use --add\)/);
   assert.equal(refusal(1, run, logs, true), null);
@@ -71,4 +71,10 @@ test('--add takes a green run of named files and adds only their times, which cl
   assert.match(refusal(1, run, { 0: 'P9_TIME test/new-0.test.mjs 1000\n' }, true), /never finished/);
   assert.match(refusal(1, run, { 0: 'P9_RUN_DONE\n' }, true), /no P9_TIME lines/);
   assert.match(refusal(1, { ...run, jobs: [{ name: 'quick', conclusion: 'success' }] }, logs, true), /ran no Linux shard/);
+  // --add refuses a full run, dispatched or pushed, and points to the full refresh.
+  const full = { ...run, jobs: Array.from({ length: SHARDS }, (_, i) => ({ name: `linux (${i})`, conclusion: 'success' })) };
+  const fullLogs = Object.fromEntries(full.jobs.map((_, i) => [i, logs[0]]));
+  assert.equal(refusal(1, full, fullLogs), null);
+  assert.match(refusal(1, full, fullLogs, true), /not a Tests dispatch of named files \(workflow_dispatch, 7 shards\); --add takes only that, so use node scripts\/refresh-timings\.mjs 1/);
+  assert.match(refusal(1, { ...run, event: 'push' }, logs, true), /not a Tests dispatch of named files \(push, 1 shard\)/);
 });
