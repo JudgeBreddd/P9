@@ -108,16 +108,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
   const take = ev => {
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
-    // A chat moved in from another P9 comes as its whole old history (its 'created' named the old project), then 'moved-in':
-    // the chat is the destination's row from the list, stopped and in no project, its transcript read the normal way. It also
-    // applies as any event (stopped, its notice), so a list read that fails leaves it stopped, its project the old name until the next.
-    if (ev.type === 'moved-in') movedIn(ev.conversation);
     if (ev.type === 'created') { const d = ev.data ?? {}; if (!chats.has(ev.conversation)) chats.set(ev.conversation, { ...stubOf({ id: ev.conversation, ...d, created: ev.at }), loaded: true }); return; }
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
+    // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
+    // archived). Its transcript is then read the normal way, up to that boundary and past it, not kept from the live events.
+    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active) load(s); }
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
@@ -174,14 +173,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
     projectsRead = null;
   })();
-  // ponytail: an event for the chat between this list read and its reply is lost from an unopened stub (a moved-in chat is
-  // stopped, so nothing runs in it); opening it reads its history up to the live cursor, which has everything.
-  const movedIn = async id => {
-    const c = (await call('list', {}))?.body?.conversations?.find(x => x.id === id);
-    if (stopped || !c) return;
-    chats.set(id, stubOf(c)); emit();
-    if (id === active) load(chats.get(id));
-  };
   const run = async () => {
     // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
     for (;;) {
