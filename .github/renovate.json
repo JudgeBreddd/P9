@@ -6,7 +6,7 @@
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
     "Renovate rebases a PR only when it has a merge conflict (rebaseWhen conflicted, 2026-12-03). With automerge on, its default rebased every PR each time main moved, so each run restarted CI and an automerge PR could wait for main to sit still. main does not require up-to-date branches, so a PR green on an older main merges as it is.",
-    "Patch and minor npm PRs open only at night, 23:00 to 05:00 America/Chicago, when no one is working (O343): each PR runs the full suite, and in the day bot runs took runner slots from the day's own PRs. At most 3 bot PRs are open at once (prConcurrentLimit 3, a full run is 12 jobs and the account runs 40 at once) and 3 open an hour so the night fits them. Security fixes ignore the schedule (vulnerabilityAlerts schedule []).",
+    "Patch and minor npm PRs open only at night, 23:00 to 05:00 America/Chicago, when no one is working (O343): each PR runs the full suite, and in the day bot runs took runner slots from the day's own PRs. At most 3 bot PRs are open at once (prConcurrentLimit 3, a full run is 12 jobs and the account runs 40 at once) and at most one new PR an hour (prHourlyLimit 1), the same for every update, so majors, the agent engines and Node open no faster than before. An open patch or minor PR is not updated outside the night either (updateNotScheduled false), so a daytime rebase never restarts its full run. Security fixes ignore the schedule (vulnerabilityAlerts schedule []).",
     "Not covered: the age of packages pulled in underneath (the lockfile's transitive entries); Renovate does not pass the wait to pnpm. Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
   ],
   "extends": ["config:recommended"],
@@ -16,7 +16,7 @@
   "enabledManagers": ["npm", "github-actions"],
   "platformAutomerge": true,
   "rebaseWhen": "conflicted",
-  "prHourlyLimit": 3,
+  "prHourlyLimit": 1,
   "prConcurrentLimit": 3,
   "vulnerabilityAlerts": { "schedule": [] },
   "packageRules": [
@@ -41,7 +41,8 @@
       ],
       "automerge": true,
       "addLabels": ["automerge"],
-      "schedule": ["* 23 * * *", "* 0-4 * * *"]
+      "schedule": ["* 23 * * *", "* 0-4 * * *"],
+      "updateNotScheduled": false
     },
     {
       "description": "GitHub Actions come as one PR, weekly (Monday before 04:00).",
@@ -57,7 +58,7 @@
       "groupName": "major: editor"
     },
     {
-      "description": "The editor packages stay below 34 (O88, owner via the coordinator, 2026-11-15: option 1; #132 closed). Each editor major is built from a newer VS Code: 39 is VS Code 1.145. P9's editor server is VSCodium's REH 1.121.03429 (apps/desktop/editor-host.mjs, README, the CI workflow), and an editor newer than its server never finishes opening Dev Focus (three tests time out on #132). VSCodium's newest server is 1.143, so no editor past 33 has a matching server yet. When VSCodium ships the server that matches an editor major, move the server pin and the editor together in one PR and raise this limit with them. Patch and minor updates of 33 come as their own PRs and merge on green CI.",
+      "description": "The editor packages stay below 34 (O88, owner via the coordinator, 2026-11-15: option 1; #132 closed). Each editor major is built from a newer VS Code: 39 is VS Code 1.145. P9's editor server is VSCodium's REH 1.121.03429 (apps/desktop/editor-host.mjs, README, the CI workflow), and an editor newer than its server never finishes opening Dev Focus (three tests time out on #132). VSCodium's newest server is 1.143, so no editor past 33 has a matching server yet. When VSCodium ships the server that matches an editor major, move the server pin and the editor together in one PR and raise this limit with them. Patch and minor updates of 33 come together as one PR (the editor group below) and merge on green CI.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["@codingame/**", "vscode"],
       "allowedVersions": "<34"

@@ -10,10 +10,10 @@ const cfg = JSON.parse(await readFile(path.join(root, '.github/renovate.json'), 
 const rules = cfg.packageRules;
 const automerge = rules.find((r) => r.automerge);
 
-test('GitHub merges a green bot PR at once, at most 3 open, security fixes unscheduled', () => {
+test('GitHub merges a green bot PR at once, at most 3 open and 1 new an hour, security fixes unscheduled', () => {
   assert.equal(cfg.platformAutomerge, true);
   assert.equal(cfg.prConcurrentLimit, 3);
-  assert.ok(cfg.prHourlyLimit >= 3, 'the six-hour night fits the open PRs');
+  assert.equal(cfg.prHourlyLimit, 1, 'majors, engines and Node open no faster than before');
   assert.deepEqual(cfg.vulnerabilityAlerts?.schedule, []);
   assert.equal(cfg.timezone, 'America/Chicago');
 });
@@ -24,6 +24,7 @@ test('only patch and minor, never the engines or Node, merge themselves, and onl
   for (const name of ['@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp', '@agentclientprotocol/sdk', 'node'])
     assert.ok(automerge.matchPackageNames.includes('!' + name), name);
   assert.deepEqual(automerge.schedule, ['* 23 * * *', '* 0-4 * * *']);
+  assert.equal(automerge.updateNotScheduled, false, 'an open PR is not rebased in the day');
   for (const r of rules.filter((x) => x.matchUpdateTypes?.includes('major') || x.groupName === 'agent engines'))
     assert.equal(r.schedule, undefined, `${r.groupName} opens at any time`);
 });
