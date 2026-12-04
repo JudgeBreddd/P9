@@ -21,15 +21,17 @@ export function parseTags(text) {
   return tags;
 }
 
-// tests: main's newest finished Tests push run ({ headSha, conclusion }) or null. tags: Map from parseTags. released:
-// the tag names of published releases. Returns { version, tag, last } to cut, or { stop } with the reason.
-export function nextNightly({ version = pkg.version, head, tests, tags, released }) {
+// tests: main's head's Tests push run ({ headSha, status, conclusion }) or null. tags: Map from parseTags. released:
+// the tag names of published releases; drafts: of draft ones, whose tag may not exist yet. Returns { version, tag, last }
+// to cut, or { stop } with the reason.
+export function nextNightly({ version = pkg.version, head, tests, tags, released, drafts = [] }) {
   const core = version.replace(/-.*$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
-  if (!tests) return { stop: 'main has no finished Tests push run' };
-  if (tests.headSha !== head) return { stop: `main's newest finished Tests run is for ${tests.headSha}, not main's head ${head}: wait for it` };
+  if (!tests) return { stop: `main's head ${head} has no Tests push run (a merge of only Markdown runs none): the next code merge cuts` };
+  if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
+  if (tests.status && tests.status !== 'completed') return { stop: `Tests on main's head ${head} is still ${tests.status} after an hour` };
   if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
-  const all = [...tags.keys()].map(name => betaN(core, name)).filter(Boolean);
+  const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);
   const own = betaN(core, 'v' + version);
   const shipped = released.map(name => [betaN(core, name), name]).filter(([n]) => n).sort((a, b) => b[0] - a[0]);
   const last = shipped[0]?.[1] ?? null;
@@ -60,10 +62,11 @@ const listOf = async file => file ? (await import(pathToFileURL(file).href)).WHA
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'next') {
-    // next <head> <tests json or ''> <ls-remote text> <released json>: GITHUB_OUTPUT lines.
-    const [head, tests, lsRemote, released] = args;
+    // next <head> <tests json or ''> <ls-remote text> <releases json, [{ tagName, isDraft }]>: GITHUB_OUTPUT lines.
+    const [head, tests, lsRemote, releases] = args;
     const tested = tests ? JSON.parse(tests)[0] ?? null : null;
-    const answer = nextNightly({ head, tests: tested, tags: parseTags(lsRemote ?? ''), released: JSON.parse(released).map(r => r.tagName) });
+    const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
+    const answer = nextNightly({ head, tests: tested, tags: parseTags(lsRemote ?? ''), released: names(false), drafts: names(true) });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'notes') {
     // notes <last nightly's whats-new.mjs, or ''> <the coming whats-new.mjs>: the JSON list.

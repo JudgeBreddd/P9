@@ -1,5 +1,5 @@
 # The nightly cuts itself with no version PR, at 04:00 and 15:00 US Central, and by hand (Actions -> Nightly -> Run
-# workflow). It cuts only when main's newest finished Tests push run is green on main's head and main changed since the
+# workflow). It cuts only when main's head has a green Tests push run (waited on up to an hour) and main changed since the
 # last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
 # Installers run), then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish, and a check that the update feeds answer with the new version. A failure before
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 75
     outputs:
       go: ${{ steps.next.outputs.go }}
       version: ${{ steps.next.outputs.version }}
@@ -51,10 +51,14 @@ jobs:
         id: next
         if: github.event_name != 'schedule' || steps.hour.outputs.on == 'true'
         run: |
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -s completed -L 1 --json headSha,conclusion)
-          released=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName)
-          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$(git ls-remote --tags origin)" "$released" | tee out.txt
+          # Head's own Tests push run, waited on for up to an hour (a push run takes about 25 minutes).
+          for i in $(seq 60); do
+            tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$HEAD_SHA" -L 1 --json headSha,status,conclusion)
+            case "$(jq -r '.[0].status // "none"' <<< "$tests")" in completed|none) break ;; esac
+            sleep 60
+          done
+          releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
+          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$(git ls-remote --tags origin)" "$releases" | tee out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           if grep -q '^go=false' out.txt; then echo "::notice::No nightly: $(sed -n 's/^stop=//p' out.txt)"; fi
           echo "last=$(sed -n 's/^last=//p' out.txt)" >> "$GITHUB_ENV"

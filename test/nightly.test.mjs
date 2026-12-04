@@ -25,17 +25,20 @@ test('next version is the highest beta tag plus one, drafts included', () => {
   assert.deepEqual(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: ['v0.1.9-beta.21', 'v0.1.8'] }),
     { version: '0.1.9-beta.23', tag: 'v0.1.9-beta.23', last: 'v0.1.9-beta.21' });
   // Never below package.json's own number, and the first nightly of a version starts at 1.
+  // A draft whose tag step failed has no tag yet: its number is still taken.
+  assert.equal(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: [], drafts: ['v0.1.9-beta.23'] }).version, '0.1.9-beta.24');
   assert.equal(nextNightly({ version: '0.1.9-beta.30', head, tests: green, tags, released: [] }).version, '0.1.9-beta.31');
   assert.deepEqual(nextNightly({ version: '0.2.0', head, tests: green, tags, released: ['v0.1.9-beta.22'] }),
     { version: '0.2.0-beta.1', tag: 'v0.2.0-beta.1', last: null });
 });
 
-test('refuses when main is red, its head is not tested yet, or main is unchanged since the last nightly', () => {
+test('refuses when main is red, its head is untested or still testing, or main is unchanged since the last nightly', () => {
   const at = tests => nextNightly({ version: '0.1.9-beta.22', head, tests, tags, released: ['v0.1.9-beta.21'] });
   assert.match(at({ headSha: head, conclusion: 'failure' }).stop, /not green: Tests failure/);
   assert.match(at({ headSha: head, conclusion: 'cancelled' }).stop, /not green/);
-  assert.match(at({ headSha: old, conclusion: 'success' }).stop, /not main's head/);
-  assert.match(at(null).stop, /no finished Tests push run/);
+  assert.match(at({ headSha: head, status: 'in_progress', conclusion: '' }).stop, /still in_progress after an hour/);
+  assert.match(at(null).stop, /has no Tests push run/);
+  assert.throws(() => at({ headSha: old, conclusion: 'success' }), /not for main's head/);
   assert.match(nextNightly({ version: '0.1.9-beta.22', head, tests: green, tags, released: ['v0.1.9-beta.21', 'v0.1.9-beta.22'] }).stop,
     /unchanged since v0\.1\.9-beta\.22/);
   assert.throws(() => nextNightly({ version: '0.1.9-beta.22', head: 'main', tests: green, tags, released: [] }), /bad-input/);
@@ -57,8 +60,10 @@ test('the notes are the lines added since the last nightly; the build carries th
     const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
     const { WHATS_NEW: coming } = await import(pathToFileURL(path.join(root, 'apps/web/src/whats-new.mjs')).href);
     assert.deepEqual(JSON.parse(stdout), coming.changes);
-    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), lsRemote, '[{"tagName":"v0.1.9-beta.22"}]'], { cwd: root });
+    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), lsRemote, '[{"tagName":"v0.1.9-beta.22","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]'], { cwd: root });
     assert.match(next.stdout, /^go=false\nstop=main is unchanged/);
+    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), lsRemote, '[{"tagName":"v0.1.9-beta.21","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]'], { cwd: root });
+    assert.equal(fresh.stdout, 'go=true\nversion=0.1.9-beta.41\ntag=v0.1.9-beta.41\nlast=v0.1.9-beta.21\n');
   } finally { await rm(dir, { recursive: true, force: true }); }
   // The popup reads the release body's list items.
   assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
