@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, shellReady } from './helpers.mjs';
+import { daemon, http, authenticated, shellReady, closeApp } from './helpers.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -258,7 +258,13 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     // The popup was refused: the only pages are the shell, (since Phase 8) the Dev Focus view and the cards overlay.
     assert.deepEqual(application.windows().map(page => page.url()).filter(url => !url.startsWith('p9://dev/') && !url.startsWith('p9://cards/')), ['p9://app/']);
     if (process.env.P9_SCREENSHOTS) await writeFile(path.join(process.env.P9_SCREENSHOTS, 'navigation-check.json'), JSON.stringify(navigation, null, 2));
-  } finally { await application.close(); await rm(profile, { recursive: true, force: true }); }
+  } finally {
+    // closeApp bounds the close, clears its own timer and waits for the app to be gone — a hung close cannot hide
+    // the real failure behind the test's timeout, a rejecting one cannot replace it, and the app is not still
+    // writing into the profile while rm removes it.
+    await closeApp(application);
+    await rm(profile, { recursive: true, force: true });
+  }
 });
 
 // The floating terminal has its own test so its flaky corner resize can sit in test/quarantine.json without taking
@@ -344,7 +350,10 @@ test('Floating terminal: dragging the title bar moves it with the cursor and sel
     if (!wasFloat) await page.click('#dFloat'); await page.keyboard.press('Control+Backquote');
     console.log('PASS floating terminal: drag follows the cursor with no selection, corner resize');
     assert.deepEqual(errors, []);
-  } finally { await application.close(); }
+  } finally {
+    // closeApp again: bounded, timer cleared, exit awaited before this test ends. The profile has its own t.after above.
+    await closeApp(application);
+  }
 });
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -359,8 +368,10 @@ const openFirst = async (t, instance) => {
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-first-')), 'profile');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  // Inside the daemon's own stop hook (helpers.mjs startDaemon), not a t.after of ours: hooks run in registration
+  // order, so our own hook would close the app only after the daemon had already been killed — closeApp runs while
+  // it still answers, bounded and waited.
+  instance.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('#rChat').waitFor();
   const shot = async (name, locator = page) => { await page.waitForTimeout(500); const png = await locator.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
