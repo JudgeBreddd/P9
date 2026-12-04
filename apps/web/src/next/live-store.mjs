@@ -75,7 +75,7 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
   : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000) {
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents) {
   const chats = new Map(), listeners = new Set();
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
@@ -147,14 +147,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
-    // The mode: the chat's own (its 'mode' event; one that has reported none starts as a new chat does, startMode), and a pick
+    // The mode: the chat's own (its 'mode' event; an unsent one that has reported none starts as a new chat does, startMode;
+    // a sent one whose mode is not in the events read keeps the daemon's saved mode, so none is shown or sent), and a pick
     // of one its agent lists (GET /agents) that it is not on. Codex's Plan is its collaboration picker's plan option on top of
     // that mode (the old Mode pill's planOn), so it is shown, picked and left through that picker.
     const modePick = s.modePick && s.modePick !== s.mode && modes[a]?.includes(s.modePick) ? s.modePick : null;
     const planP = a === 'codex' ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
     const planOn = !!plan && (pick[planP.id] ?? (s.pickers && planP.current)) === plan.value;
-    const modeNow = planOn ? 'Plan' : modePick || s.mode || startMode(a);
-    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick, planP, plan, planOn, modeNow };
+    const own0 = s.mode || (!s.sent && s.more === undefined ? startMode(a) : undefined), modeNow = planOn ? 'Plan' : modePick || own0;
+    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick, planP, plan, planOn, modeNow, own0 };
   };
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
@@ -302,6 +303,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let agentList = null, asking = false, agentsAsk = 0;
   // Each agent's modes as GET /agents lists them ({ name, tier }); fillAgents fills the shared tables (modes, LOOSE).
   const agentModes = {};
+  // Until GET /agents answers, this computer's catalog over the preload (the old screen's, controller.mjs), so a first send
+  // made before it answers starts in the start mode.
+  const seed = agents => { for (const a of agents) if (/^[a-z0-9-]+$/.test(a?.id)) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : []; };
+  if (Array.isArray(preload?.agents)) { fillAgents(preload.agents, preload.local === true); seed(preload.agents); }
   const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
@@ -315,7 +320,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
         agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
-        for (const a of ok) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : [];
+        seed(ok);
         emit(); return;
       }
       await pause(10000);
@@ -328,7 +333,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     asking = true;
     // Each read is drawn as it comes: an agent whose list is in shows it while another's still loads.
     for (let i = 0; i < 60 && !stopped; i++) { await pause(1500); const l = await call('list', {}); if (stopped) break; if (l?.status === 200) { const more = takeLists(l.body.lists, ids(l.body.lists)); emit(); if (!more) break; } }
-    asking = false; if (!stopped) emit();
+    // The lists' read also lists the agents' modes (a probe's new ones come with no chat event): read the agents again, as
+    // the old screen does once its lists' read ends.
+    asking = false; if (!stopped) { emit(); loadAgents(); }
   };
   const run = async () => {
     // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
@@ -370,7 +377,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Codex's collaboration value as the menu shows it (Plan or not), so Plan picked again before the chat reports leaving it
     // is still sent.
     settle(s);
-    const { modelPick: model, pick, modePick, planP, plan, planOn } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || s.mode || startMode(s.agent)),
+    const { modelPick: model, pick, modePick, planP, plan, planOn, own0 } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || own0),
       config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();

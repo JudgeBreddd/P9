@@ -1014,6 +1014,52 @@ test('live store: a mode list reported while the agents are read is read again, 
   assert.deepEqual(last().config, { collab: 'plan' });
 });
 
+test('live store: a sent chat whose mode is not in the events read sends none, so the daemon keeps its saved mode', async (t) => {
+  const A = 'chat-m15';
+  const list = [{ id: A, provider: 'codex', title: 'Fifteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  // The only mode event read is the lock's (not the chat's own); the chat has been sent to.
+  const history = [ev(1, A, 'mode', { mode: 'workspace', name: 'Workspace', lock: true }), ev(2, A, 'user', { text: 'Hi' })];
+  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Workspace', modes: catalog }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading === false && s.modelMenu.permissions?.filter(p => p.value !== 'Plan').length === 2);
+  assert.equal(store.getState().modelConfig.permission, '', 'not the start mode');
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, undefined);
+  store.setModelConfig({ permission: 'Read only' });
+  assert.equal(await store.sendMessage(A, 'Look only'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+});
+
+test('live store: before GET /agents answers, a first send starts in the start mode from the preload catalog', async (t) => {
+  const A = 'chat-m16';
+  const list = [{ id: A, provider: 'codex', title: 'Sixteenth chat', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  let release; const held = new Promise(r => { release = r; });
+  const b = bridge({ list, history: [], act: a => a === 'agents' ? held.then(() => ({ status: 503, body: {} })) : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: catalog }], local: true }).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading === false && s.modelMenu.permissions?.filter(p => p.value !== 'Plan').length === 2);
+  assert.equal(store.getState().modelConfig.permission, 'Read only');
+  assert.equal(await store.sendMessage(A, 'First'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+});
+
+test('live store: a mode list the lists\' read finds is offered once that read ends, with no chat event', async (t) => {
+  const A = 'chat-m17';
+  const list = [{ id: A, provider: 'codex', title: 'Seventeenth chat', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const old = [{ name: 'Read only', tier: 0 }], wide = [...old, { name: 'Wide', tier: 3 }];
+  let reads = 0, asked = 0;
+  const lists = () => (++reads, { codex: { state: reads < 2 ? 'loading' : 'ok', at: 9.6e12 + reads, model: { current: 'm', options: [{ value: 'm', name: 'M' }] }, pickers: [] } });
+  const b = bridge({ list, lists, history: [], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: asked++ ? wide : old }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 1);
+  await until(store, s => s.modelMenu.permissions?.some(p => p.value === 'Wide'));
+  assert.ok(reads >= 2);
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
