@@ -34,17 +34,28 @@ test('drift check 3: what /next imports is checked wherever it lives; tags and a
   const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
   const rules = async () => (await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort();
   try {
-    await writeFile(path.join(tmp, 'solid-glass-source.json'), JSON.stringify({ files: [{ path: 'apps/web/src/components/ui/pinned.tsx', sha256: 'x' }] }));
+    await writeFile(path.join(tmp, 'solid-glass-source.json'), JSON.stringify({ files: [{ path: 'apps/web/src/components/ui/pinned.tsx', sha256: 'x' }, { path: 'apps/web/src/components/ui/wrapper.tsx', sha256: 'x' }] }));
     await put('apps/web/src/components/ui/pinned.tsx', 'export const Pinned = () => <button />;\n');
     await put('apps/web/src/components/ui/loose.tsx', 'export const Loose = () => <button />;\n');
     await put('apps/web/src/components/helper.tsx', 'export const Helper = () => <button>Raw</button>;\n');
+    // Through a pinned file: what it loads is still checked.
+    await put('apps/web/src/components/ui/wrapper.tsx', "import { Deep } from './deep';\nimport { Far } from '../far';\nexport const W = () => <button><Deep /><Far /></button>;\n");
+    await put('apps/web/src/components/ui/deep.tsx', 'export const Deep = () => null;\n');
+    await put('apps/web/src/components/far.tsx', 'export const Far = () => <textarea />;\n');
+    // A type-only import loads nothing.
+    await put('apps/web/src/components/ui/typed.tsx', 'export type T = string; export const X = () => <button />;\n');
+    // A package in this repo, outside apps/web/src.
+    await put('packages/kit/raw.tsx', 'export const Raw = () => <input />;\n');
+    // The page's own markup and an .astro component it uses.
+    await put('apps/web/src/pages/next.astro', "---\nimport Panel from '../components/Panel.astro';\n---\n<!doctype html>\n<!-- <button> in a comment -->\n<body><button>raw</button><Panel /></body>\n<style>.x{color:red}</style>\n");
+    await put('apps/web/src/components/Panel.astro', '---\n---\n<div>\n  <select></select>\n</div>\n');
     await put('apps/web/src/next/Entry.tsx', [
       "import { Helper } from '../components/helper';",
       "import { Pinned } from '@/components/ui/pinned';",
       "import { Loose } from '@/components/ui/loose';",
-      "import { lazy } from 'react';",
+      "import { lazy, createElement } from 'react';",
       "export const A = () => <a href=\"https://x.test/a\">x</a>;",
-      'export const B = () => <button>after a string with two slashes</button>;',
+      'export const B = () => <p title="a//b"><button>after a string with two slashes</button></p>;',
       'export const C = () => <div role=',
       '  "dialog">split</div>;',
       "export const D = () => <div {...{ role: 'menu' }} />;",
@@ -52,16 +63,24 @@ test('drift check 3: what /next imports is checked wherever it lives; tags and a
       "// <button> in a comment, and '<select role=\"menu\">' in a string: text, not markup",
       "export const F = () => <p>{'<input popover>'}</p>;",
       "const input = 'search'; export const G = () => <input />;",
+      "import { W } from '@/components/ui/wrapper'; import type { T } from '@/components/ui/typed'; import { Raw } from '../../../../packages/kit/raw';",
+      "export const H = () => createElement('div', { role: 'listbox' });",
       '',
     ].join('\n'));
     assert.deepEqual(await rules(), [
+      'apps/web/src/components/Panel.astro:4 raw-select',
+      'apps/web/src/components/far.tsx:1 raw-textarea',
       'apps/web/src/components/helper.tsx:1 raw-button',
+      'apps/web/src/components/ui/deep.tsx:1 unpinned-ui',
       'apps/web/src/components/ui/loose.tsx:1 unpinned-ui',
       'apps/web/src/next/Entry.tsx:10 raw-textarea',
       'apps/web/src/next/Entry.tsx:13 raw-input',
+      'apps/web/src/next/Entry.tsx:15 hand-rolled-overlay-role',
       'apps/web/src/next/Entry.tsx:6 raw-button',
       'apps/web/src/next/Entry.tsx:7 hand-rolled-overlay-role',
       'apps/web/src/next/Entry.tsx:9 hand-rolled-overlay-role',
+      'apps/web/src/pages/next.astro:6 raw-button',
+      'packages/kit/raw.tsx:1 raw-input',
     ]);
     // A module nothing in /next imports is not /next's: it may draw its own controls.
     await put('apps/web/src/components/elsewhere.tsx', 'export const X = () => <select />;\n');
