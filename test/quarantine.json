@@ -24,12 +24,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/auto-archive.test.mjs",
-    "name": "O302: a paused sprint and a report with no verdict keep their chats; the owner's message brings a chat the check archived back; the daemon keeps the last check for a window that was closed",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/remote-switcher.test.mjs",
     "name": "O248 the switcher opens at once on a remote over a slow link",
     "row": "O339",
