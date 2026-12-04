@@ -1,4 +1,4 @@
-// O343: the dependency bot's patch and minor PRs open at night and GitHub merges them once the required checks are green;
+// The dependency bot's patch and minor PRs open at night and GitHub merges them once the required checks are green;
 // majors, the agent engines and Node keep opening at any time and never merge themselves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
