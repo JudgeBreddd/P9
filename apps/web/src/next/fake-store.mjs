@@ -118,6 +118,8 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    // The fake sends nothing anywhere, so nothing comes back to the box (the live store's onPutBack).
+    onPutBack(_fn) { return () => {}; },
     answerApproval(chatId, messageId, choice) {
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat) return false;

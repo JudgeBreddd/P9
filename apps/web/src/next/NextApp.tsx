@@ -77,6 +77,9 @@ type ChatMessage = {
   }
 }
 
+// back: the text a live chat put back at the top of the box (onPutBack), so the next put-back goes after it.
+type Draft = { text: string; chips: string[]; back?: string }
+
 type ChatThread = {
   id: string
   title: string
@@ -97,6 +100,8 @@ type ChatThread = {
   more?: boolean
   earlierError?: string | null
   pages?: number
+  sending?: boolean
+  sendError?: string | null
 }
 
 function readSavedSidebarWidth(): number {
@@ -210,7 +215,7 @@ export default function NextApp() {
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
-  const [drafts, setDrafts] = React.useState<Record<string, { text: string; chips: string[] }>>(() => ({
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
 
@@ -244,9 +249,19 @@ export default function NextApp() {
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
-  const patchDraft = (fn: (d: { text: string; chips: string[] }) => { text: string; chips: string[] }) =>
+  const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
+  // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
+  React.useEffect(() => store.onPutBack?.((id: string, text: string) => setDrafts((all) => {
+    // A line of the block the user went on typing stays whole: the next comes after the end of that line.
+    const d = all[id] ?? { text: "", chips: [] }, keep = !!d.back && d.text.startsWith(d.back)
+    const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
+    const back = keep ? `${d.text.slice(0, end)}\n${text}` : text
+    const rest = keep ? d.text.slice(end) : d.text ? `\n${d.text}` : ""
+    return { ...all, [id]: { ...d, text: back + rest, back } }
+  })), [store])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
 
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
@@ -370,9 +385,13 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || !activeChat) return
-    // A live chat takes no message from /next yet (PR 3): the draft stays in the box.
-    if (!store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })) return
-    patchDraft(() => ({ text: "", chips: [] }))
+    // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
+    const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined })
+    if (!sent) return
+    // ponytail: a live send carries text only until PR 3b, so its chips stay in the box rather than vanish unsent.
+    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [] }))
+    if (isLive) return // a refusal comes back through onPutBack
+
     store.sendMessage(
       activeChat.id,
       "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
@@ -662,7 +681,7 @@ export default function NextApp() {
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
-              {activeChat?.state === "stopped" && (
+              {activeChat?.state === "stopped" && !isLive && (
                 <Button
                   type="button"
                   variant="default"
@@ -848,10 +867,10 @@ export default function NextApp() {
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, or Show earlier's read failed. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? activeChat?.earlierError ?? "Loading this chat…"}
+                  {liveError ?? activeChat?.loadError ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
               {activeChat?.goal && (
@@ -862,7 +881,7 @@ export default function NextApp() {
                 value={draft}
                 onValueChange={setDraft}
                 onSubmit={handleSend}
-                running={activeChat?.state === "running"}
+                running={!isLive && activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
                   isDesktop

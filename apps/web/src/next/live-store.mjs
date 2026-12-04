@@ -1,9 +1,10 @@
 // /next's live chats: the daemon's chat list, its projects, and each opened chat's newest events, read through the
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
-// not wired yet (send, Stop, approve, macros, models, usage, the Workspace card) still comes from base, the seeded fake
+// not wired yet (macros, models, usage, the Workspace card, question forms) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
+import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
+import { chatFailed } from '../helpers.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
@@ -12,6 +13,16 @@ const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(
 export const ago = (at, now = Date.now()) => {
   const m = Math.floor((now - at) / 60000);
   return !at || m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+};
+// The labels an ask's buttons show: one shared by two options gets its place added (Allow, Allow (2)), skipping a label already in use, since the card
+// answers by label and the daemon by option ID; the store finds the option by the same label.
+const labels = options => {
+  const seen = new Set(options.map(o => o[1]));
+  return options.map((o, i, all) => {
+    if (all.findIndex(x => x[1] === o[1]) === i) return o[1];
+    let n = i + 1; while (seen.has(`${o[1]} (${n})`)) n++;
+    seen.add(`${o[1]} (${n})`); return `${o[1]} (${n})`;
+  });
 };
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
 
@@ -38,8 +49,13 @@ export function toMessages(s, titleOf = () => null) {
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: (e.options ?? []).map(o => o[1]) } });
+    // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
+    // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
+    // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
+    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: { question: e.title, options: labels(e.options ?? []) } });
   });
+  // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
   return out;
 }
 
@@ -54,8 +70,15 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
   : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
+// sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000) {
   const chats = new Map(), listeners = new Set();
+  // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
+  // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
+  // answered, and the words of an answer that failed (cleared when its retry goes through).
+  const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
+  // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
+  const back = (id, text) => { for (const fn of backs) fn(id, text); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -66,7 +89,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
   const show = id => { active = id; emit(); if (id) load(chats.get(id)); };
   // Live events only (a history replay never deletes the chat it is reading).
   const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); } };
-  const state = s => s.pending ? 'needs-review' : s.working ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
+  const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
@@ -75,6 +98,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
+    sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
   });
   const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error } });
   const emit = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
@@ -88,6 +112,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
+    // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
+    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
@@ -172,6 +198,28 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     }
   };
 
+  // A send: one operation ID for as long as it keeps asking (liveCall), so a slow or dropped answer never sends it twice.
+  // While a run goes it waits in the daemon behind it ('queue', as the box says). Resolves to null once the daemon took
+  // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
+  const send = (id, text) => {
+    // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
+    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
+    // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
+    s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    const go = async () => {
+      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
+    };
+    const mine = (lines.get(id) ?? Promise.resolve()).then(go);
+    lines.set(id, mine);
+    return mine.then(why => {
+      sending.set(id, sending.get(id) - 1);
+      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text); }
+      if (!stopped) emit();
+      return why;
+    });
+  };
+
   return {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
@@ -179,10 +227,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat) {
     selectChat(chatId) { if (!chats.has(chatId)) return false; show(chatId); return true; },
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
-    // Not wired yet (PR 3): nothing is sent, stopped or answered from /next's live chats.
-    sendMessage: () => null,
+    // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
+    sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
+    // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
+    // needs its own design. The old screen's Stop still works.
     toggleThreadState: () => false,
-    answerApproval: () => false,
+    // An approval, by the option clicked (labels: two that share a label are told apart); each request answered
+    // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
+    // drawn as forms yet, so not answered here.
+    answerApproval(chatId, messageId, choice) {
+      const req = String(messageId).split(':ask:')[1], e = chats.get(chatId)?.events.find(x => x.t === 'approval' && String(x.request) === req);
+      const option = e?.t === 'approval' && e.options[labels(e.options).indexOf(choice)];
+      const key = chatId + ':' + e?.request;
+      if (!option || answered.has(key)) return false;
+      answered.add(key);
+      call('answer', { id: chatId, request: e.request, answer: { optionId: option[0] } }).then(r => {
+        // A retry that went through clears the failed try's words: only that request's (a send's refusal or another card's stays).
+        if (r?.status < 400) { if (failedAnswer.get(chatId) === key && refused.has(chatId)) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }
+        answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`);
+        failedAnswer.set(chatId, key); emit();
+      });
+      return true;
+    },
+    onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     start() { run(); return this; },
     stop() { stopped = true; },
   };
