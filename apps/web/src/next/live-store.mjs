@@ -5,7 +5,7 @@
 import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed, modes, LOOSE } from '../helpers.mjs';
-import { fillAgents, sentMode } from '../security.mjs';
+import { fillAgents, sentMode, startMode } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -106,7 +106,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
   const show = id => { active = id; emit(); if (id) load(chats.get(id)); };
   // Live events only (a history replay never deletes the chat it is reading).
-  const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists };
+  // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
+  // an agent lists only once it has run show without a reload.
+  const seenModes = {};
+  const on = { deleted: s => { chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+    modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
@@ -143,27 +147,33 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
-    // The mode: the chat's own (its 'mode' event), and a pick of one its agent lists (GET /agents) that it is not on.
+    // The mode: the chat's own (its 'mode' event; one that has reported none starts as a new chat does, startMode), and a pick
+    // of one its agent lists (GET /agents) that it is not on. Codex's Plan is its collaboration picker's plan option on top of
+    // that mode (the old Mode pill's planOn), so it is shown, picked and left through that picker.
     const modePick = s.modePick && s.modePick !== s.mode && modes[a]?.includes(s.modePick) ? s.modePick : null;
-    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick };
+    const planP = a === 'codex' ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
+    const planOn = !!plan && (pick[planP.id] ?? (s.pickers && planP.current)) === plan.value;
+    const modeNow = planOn ? 'Plan' : modePick || s.mode || startMode(a);
+    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick, planP, plan, planOn, modeNow };
   };
   const menu = s => {
-    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick } = s ? live(s) : {};
+    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
-    const next = [modelPick && named(modelPick), modePick, ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
+    const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     // The Permission control: the agent's modes, each said by its tier (the catalog's words), a loosened one by its warning.
-    const perms = (s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' }));
+    const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' })),
+      ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : [])];
     const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
       models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
-      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modePick || s?.mode || '' },
+      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
   };
@@ -195,7 +205,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // chats (the old Mode pill's p9-mode:).
   let ask = null;
   const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
-  const setMode = (s, m) => { s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m); };
+  // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
+  // new chats.
+  const setMode = (s, m) => {
+    const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
+    if (plan && m === 'Plan') return to(plan.value);
+    if (planOn) to(planP.options.find(o => o !== plan).value);
+    s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
+  };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
@@ -282,14 +299,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   })();
   // GET /agents names the agents (a failed read, the daemon still starting, asks again every 10 s); favorites are this
   // computer's. While the daemon reads an agent's models fresh, the list is asked again every 1.5 s until it is done.
-  let agentList = null, asking = false;
+  let agentList = null, asking = false, agentsBusy = false;
   // Each agent's modes as GET /agents lists them ({ name, tier }); fillAgents fills the shared tables (modes, LOOSE).
   const agentModes = {};
   const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
   const loadAgents = async () => {
-    for (;;) {
+    if (agentsBusy) return; agentsBusy = true;
+    try { for (;;) {
       const r = await call('agents', {});
       if (stopped) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
@@ -299,7 +317,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         emit(); return;
       }
       await pause(10000);
-    }
+    } } finally { agentsBusy = false; }
   };
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
@@ -344,9 +362,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const send = (id, text, files = []) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
-    // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's.
+    // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
+    // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one.
     settle(s);
-    const { modelPick: model, pick: config, modePick } = live(s), told = s.unoffered, mode = modePick && sentMode(s.agent, modePick);
+    const { modelPick: model, pick: config, modePick } = live(s), told = s.unoffered, mode = sentMode(s.agent, modePick || s.mode || startMode(s.agent));
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
@@ -418,7 +437,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
         if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
-      if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
+      if (patch.permission === 'Plan' && live(s).plan) setMode(s, 'Plan');
+      else if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
         if (LOOSE[patch.permission] && !store('p9-mode-ok:' + patch.permission)) ask = { id: s.id, mode: patch.permission };
         else setMode(s, patch.permission);
       }

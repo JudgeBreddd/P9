@@ -921,7 +921,7 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   await until(store, s => !/pending/.test(s.modelMenu.note));
   assert.equal(mode(), 'Look');
   assert.equal(await store.sendMessage(A, 'Again'), null);
-  assert.equal(sends(b).at(-1).mode, undefined, 'the chat is on it: no pick goes');
+  assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
   // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
   store.setModelConfig({ permission: 'Free' });
   assert.deepEqual(store.getState().modeAsk, { title: 'Turn on Free for Twelfth?', text: menu().permissions[2].hint });
@@ -935,6 +935,50 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(mode(), 'Free');
   assert.equal(await store.sendMessage(A, 'Free now'), null);
   assert.equal(sends(b).at(-1).mode, 'Free');
+  // Back to the mode the chat reported, before it reports Free: no pick is left, and that mode goes by name.
+  store.setModelConfig({ permission: 'Look' });
+  assert.equal(mode(), 'Look');
+  assert.equal(await store.sendMessage(A, 'Look again'), null);
+  assert.equal(sends(b).at(-1).mode, 'Look');
+});
+
+// A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
+// collaboration picker's plan option, entered and left through that picker; a changed mode list reads GET /agents again.
+test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
+  const A = 'chat-m13';
+  const list = [{ id: A, provider: 'codex', title: 'Thirteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }];
+  const collab = cur => ({ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: cur, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] });
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [collab('default')] })], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: catalog }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const menu = () => store.getState().modelMenu, mode = () => store.getState().modelConfig.permission;
+  assert.deepEqual(menu().permissions.map(p => p.value), ['Read only', 'Workspace', 'Plan']);
+  assert.equal(mode(), 'Read only', 'no mode report: the start mode');
+  assert.equal(await store.sendMessage(A, 'First'), null);
+  assert.equal(sends(b).at(-1).mode, 'Read only');
+  b.push(ev(20, A, 'config', { pickers: [collab('plan')] }));
+  await until(store, () => mode() === 'Plan');
+  // Another mode turns Plan off with it; Plan is a collaboration pick on top of the mode.
+  store.setModelConfig({ permission: 'Workspace' });
+  assert.equal(mode(), 'Workspace');
+  assert.equal(await store.sendMessage(A, 'Edit it'), null);
+  assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Workspace', { collab: 'default' }]);
+  b.push(ev(21, A, 'config', { pickers: [collab('default')] }), ev(22, A, 'mode', { mode: 'workspace', name: 'Workspace' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  store.setModelConfig({ permission: 'Plan' });
+  assert.equal(mode(), 'Plan');
+  assert.match(menu().note, /Plan pending/);
+  assert.equal(await store.sendMessage(A, 'Plan it'), null);
+  assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Workspace', { collab: 'plan' }]);
+  // The agent reports a new mode list: the agents are read again and the new mode is offered without a reload.
+  const asked = b.calls.filter(([a]) => a === 'agents').length;
+  catalog.push({ name: 'Wide', tier: 3 });
+  b.push(ev(23, A, 'config', { modes: catalog.map(m => m.name) }));
+  await until(store, s => s.modelMenu.permissions?.length === 4);
+  assert.ok(b.calls.filter(([a]) => a === 'agents').length > asked);
+  assert.deepEqual(menu().permissions.map(p => p.value), ['Read only', 'Workspace', 'Wide', 'Plan']);
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
