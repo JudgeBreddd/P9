@@ -81,7 +81,8 @@ A comment says **what** a function or block is and **why** it is needed. Nothing
   find in the phase's small-fixes PR instead, and only a job as big as its own PR gets a separate row, which says
   why. Contributors outside the maintainers open an issue for any find they leave out of their PR, whatever its
   size.
-- **Push early, as a draft.** A PR stays a draft through review and is marked ready only after the review passes.
+- **Push early, as a draft.** A PR stays a draft through review and is marked ready only after the review passes. Run `pnpm check:quick` before every push: it is what CI's first job runs (type check, licences,
+  scan, convention tests), under two minutes, and a red there stops the run before the long test jobs start.
 
 ## 6. Before you send it to review
 
