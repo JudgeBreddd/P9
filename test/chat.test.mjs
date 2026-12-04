@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -1069,8 +1069,12 @@ test('Stop ends everything the session started, setsid children included, inside
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'detach' });
   const pid = Number((await until(instance, said(id, 'detach:'))).hit.data.content.text.slice(7));
   assert.ok(alive(pid), 'setsid child running');
-  // Only scopes this test started count: the live daemon may be running the user's own chat at the same time.
-  const ours = () => units().split('\n').filter((row) => / loaded active/.test(row)).map((row) => row.split(' ')[0]).filter((name) => !before.has(name));
+  // Only this daemon's scopes count: the live daemon, or another test file's daemon in parallel, may start its own at the
+  // same time. A scope is p9-chat-<instance>-<uuid>.scope (process-tree.mjs); the setsid child sits in this chat's.
+  const scope = /(p9-chat-.+-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.scope$/m.exec(readFileSync(`/proc/${pid}/cgroup`, 'utf8'));
+  assert.ok(scope, 'the chat runs in its own scope');
+  const ours = () => units().split('\n').filter((row) => / loaded active/.test(row)).map((row) => row.split(' ')[0])
+    .filter((name) => !before.has(name) && name.startsWith(scope[1]));
   assert.ok(ours().length > 0, 'the chat runs in its own scope');
   const began = Date.now();
   const stopped = await json(call(instance, `/chat/${id}/stop`, 'POST'));
