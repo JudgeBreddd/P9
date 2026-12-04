@@ -202,5 +202,11 @@
     "name": "blocker 8: a folder removed while tmux starts: the command never runs in another folder and the run ends failed",
     "row": "O351",
     "since": "2026-12-04"
+  },
+  {
+    "file": "test/remote.test.mjs",
+    "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
+    "row": "O339",
+    "since": "2026-12-04"
   }
 ]
