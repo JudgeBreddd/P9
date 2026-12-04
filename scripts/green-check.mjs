@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// The mechanical green check (the owner, 2026-11-13: "Whatever tests the user and the agent agree on are the tests that have to
-// be green"). A plan item names its agreed tests in a last clause, `Tests: <file>::<title words> | <file>::<title words>`
+// The mechanical green check: the tests the user and the agent agreed on for a plan item have to be green. A plan item names its agreed tests in a last clause, `Tests: <file>::<title words> | <file>::<title words>`
 // (the format is in the plan template, apps/server/sprint-files.mjs). Before a merge this script checks, for the item's
 // commit, that CI is complete and green and that each named test has exactly one passed line from its own file and no
-// failed (✖) line in the CI job logs. The passed lines are the "P9_PASS <file> :: <title>" lines test/file-limit.mjs (the CI
+// failed (✖) line in the CI job logs. The passed lines are the "P9_PASS <id> :: <title>" lines test/file-limit.mjs (the CI
 // Tests line's reporter) writes for each test that ran and passed; a skipped or todo test writes none, and spec's ✔ lines,
-// which carry no file, are not read. Anything it cannot read (no item, no Tests clause, a selector not "file::title", gh
-// failing, more runs or jobs than one page, a missing log, a log with no P9_PASS lines, a title matching no line or more
-// than one) refuses: exit 1, and the last line names what is missing. It never passes by default.
+// which carry no file, are not read. A failure (`P9_FAIL <id> :: <title>`) is cleared only by a `P9_FLAKE` line with the
+// same id in the same job (scripts/retry-once.mjs: it failed, then passed on its retry); the green line names it. Any other
+// failure (`P9_FAIL_FILE`: a timeout, a hook, a load failure) is never cleared. Anything it cannot read (no item, no
+// Tests clause, a selector not "file::title", gh failing, more runs or jobs than one page, a missing log, a log with no
+// P9_PASS lines, a title matching no line or more than one) refuses: exit 1, and the last line names what is missing. It never passes by default.
 //
 // As a sprint script (hooks.json: point before-merge, blocking: true): P9 gives the sprint's state on stdin and runs it in
 // the sprint folder; the item and commit come from the lead's sprint_event subject (subject.item, subject.commit; without a
@@ -39,16 +40,36 @@ export function namedTests(row) {
 export function rowOf(plan, item) {
   return plan.split('\n').map((l) => /^\s*- \[[ xX]\] (.+)$/.exec(l)?.[1].trim()).find((t) => t && t.split(':')[0].trim() === item) ?? null;
 }
-// P9_PASS lines (file and title of a test that passed) and ✖ lines (spec's or file-limit's), without the log's timestamp
-// and spec's "(12.3ms)".
+// test/file-limit.mjs's lines, `P9_<kind> <id> :: <title>` with id `<file>[:<line>:<column>[:(n)]]`: PASS (passed), FAIL and
+// FAIL_PARENT (failed), FLAKE (passed only on its retry), FAIL_FILE (any other failure, marked fileFail). Other ✖ lines
+// (spec's) are failures with only a title. Without the log's timestamp and spec's "(12.3ms)"; Windows' backslashes become
+// slashes. file-limit's own `✖ failed now:` duplicates its P9 line.
 export function results(log) {
   const out = [];
   for (const line of log.split('\n')) {
-    const pass = /^(?:\S+Z )?P9_PASS (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
-    if (pass) out.push({ ok: true, file: pass[1], title: pass[2] });
-    else if (fail) out.push({ ok: false, title: fail[1] });
+    const p9 = /^(?:\S+Z )?P9_(PASS|FAIL|FLAKE|FAIL_FILE|FAIL_PARENT) (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
+    if (p9) {
+      const id = p9[2].replaceAll('\\', '/'), file = /^(.+?)(?::\d+:\d+(?::\(\d+\))?)?$/.exec(id)[1];
+      out.push({ ...{ PASS: { ok: true }, FAIL: { ok: false }, FAIL_PARENT: { ok: false }, FLAKE: { flake: true }, FAIL_FILE: { ok: false, fileFail: true } }[p9[1]], file, title: p9[3], ...(id !== file && { id }) });
+    } else if (fail && !fail[1].startsWith('failed now: ')) out.push({ ok: false, title: fail[1] });
   }
   return out;
+}
+// The failures a job's retries do not explain. Each P9_FLAKE clears one P9_FAIL or P9_FAIL_PARENT of its id; a P9_FAIL_FILE
+// is never cleared; a ✖ line with only a title is cleared when that job's failures of exactly that title are all cleared ones.
+// ponytail: exact only while every CI test call has test/file-limit.mjs as a reporter (test.yaml), so each spec ✖ line has its P9 line.
+export function unexplained(seen) {
+  const left = [];
+  for (const job of Object.values(Object.groupBy(seen, (s) => s.job))) {
+    const flakes = Object.groupBy(job.filter((s) => s.flake), (s) => s.id), used = {}, open = job.filter((s) => s.fileFail);
+    for (const s of job.filter((s) => s.ok === false && s.id && !s.fileFail)) {
+      used[s.id] = (used[s.id] ?? 0) + 1;
+      if (used[s.id] > (flakes[s.id]?.length ?? 0)) open.push(s);
+    }
+    const cleared = (title) => job.some((s) => s.ok === false && s.id && !s.fileFail && s.title === title) && !open.some((s) => s.title === title);
+    left.push(...open, ...job.filter((s) => s.ok === false && !s.file && !cleared(s.title)));
+  }
+  return left;
 }
 
 async function main() {
@@ -77,10 +98,10 @@ async function main() {
   const page = (route, key) => { const r = json(route), list = r[key] ?? [];
     if ((r.total_count ?? 0) > list.length) refuse(`item ${item}: ${route.split('?')[0]} has ${r.total_count} ${key}, more than one page of ${list.length}`);
     return list; };
-  // C3 (O288), #574 r2-r4: every run on the commit must be complete and green, from any PR or event, except a run by hand
+  // Every run on the commit must be complete and green, from any PR or event, except a run by hand
   // (workflow_dispatch: named files, bare, evidence), which diagnoses and is not the commit's CI. A cancelled run is not
   // green: marking a draft ready while its run is still going cancels it, and a re-run (same id, latest attempt) clears it.
-  // C1 (O286): the quarantine job is advisory (it never blocks), so its lines are no evidence either way. #580 r1 (O293):
+  // The quarantine job is advisory (it never blocks), so its lines are no evidence either way, and
   // a run still going only for it is complete here once its `tests` job and every other job have finished.
   const advisory = (j) => / \(quarantine\)$/.test(j.name);
   const runs = page(`repos/${repo}/actions/runs?head_sha=${commit}&per_page=100`, 'workflow_runs').filter((r) => r.event !== 'workflow_dispatch');
@@ -98,7 +119,7 @@ async function main() {
     const log = gh(`repos/${repo}/actions/jobs/${j.id}/logs`);
     if (!log.trim()) refuse(`item ${item}: the log of CI job "${j.name}" is empty`);
     seen.push(...results(log).map((s) => ({ ...s, job: j.id })));
-    // #574 pipeline re-read #2, #580 r1 (O293): quick says whether the heavy jobs were due. A draft's run (or one read
+    // quick says whether the heavy jobs were due. A draft's run (or one read
     // before marking it ready started the full run) skipped them while due, so it is no evidence for them.
     if (j.name === 'quick') {
       const heavy = /heavy jobs: (true|false)/.exec(log)?.[1];
@@ -106,7 +127,7 @@ async function main() {
       if (heavy === 'true') due.push(r);
     }
   }
-  // #580 r2: one run must carry the whole heavy result: both platforms ran and passed, and its `tests` job passed.
+  // One run must carry the whole heavy result: both platforms ran and passed, and its `tests` job passed.
   const heavyRan = (r) => {
     const jobs = blocking(r), heavy = jobs.filter((j) => /^(linux|windows) \(/.test(j.name));
     return ['linux', 'windows'].every((p) => heavy.some((j) => j.name.startsWith(p + ' ('))) && heavy.every((j) => j.conclusion === 'success')
@@ -114,19 +135,22 @@ async function main() {
   };
   if (due.length && !due.some(heavyRan)) refuse(`item ${item}: the heavy jobs were due on ${commit.slice(0, 8)} and no run passed them (a draft's run skips them); mark the PR ready (gh pr ready) and wait for the full run`);
   if (!seen.some((s) => s.ok)) refuse(`item ${item}: the CI logs on ${commit.slice(0, 8)} have no P9_PASS lines (the per-test file evidence test/file-limit.mjs writes)`);
+  const retried = [], failures = unexplained(seen);
   for (const t of tests) {
     const name = t.file + '::' + t.title;
-    // ponytail: a ✖ line has no file, so a failure of the same title in any file refuses; the safe side.
-    const hits = seen.filter((s) => s.title.includes(t.title)), ok = hits.filter((s) => s.ok && s.file === t.file), bad = hits.filter((s) => !s.ok);
+    // ponytail: a failure of a matching title in any file refuses, as a ✖ line has no file; the safe side.
+    const hits = seen.filter((s) => s.title.includes(t.title)), ok = hits.filter((s) => s.ok && s.file === t.file);
+    const flakes = hits.filter((s) => s.flake && s.file === t.file), bad = failures.filter((s) => s.title.includes(t.title));
     if (bad.length) refuse(`item ${item}: ${name} failed in CI (${bad.length} ✖ line${bad.length > 1 ? 's' : ''})`);
     if (!ok.length) refuse(`item ${item}: ${name} has no passed line in CI on ${commit.slice(0, 8)}`);
-    // #574 r4-r5: one name must pick one test: one title across all jobs, and one line per job. The same test in two runs
+    // One name must pick one test: one title across all jobs, and one line per job. The same test in two runs
     // (a reopened PR) or on two platforms is still one test.
     const titles = new Set(ok.map((s) => s.title));
     if (titles.size > 1) refuse(`item ${item}: ${name} matches ${titles.size} passed tests; name it so it matches exactly one`);
     const most = Math.max(...Object.values(Object.groupBy(ok, (s) => s.job)).map((l) => l.length));
     if (most > 1) refuse(`item ${item}: ${name} matches ${most} passed lines in one CI job; name it so it matches exactly one`);
+    if (flakes.length) retried.push(name);
   }
-  console.log(`green: item ${item}, ${tests.length} named test${tests.length > 1 ? 's' : ''} passed in CI on ${commit.slice(0, 8)}`);
+  console.log(`green: item ${item}, ${tests.length} named test${tests.length > 1 ? 's' : ''} passed in CI on ${commit.slice(0, 8)}${retried.length ? '; passed on retry (P9_FLAKE): ' + retried.join(', ') : ''}`);
 }
 if (import.meta.url === 'file://' + process.argv[1] || process.argv[1]?.endsWith('green-check.mjs')) await main();
