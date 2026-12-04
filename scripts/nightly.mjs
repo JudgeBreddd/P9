@@ -1,0 +1,194 @@
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import pkg from '../package.json' with { type: 'json' };
+import { SUFFIX, MAX_N } from './candidate-version.mjs';
+
+// The scheduled nightly (nightly.yaml) decides here, from what gh and git report, whether to cut and which version.
+// It reads nothing itself: the workflow passes every fact in, so the decision is a pure function the tests can drive.
+
+const betaN = (core, name) => {
+  const m = new RegExp('^v' + core.replaceAll('.', '\\.') + `-beta\\.(${SUFFIX})$`).exec(name);
+  return m ? Number(m[1]) : null;
+};
+
+// `git ls-remote --tags` text -> Map tag -> commit; an annotated tag's peeled line (^{}) wins over the tag object.
+export function parseTags(text) {
+  const tags = new Map();
+  for (const line of text.split('\n')) {
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (!ref?.startsWith('refs/tags/')) continue;
+    const name = ref.slice(10).replace(/\^\{\}$/, '');
+    if (ref.endsWith('^{}') || !tags.has(name)) tags.set(name, sha);
+  }
+  return tags;
+}
+
+// A push that changes only Markdown starts no Tests run (test.yaml's paths: everything but **.md, except these).
+const testedMarkdown = /^(README\.md|LICENSES\.md|docs\/guide\.md|third-party\/.*)$/;
+export const docsOnly = files => files.length > 0 && files.every(f => f.endsWith('.md') && !testedMarkdown.test(f));
+
+// One look at head's Tests push runs: 'done' when there is a finished run, or none will come; else 'wait'.
+export const testsPoll = (tests, docs) => tests?.status === 'completed' || (!tests && docs) ? 'done' : 'wait';
+
+// The newest published nightly of this version's x.y.z, or null.
+export function lastNightly(version, released) {
+  const core = version.replace(/-.*$/, '');
+  return released.map(name => [betaN(core, name), name]).filter(([n]) => n).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
+}
+
+// A release tag as [major, minor, patch, n], a stable release's n above all its betas; or null. The newest published.
+const releaseKey = name => {
+  const m = new RegExp(`^v(\\d+)\\.(\\d+)\\.(\\d+)(?:-beta\\.(${SUFFIX}))?$`).exec(name);
+  return m ? [...m.slice(1, 4).map(Number), m[4] ? Number(m[4]) : Infinity] : null;
+};
+const later = (a, b) => { const i = a.findIndex((x, j) => x !== b[j]); return i >= 0 && a[i] > b[i]; };
+export const newestRelease = released => released.filter(releaseKey).reduce((a, b) => (!a || later(releaseKey(b), releaseKey(a)) ? b : a), null);
+
+// Right before a draft goes public, from live answers: a rerun of failed jobs keeps the gate's old ones, so an older
+// build could otherwise go out after a newer nightly. tag/head: this build. released: published tag names now.
+// A stable release outranks every beta of its x.y.z and below. compare: head against the newest of them; onMain: head against main now. Returns the refusal, or null to publish.
+export function publishCheck({ tag, head, released, compare = null, onMain = null }) {
+  if (!['ahead', 'identical'].includes(onMain)) return `${head} is ${onMain ?? 'not compared'} against main, so it is no longer main's code`;
+  const newest = newestRelease(released);
+  if (!newest) return null;
+  if (newest === tag) return `${tag} is already published`;
+  if (later(releaseKey(newest), releaseKey(tag))) return `${newest}, newer than ${tag}, is already published`;
+  if (compare !== 'ahead') return `${tag}'s commit ${head} is ${compare ?? 'not compared'} against ${newest}, not ahead of it`;
+  return null;
+}
+
+// head: main's head. tests: its Tests push run ({ headSha, status, conclusion }) after the wait, or null. docs: head
+// changed only Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
+// ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
+// ('ahead', 'behind', 'identical', 'diverged'). Returns { version, tag, last } to cut, or { stop } with the reason.
+export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null }) {
+  const core = version.replace(/-.*$/, '');
+  if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
+  if (!tests) {
+    return { stop: docs ? `main's head ${head} changed only Markdown, which runs no Tests: the next code merge cuts`
+      : `no Tests push run for main's head ${head} appeared within the hour` };
+  }
+  if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
+  if (tests.status && tests.status !== 'completed') return { stop: `Tests on main's head ${head} is still ${tests.status} after an hour` };
+  if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
+  if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
+  const last = lastNightly(version, released);
+  if (last && tags.get(last) === head) return { stop: `main is unchanged since ${last} (${head})` };
+  // A nightly never carries older code than the one before it under a higher number.
+  if (last && compare !== 'ahead') return { stop: `main's head ${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it` };
+  const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);
+  const n = Math.max(0, betaN(core, 'v' + version) ?? 0, ...all) + 1;
+  if (n > MAX_N) return { stop: `the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version` };
+  return { version: `${core}-beta.${n}`, tag: `v${core}-beta.${n}`, last };
+}
+
+// Every file a nightly's draft must hold before it is published.
+export const draftFiles = version => [
+  ...['x64', 'arm64'].flatMap(arch => [`p9-event-horizon-${version}-windows-${arch}.exe`, `p9-event-horizon-${version}-windows-${arch}.exe.blockmap`]),
+  `p9-event-horizon-${version}-linux-x86_64.AppImage`, 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest.yml', 'latest-linux.yml',
+];
+
+// The draft as an installed app would take it: every file there, both feeds naming this version and only attached
+// files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line its sha256.
+// assets: [{ name, size }]. files: { name: text } for the two feeds and three SHA256SUMS files. hashes: { installer:
+// { sha256 (hex), sha512 (base64) } } of the downloaded installers. Returns the problems.
+export function checkDraft(version, assets, files, hashes) {
+  const problems = [], byName = new Map(assets.map(a => [a.name, a]));
+  for (const name of draftFiles(version)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
+  const feeds = {
+    'latest.yml': ['x64', 'arm64'].map(arch => `p9-event-horizon-${version}-windows-${arch}.exe`),
+    'latest-linux.yml': [`p9-event-horizon-${version}-linux-x86_64.AppImage`],
+  };
+  const sha512 = (feed, name, given) => {
+    if (given !== hashes[name]?.sha512) problems.push(`${feed}'s sha512 for ${name} is ${given ?? 'missing'}, not the file's ${hashes[name]?.sha512 ?? '(not downloaded)'}`);
+  };
+  for (const [feed, want] of Object.entries(feeds)) {
+    const text = files[feed] ?? '', urls = [];
+    if (!new RegExp(`^version: ${version.replaceAll('.', '\\.')}$`, 'm').test(text)) problems.push(`${feed} does not say version: ${version}`);
+    for (const [, url, block] of text.matchAll(/^ *- url: (\S+)\n((?: {4,}\S.*(?:\n|$))*)/gm)) {
+      const size = /^ +size: (\d+)$/m.exec(block)?.[1];
+      urls.push(url);
+      if (!byName.has(url)) problems.push(`${feed} names ${url}, which is not on the draft`);
+      else if (byName.get(url).size !== Number(size)) problems.push(`${feed} gives ${url} ${size ?? 'no'} bytes; the draft's has ${byName.get(url).size}`);
+      sha512(feed, url, /^ +sha512: (\S+)$/m.exec(block)?.[1]);
+    }
+    if (urls.sort().join() !== [...want].sort().join()) problems.push(`${feed} lists ${urls.join(', ') || 'no files'}, not ${want.join(', ')}`);
+    const target = /^path: (\S+)$/m.exec(text)?.[1];
+    if (!want.includes(target)) problems.push(`${feed}'s path is ${target ?? 'missing'}`);
+    else sha512(feed, target, /^sha512: (\S+)$/m.exec(text)?.[1]);
+  }
+  const sums = { 'SHA256SUMS-x64': feeds['latest.yml'][0], 'SHA256SUMS-arm64': feeds['latest.yml'][1], 'SHA256SUMS-linux-x64': feeds['latest-linux.yml'][0] };
+  for (const [file, installer] of Object.entries(sums)) {
+    const line = (files[file] ?? '').split('\n').map(l => l.trim().split(/\s+\*?/)).find(([, name]) => name === installer);
+    if (!line) problems.push(`${file} does not list ${installer}`);
+    else if (line[0] !== hashes[installer]?.sha256) problems.push(`${file}'s ${installer} is not the file on the draft (${hashes[installer]?.sha256 ?? 'not downloaded'})`);
+  }
+  return problems;
+}
+
+// The lines a nightly brings: each line of the coming list that the last nightly's list did not have, in order.
+export function nightlyNotes(before, now) {
+  const had = new Set(before);
+  return now.filter(line => !had.has(line));
+}
+
+// whats-new.mjs as one nightly build carries it: its own version, so the popup shows its lines.
+export function whatsNewSource(version, changes) {
+  return `// Written by the nightly for this build only (scripts/nightly.mjs); the repo's copy lists what is coming.\n`
+    + `export const WHATS_NEW = ${JSON.stringify({ version, changes }, null, 2)};\n`;
+}
+
+// The release body: the lines as a list (the app's update popup reads the list items), then where it came from.
+export function releaseBody(changes, head) {
+  return (changes.length ? changes.map(line => '- ' + line).join('\n') : 'No new lines in the update list.') + `\n\nBuilt from ${head} by the nightly.\n`;
+}
+
+const listOf = async file => file ? (await import(pathToFileURL(file).href)).WHATS_NEW.changes : [];
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'last') {
+    // last <releases json, [{ tagName, isDraft }]>: the newest published nightly's tag, or nothing.
+    console.log(lastNightly(pkg.version, JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
+  } else if (command === 'docs-only') {
+    // docs-only <changed files, one a line>: true or false.
+    console.log(docsOnly(args[0].split('\n').filter(Boolean)));
+  } else if (command === 'poll') {
+    // poll <tests json> <docs-only>: done or wait.
+    console.log(testsPoll(JSON.parse(args[0])[0] ?? null, args[1] === 'true'));
+  } else if (command === 'next') {
+    // next <head> <tests json> <docs-only> <ls-remote text> <releases json> <compare status or ''>: GITHUB_OUTPUT lines.
+    const [head, tests, docs, lsRemote, releases, compare] = args;
+    const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
+    const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
+      released: names(false), drafts: names(true), compare: compare || null });
+    console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
+  } else if (command === 'newest') {
+    // newest <releases json>: the newest published release's tag (stable or nightly, any x.y.z), or nothing.
+    console.log(newestRelease(JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
+  } else if (command === 'publish-check') {
+    // publish-check <tag> <head> <releases json> <compare to newest, or ''> <compare to main>: the refusal, exit 1; or nothing.
+    const [tag, head, releases, compare, onMain] = args;
+    const refusal = publishCheck({ tag, head, released: JSON.parse(releases).filter(r => !r.isDraft).map(r => r.tagName), compare: compare || null, onMain: onMain || null });
+    if (refusal) { console.log(refusal); process.exitCode = 1; }
+  } else if (command === 'check-draft') {
+    // check-draft <version> <assets json> <sha256sum out> <sha512sum out> <latest.yml> <latest-linux.yml> <SHA256SUMS-x64>
+    // <-arm64> <-linux-x64>: the sums of the downloaded installers, then the files' text.
+    const [version, assets, sums256, sums512, ...texts] = args, hashes = {};
+    const sums = text => text.split('\n').map(l => /^([0-9a-f]+) [ *](.+)$/.exec(l.trim())).filter(Boolean);
+    for (const [, hex, name] of sums(sums256)) (hashes[name] ??= {}).sha256 = hex;
+    for (const [, hex, name] of sums(sums512)) (hashes[name] ??= {}).sha512 = Buffer.from(hex, 'hex').toString('base64');
+    const names = ['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'];
+    const problems = checkDraft(version, JSON.parse(assets), Object.fromEntries(names.map((name, i) => [name, texts[i] ?? ''])), hashes);
+    for (const problem of problems) console.log(`::error::${problem}`);
+    if (problems.length) process.exitCode = 1;
+  } else if (command === 'notes') {
+    // notes <last nightly's whats-new.mjs, or ''> <the coming whats-new.mjs>: the JSON list.
+    console.log(JSON.stringify(nightlyNotes(await listOf(args[0]), await listOf(args[1]))));
+  } else if (command === 'whats-new') {
+    console.log(whatsNewSource(args[0], JSON.parse(args[1])));
+  } else if (command === 'body') {
+    console.log(releaseBody(JSON.parse(args[0]), args[1]));
+  } else {
+    throw new Error('usage: nightly.mjs last|newest|docs-only|poll|next|notes|whats-new|body|check-draft|publish-check ...');
+  }
+}

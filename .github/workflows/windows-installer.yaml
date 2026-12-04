@@ -13,6 +13,9 @@
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
 # A candidate (Run workflow with a version, e.g. 0.1.5-rc.1, and no tag): the check build with that version, set here for
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
+# A nightly (nightly.yaml calls this): its tag, its <x.y.z>-beta.<n> version and the update list for its what's-new. A tag
+# built by hand or by a tag push must be the source's own version (scripts/candidate-version.mjs), so a nightly's tag is
+# never rebuilt with other feeds. A nightly uploads only to its draft: each upload first checks it is still one.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
@@ -33,6 +36,19 @@ on:
         description: rollback runs only the x64 build and the steps the rollback check needs (no arm64, no AppImage); appimage runs only the AppImage job (no Windows). Leave the tag empty
         required: false
         default: ''
+  # The nightly (nightly.yaml) builds its own tag with its beta version and the update list it brings.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      notes:
+        description: The update list this build's what's-new carries, a JSON array of lines
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -75,30 +91,36 @@ jobs:
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
       - name: Candidate version
-        if: inputs.version != ''
+        if: inputs.version != '' || env.TAG != ''
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          test -z "$TAG" || { echo "::error::A candidate attaches nothing to a release: leave the tag empty"; exit 1; }
-          version=$(node scripts/candidate-version.mjs "$VERSION")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG" "$NOTES")
           npm pkg set "version=$version"
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
       - run: pnpm package:win
       - name: Attach to the release
         if: env.TAG != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
         run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
           cat dist/windows/SHA256SUMS-$P9_ARCH
           gh release upload "$TAG" dist/windows/*-$P9_ARCH.exe dist/windows/*-$P9_ARCH.exe.blockmap dist/windows/SHA256SUMS-$P9_ARCH --clobber
-      # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last.
+      # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
           name: feed-windows-${{ matrix.arch }}
           path: dist/windows/latest.yml
-          retention-days: 1
+          retention-days: 30
       - name: Show the check build
         if: env.TAG == '' && inputs.only != 'rollback'
         shell: bash
@@ -986,13 +1008,17 @@ jobs:
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
       - name: Candidate version
-        if: inputs.version != ''
+        if: inputs.version != '' || env.TAG != ''
         env:
           VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          test -z "$TAG" || { echo "::error::A candidate attaches nothing to a release: leave the tag empty"; exit 1; }
-          version=$(node scripts/candidate-version.mjs "$VERSION")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG" "$NOTES")
           npm pkg set "version=$version"
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
       - run: pnpm package:linux
       # What the AppImage holds, unpacked without FUSE: the feed, the daemon's own Linux node, the bundled daemon.
       - name: Check the AppImage
@@ -1054,13 +1080,16 @@ jobs:
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
+          gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
           name: feed-linux-x64
           path: dist/linux/latest-linux.yml
-          retention-days: 1
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         if: env.TAG == ''
         with:
@@ -1093,7 +1122,9 @@ jobs:
       - name: Attach the update feeds
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
         run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
           mkdir -p out
           node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           cp feed/feed-linux-x64/latest-linux.yml out/

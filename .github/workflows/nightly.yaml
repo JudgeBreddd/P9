@@ -1,0 +1,242 @@
+# The nightly cuts itself with no version PR, at 04:00 and 15:00 US Central, and by hand (Actions -> Nightly -> Run
+# workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
+# run is green (waited on up to an hour) and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
+# Installers run), then every installer built with that version and attached, the merged feeds, a check that every
+# file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly),
+# and a check that the update feeds answer with the new version. A failure before
+# publish leaves the draft unpublished; its tag keeps the number, so the next run takes the next one. Deploying to a server
+# stays by hand.
+name: Nightly
+
+on:
+  # GitHub's own Chicago time: daylight saving needs no edit, and a run the queue delays still cuts. Clear of the Tests
+  # schedule at 10:17 UTC.
+  schedule:
+    - cron: '0 4,15 * * *'
+      timezone: America/Chicago
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One nightly at a time: a second run waits, then stops on "main is unchanged".
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    outputs:
+      go: ${{ steps.next.outputs.go }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      head: ${{ steps.head.outputs.sha }}
+      notes: ${{ steps.notes.outputs.notes }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A run from another branch would run that branch's copy of this file.
+      - name: Main's head
+        id: head
+        run: |
+          test "$GITHUB_REF" = refs/heads/main || { echo "::error::Run the nightly from main, not $GITHUB_REF"; exit 1; }
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.head.outputs.sha }}
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - name: Main is green and ahead of the last nightly; the next version
+        id: next
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          # ponytail: the head commit's files stand for its push's (merges to main are squashed, one commit a push).
+          files=$(git diff --name-only HEAD^ HEAD)
+          docs=$(node scripts/nightly.mjs docs-only "$files")
+          # Head's own Tests push run, waited on for up to an hour (one takes about 25 minutes, and can take a while to be
+          # listed); a Markdown-only head never gets one. Each wait is followed by a look, so the last look is at the deadline.
+          for i in $(seq 0 60); do
+            if [ "$i" -gt 0 ]; then sleep 60; fi
+            tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$HEAD_SHA" -L 1 --json headSha,status,conclusion)
+            test "$(node scripts/nightly.mjs poll "$tests" "$docs")" = done && break
+          done
+          tags=$(git ls-remote --tags origin)
+          releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
+          last=$(node scripts/nightly.mjs last "$releases")
+          compare=''
+          if [ -n "$last" ]; then compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$HEAD_SHA" -q .status); fi
+          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" > out.txt
+          cat out.txt
+          cat out.txt >> "$GITHUB_OUTPUT"
+          if grep -q '^go=false' out.txt; then echo "::notice::No nightly: $(sed -n 's/^stop=//p' out.txt)"; fi
+          echo "last=$last" >> "$GITHUB_ENV"
+      - name: The update list since the last nightly
+        id: notes
+        if: steps.next.outputs.go == 'true'
+        run: |
+          before=''
+          if [ -n "$last" ]; then
+            before="$RUNNER_TEMP/before.mjs"
+            gh api "repos/$GITHUB_REPOSITORY/contents/apps/web/src/whats-new.mjs?ref=$last" -H 'Accept: application/vnd.github.raw' > "$before"
+          fi
+          notes=$(node scripts/nightly.mjs notes "$before" apps/web/src/whats-new.mjs)
+          echo "$notes"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      HEAD_SHA: ${{ needs.gate.outputs.head }}
+      NOTES: ${{ needs.gate.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.head }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      # Each step makes its thing only when missing, so a rerun of this job goes on from where it stopped.
+      - name: The draft pre-release
+        run: |
+          # The list (it holds drafts): an API error stops the step instead of reading as "missing" and making a second draft.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .draft")
+          if [ -n "$state" ]; then
+            test "$state" = true || { echo "::error::$TAG is already published; a rerun never touches it"; exit 1; }
+            echo "Draft $TAG is already there"
+          else
+            node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$HEAD_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+          fi
+      # A tag pushed with this run's token starts no other workflow, so the Installers run below is the only build.
+      - name: The tag on main's head
+        run: |
+          if at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q .object.sha 2> /dev/null); then
+            test "$at" = "$HEAD_SHA" || { echo "::error::Tag $TAG is on $at, not $HEAD_SHA"; exit 1; }
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$HEAD_SHA" > /dev/null
+          fi
+
+  installers:
+    needs: [gate, release]
+    uses: ./.github/workflows/windows-installer.yaml
+    with:
+      tag: ${{ needs.gate.outputs.tag }}
+      version: ${{ needs.gate.outputs.version }}
+      notes: ${{ needs.gate.outputs.notes }}
+
+  publish:
+    needs: [gate, installers]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      HEAD_SHA: ${{ needs.gate.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.head }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      # Read only, so it also runs on a retry after this release went public.
+      - name: The draft holds every file, and its feeds name them
+        run: |
+          d="$RUNNER_TEMP/draft"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage'
+          (cd "$d" && sha256sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha256"
+          (cd "$d" && sha512sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha512"
+          # The list, not releases/tags/<tag>: that one answers for published releases only.
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size}]")
+          node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$RUNNER_TEMP/sha256")" "$(cat "$RUNNER_TEMP/sha512")" \
+            "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")"
+      # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
+      # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
+      - name: Publish, unless a newer release went out or main moved past this build
+        run: |
+          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url -q '"\(.isDraft) \(.url)"')
+          if [ "${state%% *}" = false ]; then echo "::notice::$TAG (${state#* }) is already published; only its feeds are checked"; exit 0; fi
+          releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
+          newest=$(node scripts/nightly.mjs newest "$releases")
+          compare=''
+          if [ -n "$newest" ]; then compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$newest...$HEAD_SHA" -q .status); fi
+          on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" -q .status)
+          if ! refusal=$(node scripts/nightly.mjs publish-check "$TAG" "$HEAD_SHA" "$releases" "$compare" "$on_main"); then
+            echo "::error::Draft $TAG (${state#* }) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
+            exit 1
+          fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
+      # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
+      # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
+      # for one URL at worst). All three share the job's 25 min limit.
+      - name: The update feeds answer with the new version
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          newest() { grep -m1 -o 'releases/tag/[^"]*'; }
+          feed_version() { sed -n 's/^version: //p'; }
+          # The whole body first, so a dropped or stalled transfer is a miss, not a partial answer.
+          answers() {
+            for i in $(seq 20); do
+              body=$(curl -fsSL --max-time 30 "$1") && test "$("$2" <<< "$body")" = "$3" && return 0
+              sleep 15
+            done
+            echo "::error::$1 does not answer with $3"; return 1
+          }
+          # The newest published release now: this one, unless a newer one went out before a retry.
+          latest=$(node scripts/nightly.mjs newest "$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)")
+          answers "$base.atom" newest "releases/tag/$latest"
+          answers "$base/download/$TAG/latest.yml" feed_version "$VERSION"
+          answers "$base/download/$TAG/latest-linux.yml" feed_version "$VERSION"
+          started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
+          echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
+
+  # Prints each job's result and the release state it read (or that it could not read it). A number is held by its tag (the allocator reads tags and drafts), so a draft
+  # left without one gets its tag here, and only the draft is ever offered for deleting.
+  failed:
+    needs: [gate, release, installers, publish]
+    if: failure()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      HEAD_SHA: ${{ needs.gate.outputs.head }}
+      RESULTS: "gate ${{ needs.gate.result }}, release ${{ needs.release.result }}, installers ${{ needs.installers.result }}, publish ${{ needs.publish.result }}"
+    steps:
+      - run: |
+          if [ -z "$TAG" ]; then
+            left='No version was taken'
+          # The list holds drafts; a failed lookup is reported as such, never as "no release".
+          elif ! state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | \"\(.draft) \(.html_url)\""); then
+            left="Release $TAG's state could not be read; look before deleting anything, and keep tag $TAG if it exists"
+          else
+            case "$state" in
+              '') left="No release $TAG exists" ;;
+              false*) left="Release $TAG (${state#false }) is public" ;;
+              *)
+                if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1 \
+                    || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$HEAD_SHA" > /dev/null 2>&1; then
+                  left="Draft $TAG (${state#true }) stays unpublished and may be deleted by hand; keep tag $TAG, which holds the number"
+                else
+                  left="Draft $TAG (${state#true }) stays unpublished; keep it, since its tag could not be made and it alone holds the number"
+                fi
+                ;;
+            esac
+          fi
+          echo "::error::Nightly ${TAG:-(no version)} failed: $RESULTS. $left. The next run takes the next number."
+          exit 1

@@ -1,0 +1,319 @@
+// The scheduled nightly's decisions: whether to cut, which version, and which update lines it carries.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { nextNightly, parseTags, nightlyNotes, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
+import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
+import { pathToFileURL } from 'node:url';
+import { root } from './helpers.mjs';
+
+const head = 'a'.repeat(40), old = 'b'.repeat(40), green = { headSha: head, conclusion: 'success' };
+const lsRemote = [
+  `${'1'.repeat(40)}\trefs/tags/v0.1.9-beta.21`, `${old}\trefs/tags/v0.1.9-beta.21^{}`,
+  `${'2'.repeat(40)}\trefs/tags/v0.1.9-beta.22`, `${head}\trefs/tags/v0.1.9-beta.22^{}`,
+  `${'3'.repeat(40)}\trefs/tags/v0.1.9-beta.9`, `${'4'.repeat(40)}\trefs/tags/v0.1.8`, `${'5'.repeat(40)}\trefs/tags/v0.1.9-beta.x`,
+].join('\n');
+const tags = parseTags(lsRemote);
+const run = promisify(execFile);
+
+test('next version is the highest beta tag plus one, drafts included', () => {
+  assert.equal(tags.get('v0.1.9-beta.22'), head, 'an annotated tag resolves to its commit');
+  // beta.22 is a draft from a failed run (not released): its number is skipped, and main is not "unchanged" against it.
+  assert.deepEqual(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: ['v0.1.9-beta.21', 'v0.1.8'], compare: 'ahead' }),
+    { version: '0.1.9-beta.23', tag: 'v0.1.9-beta.23', last: 'v0.1.9-beta.21' });
+  // Never below package.json's own number, and the first nightly of a version starts at 1.
+  // A draft whose tag step failed has no tag yet: its number is still taken.
+  assert.equal(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: [], drafts: ['v0.1.9-beta.23'] }).version, '0.1.9-beta.24');
+  assert.equal(nextNightly({ version: '0.1.9-beta.30', head, tests: green, tags, released: [] }).version, '0.1.9-beta.31');
+  assert.deepEqual(nextNightly({ version: '0.2.0', head, tests: green, tags, released: ['v0.1.9-beta.22'] }),
+    { version: '0.2.0-beta.1', tag: 'v0.2.0-beta.1', last: null });
+});
+
+test('refuses when main is red, its head is untested or still testing, or main is unchanged since the last nightly', () => {
+  const at = (tests, docs = false) => nextNightly({ version: '0.1.9-beta.22', head, tests, docs, tags, released: ['v0.1.9-beta.21'], compare: 'ahead' });
+  assert.match(at({ headSha: head, conclusion: 'failure' }).stop, /not green: Tests failure/);
+  assert.match(at({ headSha: head, conclusion: 'cancelled' }).stop, /not green/);
+  assert.match(at({ headSha: head, status: 'in_progress', conclusion: '' }).stop, /still in_progress after an hour/);
+  assert.match(at(null).stop, /no Tests push run for main's head .* appeared within the hour/);
+  assert.match(at(null, true).stop, /changed only Markdown, which runs no Tests/);
+  assert.throws(() => at({ headSha: old, conclusion: 'success' }), /not for main's head/);
+  assert.match(nextNightly({ version: '0.1.9-beta.22', head, tests: green, tags, released: ['v0.1.9-beta.21', 'v0.1.9-beta.22'] }).stop,
+    /unchanged since v0\.1\.9-beta\.22/);
+  assert.throws(() => nextNightly({ version: '0.1.9-beta.22', head: 'main', tests: green, tags, released: [] }), /bad-input/);
+});
+
+test('the notes are the lines added since the last nightly; the build carries them under its own version', async () => {
+  assert.deepEqual(nightlyNotes(['a', 'b'], ['a', 'b', 'c', 'b2']), ['c', 'b2']);
+  assert.deepEqual(nightlyNotes([], ['a']), ['a']);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-nightly-'));
+  try {
+    const file = path.join(dir, 'whats-new.mjs');
+    await writeFile(file, whatsNewSource('0.1.9-beta.23', ['Say "hi" `now` $HOME']));
+    const { WHATS_NEW } = await import(pathToFileURL(file).href);
+    assert.deepEqual(WHATS_NEW, { version: '0.1.9-beta.23', changes: ['Say "hi" `now` $HOME'] });
+    // The command line the workflows run, end to end.
+    const before = path.join(dir, 'before.mjs');
+    await writeFile(before, whatsNewSource('0.1.9-beta.22', ['Say "hi" `now` $HOME']));
+    const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
+    const { WHATS_NEW: coming } = await import(pathToFileURL(path.join(root, 'apps/web/src/whats-new.mjs')).href);
+    assert.deepEqual(JSON.parse(stdout), coming.changes);
+    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, '[{"tagName":"v0.1.9-beta.22","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]', 'identical'], { cwd: root });
+    assert.match(next.stdout, /^go=false\nstop=main is unchanged/);
+    const releases = '[{"tagName":"v0.1.9-beta.21","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]';
+    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead'], { cwd: root });
+    assert.equal(fresh.stdout, 'go=true\nversion=0.1.9-beta.41\ntag=v0.1.9-beta.41\nlast=v0.1.9-beta.21\n');
+    assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'last', releases], { cwd: root })).stdout, 'v0.1.9-beta.21\n');
+    assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'poll', '[]', 'false'], { cwd: root })).stdout, 'wait\n');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+  // The popup reads the release body's list items.
+  assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
+});
+
+test('a build version is a candidate with no tag, a nightly beta with its own tag, or the source\'s own for its tag', () => {
+  assert.equal(candidateVersion('0.1.9-beta.22', '0.1.9-beta.23', 'v0.1.9-beta.23', true), '0.1.9-beta.23');
+  assert.equal(candidateVersion('0.1.9', '0.1.9-beta.1', 'v0.1.9-beta.1', true), '0.1.9-beta.1');
+  assert.throws(() => candidateVersion('0.1.9-beta.22', '0.1.9-beta.23', '', true), /nightly-needs-its-tag/);
+  assert.throws(() => candidateVersion('0.1.9-beta.22', '0.1.9-beta.23', 'v0.1.9-beta.24', true), /nightly-needs-its-tag/);
+  assert.throws(() => candidateVersion('0.1.5', '0.1.5-rc.1', 'v0.1.5-rc.1'), /candidate-attaches-nothing/);
+  // By hand, a beta with its tag takes no nightly path: it would build without the nightly's update list.
+  assert.throws(() => candidateVersion('0.1.9-beta.22', '0.1.9-beta.23', 'v0.1.9-beta.23'), /not-a-candidate/);
+  for (const wanted of ['0.1.8-beta.1', '0.1.9-beta.0', '0.1.9-beta.01', '0.1.9-beta.1 ', 'v0.1.9-beta.1', '0.1.9-beta.10000']) {
+    assert.throws(() => candidateVersion('0.1.9-beta.22', wanted, 'v' + wanted, true), /not-a-candidate/, JSON.stringify(wanted));
+  }
+  // A tag with no version builds the source's own version, and only for that version's tag: a nightly's tag (whose
+  // source says an older beta) rebuilt by hand or by a tag push is refused before anything is uploaded.
+  assert.equal(buildVersion('0.1.9', '', 'v0.1.9'), '0.1.9');
+  assert.equal(buildVersion('0.1.9-beta.22', '', ''), '0.1.9-beta.22');
+  assert.throws(() => buildVersion('0.1.9-beta.22', '', 'v0.1.9-beta.23'), /tag-is-not-this-source/);
+  assert.throws(() => buildVersion('0.1.9-beta.22', '', 'v0.1.9-beta.23', true), /nightly-needs-its-version/);
+});
+
+test('one bound on the beta number: the last one the allocator gives, the installer takes; past it, the nightly stops', () => {
+  const at = n => parseTags(`${old}\trefs/tags/v0.1.9-beta.${n}`);
+  const cut = nextNightly({ version: '0.1.9', head, tests: green, tags: at(9998), released: [] });
+  assert.equal(cut.version, '0.1.9-beta.9999');
+  assert.equal(candidateVersion('0.1.9', cut.version, cut.tag, true), cut.version);
+  assert.equal(nextNightly({ version: '0.1.9', head, tests: green, tags: at(9999), released: [] }).stop, 'the 0.1.9-beta numbers are used up (9999): raise package.json\'s version');
+});
+
+test('a failed run\'s number stays taken after its draft is deleted, since its tag stays', () => {
+  // beta.23 failed: its draft deleted by hand as the failure line allows, its tag kept as it asks.
+  const kept = parseTags(`${lsRemote}\n${'6'.repeat(40)}\trefs/tags/v0.1.9-beta.23`);
+  assert.equal(nextNightly({ version: '0.1.9-beta.20', head: old, tests: { ...green, headSha: old }, tags: kept, released: ['v0.1.9-beta.22'], compare: 'ahead' }).version, '0.1.9-beta.24');
+});
+
+test('never ships a commit that is not ahead of the last nightly', () => {
+  for (const compare of ['behind', 'diverged', null]) {
+    const answer = nextNightly({ version: '0.1.9-beta.22', head: old, tests: { ...green, headSha: old }, tags, released: ['v0.1.9-beta.22'], compare });
+    assert.match(answer.stop, /not ahead of it/, String(compare));
+  }
+});
+
+test('waits for head\'s Tests run until it finishes or, for a Markdown-only head, at once', () => {
+  assert.equal(docsOnly(['OPEN-ITEMS.md', 'docs/a.md']), true);
+  for (const files of [['README.md'], ['docs/guide.md'], ['third-party/x.md'], ['a.md', 'scripts/x.mjs'], []]) assert.equal(docsOnly(files), false, files.join());
+  // A code merge: not listed yet, then running, then finished.
+  assert.deepEqual([[], [{ ...green, status: 'in_progress' }], [{ ...green, status: 'completed' }]].map(list => testsPoll(list[0] ?? null, false)), ['wait', 'wait', 'done']);
+  assert.equal(testsPoll(null, true), 'done');
+  assert.equal(testsPoll({ ...green, status: 'queued' }, true), 'wait');
+});
+
+test('the wait ends on a look at the deadline: a run that finishes during the last wait is seen', async () => {
+  // The workflow's own loop, run with a gh whose Tests run is listed finished only on the 61st look and a sleep that counts.
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const loop = /^ *for i in \$\(seq 0 60\); do\n[\s\S]*?^ *done$/m.exec(yaml)[0];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-wait-'));
+  try {
+    const done = JSON.stringify([{ ...green, status: 'completed' }]);
+    await writeFile(path.join(dir, 'gh'), `#!/bin/sh\necho x >> "${dir}/looks"\n[ "$(wc -l < "${dir}/looks")" -ge 61 ] && echo '${done}' || echo '[]'\n`);
+    await writeFile(path.join(dir, 'sleep'), `#!/bin/sh\necho x >> "${dir}/sleeps"\n`);
+    await chmod(path.join(dir, 'gh'), 0o755); await chmod(path.join(dir, 'sleep'), 0o755);
+    const { stdout } = await run('bash', ['-ec', `docs=false\n${loop}\necho "$tests"`], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r' } });
+    assert.equal(stdout.trim(), done);
+    const count = async name => (await readFile(path.join(dir, name), 'utf8')).split('\n').filter(Boolean).length;
+    assert.deepEqual([await count('looks'), await count('sleeps')], [61, 60], 'an hour of waits, each followed by a look');
+    assert.equal(nextNightly({ head, tests: JSON.parse(stdout)[0], tags, released: ['v0.1.9-beta.21'], compare: 'ahead' }).version, '0.1.9-beta.23');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('publishes only while this build is still the newest code: a rerun after a newer nightly went out is refused', async () => {
+  const at = { tag: 'v0.1.9-beta.23', head, onMain: 'ahead' };
+  assert.equal(newestRelease(['v0.1.9-beta.22', 'v0.1.10-beta.1', 'v0.1.9-beta.30', 'v0.1.8', 'v0.1.9-beta.x']), 'v0.1.10-beta.1');
+  // A stable release outranks every beta of its x.y.z and below, and the next x.y.z's betas outrank it.
+  assert.equal(newestRelease(['v0.1.9-beta.22', 'v0.1.9', 'v0.1.9-beta.30']), 'v0.1.9');
+  assert.equal(newestRelease(['v0.1.9', 'v0.1.10-beta.1']), 'v0.1.10-beta.1');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.9'], compare: 'behind' }), 'v0.1.9, newer than v0.1.9-beta.23, is already published');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.8'], compare: 'ahead', tag: 'v0.1.8-beta.40' }), 'v0.1.8, newer than v0.1.8-beta.40, is already published');
+  assert.equal(publishCheck({ ...at, tag: 'v0.1.10-beta.1', released: ['v0.1.9-beta.22', 'v0.1.9'], compare: 'ahead' }), null);
+  assert.match(publishCheck({ ...at, tag: 'v0.1.10-beta.1', released: ['v0.1.9'], compare: 'behind' }), /behind against v0\.1\.9, not ahead/);
+  // The gate stops before taking a number once its x.y.z is out as stable.
+  assert.match(nextNightly({ version: '0.1.9', head, tests: green, tags, released: ['v0.1.9-beta.22', 'v0.1.9'], compare: 'ahead' }).stop, /v0\.1\.9 is out/);
+  // newer published, equal (this one already out), behind, ahead, and nothing published yet.
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.9-beta.24'], compare: 'behind' }), 'v0.1.9-beta.24, newer than v0.1.9-beta.23, is already published');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.10-beta.1'], compare: 'diverged' }), 'v0.1.10-beta.1, newer than v0.1.9-beta.23, is already published');
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.23'], compare: 'identical' }), 'v0.1.9-beta.23 is already published');
+  for (const compare of ['behind', 'identical', 'diverged', null]) {
+    assert.match(publishCheck({ ...at, released: ['v0.1.9-beta.22'], compare }), /not ahead of it$/, String(compare));
+  }
+  assert.equal(publishCheck({ ...at, released: ['v0.1.9-beta.22', 'v0.1.8'], compare: 'ahead' }), null);
+  assert.equal(publishCheck({ ...at, released: [] }), null);
+  // Main moved off this commit (rewritten): refused even with nothing published.
+  for (const onMain of ['behind', 'diverged', null]) assert.match(publishCheck({ ...at, onMain, released: [] }), /no longer main's code$/, String(onMain));
+  assert.equal(publishCheck({ ...at, onMain: 'identical', released: [] }), null);
+  // The command line the workflow runs: a refusal exits 1 and prints only the reason.
+  const releases = '[{"tagName":"v0.1.9-beta.24","isDraft":false},{"tagName":"v0.1.9-beta.23","isDraft":true}]';
+  await assert.rejects(run(process.execPath, ['scripts/nightly.mjs', 'publish-check', at.tag, head, releases, 'behind', 'ahead'], { cwd: root }),
+    error => error.code === 1 && error.stdout === 'v0.1.9-beta.24, newer than v0.1.9-beta.23, is already published\n');
+  assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'newest', releases], { cwd: root })).stdout, 'v0.1.9-beta.24\n');
+  const ok = await run(process.execPath, ['scripts/nightly.mjs', 'publish-check', 'v0.1.9-beta.25', head, releases, 'ahead', 'identical'], { cwd: root });
+  assert.equal(ok.stdout, '');
+});
+
+test('publishes only a draft whose feeds name this version and the files on it, with their own sha512 and sha256', async () => {
+  const v = '0.1.9-beta.23', exe = arch => `p9-event-horizon-${v}-windows-${arch}.exe`, app = `p9-event-horizon-${v}-linux-x86_64.AppImage`;
+  const assets = draftFiles(v).map(name => ({ name, size: 100 }));
+  const hex = c => c.repeat(64), b64 = c => Buffer.from(c.repeat(128), 'hex').toString('base64');
+  const hashes = { [exe('x64')]: { sha256: hex('a'), sha512: b64('1') }, [exe('arm64')]: { sha256: hex('b'), sha512: b64('2') }, [app]: { sha256: hex('c'), sha512: b64('3') } };
+  const entry = name => `  - url: ${name}\n    sha512: ${hashes[name].sha512}\n    size: 100\n`;
+  const files = {
+    'latest.yml': `version: ${v}\nfiles:\n${entry(exe('x64'))}${entry(exe('arm64'))}path: ${exe('x64')}\nsha512: ${b64('1')}\nreleaseDate: '2026-12-04T09:00:00.000Z'\n`,
+    'latest-linux.yml': `version: ${v}\nfiles:\n${entry(app)}    blockMapSize: 9\npath: ${app}\nsha512: ${b64('3')}\n`,
+    'SHA256SUMS-x64': `${hex('a')}  ${exe('x64')}\n`, 'SHA256SUMS-arm64': `${hex('b')}  ${exe('arm64')}\n`, 'SHA256SUMS-linux-x64': `${hex('c')}  ${app}\n`,
+  };
+  assert.deepEqual(checkDraft(v, assets, files, hashes), []);
+  const bad = (change, why, h = hashes) => assert.match(checkDraft(v, assets, { ...files, ...change }, h).join('\n'), why);
+  bad({ 'latest.yml': files['latest.yml'].replace(`version: ${v}`, 'version: 0.1.9-beta.22') }, /latest\.yml does not say version/);
+  bad({ 'latest-linux.yml': files['latest-linux.yml'].replaceAll(v, '0.1.9-beta.22') }, /names p9-event-horizon-0\.1\.9-beta\.22-linux.*not on the draft/);
+  bad({ 'latest.yml': files['latest.yml'].replace('size: 100', 'size: 99') }, /gives .*x64\.exe 99 bytes/);
+  bad({ 'latest.yml': files['latest.yml'].replace(entry(exe('arm64')), '') }, /latest\.yml lists .*x64\.exe, not/);
+  bad({ 'SHA256SUMS-x64': `${hex('d')}  ${exe('x64')}\n` }, /SHA256SUMS-x64's .* is not the file on the draft/);
+  bad({ 'SHA256SUMS-arm64': '' }, /SHA256SUMS-arm64 does not list/);
+  // A feed whose sha512 is not the installer's: the app would refuse the download.
+  bad({ 'latest.yml': files['latest.yml'].replace(`sha512: ${b64('2')}`, `sha512: ${b64('9')}`) }, /latest\.yml's sha512 for .*arm64\.exe is /);
+  bad({ 'latest-linux.yml': files['latest-linux.yml'].replace(/^sha512: .*$/m, `sha512: ${b64('9')}`) }, /latest-linux\.yml's sha512 for .*AppImage is /);
+  bad({}, /sha512 for .*x64\.exe is .*not the file's \(not downloaded\)/, { ...hashes, [exe('x64')]: undefined });
+  assert.match(checkDraft(v, assets.filter(a => a.name !== 'latest.yml'), files, hashes).join(), /latest\.yml is not on the draft/);
+  // The command line: sha256sum and sha512sum output (hex) for the downloaded installers.
+  const sums = (key, text) => Object.entries(hashes).map(([name, h]) => `${text(h[key])}  ${name}`).join('\n');
+  const args = ['scripts/nightly.mjs', 'check-draft', v, JSON.stringify(assets), sums('sha256', x => x), sums('sha512', x => Buffer.from(x, 'base64').toString('hex')),
+    ...['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'].map(name => files[name])];
+  assert.equal((await run(process.execPath, args, { cwd: root })).stdout, '');
+  args[6] = args[6].replace(b64('2'), b64('9'));
+  await assert.rejects(run(process.execPath, args, { cwd: root }), error => error.code === 1 && /::error::latest\.yml's sha512 for .*arm64/.test(error.stdout));
+});
+
+// A workflow step's run: | script, by a line it holds; and a gh that answers from env and logs every call.
+const runBlocks = (yaml, needle) => {
+  const lines = yaml.split('\n'), blocks = [];
+  lines.forEach((line, i) => {
+    const indent = /^( *)(?:- )?run: \|$/.exec(line)?.[1].length;
+    if (indent === undefined) return;
+    let j = i + 1;
+    while (j < lines.length && (lines[j].trim() === '' || lines[j].search(/\S/) > indent)) j++;
+    const body = lines.slice(i + 1, j), pad = Math.min(...body.filter(l => l.trim()).map(l => l.search(/\S/)));
+    blocks.push(body.map(l => l.slice(pad)).join('\n'));
+  });
+  return blocks.filter(block => block.includes(needle));
+};
+const fakeGh = async dir => {
+  await writeFile(path.join(dir, 'gh'), `#!/bin/bash
+echo "$*" >> "${dir}/calls"
+case "$*" in
+  "release view"*isDraft,url*) echo "$DRAFT https://example.invalid/$3" ;;
+  "release view"*) echo "$DRAFT" ;;
+  "release list"*) echo "$RELEASES" ;;
+  api*releases?per_page*) [ -z "$API_DOWN" ] || exit 1; echo "$STATE" ;;
+  api*git/ref*) [ -z "$NO_TAG" ] || exit 1 ;;
+  api*...main*) echo "$ON_MAIN" ;;
+  api*compare*) echo "$COMPARE" ;;
+esac
+`);
+  await chmod(path.join(dir, 'gh'), 0o755);
+};
+const calls = async dir => (await readFile(path.join(dir, 'calls'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+
+test('a retry never writes to a published nightly: each upload checks its release is still a draft', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const uploads = runBlocks(yaml, 'gh release upload');
+  assert.equal(uploads.length, 3, 'the Windows, AppImage and feed uploads');
+  for (const block of uploads) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-upload-'));
+    try {
+      await fakeGh(dir);
+      const go = (env) => run('bash', ['-ec', block.split('\n').filter(l => /^if \[ -n "\$NOTES" \]|gh release upload/.test(l)).join('\n')],
+        { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', P9_ARCH: 'x64', ...env } });
+      await assert.rejects(go({ NOTES: '[]', DRAFT: 'false' }), error => /is not a draft/.test(error.stdout), block);
+      await assert.rejects(go({ NOTES: '[]', DRAFT: '' }), /is not a draft/, 'an unreadable release counts as not a draft');
+      assert.ok(!(await calls(dir)).some(call => call.startsWith('release upload')), block);
+      await go({ NOTES: '[]', DRAFT: 'true' });
+      await go({ NOTES: '', DRAFT: 'false' });
+      assert.deepEqual((await calls(dir)).filter(call => call.startsWith('release upload')).length, 2, 'a nightly draft and a tag build upload');
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('publish: an already public release is only checked; a draft goes out only when still the newest code', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const [block] = runBlocks(yaml, 'publish-check');
+  const releases = list => JSON.stringify(list.map(([tagName, isDraft]) => ({ tagName, isDraft })));
+  const go = async env => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-publish-'));
+    try {
+      await fakeGh(dir);
+      const result = await run('bash', ['-ec', block], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
+        .then(r => ({ ...r, code: 0 }), error => error);
+      return { ...result, edits: (await calls(dir)).filter(call => call.startsWith('release edit')) };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  // A retry after the feed check failed: nothing is written, and the job goes on to the feed check.
+  const retry = await go({ DRAFT: 'false', RELEASES: releases([['v0.1.9-beta.23', false]]) });
+  assert.equal(retry.code, 0); assert.deepEqual(retry.edits, []); assert.match(retry.stdout, /already published; only its feeds are checked/);
+  // A rerun after stable v0.1.9 went out: refused, the draft named, nothing written.
+  const late = await go({ DRAFT: 'true', COMPARE: 'behind', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9', false], ['v0.1.9-beta.23', true]]) });
+  assert.equal(late.code, 1); assert.deepEqual(late.edits, []);
+  assert.match(late.stdout, /::error::Draft v0\.1\.9-beta\.23 \(https:\/\/example\.invalid\/v0\.1\.9-beta\.23\) stays unpublished: v0\.1\.9, newer than v0\.1\.9-beta\.23, is already published\. Nothing was deleted\./);
+  const fresh = await go({ DRAFT: 'true', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9-beta.23', true]]) });
+  assert.equal(fresh.code, 0); assert.deepEqual(fresh.edits, ['release edit v0.1.9-beta.23 -R o/r --draft=false']);
+});
+
+test('every file the feed job downloads outlives a rerun: kept as long as GitHub allows one (30 days)', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const steps = yaml.split(/\n\s*- (?=uses:|name:)/);
+  const patterns = steps.filter((s) => s.startsWith('uses: actions/download-artifact')).map((s) => s.match(/pattern: (\S+)/)[1]);
+  assert.deepEqual(patterns, ['feed-*']);
+  const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.]/g, '\\.').replace(/\*/g, '.*')).join('|')})$`);
+  const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
+  assert.equal(uploads.length, 2, 'the Windows feed (per arch) and the Linux feed');
+  for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
+});
+
+test('a failed run reports each job\'s result and the release state it read, never a guess', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const [block] = runBlocks(yaml, 'The next run takes the next number');
+  const go = async env => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-failed-'));
+    try {
+      await fakeGh(dir);
+      const out = await run('bash', ['-ec', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r', RESULTS: 'gate success, release success, installers failure, publish skipped', ...env } })
+        .then(() => assert.fail('the step must fail'), error => error.stdout);
+      return { out, calls: await calls(dir) };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  const results = 'failed: gate success, release success, installers failure, publish skipped. ';
+  const down = await go({ API_DOWN: '1' });
+  assert.match(down.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23's state could not be read; look before deleting anything`));
+  assert.ok(!down.calls.some(call => call.includes('git/refs')), 'no tag is made from a state it could not read');
+  // An installer retry refused on a public release: the results say installers failed, the state says public; no feed blame.
+  const pub = await go({ STATE: 'false https://example.invalid/r' });
+  assert.match(pub.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23 \\(https://example\\.invalid/r\\) is public\\. `));
+  assert.doesNotMatch(pub.out, /feed/);
+  assert.match((await go({ STATE: '' })).out, /No release v0\.1\.9-beta\.23 exists\./);
+  assert.match((await go({ STATE: 'true https://example.invalid/r' })).out, /Draft v0\.1\.9-beta\.23 \(https:\/\/example\.invalid\/r\) stays unpublished and may be deleted by hand; keep tag v0\.1\.9-beta\.23/);
+  const untagged = await go({ STATE: 'true https://example.invalid/r', NO_TAG: '1' });
+  assert.match(untagged.out, /stays unpublished; keep it, since its tag could not be made/);
+  assert.match((await go({ TAG: '' })).out, /Nightly \(no version\) failed: .*No version was taken\./);
+});

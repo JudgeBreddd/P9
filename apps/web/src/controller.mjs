@@ -426,7 +426,7 @@ function renderModal() {
       : `<ul class="mlist">${bell.map((c, i) => row('c' + i, c.n ? `<span class="n">${esc(c.n)}</span>` : `<span class="dot" data-agent="${esc(c.agent)}"></span>`, esc(c.title), esc(c.sub))).join('')}${S.alerts.map((a, i) => row('a' + i, `<span class="lvl" data-l="${esc(a.level)}"></span>`, esc(a.txt), esc(a.kind))).join('')}</ul>`;
     body.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const k = b.dataset.i, c = bell[+k.slice(1)]; if (c?.key === 'welcome') { closeModal(); welcome(); } else if (k[0] === 'c') { cardAct({ ...c, open: { ...c.open, back: m } }, 'open'); } /* 733: as its card did, it reopens where you left it (D10-6) */ else openModal({ kind: 'alert', a: S.alerts[+k.slice(1)], back: m }); });
   } else if (m.kind === 'whats-new') {
-    // D13: after an update. The list ships with the app; the full list is the release commit's message.
+    // D13: after an update. The list ships with the app; the full list is on the release's page.
     const w = m.w, changes = WHATS_NEW.version === w.version ? WHATS_NEW.changes : [];
     $('#mdlT').textContent = 'Updated to ' + w.version;
     body.innerHTML = `<div class="review news"><p>P9 went from ${w.from ? esc(w.from) : 'an earlier version'} to ${esc(w.version)}.${changes.length ? ' What changed:' : ''}</p>`

@@ -1,6 +1,6 @@
-// D13: what the window lists after an update, one line per change. The full list is the message of the release's commit
-// (tag v<version>), which the popup links to. A release updates this list with package.json's version
-// (test/whats-new.test.mjs fails while the two differ); for another version the popup shows only the link.
+// What the window lists after an update, one short line per change. Each change that a user sees appends its line here,
+// with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
+// last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
 export const WHATS_NEW = {
   version: '0.1.9-beta.22',
   changes: [
