@@ -220,3 +220,22 @@ test('window: O74 a focused model the read drops leaves the keyboard on the row 
   assert.deepEqual(errors, []);
   console.log('PASS window: O74 a dropped value leaves focus on the nearest row');
 });
+
+// The shared lists module (model-lists.mjs), as both screens use it: only a newer report replaces a kept list, a chat's own
+// report too, and a loading list says so; only the agents named are read.
+test('model-lists: a newer report wins, an older one never puts an old list back, loading is reported', async () => {
+  const l = await import('../apps/web/src/model-lists.mjs'), m = (v) => ({ current: v, options: [{ value: v, name: v }] });
+  assert.equal(l.takeLists({ claude: { state: 'ok', at: 5, model: m('first'), pickers: [{ id: 'effort' }], def: { model: 'first' } } }, ['claude']), false);
+  assert.deepEqual([l.lastModels.claude.current, l.listsAt.claude, l.listState.claude, l.listDef.claude.model, l.lastPickers.claude.length], ['first', 5, 'ok', 'first', 1]);
+  l.takeLists({ claude: { state: 'kept', at: 3, model: m('second') } }, ['claude']);
+  assert.equal(l.lastModels.claude.current, 'first', 'an older read keeps the newer list');
+  assert.equal(l.listState.claude, 'kept');
+  l.newLists('claude', 4, m('second'));
+  assert.equal(l.lastModels.claude.current, 'first', 'an older chat report keeps it too');
+  l.newLists('claude', 6, m('second'));
+  assert.deepEqual([l.lastModels.claude.current, l.lastPickers.claude.length], ['second', 1], 'a newer chat report replaces only what it carries');
+  assert.equal(l.takeLists({ codex: { state: 'loading', at: 1, model: m('third') } }, ['claude']), false, 'an agent not named is not read');
+  assert.equal(l.lastModels.codex, undefined);
+  assert.equal(l.takeLists({ codex: { state: 'loading', at: 1, model: m('third') } }, ['claude', 'codex']), true, 'named, its loading list is read');
+  assert.deepEqual([l.pickerKind({ category: 'thought_level' }), l.pickerKind({ id: 'reasoning_effort', name: '' }), l.pickerKind({ category: 'collaboration_mode' }), l.pickerKind({ category: 'model_config' })], ['effort', 'effort', 'collab', 'model']);
+});
