@@ -32,7 +32,7 @@ import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
-import { ACCOUNTS, createAccountUsage, createOpenRouterPrices } from './provider-usage.mjs';
+import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason } from './provider-usage.mjs';
 import { readTurns } from './usage-turns.mjs';
 import { startUsageHistory } from './usage-history.mjs';
 import { CATALOG, COMMANDS, publicAgents } from './agents.mjs';
@@ -600,7 +600,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // One answer for the page and for a sprint script's input (sprint-hooks.mjs). look = false (the usage history's tick)
   // takes each poll's last answer and starts no read, and leaves the projection to the tick. O244: each window carries
   // its projected % at the reset.
+  // Test home only: the usage poll and the key spend store share a clock shifted by P9_TEST_CLOCK_SHIFT_MS, so a test
+  // holds the UTC day its stored readings are dated by.
+  const shift = process.env.P9_TEST_HOME ? Number(process.env.P9_TEST_CLOCK_SHIFT_MS) || 0 : 0, usageClock = () => Date.now() + shift;
   const accountUsage = createAccountUsage({
+    now: usageClock,
     profiles: () => chat.profiles.list().profiles,
     savedKey: (id) => chat.profileSavedKey(id),
     liveAccounts: () => chat.liveAccounts(),
@@ -632,11 +636,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return { ...usage, ...(contexts && { contexts }), limits: look && history ? history.annotate(all) : all };
   };
   // O244 (b): a row per provider and window every 10 min in usage-limits.db beside the ledger (P9_USAGE_HISTORY_MS: tests).
-  const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), read: async () => (await usageNow(false)).limits,
+  const history = ownership && startUsageHistory({ file: path.join(ownership, 'usage-limits.db'), now: usageClock, read: async () => (await usageNow(false)).limits,
     ...(process.env.P9_TEST_HOME && Number(process.env.P9_USAGE_HISTORY_MS) > 0 && { everyMs: Number(process.env.P9_USAGE_HISTORY_MS) }) });
   api.get('/usage', async (c) => c.json({ ...await usageNow(), telemetryTab: telemetryTab() }));
   // The Tokens and Cost views, from the watcher's telemetry.db (usage-turns.mjs), and the Cost view's stored account key
-  // spend per day (usage-limits.db). ?days=1|7|30|90. OpenRouter's price list is asked for only when a turn in the range
+  // spend per UTC day (usage-limits.db), with why an account's key is not read (gaps), even while the turns cannot be. ?days=1|7|30|90. OpenRouter's price list is asked for only when a turn in the range
   // ran on OpenRouter, and waited for at most 2 s (the desktop gives a read 10 s): past that the turns come back unpriced
   // and a later read has the prices.
   const openRouterPrices = createOpenRouterPrices({ base: accountApi.openrouter });
@@ -648,8 +652,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const days = c.req.query('days'), page = readTurns({ file, exists, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
     const turns = openRouter ? readTurns({ file, exists, days, openRouter }) : page;
-    const keySpend = history ? history.readSpend(turns.days).map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider })) : [];
-    return c.json({ ...turns, keySpend });
+    const spend = history.readSpend(turns.days), profiles = chat.profiles.list().profiles, savedKey = (id) => chat.profileSavedKey(id);
+    const gaps = ACCOUNTS.filter((a) => a.keySpend).map((a) => ({ name: a.name, reason: unreadKeyReason(a, profiles, savedKey) })).filter((g) => g.reason);
+    const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));
+    return c.json({ ...turns, keySpend: { ...spend, rows, gaps } });
   });
   api.get('/usage/plan', async (c) => c.json(usageReport((await usageNow()).limits))); // USE-1: plan_usage's answer
   api.post('/anymouse', async (c) => reply(c, await anymouse(await json(c))));

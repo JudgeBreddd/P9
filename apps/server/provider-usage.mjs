@@ -218,6 +218,7 @@ export const ACCOUNTS = Object.freeze([
     noKeyReason: 'no openrouter.ai key',
     staleMs: STALE_MS,
     keyOrigin: (p) => exactOrigin(p?.baseUrl, 'https://openrouter.ai'),
+    keySpend: true, // its key reports dollars per UTC day, kept in usage-limits.db
     read: readOpenRouter,
   }),
 ]);
@@ -234,6 +235,14 @@ export const poolOfProfile = (profile) => (profile ? ACCOUNTS.find((a) => a.keyO
 // Credential identity for matching a worker against the single polled key per pool without keeping raw keys in memory.
 export const credentialHash = (key) => (typeof key === 'string' && key ? createHash('sha256').update(key).digest('hex') : null);
 export const hitKeyOf = (accountId, keyHash) => (keyHash ? `${accountId}:${keyHash}` : accountId);
+
+const COMMAND_KEY = 'key comes from a command; read at chat start only';
+// Why the usage poll reads no key for an account: null when a saved key is read or no profile uses the account.
+export function unreadKeyReason(account, profiles, savedKey) {
+  const own = profiles.filter((p) => account.keyOrigin(p));
+  if (!own.length || polledKeyHash(account.id, profiles, savedKey)) return null;
+  return own.some((p) => p.secret === 'command') ? COMMAND_KEY : account.noKeyReason;
+}
 
 // Hash of the first saved key that polls this pool's Usage row, or null when no saved key is polled.
 export function polledKeyHash(poolId, profiles, savedKey) {
@@ -350,7 +359,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
         }
         if (!key) {
           const reason = originProfiles.some((p) => p.secret === 'command')
-            ? 'key comes from a command; read at chat start only'
+            ? COMMAND_KEY
             : account.noKeyReason;
           if (!closed && !entry.stopped) known.set(account.id, { kind: 'notReported', reason, at: now(), keyHash: null });
           return { notReported: true, reason };
@@ -426,7 +435,7 @@ export function createAccountUsage({ profiles, savedKey, liveAccounts = () => []
           const defaultReason = originProfiles.some((p) => p.secret === 'key')
             ? 'not reported yet'
             : originProfiles.some((p) => p.secret === 'command')
-              ? 'key comes from a command; read at chat start only'
+              ? COMMAND_KEY
               : account.noKeyReason;
           const reason = latest?.reason ?? defaultReason;
           out[account.id] = notReportedRow(account, { reason, lastLimitHit: hit, profiles: names, spentUsd: latest?.spentUsd, now: latest?.at ?? t });

@@ -163,15 +163,31 @@ test('key spend: a day is exact from the next day\'s start, partial from its las
   h.close();
   const again = startUsageHistory({ file: f, read: async () => ({}), everyMs: 0, now: () => clock, log: () => {} });
   try {
-    const week = again.readSpend(7), get = (provider, day) => week.find((row) => row.provider === provider && row.day === day);
-    assert.deepEqual(get('openrouter', '2026-12-04'), { provider: 'openrouter', day: '2026-12-04', usd: 3, partial: false, today: true });
-    assert.deepEqual(get('openrouter', '2026-12-02'), { provider: 'openrouter', day: '2026-12-02', usd: 0.5, partial: true, today: false });
-    assert.deepEqual(get('openrouter', '2026-12-01'), { provider: 'openrouter', day: '2026-12-01', usd: 4.5, partial: false, today: false });
-    assert.deepEqual(get('ollama', '2026-12-01'), { provider: 'ollama', day: '2026-12-01', usd: 5, partial: true, today: false });
+    const { from, to, rows: week } = again.readSpend(7), get = (provider, day) => week.find((row) => row.provider === provider && row.day === day);
+    assert.deepEqual([from, to], ['2026-11-28', '2026-12-04'], 'seven UTC days ending today');
+    assert.deepEqual(get('openrouter', '2026-12-04'), { provider: 'openrouter', day: '2026-12-04', usd: 3, keys: 2, partial: false, today: true });
+    assert.deepEqual(get('openrouter', '2026-12-02'), { provider: 'openrouter', day: '2026-12-02', usd: 0.5, keys: 1, partial: true, today: false });
+    assert.deepEqual(get('openrouter', '2026-12-01'), { provider: 'openrouter', day: '2026-12-01', usd: 4.5, keys: 1, partial: false, today: false });
+    assert.deepEqual(get('ollama', '2026-12-01'), { provider: 'ollama', day: '2026-12-01', usd: 5, keys: 1, partial: true, today: false });
     assert.equal(get('openrouter', '2026-12-03'), undefined, 'a day not read is left out');
     assert.deepEqual(week.map((row) => row.day), [...week.map((row) => row.day)].sort().reverse(), 'newest first');
-    assert.deepEqual(again.readSpend(1).map((row) => row.day), ['2026-12-04'], 'the range ends the list');
+
     const db = new DatabaseSync(f, { readOnly: true });
     try { assert.deepEqual(db.prepare('SELECT DISTINCT key FROM spend ORDER BY key').all().map((row) => row.key), ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc'], 'only the start of each key hash is stored'); } finally { db.close(); }
   } finally { again.close(); }
+});
+
+// Past 24h at noon UTC is today's UTC day, named as such: yesterday's spend, read yesterday morning, is not in it.
+test('key spend covers whole UTC days ending today and says which: Past 24h at noon is today only', async () => {
+  const { startUsageHistory } = await load();
+  const f = await file(), at = (d, h) => Date.UTC(2026, 11, d, h), A = 'a'.repeat(64);
+  const h = startUsageHistory({ file: f, read: async () => ({}), everyMs: 0, now: () => at(4, 12), log: () => {} });
+  try {
+    h.recordSpend({ provider: 'openrouter', keyHash: A, day: 8, total: 8, at: at(3, 8) });
+    h.recordSpend({ provider: 'openrouter', keyHash: A, day: 3, total: 11, at: at(4, 9) });
+    const day = h.readSpend(1);
+    assert.deepEqual([day.from, day.to], ['2026-12-04', '2026-12-04']);
+    assert.deepEqual(day.rows.map((row) => [row.day, row.usd]), [['2026-12-04', 3]]);
+    assert.deepEqual(h.readSpend(7).rows.map((row) => [row.day, row.usd]), [['2026-12-04', 3], ['2026-12-03', 8]]);
+  } finally { h.close(); }
 });

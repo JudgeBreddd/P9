@@ -3,6 +3,7 @@
 // figures below. Logs "P9_SHOT <name> <png base64>" of each tab outside CI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -49,6 +50,10 @@ test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telem
     const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
     for (const [conversation, type, data, at] of seed(Date.now())) insert.run(conversation, type, JSON.stringify(data), at);
     ledger.db.close();
+    // Two OpenRouter keys sampled on one day (a key replaced): $2 and $3, one recorded total.
+    const history = startUsageHistory({ file: path.join(dir, 'usage-limits.db'), read: async () => ({}), everyMs: 0 });
+    for (const [hash, usd] of [['a', 2], ['b', 3]]) history.recordSpend({ provider: 'openrouter', keyHash: hash.repeat(64), day: usd, total: usd, at: Date.now() - 2 * DAY });
+    history.close();
     return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir], env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } };
   });
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-usage-tabs-')), 'profile');
@@ -81,26 +86,26 @@ test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telem
   let shown = await text();
   for (const want of ['130K', '3 turns · 2 chats', 'Cache savings', '$0.22', 'Past 24h', 'opus', 'gpt-6.1-sol']) assert.ok(shown.includes(want), `Tokens tab shows ${want}:\n${shown}`);
   assert.ok(!shown.includes('sonnet'), 'the 10-day-old turn is outside 7 days');
-  assert.equal(await body.locator('.uh-table tbody tr').count(), 2, 'one breakdown row per model');
+  assert.equal(await body.locator('.uh-table').first().locator('tbody tr').count(), 2, 'one breakdown row per model');
   await shot(body, 'usage-tokens-7d');
 
   await body.locator('[data-utab="cost"]').click();
   await total.filter({ hasText: '$0.08' }).waitFor();
   shown = await text();
   for (const want of ['API estimate', '2 of 3 turns have a price']) assert.ok(shown.includes(want), `Cost tab shows ${want}:\n${shown}`);
-  const codexRow = body.locator('.uh-table tbody tr', { hasText: 'gpt-6.1-sol' });
+  const codexRow = body.locator('.uh-table').first().locator('tbody tr', { hasText: 'gpt-6.1-sol' });
   assert.match(await codexRow.innerText(), /no price/, 'a turn with no price says so, never $0');
   assert.match(await body.locator('.uh-provs li', { hasText: 'no price' }).innerText(), /–/, 'no share of a cost it has none of');
   assert.doesNotMatch(await codexRow.innerText(), /\$0\.00/);
   await shot(body, 'usage-cost-7d');
-  await body.locator('.uh-table').scrollIntoViewIfNeeded();
+  await body.locator('.uh-table').first().scrollIntoViewIfNeeded();
   await shot(body, 'usage-cost-7d-table');
 
   await body.locator('[data-uh-days="30"]').click();
   await total.filter({ hasText: '$0.10' }).waitFor();
   assert.ok((await text()).includes('sonnet'), '30 days reaches the 10-day-old turn');
   await body.locator('[data-uh-by="day"]').click();
-  assert.equal(await body.locator('.uh-table tbody tr').count(), 3, 'one breakdown row per day with turns');
+  assert.equal(await body.locator('.uh-table').first().locator('tbody tr').count(), 3, 'one breakdown row per day with turns');
   await body.locator('[data-utab="tokens"]').click();
   await total.filter({ hasText: '133K' }).waitFor();
   await shot(body, 'usage-tokens-30d-by-day');
@@ -114,9 +119,13 @@ test('A3 (2): the Usage window\'s Tokens and Cost tabs show the turns from telem
   shown = await text();
   for (const want of ['moonshot/kimi-k3 (profile · OpenRouter)', 'OpenRouter prices as of', '1 turn on an OpenRouter routing variant (such as :nitro or :floor) has no price'])
     assert.ok(shown.includes(want), `Cost tab shows ${want}:\n${shown}`);
-  assert.match(await body.locator('.uh-table tbody tr', { hasText: /moonshot\/kimi-k3 \(/ }).innerText(), /<\$0\.01/, 'priced from the list');
+  assert.match(await body.locator('.uh-table').first().locator('tbody tr', { hasText: /moonshot\/kimi-k3 \(/ }).innerText(), /<\$0\.01/, 'priced from the list');
   await body.getByText('routing variant').scrollIntoViewIfNeeded();
   await shot(body, 'usage-cost-90d-openrouter');
+  const spend = body.locator('[data-uh-spend]');
+  assert.match(await spend.innerText(), /Recorded spend across the OpenRouter keys P9 sampled[\s\S]*\t2\t\$5\.00[\s\S]*Recorded total/, 'two keys, one recorded total');
+  await spend.scrollIntoViewIfNeeded();
+  await shot(body, 'usage-cost-90d-key-spend');
   await body.locator('[data-uh-days="30"]').click();
 
   // Limits is the tab it was: the plan windows, unchanged.
@@ -276,8 +285,9 @@ test('A3 (3): the phone\'s Usage screen has Tokens and Cost tabs; telemetry-tab 
   await shows(before + 1);
 });
 
-// The Cost tab's stored OpenRouter key spend: the daemon reads the key's day and total from OpenRouter while Usage is open
-// and keeps them per UTC day in usage-limits.db. Two earlier days are stored before it starts, under the same key: three
+// The Cost tab's stored OpenRouter key spend: the daemon's usage poll reads the key's day and total from OpenRouter and
+// keeps them per UTC day in usage-limits.db. The daemon's clock is held at noon UTC today (P9_TEST_CLOCK_SHIFT_MS), the
+// same clock the stored days are dated by, so the test cannot cross UTC midnight. Two earlier days are stored before it starts, under the same key: three
 // days ago was last read at noon and has no next-day reading (at least $1.10); yesterday began at $10.00 and today
 // began at 12.50 - 0.42 = $12.08, so yesterday spent exactly $2.08. Token counts need a management key.
 test('the Cost tab shows the stored OpenRouter key spend per UTC day, exact, at least or so far, and asks no token counts of OpenRouter', { timeout: 180000 }, async (t) => {
@@ -287,28 +297,36 @@ test('the Cost tab shows the stored OpenRouter key spend per UTC day, exact, at 
     res.statusCode = 404; res.end('{}'); });
   await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
   t.after(() => api.close());
-  const key = 'tok-or-spend', keyHash = createHash('sha256').update(key).digest('hex'), now = Date.now();
-  const utc = (back) => new Date(now - back * DAY).toISOString().slice(0, 10);
+  const key = 'tok-or-spend', keyHash = createHash('sha256').update(key).digest('hex'), real = Date.now();
+  const noonToday = Date.parse(new Date(real).toISOString().slice(0, 10) + 'T12:00:00Z');
+  const utc = (back) => new Date(noonToday - back * DAY).toISOString().slice(0, 10);
+  const ran = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-key-cmd-')), 'ran');
   const server = await remoteDaemon(t, { setup: async (paths) => {
     const dir = path.join(paths.directory, 'ownership');
     await mkdir(dir, { mode: 0o700 });
     const ledger = openLedger(path.join(dir, 'p9.db'));
     const insert = ledger.db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-    for (const [conversation, type, data, at] of seed(now)) insert.run(conversation, type, JSON.stringify(data), at);
+    for (const [conversation, type, data, at] of seed(real)) insert.run(conversation, type, JSON.stringify(data), at);
     ledger.db.close();
     const history = startUsageHistory({ file: path.join(dir, 'usage-limits.db'), read: async () => ({}), everyMs: 0 });
     const noon = (back) => Date.parse(utc(back) + 'T12:00:00Z');
     history.recordSpend({ provider: 'openrouter', keyHash, day: 1.1, total: 5, at: noon(3) });
     history.recordSpend({ provider: 'openrouter', keyHash, day: 0.4, total: 10.4, at: noon(1) });
     history.close();
-    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir], env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } };
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs'), '--ownership', dir], env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}`, P9_TEST_CLOCK_SHIFT_MS: String(noonToday - Date.now()) } };
   } });
   const call = (route, method = 'GET', body) => http({ socketPath: server.credentials.socketPath, route, method,
     headers: { ...authenticated(server.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
     body: body && JSON.stringify(body) }).then((r) => JSON.parse(r.text));
-  // Nothing is read before anyone looks at Usage: the stored days show, today does not yet.
+  // A key from a command is never read for spend, and Cost says so without running the command.
+  await call('/profiles', 'POST', { name: 'OpenRouter cmd', baseUrl: 'https://openrouter.ai/api', models: ['moonshot/kimi-k3'], command: `touch ${ran}` });
+  const gap = (await call('/usage/turns?days=7')).keySpend;
+  assert.deepEqual(gap.gaps, [{ name: 'OpenRouter', reason: 'key comes from a command; read at chat start only' }]);
+  assert.deepEqual([gap.from, gap.to], [utc(6), utc(0)], 'the range is UTC days by the daemon\'s clock');
+  // Nothing is read before the usage poll runs: the stored days show, today does not yet. A saved key ends the gap.
   await call('/profiles', 'POST', { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', models: ['moonshot/kimi-k3'], key });
-  assert.deepEqual((await call('/usage/turns?days=7')).keySpend.map((row) => row.day), [utc(1), utc(3)]);
+  const stored = (await call('/usage/turns?days=7')).keySpend;
+  assert.deepEqual([stored.rows.map((row) => row.day), stored.gaps], [[utc(1), utc(3)], []]);
   assert.equal(seen.length, 0, 'no OpenRouter read before Usage is open');
 
   const { page } = await phone(t, server);
@@ -318,15 +336,16 @@ test('the Cost tab shows the stored OpenRouter key spend per UTC day, exact, at 
   await screen.locator('[data-utab="cost"]').click();
   await screen.locator('[data-uh-spend]').filter({ hasText: 'so far' }).waitFor({ timeout: 60000 });
   const turns = await call('/usage/turns?days=7');
-  assert.deepEqual(turns.keySpend.map(({ day, usd, partial, today, name }) => [day, Math.round(usd * 100) / 100, partial, today, name]),
-    [[utc(0), 0.42, false, true, 'OpenRouter'], [utc(1), 2.08, false, false, 'OpenRouter'], [utc(3), 1.1, true, false, 'OpenRouter']]);
+  assert.deepEqual(turns.keySpend.rows.map(({ day, usd, keys, partial, today, name }) => [day, Math.round(usd * 100) / 100, keys, partial, today, name]),
+    [[utc(0), 0.42, 1, false, true, 'OpenRouter'], [utc(1), 2.08, 1, false, false, 'OpenRouter'], [utc(3), 1.1, 1, true, false, 'OpenRouter']]);
   assert.equal(JSON.stringify(turns).includes(keyHash.slice(0, 16)), false, 'no key hash in the answer');
   const table = await screen.locator('[data-uh-spend]').innerText();
-  for (const want of ['Spent on your OpenRouter key', '$0.42 so far', '$2.08', '$1.10 at least', '$3.60', 'Its tokens per day need a management key']) assert.ok((await screen.innerText()).includes(want), `Cost shows ${want}:\n${table}`);
+  for (const want of [`Recorded spend across the OpenRouter keys P9 sampled, ${utc(6)} to ${utc(0)} (UTC)`, '$0.42 so far', '$2.08', '$1.10 at least', 'Recorded total', '$3.60', 'Tokens per day need a management key']) assert.ok((await screen.innerText()).includes(want), `Cost shows ${want}:\n${table}`);
   assert.ok(await page.evaluate(() => document.querySelector('#usage').scrollWidth <= document.querySelector('#usage').clientWidth + 1), 'no sideways scroll');
   await screen.locator('[data-uh-spend]').scrollIntoViewIfNeeded();
   await shot(page, 'phone-usage-cost-key-spend');
   assert.deepEqual([...new Set(seen)], ['/api/v1/key'], 'only the key is read: no credits or activity call');
+  assert.equal(statSync(ran, { throwIfNoEntry: false }), undefined, 'the key command never ran');
   // The Tokens tab has no spend table.
   await screen.locator('[data-utab="tokens"]').click();
   await screen.locator('[data-uh-total]').filter({ hasText: '130K' }).waitFor();
@@ -388,12 +407,28 @@ test('A3 (2): a missing count is a dash, never 0; a partial one is marked everyw
   assert.match(historyHtml({ tab: 'cost', days: 30, page: { state: 'unsupported', days: 7 } }, esc, {}), /older than this app/, 'for any range');
 });
 
-// The key spend table on the renderer alone: Cost only, under "no turns" too, and absent when nothing is stored.
-test('the key spend table shows on the Cost tab only, also with no turns in the range, and not when nothing is stored', () => {
-  const keySpend = [{ provider: 'openrouter', name: 'OpenRouter', day: '2026-12-04', usd: 0.5, partial: false, today: true }];
+// The key spend table on the renderer alone: Cost only, with its UTC days named; two keys' spend reads as a recorded
+// total across sampled keys; it stays beside the turn history's status, and a key P9 cannot read says why.
+test('the key spend table shows on the Cost tab only, names its UTC days, and stands apart from the turn history', () => {
+  const keySpend = { from: '2026-11-28', to: '2026-12-04', gaps: [], rows: [{ provider: 'openrouter', name: 'OpenRouter', day: '2026-12-04', usd: 5, keys: 2, partial: false, today: true }] };
   const page = { state: 'ok', days: 7, since: 0, from: '2026-11-28', to: '2026-12-04', pricesAsOf: '2026-11-03', rows: [], chats: {}, keySpend };
   const cost = historyHtml({ tab: 'cost', days: 7, by: 'model', page }, esc, {});
-  assert.match(cost, /No turns in this range\..*data-uh-spend.*\$0\.50 <small class="muted">so far<\/small>.*need a management key/s);
+  assert.match(cost, /No turns in this range\..*data-uh-spend.*Recorded spend across the OpenRouter keys P9 sampled, <span class="uh-day">2026-11-28<\/span> to <span class="uh-day">2026-12-04<\/span> \(UTC\)/s);
+  assert.match(cost, /<td>2026-12-04<\/td><td>2<\/td><td>\$5\.00 <small class="muted">so far<\/small>/, 'the day says two keys');
+  assert.match(cost, /Recorded total, <span class="uh-day">2026-11-28<\/span> to <span class="uh-day">2026-12-04<\/span> \(UTC\).*\$5\.00/s);
+  assert.match(cost, /each time its usage poll reads the key/, 'collection is the usage poll, not the open window');
+  assert.doesNotMatch(cost, /Spent on your/);
+  const one = historyHtml({ tab: 'cost', days: 1, by: 'model', page: { ...page, days: 1, keySpend: { ...keySpend, from: '2026-12-04' } } }, esc, {});
+  assert.match(one, /sampled, <span class="uh-day">2026-12-04<\/span> \(UTC\)/, 'one day is named once');
+  for (const state of ['rebuilding', 'unavailable']) {
+    const html = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { state, days: 7, since: 0, keySpend } }, esc, {});
+    assert.match(html, new RegExp(`data-uh-state="${state}".*data-uh-spend.*\\$5\\.00`, 's'), `${state}: the saved spend still shows`);
+  }
+  const gap = { from: '2026-11-28', to: '2026-12-04', rows: [], gaps: [{ name: 'OpenRouter', reason: 'key comes from a command; read at chat start only' }] };
+  const why = historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, keySpend: gap } }, esc, {});
+  assert.match(why, /data-uh-spend-gap>No OpenRouter spend recorded: key comes from a command; read at chat start only\./, 'no rows: the reason');
+  assert.match(historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, keySpend: { ...keySpend, gaps: gap.gaps } } }, esc, {}), /\$5\.00.*data-uh-spend-gap/s, 'rows: the reason too');
   assert.doesNotMatch(historyHtml({ tab: 'tokens', days: 7, by: 'model', page }, esc, {}), /data-uh-spend/);
+  assert.doesNotMatch(historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, keySpend: { ...keySpend, rows: [] } } }, esc, {}), /data-uh-spend/, 'nothing stored, nothing to say');
   assert.doesNotMatch(historyHtml({ tab: 'cost', days: 7, by: 'model', page: { ...page, keySpend: undefined } }, esc, {}), /data-uh-spend/, 'an older daemon sends none');
 });

@@ -99,28 +99,30 @@ export function startUsageHistory({ file, read, everyMs = 10 * MIN, now = Date.n
       return n;
     } catch (error) { logOnce(error); return 0; }
   };
-  // A poll's reading of an account key's spend (provider-usage.mjs onSpend): written at once, as the poll runs only while
-  // someone looks at Usage and a later tick would not see it.
+  // A usage poll's reading of an account key's spend (provider-usage.mjs onSpend): written at once, as a later tick takes
+  // only the poll's last answer and would miss the readings between.
   const recordSpend = ({ provider, keyHash, day, total, at }) => {
     if (closed) return;
     try { open(); spendAdd.run(provider, keyHash.slice(0, 16), utcDay(at), total - day, day, Math.round(at)); said = ''; } catch (error) { logOnce(error); }
   };
-  // Each UTC day from days ago to today with a stored reading, newest first: { provider, day, usd, partial }. A day is
-  // exact when the same key has a reading the next day (the difference of the two starts); otherwise it is the day's last
-  // reading, partial unless the day is today (then it is so far). Keys on one account add up.
+  // The last `days` UTC days, today included, as { from, to, rows }: whole days, so the range is named, never "past 24h".
+  // rows: each day with a stored reading, newest first: { provider, day, usd, keys, partial, today }. A day is exact when
+  // the same key has a reading the next day (the difference of the two starts); otherwise it is the day's last reading,
+  // partial unless the day is today (then it is so far). Each key sampled that day adds to it; keys counts them.
   const readSpend = (days) => {
-    if (closed) return [];
+    const today = utcDay(now()), range = { from: utcDay(now() - (days - 1) * DAY), to: today, rows: [] };
+    if (closed) return range;
     let rows;
-    try { open(); rows = spendRows.all(utcDay(now() - days * DAY)); } catch (error) { logOnce(error); return []; }
-    const today = utcDay(now()), out = new Map();
+    try { open(); rows = spendRows.all(range.from); } catch (error) { logOnce(error); return range; }
+    const out = new Map();
     rows.forEach((row, i) => {
       const next = rows[i + 1], diff = next && next.provider === row.provider && next.key === row.key && next.day === nextDay(row.day) ? next.start - row.start : null;
       const exact = diff !== null && diff >= row.usd - 1e-9;
       const key = row.provider + ' ' + row.day, had = out.get(key);
       const usd = exact ? diff : row.usd, partial = !exact && row.day !== today;
-      out.set(key, { provider: row.provider, day: row.day, usd: (had?.usd ?? 0) + usd, partial: Boolean(had?.partial) || partial, today: row.day === today });
+      out.set(key, { provider: row.provider, day: row.day, usd: (had?.usd ?? 0) + usd, keys: (had?.keys ?? 0) + 1, partial: Boolean(had?.partial) || partial, today: row.day === today });
     });
-    return [...out.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+    return { ...range, rows: [...out.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0)) };
   };
   const timer = everyMs > 0 ? setInterval(tick, everyMs) : null;
   timer?.unref?.();
