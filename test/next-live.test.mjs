@@ -1240,6 +1240,7 @@ test('live store: a star on another agent\'s row stars it under that agent, also
   await until(store, s => s.activeChatId === E && s.models.some(m => m.id === 'other\nm'));
   const rows = () => store.getState().models.map(m => [m.agentId, m.id, !!m.favorite]);
   assert.deepEqual(rows().filter(([, id]) => id.endsWith('m')).map(([a, id]) => [a, id]), [['codex', 'm'], ['other', 'other\nm']], 'only the chat\'s own row has its model\'s bare ID');
+  assert.deepEqual(store.getState().models.filter(m => m.id.endsWith('m')).map(m => m.name), ['M', 'M (Other)'], 'the keyboard tells the rows apart by name');
   store.toggleFavoriteModel('other\nm');
   assert.deepEqual(rows().filter(r => r[2]).map(([a, id]) => [a, id]), [['other', 'other\nm']]);
   store.toggleFavoriteModel('other\nm'); store.toggleFavoriteModel('m');

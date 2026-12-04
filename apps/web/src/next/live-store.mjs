@@ -190,7 +190,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
       models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o]))]
-        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' })),
+        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
+        // The menu tells rows apart by name for the keyboard: a name an earlier row has gets its agent's name too.
+        .map((r, i, all) => all.slice(0, i).some(x => x.name === r.name) ? { ...r, name: `${r.name} (${agentList?.find(x => x.id === r.agentId)?.name || r.agentId})` } : r),
       modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
