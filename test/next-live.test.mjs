@@ -675,6 +675,28 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.equal(await box.inputValue(), 'refuse f\nrefuse g');
   assert.deepEqual(await chipNames(), ['keep.txt', 'g.txt', 'since.txt']);
   for (const n of ['g.txt', 'since.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  // Review #718 r2b: a returned file the user removed no longer counts, so the next one comes back ahead of a file
+  // attached since, as its text does.
+  await box.fill('refuse h');
+  await box.press('Enter');
+  await put('paste', [{ name: 'h2.txt', type: 'text/plain', text: 'h' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await box.fill('refuse i');
+  await box.press('Enter');
+  await refuseNext();
+  await boxHas('refuse h');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await page.getByRole('button', { name: 'Remove keep.txt' }).click();
+  await put('paste', [{ name: 'new.txt', type: 'text/plain', text: 'n' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await refuseNext();
+  await boxHas('refuse i');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 2);
+  assert.equal(await box.inputValue(), 'refuse h\nrefuse i');
+  assert.deepEqual(await chipNames(), ['h2.txt', 'new.txt']);
+  for (const n of ['h2.txt', 'new.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  await put('paste', [{ name: 'keep.txt', type: 'text/plain', text: 'k' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
   await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));
   await page.getByText('Not attached: Four files a message at most.').waitFor();
   assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt']);

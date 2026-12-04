@@ -80,9 +80,10 @@ type ChatMessage = {
 }
 
 // back: the text a live chat put back at the top of the box (onPutBack), so the next put-back goes after it.
-// files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true).
-type Att = { name: string; data: string; mimeType?: string; file?: true }
-type Draft = { text: string; chips: string[]; back?: string; backFiles?: number; files?: Att[] }
+// files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
+// a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
+type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[] }
 
 type ChatThread = {
   id: string
@@ -267,11 +268,12 @@ export default function NextApp() {
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
-  // Its files come back the same way: after files that came back before them (backFiles), in front of any attached since.
+  // Its files come back the same way: after the files marked back at the front, in front of any attached since.
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
-    const n = keep ? was.backFiles ?? 0 : 0, files = was.files ?? []
-    const d = { ...was, files: [...files.slice(0, n), ...back_files, ...files.slice(n)], backFiles: n + back_files.length }
+    const files: Att[] = keep ? was.files ?? [] : (was.files ?? []).map(({ back: _, ...f }) => f), n = files.findIndex((f) => !f.back)
+    const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
+    const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)] }
     if (!text) return { ...all, [id]: d }
     // A line of the block the user went on typing stays whole: the next comes after the end of that line.
     const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
