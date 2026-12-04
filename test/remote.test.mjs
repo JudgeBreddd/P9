@@ -22,6 +22,13 @@ import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs
 import { editorFor } from './editor-fixture.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh; Windows OpenSSH is checked on a Windows desktop' : false;
+// p9:server answers, then reloads the window on the next tick (main.mjs), so the reload can land before evaluate's answer
+// comes back. Wait for that load; a lost answer is only ever the navigation's (anything else still fails).
+async function switchServer(page, host) {
+  const loaded = page.waitForEvent('load', { timeout: 20000 });
+  await page.evaluate((h) => window.p9.server(h), host).catch((e) => { if (!/Execution context was destroyed/.test(e.message)) throw e; });
+  await loaded;
+}
 // The preview's proxy checks the connecting socket's owner in /proc/net/tcp, so remote preview runs on Linux only.
 const linuxOnly = process.platform === 'linux' ? false : 'remote preview is Linux only (its proxy reads /proc/net/tcp)';
 const mode = async file => (await stat(file)).mode & 0o777;
@@ -338,7 +345,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   gate = hold();
   const reopening = page.evaluate(u => window.p9.preview({ visible: true, url: u, reload: true, x: 0, y: 0, width: 300, height: 300 }), url);
   await gate.inside;
-  await page.evaluate(() => window.p9.server(null));
+  await switchServer(page, null);
   gate.release();
   await reopening.catch(() => {});
   await page.waitForTimeout(1500);
@@ -1941,9 +1948,8 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await chmod(ssh, 0o755);
   await new Promise((resolve) => setTimeout(resolve, 31000)); // timed retries double up to 30 s apart, so one would run in any 31 s
   assert.deepEqual(await s.calls(), [], 'no timed retry');
-  const loaded = page.waitForEvent('load', { timeout: 20000 });
-  await page.evaluate(() => window.p9.server('test-host')); // Try again (the window reloads onto the remote)
-  await loaded; await shellReady(page, { timeout: 20000 });
+  await switchServer(page, 'test-host'); // Try again (the window reloads onto the remote)
+  await shellReady(page, { timeout: 20000 });
   await until(status, (u) => u?.status === 'ok');
   const drops = async () => {
     await page.keyboard.press('Control+Shift+N');
@@ -1978,9 +1984,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await writeFile(down, '');
   process.kill(await tunnel(), 'SIGTERM');
   await until(status, (u) => u?.status !== 'ok');
-  const back = page.waitForEvent('load', { timeout: 20000 });
-  await page.evaluate(() => window.p9.server(null));
-  await back;
+  await switchServer(page, null);
   await new Promise((resolve) => setTimeout(resolve, 9000));
   assert.equal(await app.evaluate(() => globalThis.__dropped), 1, 'one dropped event for the drop, none later, none after the switch');
   console.log('PASS drop in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert');
