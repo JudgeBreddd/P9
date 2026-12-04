@@ -160,7 +160,8 @@ async function readOpenRouter(key, { fetchFn, base, signal, now }) {
 // dollars per million tokens, the shape usage-turns.mjs prices with. A model with no cache price is charged its input price
 // for those tokens; one with no, a negative or a malformed price (a router that picks the model per call) is left out.
 export function parseOpenRouterPrices(body) {
-  const perMillion = (v) => ((typeof v === 'string' && v.trim()) || typeof v === 'number') && Number.isFinite(Number(v)) ? Math.round(Number(v) * 1e12) / 1e6 : NaN;
+  // Finite after the conversion too: a huge catalog price ("1e300") would otherwise price a turn at Infinity, sent as null.
+  const perMillion = (v) => { const n = ((typeof v === 'string' && v.trim()) || typeof v === 'number') ? Math.round(Number(v) * 1e12) / 1e6 : NaN; return Number.isFinite(n) ? n : NaN; };
   const out = {};
   for (const m of Array.isArray(body?.data) ? body.data : []) {
     const p = m?.pricing ?? {}, input = perMillion(p.prompt), output = perMillion(p.completion);

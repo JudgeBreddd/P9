@@ -235,9 +235,9 @@ test('OpenRouter\'s model list gives $ per million per model; a kept list answer
     { id: 'z-ai/glm-5.3', pricing: { prompt: '0.0000006', completion: '0.0000022' } }, // no cache price: those tokens at the input price
     { id: 'openrouter/auto', pricing: { prompt: '-1', completion: '-1' } }, // a router: no one price
     { id: 'broken', pricing: {} }, { pricing: { prompt: '0', completion: '0' } },
-    // Not a price: blank, infinite or out of range. A bad cache price falls back to the input price.
+    // Not a price: blank, infinite, out of range, or finite but infinite per million. A bad cache price falls back to the input price.
     { id: 'blank', pricing: { prompt: ' ', completion: '0.000001' } }, { id: 'infinite', pricing: { prompt: 'Infinity', completion: '0' } },
-    { id: 'huge', pricing: { prompt: '1e400', completion: '0' } }, { id: 'bad-cache', pricing: { prompt: '0.000001', completion: '0.000002', input_cache_read: ' ' } }] };
+    { id: 'huge', pricing: { prompt: '1e400', completion: '0' } }, { id: 'overflow', pricing: { prompt: '1e300', completion: '0' } }, { id: 'bad-cache', pricing: { prompt: '0.000001', completion: '0.000002', input_cache_read: ' ' } }] };
   assert.deepEqual(parseOpenRouterPrices(body), { 'moonshot/kimi-k3': [3, 15, 0.3, 3.75], 'z-ai/glm-5.3': [0.6, 2.2, 0.6, 0.6], 'bad-cache': [1, 2, 1, 1] });
   assert.deepEqual(parseOpenRouterPrices(null), {});
   let clock = T, calls = [], answer = () => Response.json(body);
