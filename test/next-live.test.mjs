@@ -661,8 +661,9 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
     { id: D, provider: 'third', title: 'Third agent', folder: '/w', created: T0, used: T0 + 5000, state: 'idle' },
     { id: E, provider: 'claude', title: 'Profile chat', folder: '/w', created: T0, used: T0 + 4000, state: 'idle', profile: { id: 'pr1', name: 'Lab', model: 'lab-1' } },
   ];
-  const lists = () => ({ claude: { state: 'ok', at: 1, model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] },
-    third: { state: 'ok', at: 1, model: { current: 'tone', options: o('tone', 'ttwo') }, pickers: [] } });
+  // The kept lists are shared with the tests before this one: these are newer than any of theirs.
+  const lists = () => ({ claude: { state: 'ok', at: 9e12, model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] },
+    third: { state: 'ok', at: 9e12, model: { current: 'tone', options: o('tone', 'ttwo') }, pickers: [] } });
   // The chat was on deep, then moved to quick; its history is held while a pick is made.
   const history = [ev(1, F, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }),
     ev(2, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }), ev(3, F, 'user', { text: 'Hi' })];
