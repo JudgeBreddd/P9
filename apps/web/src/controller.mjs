@@ -1102,7 +1102,6 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   // A mode picked mid-turn goes as the next turn will set it (setMode: Codex's Plan is a pick, and any other mode turns it off), marked next:
   // a steer still goes into the running turn, which keeps its mode; what waits runs in this one.
   const n = { ...s, pick: { ...s.pick } }, keep = () => s.images = [...images, ...(s.images || [])]; s.modeNext && setMode(n, s.modeNext);
-  const no = s.sendNo = (s.sendNo || 0) + 1; s.taken = null; // only the latest send's record ends picks; Interrupt and send's never (it runs before what is held)
   const stops = s.stops, body = { id: s.id, text, mode: sentMode(s.agent, n.mode), next: !!s.modeNext, ...(when && { when }), ...(s.modelPick && { model: s.modelPick }), ...(Object.keys(n.pick).length && { config: n.pick }), ...(macro && { macro: macro.id, rev: macro.rev }) }; // macro: { id, rev } (U11), sent only as that entry is now
   // Review 9: Interrupt and send ('now') goes at once, not behind a send still waiting for its answer (up to SEND_CAP): the
   // daemon holds it, stops the running turn and sends it at that end. A send made after it still waits for both.
@@ -1118,7 +1117,6 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   const r = await mine.finally(() => s.sending--);
   // Held: its files wait with it (carry); taken back before this answer came (takenBack), they go straight back into the box. Sent or replaced first (0): none kept.
   if (r.status === 202) {
-    if (when !== 'now' && s.sendNo === no) s.taken = { ...n.pick, '': body.model }; // the chat's report of what it carried ends those picks (chat-events.mjs)
     const held = r.body?.held; const back = takenBack.get(held); if (back) keep(); else back ?? (held && images.length && sentImgs.set(held, images)); takenBack.delete(held); renderChats(); return true; } // true: taken (sent or held); else the refusal's reason (#638 Create PR says it under the box)
   keep(); // all of them: a box over the limit is refused when sent, and keeps its files
   // A2 step 6: a refused message sent with quotes gets its chips back, and only what was typed goes back in the box.

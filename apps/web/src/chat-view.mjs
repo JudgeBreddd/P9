@@ -369,8 +369,6 @@ setInterval(() => {
   }
 }, 15000);
 // A turn is in flight while a tool runs or a reply streams; messages and mode changes queue behind it.
-// A pick of what the chat is on is kept while a turn, a question or a held message could still change it before the next send.
-const waits = s => s.working || s.pending || s.held?.length;
 const busy = s => s.live ? s.state === 'running' && !s.pending && !!s.working : s.state === 'running' && !s.pending && (!!s.streaming || s.events.some(e => e.t === 'tool' && e.status === 'in_progress'));
 // Only a chat's latest TAIL steps are drawn (the window lagged and froze; one redraw of a 25,000-event
 // chat built 31 MB of HTML in about 170 ms, and live chats redraw on every batch). "Show earlier" adds TAIL more.
@@ -404,12 +402,12 @@ const modelList = s => s.live ? liveModels(s) : { current: s.model, options: [s.
 // O133: once the chat has reported its own config, the pills name what it runs; a pick it has not taken yet is pending.
 const optName = (s, list, id, v) => { const o = list?.find(o => o.value === v); return o ? dflt(s, id, o) : ''; };
 const modelName = s => optName(s, modelList(s)?.options, null, s.live && s.models ? s.models.current : s.modelPick || modelList(s)?.current) || s.model;
-const modelNext = s => s.live && s.models && s.modelPick && (s.modelPick !== s.models.current || waits(s)) ? optName(s, modelList(s)?.options, null, s.modelPick) || s.modelPick : '';
+const modelNext = s => s.live && s.models && s.modelPick && s.modelPick !== s.models.current ? optName(s, modelList(s)?.options, null, s.modelPick) || s.modelPick : '';
 // The sample data, and a live chat before its config, keep Effort as a local choice.
 const pickers = s => s.live && (s.pickers || outer.lastPickers[s.agent]) || [];
 const pickerOf = (s, kind) => pickers(s).find(p => outer.pickerKind(p) === kind);
 const pickVal = (s, p) => s.pick?.[p.id] ?? p.current;
-const setPick = (s, p, v) => { s.pick ||= {}; if (v === p.current && !waits(s)) delete s.pick[p.id]; else s.pick[p.id] = v; };
+const setPick = (s, p, v) => { s.pick ||= {}; if (v === p.current) delete s.pick[p.id]; else s.pick[p.id] = v; };
 const effortList = s => pickerOf(s, 'effort')?.options || [...new Set([s.effort, 'High', 'Low'])].map(v => ({ value: v, name: v }));
 const effortName = s => { const p = pickerOf(s, 'effort'); if (!p) return s.effort; const v = s.pickers ? p.current : pickVal(s, p); return optName(s, p.options, p.id, v) || v; };
 const effortNext = s => { const p = s.pickers && pickerOf(s, 'effort'), v = p && s.pick?.[p.id]; return v ? optName(s, p.options, p.id, v) || v : ''; };
@@ -589,7 +587,7 @@ function pillPick(item) {
   if (item.dataset.mode) { closePill(); return pickMode(s, item.dataset.mode); }
   if (item.dataset.agent) { closePill(); return pickAgent(s, item.dataset.agent); }
   if (item.dataset.profile) { const p = outer.profiles.find(x => x.id === item.dataset.profile); closePill(); if (p && !started(s) && p.id !== s.profile?.id) return replaceEmpty(s, 'claude', s.project ? '' : s.folder, s.project, p, p.models[0]); return; }
-  if (item.hasAttribute('data-model')) { if (s.profile && !started(s) && v !== s.profile.model) { closePill(); return replaceEmpty(s, s.agent, s.project ? '' : s.folder, s.project, s.profile, v); } if (s.live) s.modelPick = v === s.models?.current && !waits(s) ? null : v; else s.model = v; }
+  if (item.hasAttribute('data-model')) { if (s.profile && !started(s) && v !== s.profile.model) { closePill(); return replaceEmpty(s, s.agent, s.project ? '' : s.folder, s.project, s.profile, v); } if (s.live) s.modelPick = v === s.models?.current ? null : v; else s.model = v; }
   else if (item.dataset.pick !== undefined) { const p = pickers(s).find(x => x.id === item.dataset.pick); if (p) setPick(s, p, v); else s.effort = v; }
   closePill(); renderChats();
 }
