@@ -172,5 +172,23 @@
     "name": "Agent warnings, desktop: a grey line above the reply, not in it; its i says what it means",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/daemon-version.test.mjs",
+    "name": "O135: the same version still says Daemon connected",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/delegate-window.test.mjs",
+    "name": "Delegate window: workers indented under their chat and folded past three; a worker's approval and question answered from the parent chat; Settings > Delegation saves",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/next-chat-layout.test.mjs",
+    "name": "review #683 r2b #10: cards reopened in the drawer stay open after widening",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
