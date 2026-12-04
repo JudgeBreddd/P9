@@ -4,7 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
+import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
+
+// A worker's end line reaches its lead END_HOLD_MS after the worker's turn ends (delegate.mjs), and it counts as use of the
+// lead. A lead made old before it lands would be in use again: wait for it first.
+const endLine = (instance, lead) => until(instance, (e) => e.conversation === lead && ['note', 'user'].includes(e.type) && e.data?.from === 'p9' && /ended its turn/.test(e.data.text ?? ''));
 
 test('O302: a save archives the chats unused for the set hours and leaves the ones in use, waiting, with a worker listed, under a chat in use, never sent to or just brought back', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -28,6 +32,7 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   const b = await agent(t, instance), lead = b.conversation, idle = (await b.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   for (const id of [parent, child, lead, idle]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
+  await endLine(instance, parent);
   await said(waiting, 'ask', 'question');
   for (const id of [old, unsent, back, waiting, parent, child, idle]) age(id);
   // Brought back from Archived now: its messages are old, its return is not.
@@ -77,7 +82,9 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   const p = await agent(t, instance), pausedLead = p.conversation, pausedWorker = (await p.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   const r = await agent(t, instance), readyLead = r.conversation, readyWorker = (await r.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   Object.assign(names, { [solo]: 'solo', [pausedLead]: 'pausedLead', [pausedWorker]: 'pausedWorker', [readyLead]: 'readyLead', [readyWorker]: 'readyWorker' });
-  for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) { await ended(id); age(id); }
+  for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) await ended(id);
+  for (const id of [pausedLead, readyLead]) await endLine(instance, id);
+  for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) age(id);
   pref('paused:' + pausedLead, []);
   sprint(readyWorker, { ready: { commit: 'abc1234', at: Date.now() }, verdict: null });
 
