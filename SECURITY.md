@@ -1820,6 +1820,43 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Git actions
+
+The chat card's git rows show the chat folder's branch and changes, and run commit, push, pull and open PR there
+(`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git and the GitHub CLI (`gh`) as the person
+would in a terminal in that folder, with the person's own logins.
+
+- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener, as a push or a PR uses the
+  person's git and GitHub logins. No MCP tool, agent, macro or hook starts one: only a click on the card or the command
+  list, which go through the desktop window's own bridge.
+- **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
+  a macro run uses), never a path from the request. A chat with no folder answers 409 `folder-unavailable` and the card
+  hides its git rows.
+- **Reads run no repository code.** The status read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`
+  and `GIT_OPTIONAL_LOCKS=0`, with a 10 s limit, so drawing the card never runs a hook or a file monitor from the
+  repository and never holds a lock a commit needs.
+- **Actions do run the repository's hooks.** Commit, push and pull run as `git` in that folder with the repository's
+  own hooks (pre-commit, commit-msg, pre-push), as they would in a terminal; a hook that fails stops the chain and its
+  last output is shown. Opening the card's dialog says "Repository hooks run." A repository the person does not trust
+  can run code on Commit, exactly as `git commit` would.
+- **What a click changes.** The request names the branch the card showed; a checkout on another branch (409
+  `branch-moved`) or detached HEAD changes nothing. A commit takes only the files ticked in the dialog, each of which
+  must be one the status listed (a rename's other side is added with it), after `--` so no path is read as an option;
+  other staged work stays staged (`git commit --only`). The message goes in on stdin (`-F -`), never as an argument.
+  A new branch name must pass `git check-ref-format --branch`, may not start with `-` and may not exist yet. Commit
+  or push on the repository's default branch is refused 409 `default-branch` unless the request says
+  `confirmDefault: true`, which the card sends only after its dialog named the branch on the button, or its yes/no
+  asked. Pull is `--ff-only`. One action per folder at a time (409 `busy`); each step has a 5 minute limit.
+- **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
+  and `GH_PROMPT_DISABLED=1` so nothing waits on a prompt nobody can see. `SSH_AUTH_SOCK` is added only to push and
+  pull, so an ssh remote uses the person's agent; commit and status never see it.
+- **GitHub.** Open PR runs only when the remote's URL, as written in the repository's config (before any `insteadOf`),
+  is on github.com, and uses `gh`'s own login (`gh pr view`, `gh pr create --fill`). gh missing or signed out is said
+  on the card and nothing is sent. An open PR for the branch is reused, not made twice; a branch with unpushed commits
+  is refused 409 `unpushed`.
+- **Links.** The page opens a PR's address only through the window's link opener (`window.p9.openLink`), which the main
+  process checks again; the card passes only `https:` addresses to it.
+
 ## Repository checks
 
 `.github/workflows/no-local-paths.yaml` runs `scripts/no-local-paths.mjs` on every pull request. It reads the

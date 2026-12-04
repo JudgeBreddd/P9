@@ -28,6 +28,7 @@ import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
+import { createGit } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
@@ -182,6 +183,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
+  const git = createGit({ link: chat.macroLink }); // Git actions (SECURITY.md § Git actions)
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
@@ -725,6 +727,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
+  // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's git steps; desktop-only, as a push
+  // uses the person's own logins.
+  api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));
+  api.post('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.act(c.req.param('id'), await json(c).catch(() => null)))));
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
   // ends when the run's session does or the person detaches, so one per press does not pile up.
   api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);

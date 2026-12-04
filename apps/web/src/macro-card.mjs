@@ -6,6 +6,7 @@ import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
 import { openPreview } from './preview-panel.mjs';
+import { installGit } from './git-card.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
@@ -43,6 +44,7 @@ const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e &
 // changes nothing until the daemon answers. It keeps only what is folded and which tails are open.
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
 const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
+const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
 const RUN_LABEL = { starting: 'Starting', running: 'Running', ending: 'Stopping', exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
@@ -132,6 +134,7 @@ let lastFocus = null;
 addEventListener('focusin', e => { if (!e.target.closest?.('#palette')) lastFocus = e.target; });
 addEventListener('focusout', e => { if (!e.relatedTarget && !e.target.closest?.('#palette')) lastFocus = null; });
 const chatAt = e => { const p = (e ? e.target : lastFocus)?.closest?.('.pane[data-id]'), s = p && sess(p.dataset.id); return s?.live && !s.stub && !macroBare(s, !!p.closest('#mdlBody')) ? s : null; };
+GIT.commands(chatAt); // the git steps as registry entries, for the focused chat
 function macroKeys() {
   outer.cmds?.set('macros', [...PCARD.macros].flatMap(([pid, l]) => (l.macros ?? []).map(m => [m.name, e => {
     const s = chatAt(e); if (!s) return;
@@ -229,7 +232,7 @@ function macroCard(s, bare) {
     <div class="sp-headbar">${bare ? '' : `<span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span>`}<button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
     <div class="sp-body">${!bare && (s.live || outer.sampleView) ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
-    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${sprintSection(s, workers, project)}</div>
+    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && project && s.live ? GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
@@ -266,6 +269,7 @@ function placeSprints() {
 }
 // The card's buttons in pane p (chat-view.mjs paint calls it on every redraw); bare: the chat dialog.
 function wire(p, s, bare) {
+  if (!bare) GIT.wire(p, s);
   // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
   const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
   p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });
