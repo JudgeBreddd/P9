@@ -139,7 +139,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // lost: named in the note, not sent, and ended by the next send.
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
-    const lost = [...new Set([...(s.unoffered ?? []), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
+    const lost = [...new Set([...Object.values(s.unoffered ?? {}), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds };
   };
   const menu = s => {
@@ -166,11 +166,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
   // trimmed to the tail. Projects are read again when a chat's project may have changed (the old screen's rule).
-  // A pick the chat's own report ended (the shared prunePicks) without the chat now being on it: kept to say it went.
+  // A pick the chat's own report ended (the shared prunePicks) without the chat now being on it: kept, by the setting it
+  // was for, to say it went until that setting is picked again or the message is sent.
   const drops = (was, s) => {
-    const u = was.modelPick && !s.modelPick && s.models?.current !== was.modelPick ? [was.modelPick] : [];
-    for (const k in was.pick) if (s.pick?.[k] === undefined && s.pickers?.find(p => p.id === k)?.current !== was.pick[k]) u.push(was.pick[k]);
-    if (u.length) s.unoffered = [...(s.unoffered ?? []), ...u];
+    const u = { ...s.unoffered };
+    if (was.modelPick && !s.modelPick && s.models?.current !== was.modelPick) u.model = was.modelPick;
+    for (const k in was.pick) if (s.pick?.[k] === undefined && s.pickers?.find(p => p.id === k)?.current !== was.pick[k]) u[k] = was.pick[k];
+    if (Object.keys(u).length) s.unoffered = u;
   };
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const take = ev => {
@@ -380,11 +382,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // the chat itself reported it is on clears the pick; another agent's model is not offered here.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
-      const { options, pk, mine } = live(s); s.unoffered = undefined;
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine ? null : patch.modelId;
+      const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine ? null : patch.modelId; delete s.unoffered.model; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       emit();
     },

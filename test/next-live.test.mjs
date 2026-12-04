@@ -746,6 +746,12 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   b.push(ev(11, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
   s = await until(store, s => s.modelMenu.efforts.length === 0);
   assert.equal(s.modelMenu.note, gone);
+  // Picking a model, even the one the chat is on, does not end the effort's notice; only an effort pick or the send does.
+  store.setModelConfig({ modelId: 'quick' });
+  assert.equal(store.getState().modelMenu.note, gone);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(store.getState().modelMenu.note, gone + ' Deep pending: it applies with your next message.');
+  store.setModelConfig({ modelId: 'quick' });
   // The chat on a model no list offers while an effort is pending: both are said, and the effort goes with the send.
   b.push(ev(12, H, 'config', { model: { current: 'old', options: o('deep', 'quick') }, pickers: [effort('high')] }));
   s = await until(store, s => s.modelMenu.efforts.length === 2);
