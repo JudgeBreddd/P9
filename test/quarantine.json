@@ -90,12 +90,6 @@
     "since": "2026-12-03"
   },
   {
-    "file": "test/delegate.test.mjs",
-    "name": "Delegate peer help: ask_chat asks a chat the user opened to questions; its turn is alone, read-only and its own; the helper's mode comes back; no chains, no parent or worker",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/projects-page.test.mjs",
     "name": "projects: New project (three places, adopt offer, shared folder), the page, MC-18",
     "row": "O339",
