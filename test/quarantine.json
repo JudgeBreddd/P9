@@ -160,5 +160,17 @@
     "name": "window: New chat lists each agent's models before any chat; opening an old chat never puts its old list back; a dropped model is said so; defaults are named",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/connecting-hole.test.mjs",
+    "name": "D20: the connecting screen draws the P9 black hole inline, moving, and still with reduced motion",
+    "row": "O339",
+    "since": "2026-12-03"
+  },
+  {
+    "file": "test/agent-warning.test.mjs",
+    "name": "Agent warnings, desktop: a grey line above the reply, not in it; its i says what it means",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
