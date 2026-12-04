@@ -1822,11 +1822,11 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 
 ## Git actions
 
-The chat card's git rows show the chat folder's branch and changes, open the branch's PR, and commit there
-(`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git and the GitHub CLI (`gh`) as the person
-would in a terminal in that folder, with the person's own logins.
+The chat card's git rows show the chat folder's branch and changes and commit there on the current branch
+(`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git as the person would in a terminal in that
+folder.
 
-- **Desktop only.** `GET /chat/:id/git`, `GET /chat/:id/git/pr` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
+- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
   hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
   a macro run uses), never a path from the request. Git runs from that folder's repository top folder
@@ -1853,25 +1853,16 @@ would in a terminal in that folder, with the person's own logins.
   `update-ref` is given it as the old value, so a commit or branch switch by anything else meanwhile answers 409
   `branch-moved` and changes nothing. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
   The person's own index is touched only once the branch has the commit, and then only for the committed paths
-  (`git reset -- <paths>`; a failure there is step `index`, after `done: ['commit']`), so other staged work stays staged
+  (`git reset <the new commit> -- <paths>`, never HEAD; a failure there is step `index`, after `done: ['commit']`), so other staged work stays staged
   and a refused hook leaves the staging exactly as it was. The message goes to the hooks in a file in the git folder
-  (removed after) and to `commit-tree` on stdin, never as an argument. A new branch name must pass
-  `git check-ref-format --branch`, may not start with `-` and may not exist yet. A commit on the default branch is
+  (removed after) and to `commit-tree` on stdin, never as an argument. A commit on the default branch is
   refused 409 `default-branch` unless the request says `confirmDefault: true`, which the card sends only from the dialog
-  whose button names the branch. A branch P9 cannot tell is not the default (no `origin/HEAD`, no remote main or
-  master) counts as the default. One action per repository at a time (409 `busy`); one action, all its commands
+  whose button names the branch. A branch P9 cannot tell is not the default (the remote has no HEAD P9 can read; a
+  branch named main or master is no proof) counts as the default. One action per repository at a time (409 `busy`); one action, all its commands
   together, has an 8 minute limit, inside the window's 10 minute wait.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
-  and `GH_PROMPT_DISABLED=1` so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
+  so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
   a remote.
-- **GitHub.** The branch's PR is a separate read (`GET /chat/:id/git/pr`) after the git rows show, so a slow GitHub
-  never holds them back; the status read never runs `gh`. The PR is read only when the remote's URL, as written in the repository's config (before any
-  `insteadOf`), parses as a github.com repository (`https://github.com/o/r`, `git@github.com:o/r`,
-  `ssh://git@github.com/o/r`), with `gh`'s own login and that repository named (`gh pr view <branch> --repo o/r`),
-  never gh's own default repository. With no PR there, it asks gh for that repository's parent (a fork's upstream) and
-  the repository's other github.com remotes, at most three, for `owner:branch`. gh missing or signed out shows no PR.
-- **Links.** The page opens a PR's address only through the window's link opener (`window.p9.openLink`), which the main
-  process checks again; the card passes only `https:` addresses to it.
 
 ## Repository checks
 

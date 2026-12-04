@@ -1,6 +1,6 @@
-// Git actions (SECURITY.md § Git actions): a chat folder's git status, its branch's PR, and a commit on it, from the
-// card's git button. Runs git and the GitHub CLI (gh) as the person would in a terminal there: the repository's commit
-// hooks run (the snapshot reads elsewhere turn hooks off; these must not), with the person's git and gh logins. The folder
+// Git actions (SECURITY.md § Git actions): a chat folder's git status and a commit on its current branch, from the
+// card's git button. Runs git as the person would in a terminal there: the repository's commit hooks run (the snapshot
+// reads elsewhere turn hooks off; these must not), with the person's git config. The folder
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +19,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
-      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', ...env } },
+      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', ...env } },
     (err, stdout = '', stderr = '') => {
       const out = (String(stdout) + String(stderr)).slice(-LIMITS.output);
       resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
@@ -39,11 +39,6 @@ async function filtersOff(cwd) {
   const names = new Set(r.stdout.split('\0').map(l => l.split('\n')[0].match(/^filter\.(.+)\.[^.]+$/)?.[1]).filter(Boolean));
   return [...names].flatMap(n => ['clean', 'smudge', 'process'].flatMap(k => ['-c', `filter.${n}.${k}=`]).concat(['-c', `filter.${n}.required=false`]));
 }
-// A GitHub remote URL as written -> 'owner/repo', or null: https://github.com/o/r(.git), git@github.com:o/r, ssh://git@github.com/o/r.
-export function githubRepo(url) {
-  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(url ?? '');
-  return m ? m[1] + '/' + m[2] : null;
-}
 
 // git status --porcelain=v2 --branch -z -> { branch, head (the commit; null when unborn), upstream, ahead, behind, files: [{ path, xy, from? }] }.
 export function parsePorcelain(text) {
@@ -61,30 +56,6 @@ export function parsePorcelain(text) {
     else if (r[0] === '?') out.files.push({ path: r.slice(2), xy: '??' });
   }
   return out;
-}
-
-// gh's answer for the branch's PR -> { gh, pr }. gh reads its own login (HOME / XDG_CONFIG_HOME pass through childEnv).
-// The repository is always named (--repo), never gh's own default: first the one the branch is pushed to, then, for a
-// fork, its parent and the checkout's other GitHub remotes, asked for this fork's branch (owner:branch).
-async function prOf(cwd, branch, repo, others) {
-  if (!repo) return { gh: 'not-github', pr: null };
-  const own = await prIn(cwd, branch, repo); if (own.gh !== 'ok' || own.pr) return own;
-  const p = await run('gh', ['repo', 'view', repo, '--json', 'parent', '--jq', '.parent | select(.) | .owner.login + "/" + .name'], { cwd, timeout: LIMITS.statusMs });
-  const parent = p.code === 0 ? githubRepo('https://github.com/' + p.stdout.trim()) : null;
-  for (const up of [...new Set([parent, ...others])].filter(x => x && x !== repo).slice(0, 3)) {
-    const r = await prIn(cwd, repo.split('/')[0] + ':' + branch, up); if (r.pr) return r;
-  }
-  return own;
-}
-async function prIn(cwd, branch, repo) {
-  const r = await run('gh', ['pr', 'view', branch, '--repo', repo, '--json', 'number,title,url,state,isDraft,headRefOid'], { cwd, timeout: LIMITS.statusMs });
-  if (r.code === 'missing') return { gh: 'missing', pr: null };
-  if (r.code === 0) {
-    try { const p = JSON.parse(r.stdout); return { gh: 'ok', pr: { number: p.number, title: String(p.title ?? ''), url: String(p.url ?? ''), state: String(p.state ?? '').toLowerCase(), isDraft: !!p.isDraft, head: p.headRefOid ?? null } }; } catch { return { gh: 'error', pr: null }; }
-  }
-  if (/no pull requests found/i.test(r.out)) return { gh: 'ok', pr: null };
-  if (/gh auth login|not logged in|authentication/i.test(r.out)) return { gh: 'signed-out', pr: null };
-  return { gh: 'error', pr: null };
 }
 
 export function createGit({ link }) {
@@ -126,37 +97,28 @@ export function createGit({ link }) {
       const h = await look(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`]);
       if (h.code === 0) defaultBranch = h.stdout.trim().slice(remote.length + 1) || null;
     }
-    if (!defaultBranch) for (const b of ['main', 'master']) if ((await look(cwd, ['rev-parse', '--verify', '--quiet', remote ? `refs/remotes/${remote}/${b}` : `refs/heads/${b}`])).code === 0) { defaultBranch = b; break; }
+    // Only the remote's own HEAD says which branch is the default; a branch named main or master is no proof, so with
+    // no remote HEAD the default is unknown and Commit asks as it does on the default branch.
     const base = defaultBranch && (remote ? `${remote}/${defaultBranch}` : defaultBranch);
     const n = base && st.branch ? await look(cwd, ['rev-list', '--count', `${base}..HEAD`]) : null;
     const aheadOfDefault = n?.code === 0 ? +n.stdout.trim() || 0 : 0;
     // No upstream: what a push would send is the branch's commits beyond the default branch.
     if (!st.upstream && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
-    const url = remote ? await cfg(`remote.${remote}.url`) : ''; // as written, before any insteadOf
-    const repo = githubRepo(url), isDefault = !!st.branch && st.branch === defaultBranch;
-    const others = [];
-    for (const r of remotes) if (r !== remote) { const o = githubRepo(await cfg(`remote.${r}.url`)); if (o) others.push(o); }
+    const isDefault = !!st.branch && st.branch === defaultBranch;
     return { ...st, root, op, files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
-      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, repo, others, defaultBranch, isDefault, aheadOfDefault };
+      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, defaultBranch, isDefault, aheadOfDefault };
   }
 
-  // The local status only; the branch's PR is a separate read (pr), so a slow GitHub never holds the git rows back.
   async function status(id) {
     const f = await folderOf(id); if (!f.cwd) return f;
     return { status: 200, body: await read(f.cwd) };
-  }
-  async function pr(id) {
-    const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd); if (st.error) return { status: 409, body: { error: st.error } };
-    const body = st.remote && st.branch && !st.isDefault ? await prOf(st.root, st.upBranch || st.branch, st.repo, st.others) : { gh: st.repo ? 'ok' : 'not-github', pr: null };
-    return { status: 200, body: { ...body, branch: st.branch, root: st.root } };
   }
 
   const refuse = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
   const str = (v, max) => typeof v === 'string' && v.length <= max;
 
   // body: { action: 'commit', root, branch and head (the folder, branch and commit the card showed; head null when the
-  // branch has no commit yet), message, files (paths the card listed), newBranch?, confirmDefault? }
+  // branch has no commit yet), message, files (paths the card listed), confirmDefault? }
   async function act(id, body) {
     const b = Object(body);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
@@ -165,7 +127,6 @@ export function createGit({ link }) {
     if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
     if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
     if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
-    if (b.newBranch !== undefined && !str(b.newBranch, 255)) return refuse(400, 'bad-branch');
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
@@ -188,10 +149,7 @@ export function createGit({ link }) {
       if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed');
       // The picked files plus a rename's other side, so a rename is committed whole.
       const paths = [...new Set(b.files.flatMap(p => { const x = listed.get(p); return [x.path, ...(x.from ? [x.from] : [])]; }))];
-      if (b.newBranch) {
-        if ((await look(cwd, ['check-ref-format', '--branch', b.newBranch])).code !== 0 || b.newBranch.startsWith('-')) return refuse(400, 'bad-branch');
-        if ((await look(cwd, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + b.newBranch])).code === 0) return refuse(409, 'branch-exists');
-      } else if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
+      if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
       // The commit is built apart and the branch moves last, only from the commit the person saw:
       // 1. a private index: the person's index, read back to that commit's tree (read-tree, which leaves the
       //    repository's merge and ORIG_HEAD state alone; --reset, so a staged change does not stop it), plus the picked files as they are on disk (a picked name is
@@ -230,19 +188,12 @@ export function createGit({ link }) {
       // The checkout must still be on the branch the person saw; update-ref checks that branch still has the seen commit.
       const on = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (on.stdout.trim() !== 'refs/heads/' + b.branch) return refuse(409, 'branch-moved', { now: on.stdout.trim().replace(/^refs\/heads\//, '') || null });
-      const moved = r => /but expected|already exists|reference already exists|is at /i.test(r.out);
-      if (b.newBranch) {
-        // ponytail: between the checks above and symbolic-ref nothing re-checks HEAD; that gap is one process start.
-        const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.newBranch, commit, '']); if (ur.code !== 0) return moved(ur) ? refuse(409, 'branch-exists') : fail('commit', ur);
-        done.push('commit');
-        const sw = await git(['symbolic-ref', '-m', 'p9: switch to ' + b.newBranch, 'HEAD', 'refs/heads/' + b.newBranch]); if (sw.code !== 0) return fail('branch', sw);
-        done.push('branch');
-      } else {
-        const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']); if (ur.code !== 0) return moved(ur) ? refuse(409, 'branch-moved') : fail('commit', ur);
-        done.push('commit');
-      }
-      // The person's index now matches the commit for the picked paths; every other entry stays as it was.
-      const sync = await git(['reset', '-q', '--', ...paths], { env: { GIT_LITERAL_PATHSPECS: '1' } });
+      const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
+      if (ur.code !== 0) return /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
+      done.push('commit');
+      // The person's index now matches the commit for the picked paths, read from that commit (never HEAD, which a
+      // switch meanwhile could point elsewhere); every other entry stays as it was.
+      const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_LITERAL_PATHSPECS: '1' } });
       if (sync.code !== 0) return fail('index', sync);
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
@@ -255,5 +206,5 @@ export function createGit({ link }) {
 
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { status: (id) => status(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

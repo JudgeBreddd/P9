@@ -1,7 +1,7 @@
 // Git actions (SECURITY.md § Git actions): what the card's git button says and does for a chat folder's git status, and
 // why each menu step is off. Pure, so the daemon's tests and the shell use the same words. st is the daemon's status:
 // { branch (null: detached), op (an unfinished merge, rebase…), isDefault, defaultBranch (null: P9 cannot tell), files: [{ path }],
-// upstream, ahead, behind, remote, pr }. pr: the branch's open PR (read apart, GET /chat/:id/git/pr), which View PR opens.
+// upstream, ahead, behind, remote }.
 const ACT = (label, action, extra) => ({ label, action, disabled: false, why: '', ...extra });
 const OFF = (label, why) => ({ label, action: null, disabled: true, why });
 // A commit here goes to the default branch, or to a branch P9 cannot tell is not it: the button names the branch.
@@ -14,7 +14,6 @@ export function quickAction(st) {
   if (st.branch === null) return OFF('Commit', 'Detached HEAD: check out a branch first.');
   if (st.op) return OFF('Commit', OP(st.op));
   if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
-  if (st.pr?.state === 'open') return ACT('View PR', 'view', { url: st.pr.url });
   return OFF('No changes', 'Nothing to commit.');
 }
 
@@ -24,13 +23,6 @@ export function menuItems(st) {
     : st.op ? OP(st.op) : st.files.length ? '' : 'No changes to commit.';
   return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }];
 }
-
-export const GH_WHY = {
-  missing: 'The GitHub CLI (gh) is not installed on the computer P9 runs on.',
-  'signed-out': 'The GitHub CLI (gh) is not signed in: run gh auth login there.',
-  'not-github': 'This remote is not on GitHub.',
-  error: 'GitHub could not be reached.',
-};
 
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
@@ -45,10 +37,8 @@ export const GIT_WHY = {
   'file-not-changed': 'A picked file has no change any more. Look again.',
   'bad-message': 'Write a commit message.',
   'bad-branch': 'That is not a branch name git accepts.',
-  'branch-exists': 'A branch with that name already exists.',
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
   'not-a-repo': 'This folder is not a git repository.',
-  ...GH_WHY,
 };

@@ -1,6 +1,6 @@
 // Git actions (SECURITY.md § Git actions): the card's git button. First the label and menu rules per git state
 // (apps/web/src/git-state.mjs), then the daemon module (apps/server/git-actions.mjs) on a real temp repository with a bare
-// remote and a fake GitHub CLI on PATH that records what it was asked.
+// remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, chmod, mkdir } from 'node:fs/promises';
@@ -14,20 +14,17 @@ import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mj
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
-const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', gh: 'ok', pr: null, ...o });
+const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
 const one = [{ path: 'a.txt' }];
 
 test('Git actions: the button follows the state, and each off step says why', () => {
   const q = (o) => { const r = quickAction(ST(o)); return r.disabled ? 'off:' + r.label : r.label + '>' + r.action; };
   assert.equal(q({ files: one }), 'Commit>commit');
-  assert.equal(q({ files: one, pr: { state: 'open', url: 'u' } }), 'Commit>commit');
   assert.equal(quickAction(ST({ files: one, isDefault: true })).confirmDefault, true);
   assert.equal(quickAction(ST({ files: one })).confirmDefault, undefined);
   // A default branch P9 cannot tell counts as one; an unfinished merge turns Commit off.
   assert.equal(quickAction(ST({ files: one, defaultBranch: null })).confirmDefault, true); assert.equal(onDefault(ST({ defaultBranch: null })), true);
   assert.match(quickAction(ST({ files: one, op: 'merge' })).why, /merge is not finished/); assert.match(menuItems(ST({ files: one, op: 'rebase' }))[0].why, /rebase/);
-  assert.equal(q({ pr: { state: 'open', url: 'https://x/pr/1' } }), 'View PR>view');
-  assert.equal(quickAction(ST({ pr: { state: 'open', url: 'https://x/pr/1' } })).url, 'https://x/pr/1');
   assert.equal(q({}), 'off:No changes');
   assert.equal(q({ branch: null }), 'off:Commit');
   assert.equal(quickAction(null).disabled, true);
@@ -46,7 +43,7 @@ test('Git actions: porcelain v2 parse keeps renames whole and spaces in names', 
   assert.equal(parsePorcelain('# branch.head (detached)\0').branch, null); assert.equal(parsePorcelain('# branch.oid (initial)\0').head, null);
 });
 
-// A real repository with a bare remote; the fake gh answers from a file and logs each call.
+// A real repository with a bare remote.
 async function setup() {
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-git-')), repo = path.join(top, 'repo'), bare = path.join(top, 'remote.git'), bin = path.join(top, 'bin');
   const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' } });
@@ -54,24 +51,16 @@ async function setup() {
   g(top, 'init', '-q', '--bare', '-b', 'main', bare);
   g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'user.name', 'T'); g(repo, 'config', 'user.email', 't@example.invalid');
   g(repo, 'config', 'commit.gpgsign', 'false');
-  // A github.com URL so PR steps apply, rewritten to the bare folder for the real fetch and push.
+  // A remote URL rewritten to the bare folder (config keeps the URL as written).
   g(repo, 'remote', 'add', 'origin', 'https://github.com/example/repo.git');
   g(repo, 'config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
   await writeFile(path.join(repo, 'base.txt'), 'base\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'base');
   g(repo, 'push', '-q', '-u', 'origin', 'main'); g(repo, 'remote', 'set-head', 'origin', 'main');
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh
-echo "$@" >> "${top}/gh.log"
-case "$1 $2" in
-  "pr view") if [ -f "${top}/pr.json" ]; then cat "${top}/pr.json"; else echo 'no pull requests found for branch' >&2; exit 1; fi ;;
-  "pr create") echo '{"number":7,"title":"t","url":"https://github.com/example/repo/pull/7","state":"OPEN","isDraft":false}' > "${top}/pr.json"; echo https://github.com/example/repo/pull/7 ;;
-esac
-`);
-  await chmod(path.join(bin, 'gh'), 0o755);
   const id = randomUUID();
   const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo } });
   const root = g(repo, 'rev-parse', '--show-toplevel').trim(); // the folder the card shows and every action names
   const head = () => g(repo, 'rev-parse', 'HEAD').trim();
-  return { top, repo, root, bare, bin, id, git, g, head, ghLog: async () => (await readFile(path.join(top, 'gh.log'), 'utf8').catch(() => '')) };
+  return { top, repo, root, bare, bin, id, git, g, head };
 }
 
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
@@ -95,17 +84,18 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   // The card showed another folder: nothing changes.
   r = await git.act(id, { root: path.join(s.top, 'elsewhere'), action: 'commit', head: s.head(), branch: 'main', message: 'x', files: ['a.txt'], confirmDefault: true });
   assert.equal(r.error, 'folder-moved'); assert.equal(g(repo, 'rev-list', '--count', 'HEAD').trim(), '1');
-  // Commit on a new branch: only a.txt goes in; b.txt stays untracked, and a staged c.txt stays staged and out.
+  // On a branch that is not the default: only a.txt goes in, with no confirm; b.txt stays untracked, and a staged
+  // c.txt stays staged and out.
+  g(repo, 'switch', '-q', '-c', 'feat');
   await writeFile(path.join(repo, 'c.txt'), 'c\n'); g(repo, 'add', 'c.txt');
-  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add a', files: ['a.txt'], newBranch: 'feat' });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'branch']);
-  assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'add a', files: ['a.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit']);
   assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'HEAD').trim(), 'add a\n\na.txt');
   assert.match(g(repo, 'status', '--porcelain'), /^A {2}c\.txt$/m); assert.match(g(repo, 'status', '--porcelain'), /^\?\? b\.txt$/m);
-  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'feat' });
-  assert.equal(r.error, 'branch-exists');
-  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'], newBranch: '-bad' });
-  assert.equal(r.error, 'bad-branch');
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'other' });
+  assert.equal(r.status, 200, 'an extra field is ignored: no branch is made'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
+  assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/other'));
+  await writeFile(path.join(repo, 'b.txt'), 'b1\n');
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: '  ', files: ['b.txt'] });
   assert.equal(r.error, 'bad-message');
   // Detached HEAD refuses.
@@ -125,43 +115,6 @@ test('Git actions: a failing hook stops the commit and its output comes back', a
   const r = await s.git.act(s.id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'a', files: ['a.txt'] });
   assert.equal(r.status, 409); assert.equal(r.error, 'step-failed'); assert.equal(r.step, 'hook'); assert.match(r.output, /lint says no/);
   assert.equal(s.g(s.repo, 'rev-list', '--count', 'HEAD').trim(), '1');
-});
-
-test('Git actions: the status names the branch\'s open PR, asked of the remote\'s own repository', async (t) => {
-  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
-  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
-  s.g(s.repo, 'switch', '-q', '-c', 'feat');
-  // The status never asks GitHub: a slow gh cannot hold the git rows back.
-  await writeFile(path.join(s.top, 'pr.json'), '{"number":7,"title":"t","url":"https://github.com/example/repo/pull/7","state":"OPEN","isDraft":false}');
-  const st = await s.git.status(s.id);
-  assert.equal(st.status, 200); assert.equal(st.pr, undefined); assert.equal(await s.ghLog(), '');
-  const p = await s.git.pr(s.id);
-  assert.equal(p.gh, 'ok'); assert.equal(p.pr.number, 7); assert.equal(p.branch, 'feat'); assert.equal(quickAction({ ...st, pr: p.pr }).label, 'View PR');
-  assert.match(await s.ghLog(), /^pr view feat --repo example\/repo --json /m);
-  // A fork: no PR in the branch's own repository; the parent has one for this fork's branch (owner:branch).
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh
-echo "$@" >> "${s.top}/gh.log"
-case "$*" in
-  "repo view example/repo"*) echo up/repo ;;
-  "pr view example:feat --repo up/repo"*) echo '{"number":9,"title":"f","url":"https://github.com/up/repo/pull/9","state":"OPEN","isDraft":false}' ;;
-  *) echo 'no pull requests found for branch' >&2; exit 1 ;;
-esac
-`);
-  const f = await s.git.pr(s.id);
-  assert.equal(f.pr?.number, 9, await s.ghLog());
-});
-
-test('Git actions: no gh, or gh signed out, says so and opens no PR', async (t) => {
-  const s = await setup(), PATH = process.env.PATH;
-  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
-  s.g(s.repo, 'switch', '-q', '-c', 'feat');
-  await writeFile(path.join(s.bin, 'gh'), '#!/bin/sh\necho "To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4\n');
-  process.env.PATH = s.bin + path.delimiter + PATH;
-  assert.equal((await s.git.pr(s.id)).gh, 'signed-out');
-  await rm(path.join(s.bin, 'gh'));
-  process.env.PATH = s.bin + path.delimiter + '/usr/bin' + path.delimiter + '/bin'; // git, no gh
-  const st = await s.git.pr(s.id);
-  if (st.gh !== 'missing') t.skip('a real gh is on /usr/bin here'); else assert.equal(st.pr, null);
 });
 
 test('Git actions: a picked name is never a pattern, a refused commit keeps the staging, reads run no filter, a package folder commits its repo path', async (t) => {
@@ -267,15 +220,26 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'm', files: ['base.txt'] });
   assert.equal(r.error, 'in-progress'); assert.equal(g(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD').trim().length > 0, true);
   g(repo, 'merge', '--abort');
-  // A remote with no default P9 can read (trunk, no origin/HEAD, no main or master there): Commit needs the yes.
+  // No remote HEAD: a remote main is no proof of the default, so Commit on trunk needs the yes.
   g(repo, 'switch', '-q', '-c', 'trunk'); g(repo, 'push', '-q', '-u', 'origin', 'trunk'); g(repo, 'remote', 'set-head', 'origin', '-d');
-  g(s.bare, 'symbolic-ref', 'HEAD', 'refs/heads/trunk'); g(s.bare, 'branch', '-q', '-D', 'main'); g(repo, 'branch', '-q', '-dr', 'origin/main');
+  assert.equal(g(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main').trim().length > 0, true);
   await writeFile(path.join(repo, 't.txt'), 't\n');
   const ts = await git.status(id); assert.equal(ts.defaultBranch, null); assert.equal(quickAction(ts).confirmDefault, true);
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 't', files: ['t.txt'] });
   assert.equal(r.error, 'default-branch');
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 't', files: ['t.txt'], confirmDefault: true });
   assert.equal(r.status, 200, JSON.stringify(r));
+  // Another program moves HEAD to another branch right after the branch is moved: the staging still matches the new
+  // commit, not whatever HEAD names by then.
+  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\n"${realGit}" "$@"; c=$?\ncase " $* " in *" update-ref "*) [ $c = 0 ] && "${realGit}" symbolic-ref HEAD refs/heads/side ;; esac\nexit $c\n`);
+  await chmod(path.join(s.bin, 'git'), 0o755);
+  await writeFile(path.join(repo, 'u.txt'), 'u\n');
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 'u', files: ['u.txt'], confirmDefault: true });
+  await rm(path.join(s.bin, 'git'));
+  assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'trunk').trim(), 'u\n\nu.txt');
+  assert.match(g(repo, 'status', '--porcelain'), /^A {2}u\.txt$/m, 'u.txt staged as committed');
+  g(repo, 'symbolic-ref', 'HEAD', 'refs/heads/trunk');
   assert.deepEqual(readdirSync(path.join(repo, '.git')).filter(n => n.startsWith('p9-commit-')), [], 'no private index or message left behind');
   assert.ok(LIMITS.actionMs < 600000);
 });
@@ -319,7 +283,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-changes="2"]').waitFor({ timeout: 15000 });
   assert.match(await git.locator('.pc-gitrow b').innerText(), /^feat$/);
   await shot(page, app, 'git-card');
-  // The button is Commit; the menu holds Commit… (no PR: no View PR).
+  // The button is Commit; the menu holds Commit….
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
@@ -335,6 +299,8 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // An empty message is refused in the dialog; nothing is sent.
   await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'Write a commit message.');
+  // No remote, so P9 cannot tell the default branch: the button names the branch, and there is no new-branch button.
+  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat'); assert.equal(await dlg.locator('[data-git-nb]').count(), 0);
   await dlg.locator('textarea[name=msg]').fill('add a');
   await dlg.locator('[data-git-ok]').click();
   await git.locator('[data-git-changes="1"]').waitFor({ timeout: 15000 });
