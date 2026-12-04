@@ -56,12 +56,20 @@ export type PermissionMode = "read-only" | "ask" | "auto" | "full"
 export type ModelConfig = {
   agentId: string
   modelId: string
-  effort: EffortLevel
-  speed: SpeedLevel
+  effort: string
+  speed: string
   permission: PermissionMode
 }
 
-const EFFORTS: { value: EffortLevel; label: string; hint?: string }[] = [
+// A live agent's own choices for a picker (value, label); the fixed lists below are the menu's own when none are given.
+export type MenuChoice = { value: string; label: string; hint?: string }
+
+const SPEEDS: MenuChoice[] = [
+  { value: "standard", label: "Standard" },
+  { value: "fast", label: "Fast" },
+]
+
+const EFFORTS: (MenuChoice & { value: EffortLevel })[] = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium", hint: "Default" },
   { value: "high", label: "High" },
@@ -113,6 +121,10 @@ export function ModelMenu({
   config,
   onChange,
   onToggleFavorite,
+  efforts = EFFORTS,
+  speeds = SPEEDS,
+  permission = true,
+  note,
   className,
 }: {
   agents: ModelAgent[]
@@ -120,6 +132,13 @@ export function ModelMenu({
   config: ModelConfig
   onChange: (patch: Partial<ModelConfig>) => void
   onToggleFavorite: (modelId: string) => void
+  // An agent without an effort or speed picker passes an empty list: that part of the menu is left out.
+  efforts?: MenuChoice[]
+  speeds?: MenuChoice[]
+  // false: no Permission control (a live chat's mode is not this menu's yet).
+  permission?: boolean
+  // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
+  note?: string
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -127,14 +146,18 @@ export function ModelMenu({
   const [showMore, setShowMore] = React.useState(false)
   const [permOpen, setPermOpen] = React.useState(false)
 
-  const currentModel = models.find((m) => m.id === config.modelId) ?? models[0]
-  const currentEffort = EFFORTS.find((e) => e.value === config.effort) ?? EFFORTS[2]
+  // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
+  const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
+  const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : undefined)
   const currentPerm = PERMISSIONS.find((p) => p.value === config.permission) ?? PERMISSIONS[1]
   const PermIcon = currentPerm.icon
 
+  // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
+  const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
-    if (railFilter === "favorites") return m.favorite
-    return m.agentId === railFilter
+    if (rail === "favorites") return m.favorite
+    return m.agentId === rail
   })
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
@@ -158,7 +181,8 @@ export function ModelMenu({
         }
       >
         <span className="max-w-[200px] truncate">
-          {currentModel?.name ?? "Model"} · {currentEffort.label}
+          {currentModel?.name ?? "Model"}
+          {currentEffort && ` · ${currentEffort.label}`}
         </span>
         <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
@@ -171,7 +195,12 @@ export function ModelMenu({
         className="w-[min(calc(100vw-16px),540px)] max-w-[calc(100vw-16px)] gap-0 overflow-hidden rounded-2xl border border-glass-rim bg-popover p-0 shadow-[0_16px_48px_rgba(0,0,0,0.85)]"
       >
         {/* Main 3-column body on sm+, stacked on narrow phone viewports */}
-        <div className="grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto sm:grid-cols-[44px_minmax(0,1fr)_148px]">
+        {note && (
+          <div data-slot="model-menu-note" role="status" className="border-b border-border px-3 py-1.5 text-[11.5px] text-muted-foreground">
+            {note}
+          </div>
+        )}
+        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[44px_minmax(0,1fr)_148px]" : "sm:grid-cols-[44px_minmax(0,1fr)]")}>
           {/* Left rail: Favorites star + one icon per agent */}
           <div
             data-slot="model-agent-rail"
@@ -182,19 +211,19 @@ export function ModelMenu({
               variant="ghost"
               size="icon-xs"
               aria-label="Favorite models"
-              aria-pressed={railFilter === "favorites"}
+              aria-pressed={rail === "favorites"}
               onClick={() => setRailFilter("favorites")}
               className={cn(
                 "size-8 rounded-lg",
-                railFilter === "favorites"
+                rail === "favorites"
                   ? "bg-accent text-ring"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <StarIcon className={cn("size-3.5", railFilter === "favorites" && "fill-current")} />
+              <StarIcon className={cn("size-3.5", rail === "favorites" && "fill-current")} />
             </Button>
             {agents.map((ag) => {
-              const selected = railFilter === ag.id
+              const selected = rail === ag.id
               return (
                 <Button
                   key={ag.id}
@@ -289,11 +318,11 @@ export function ModelMenu({
           </div>
 
           {/* Right column: Reasoning levels */}
-          <div data-slot="model-reasoning-column" className="flex flex-col gap-0.5 p-2">
+          {efforts.length > 0 && <div data-slot="model-reasoning-column" className="flex flex-col gap-0.5 p-2">
             <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
               Reasoning
             </div>
-            {EFFORTS.map((eff) => {
+            {efforts.map((eff) => {
               const selected = config.effort === eff.value
               return (
                 <Button
@@ -321,16 +350,16 @@ export function ModelMenu({
                 </Button>
               )
             })}
-          </div>
+          </div>}
         </div>
 
         {/* Footer: Speed toggle on left, Permissions control on right */}
-        <div className="border-t border-border bg-panel/80 px-2.5 py-2">
+        {(speeds.length > 0 || permission) && <div className="border-t border-border bg-panel/80 px-2.5 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <ToggleGroup
+            {speeds.length > 0 && <ToggleGroup
               value={[config.speed]}
               onValueChange={(vals) => {
-                const next = vals[0] as SpeedLevel | undefined
+                const next = vals[0] as string | undefined
                 if (next) onChange({ speed: next })
               }}
               variant="outline"
@@ -339,21 +368,18 @@ export function ModelMenu({
               aria-label="Response speed"
               className="rounded-lg border border-border bg-card p-0.5"
             >
-              <ToggleGroupItem
-                value="standard"
-                className="h-6 rounded-md border-0 px-2 text-[11.5px] text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
-              >
-                Standard
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="fast"
-                className="h-6 rounded-md border-0 px-2 text-[11.5px] text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
-              >
-                Fast
-              </ToggleGroupItem>
-            </ToggleGroup>
+              {speeds.map((sp) => (
+                <ToggleGroupItem
+                  key={sp.value}
+                  value={sp.value}
+                  className="h-6 rounded-md border-0 px-2 text-[11.5px] text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
+                >
+                  {sp.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>}
 
-            <Button
+            {permission && <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -370,10 +396,10 @@ export function ModelMenu({
               <PermIcon className="size-3.5 text-ring" />
               <span>{currentPerm.label}</span>
               <ChevronDownIcon className={cn("size-3 transition-transform", permOpen && "rotate-180")} />
-            </Button>
+            </Button>}
           </div>
 
-          <Collapsible open={permOpen} onOpenChange={setPermOpen}>
+          {permission && <Collapsible open={permOpen} onOpenChange={setPermOpen}>
             <CollapsibleContent className="pt-2">
               <div
                 data-slot="permissions-panel"
@@ -411,8 +437,8 @@ export function ModelMenu({
                 </div>
               </div>
             </CollapsibleContent>
-          </Collapsible>
-        </div>
+          </Collapsible>}
+        </div>}
       </PopoverContent>
     </Popover>
   )

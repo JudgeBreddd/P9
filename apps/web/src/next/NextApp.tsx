@@ -107,6 +107,7 @@ type ChatThread = {
   pages?: number
   sending?: boolean
   sendError?: string | null
+  pickNote?: string | null
 }
 
 function readSavedSidebarWidth(): number {
@@ -984,6 +985,8 @@ export default function NextApp() {
                   {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
+              {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
+              {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}
@@ -1009,6 +1012,7 @@ export default function NextApp() {
                     config={snap.modelConfig as ModelConfig}
                     onChange={(patch) => store.setModelConfig(patch)}
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
+                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
                   />
                 }
                 above={

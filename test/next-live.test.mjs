@@ -34,14 +34,14 @@ const LIST = [
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
 // with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
-// act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
-function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+// lists(): the agents' model lists the list reply carries. act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
+function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
     calls.push([action, body]);
     if (fail.has(action) || (action === 'events' && !body.only && fail.has('poll'))) return { status: 503, body: { error: 'daemon-unavailable' } };
-    if (action === 'list') return { status: 200, body: { conversations: list } };
+    if (action === 'list') return { status: 200, body: { conversations: list, ...(lists && { lists: lists() }) } };
     if (action === 'projects') return { status: 200, body: { projects: typeof projects === 'function' ? projects() : projects } };
     if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: Math.max(8, ...history.map(e => e.cursor)) } };
     if (action === 'events' && body.only) {
@@ -606,6 +606,302 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const distDir = path.join(root, 'apps/web/dist');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 
+// The model menu reads the live lists (model-lists.mjs, shared with the old screen): the chat's agent's models and effort,
+// a pick waiting on the chat until its next send carries it, and the old screen's notes for a list loading, failed, or no
+// longer offering the chat's model. The kept lists are this test file's one copy, so each report here is newer (at).
+test('live store: the model menu shows the agent\'s live models and effort, and a pick goes with the next send', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
+  let reads = 0, state = 'loading';
+  const lists = () => ({ claude: { state: ++reads > 1 ? state : 'loading', at: 100 + reads, model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] } });
+  const b = bridge({ lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude Code', short: 'Claude' }, { id: 'codex', name: 'Codex' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  let s = store.getState();
+  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['deep', 'Deep', 'claude', ''], ['quick', 'Quick', 'claude', '']], 'the chat agent\'s models, nothing fake');
+  assert.deepEqual(s.agents.map(a => a.id), ['claude'], 'only the chat\'s own agent (changing agent is its own row)');
+  // The chat has not reported what it is on: the agent's choices are offered, none is named as its own.
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort, s.modelMenu.efforts.map(e => e.label), s.modelMenu.speeds, s.modelMenu.permission], ['', '', ['Low', 'High'], [], false]);
+  assert.equal(s.modelMenu.note, "Reading Claude's models…", 'a list still loading says so');
+  state = 'ok';
+  s = await until(store, s => s.modelMenu.note === '');
+  assert.ok(b.calls.filter(([a]) => a === 'list').length >= 2, 'the list was asked again while it loaded');
+  // The chat reports its own lists; a pick is kept on it and shown as pending until the chat reports it.
+  b.push(ev(9, A, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  await b.polled(9);
+  assert.deepEqual([store.getState().modelConfig.modelId, store.getState().modelConfig.effort], ['deep', 'high'], 'its own report names them');
+  store.setModelConfig({ modelId: 'quick', effort: 'low' });
+  store.setModelConfig({ modelId: 'unlisted' });
+  s = store.getState();
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort], ['quick', 'low'], 'a model the agent does not list is not picked');
+  assert.equal(s.modelMenu.note, 'Quick, Low pending: it applies with your next message.');
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  const [sent] = sends(b);
+  assert.deepEqual([sent.model, sent.config], ['quick', { effort: 'low' }], 'the picks go with the send');
+  b.push(ev(10, A, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('low')] }));
+  s = await until(store, s => s.modelMenu.note === '');
+  assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort], ['quick', 'low'], 'reported: the chat is on them, nothing pending');
+  await store.sendMessage(A, 'Again');
+  assert.deepEqual([sends(b)[1].model, sends(b)[1].config], [undefined, undefined], 'a pick the chat took is not sent again');
+  // Picking what the chat is on clears a pick; a model it no longer lists is named.
+  store.setModelConfig({ modelId: 'deep' }); store.setModelConfig({ modelId: 'quick' });
+  assert.equal(store.getState().modelMenu.note, '');
+  b.push(ev(11, A, 'config', { model: { current: 'quick', options: o('deep') } }));
+  s = await until(store, s => s.modelMenu.note.includes('no longer lists'));
+  assert.equal(s.modelMenu.note, 'This chat was on Quick, which Claude no longer lists. Pick one of these.');
+  // A star is kept for that agent's model.
+  store.toggleFavoriteModel('deep');
+  assert.deepEqual(store.getState().models.map(m => m.favorite), [true]);
+});
+
+test('live store: the model menu reads every agent\'s list, keeps a profile chat on its model, a pick survives a slow history, and only the chat\'s own report ends a pick', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
+  const F = 'chat-f', D = 'chat-d', E = 'chat-e';
+  const list = [
+    { id: F, provider: 'claude', title: 'Slow one', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: D, provider: 'third', title: 'Third agent', folder: '/w', created: T0, used: T0 + 5000, state: 'idle' },
+    { id: E, provider: 'claude', title: 'Profile chat', folder: '/w', created: T0, used: T0 + 4000, state: 'idle', profile: { id: 'pr1', name: 'Lab', model: 'lab-1' } },
+  ];
+  // The kept lists are shared with the tests before this one: these are newer than any of theirs.
+  const lists = () => ({ claude: { state: 'ok', at: 9e12, model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] },
+    third: { state: 'ok', at: 9e12, model: { current: 'tone', options: o('tone', 'ttwo') }, pickers: [] } });
+  // The chat was on deep, then moved to quick; its history is held while a pick is made.
+  const history = [ev(1, F, 'config', { model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] }),
+    ev(2, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }), ev(3, F, 'user', { text: 'Hi' })];
+  let release; const slow = new Promise(r => { release = r; });
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'third', name: 'Third' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === F && s.models.length === 2);
+  store.setModelConfig({ modelId: 'deep' });
+  release();
+  let s = await until(store, s => s.chats.find(c => c.id === F)?.messages.length);
+  assert.equal(s.modelMenu.note, 'Deep pending: it applies with your next message.', 'an old report in the history does not clear a pick made since');
+  // A setting the chat stops offering is dropped from the menu and from the send.
+  store.setModelConfig({ effort: 'low' });
+  b.push(ev(9, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 0);
+  assert.equal(await store.sendMessage(F, 'Go'), null);
+  assert.deepEqual([sends(b)[0].model, sends(b)[0].config], ['deep', undefined], 'the pick goes; the setting no longer offered does not');
+  // The dropped setting is gone for good: the picker coming back does not bring the old choice with it.
+  b.push(ev(10, F, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 2);
+  assert.deepEqual([s.modelConfig.effort, s.modelMenu.note], ['high', 'Deep pending: it applies with your next message.']);
+  await store.sendMessage(F, 'Again');
+  assert.deepEqual([sends(b)[1].model, sends(b)[1].config], ['deep', undefined], 'no effort goes the chat was not given again');
+  // An agent outside Claude and Codex: its list from the list reply, picked before its first message; its current model is no pick.
+  store.selectChat(D);
+  s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third' && s.chats.find(c => c.id === D).loading === false);
+  assert.deepEqual(s.models.map(m => m.id), ['tone', 'ttwo']);
+  // A chat that has not reported starts on the agent's default, not on what the list last reported: picking that one is a pick.
+  store.setModelConfig({ modelId: 'tone' });
+  assert.equal(store.getState().modelMenu.note, 'Tone pending: it applies with your next message.');
+  assert.equal(await store.sendMessage(D, 'First'), null);
+  assert.equal(sends(b).at(-1).model, 'tone', 'the first message carries the model picked for it');
+  // A profile chat offers only its own model, by the profile's name; another agent's model is not taken.
+  store.selectChat(E);
+  s = await until(store, s => s.activeChatId === E);
+  assert.deepEqual([s.models.map(m => m.id), s.modelConfig.modelId, s.agents[0].name], [['lab-1'], 'lab-1', 'Lab']);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(store.getState().modelConfig.modelId, 'lab-1');
+});
+
+test('live store: an unsent chat names no model it is not on, a setting gone after a slow history stays gone, a queued pick is sent, and a pick shows while the list is read', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
+  const H = 'chat-h', U = 'chat-u', W = 'chat-w', L = 'chat-l';
+  const list = [
+    { id: H, provider: 'claude', title: 'Slow two', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: U, provider: 'claude', title: 'Unsent', folder: '/w', created: T0, used: T0 + 6000, state: 'idle' },
+    { id: W, provider: 'claude', title: 'Running', folder: '/w', created: T0, used: T0 + 5000, state: 'turn' },
+    { id: L, provider: 'fifth', title: 'Reading list', folder: '/w', created: T0, used: T0 + 4000, state: 'idle' },
+  ];
+  // Another chat last reported deep with an effort picker: that is what can be picked, not what these chats are on.
+  const lists = () => ({ claude: { state: 'ok', at: 9e12, model: { current: 'deep', options: o('deep', 'quick') }, pickers: [effort('high')] },
+    fifth: { state: 'loading', at: 9e12, model: { current: 'fone', options: o('fone', 'ftwo') }, pickers: [] } });
+  const cfg = (c, conv, pickers) => ev(c, conv, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers });
+  // H's history ends on a report with no effort; W's on quick.
+  const history = [cfg(1, H, [effort('high')]), cfg(2, H, []), ev(3, H, 'user', { text: 'Hi' }), cfg(4, W, []), ev(5, W, 'user', { text: 'Run' })];
+  let release; const slow = new Promise(r => { release = r; });
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'fifth', name: 'Fifth' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === H && s.modelMenu.efforts.length === 2);
+  // Low is picked from the agent's list while the history is held; the history's last report offers no effort.
+  store.setModelConfig({ effort: 'low' });
+  release();
+  let s = await until(store, s => s.chats.find(c => c.id === H)?.messages.length && s.modelMenu.efforts.length === 0);
+  assert.equal(s.modelConfig.effort, '');
+  const gone = 'No longer offered: low. Your next message goes without it; pick again.';
+  assert.equal(s.modelMenu.note, gone, 'the effort the chat\'s own report ended is said');
+  b.push(ev(10, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 2);
+  assert.deepEqual([s.modelConfig.effort, s.modelMenu.note], ['high', gone], 'the effort the history ended was not picked again, and is still said');
+  assert.equal(await store.sendMessage(H, 'Go'), null);
+  assert.equal(sends(b)[0].config, undefined, 'no Low goes with it');
+  assert.equal(store.getState().modelMenu.note, '', 'the send ends the notice');
+  // A live report that drops a pending effort says so too.
+  store.setModelConfig({ effort: 'low' });
+  b.push(ev(11, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 0);
+  assert.equal(s.modelMenu.note, gone);
+  // Picking a model, even the one the chat is on, does not end the effort's notice; only an effort pick or the send does.
+  store.setModelConfig({ modelId: 'quick' });
+  assert.equal(store.getState().modelMenu.note, gone);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(store.getState().modelMenu.note, gone + ' Deep pending: it applies with your next message.');
+  store.setModelConfig({ modelId: 'quick' });
+  // The chat on a model no list offers while an effort is pending: both are said, and the effort goes with the send.
+  b.push(ev(12, H, 'config', { model: { current: 'old', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 2);
+  store.setModelConfig({ effort: 'low' });
+  s = store.getState();
+  assert.match(s.modelMenu.note, /^This chat was on .+, which Claude no longer lists\. Pick one of these\. Low pending: it applies with your next message\.$/);
+  assert.equal(await store.sendMessage(H, 'Again'), null);
+  assert.deepEqual(sends(b).at(-1).config, { effort: 'low' });
+  // An unsent chat: the agent's models are offered, none is named as the one it is on.
+  store.selectChat(U);
+  s = await until(store, s => s.activeChatId === U && s.chats.find(c => c.id === U).loading === false);
+  assert.deepEqual([s.models.map(m => m.id), s.modelConfig.modelId, s.modelConfig.effort], [['deep', 'quick'], '', '']);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(store.getState().modelConfig.modelId, 'deep');
+  // A running chat: a pick made while it works goes with the queued message.
+  store.selectChat(W);
+  s = await until(store, s => s.activeChatId === W && s.chats.find(c => c.id === W).loading === false);
+  store.setModelConfig({ modelId: 'deep' });
+  assert.equal(await store.sendMessage(W, 'one'), null);
+  assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model, x.when]), [['one', 'deep', 'queue']]);
+  // While the agent's list is read, a pick still says it is pending.
+  store.selectChat(L);
+  s = await until(store, s => s.activeChatId === L && s.models.length === 2);
+  store.setModelConfig({ modelId: 'ftwo' });
+  assert.equal(store.getState().modelMenu.note, "Reading Fifth's models… Ftwo pending: it applies with your next message.");
+});
+
+test('live store: an agent\'s list is drawn as it comes while another still loads, and every pick its newer list drops is said and not sent', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high') };
+  const X = 'chat-x', Y = 'chat-y';
+  const list = [{ id: X, provider: 'sixth', title: 'Sixth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: Y, provider: 'sixth', title: 'Sixth reported', folder: '/w', created: T0, used: T0 + 8000, state: 'idle' }];
+  // Y reported sa; Sixth's list finishes on the third read with neither sa, sb nor its effort picker. Seventh's keeps
+  // loading, so the reads go on.
+  const history = [ev(1, Y, 'config', { model: { current: 'sa', options: o('sa', 'sb') }, pickers: [] })];
+  let reads = 0;
+  const lists = () => (++reads, { sixth: reads < 3 ? { state: 'loading', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sb') }, pickers: [effort] }
+    : { state: 'ok', at: 9.5e12 + reads, model: { current: 'sc', options: o('sc', 'sd') }, pickers: [] },
+    seventh: { state: 'loading', at: 9.5e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
+  const b = bridge({ list, lists, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'sixth', name: 'Sixth' }, { id: 'seventh', name: 'Seventh' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2 && s.agents[0]?.name === 'Sixth');
+  store.setModelConfig({ modelId: 'sb', effort: 'low' });
+  assert.equal(store.getState().modelMenu.note, "Reading Sixth's models… Sb, Low pending: it applies with your next message.");
+  store.selectChat(Y);
+  await until(store, s => s.activeChatId === Y && s.chats.find(c => c.id === Y).loading === false && s.modelConfig.modelId === 'sa');
+  store.setModelConfig({ modelId: 'sb' });
+  let s = await until(store, s => s.models.some(m => m.id === 'sc'));
+  assert.equal(s.modelMenu.note, 'This chat was on Sa, which Sixth no longer lists. Pick one of these. No longer offered: sb. Your next message goes without it; pick again.',
+    'its own model gone and the pick gone are both said');
+  assert.ok(s.models.every(m => m.shortcut === ''), 'no shortcut is printed that nothing answers');
+  assert.equal(await store.sendMessage(Y, 'Go'), null);
+  assert.equal(sends(b).at(-1).model, undefined, 'the dropped pick is not sent');
+  assert.equal(store.getState().modelMenu.note, 'This chat was on Sa, which Sixth no longer lists. Pick one of these.', 'the lost pick ended with the send');
+  store.selectChat(X);
+  s = await until(store, s => s.activeChatId === X);
+  assert.equal(s.modelMenu.note, 'No longer offered: sb, low. Your next message goes without it; pick again.', 'an effort whose whole picker went is said too');
+  assert.equal(await store.sendMessage(X, 'Go'), null);
+  assert.deepEqual([sends(b).at(-1).model, sends(b).at(-1).config], [undefined, undefined]);
+  assert.equal(store.getState().modelMenu.note, '', 'and both ended with the send');
+});
+
+test('live store: a pick the menu offers outlives an older history report, a dropped one stays dropped when a list offers it again, and a refused send keeps its notice', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const A = 'chat-n9', B = 'chat-n9b';
+  const list = [{ id: A, provider: 'ninth', title: 'Ninth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: B, provider: 'ninth', title: 'Ninth other', folder: '/w', created: T0, used: T0 + 8000, state: 'idle' }];
+  // The chat's own report (older) offers na only; Ninth's newer list offers nb too, then drops it, then offers it again.
+  // Tenth's loads until the last stage, so the reads go on until then.
+  let stage = 0, reads = 0, refuse = true;
+  const lists = () => (++reads, { ninth: { state: stage ? 'ok' : 'loading', at: 9.7e12 + stage, model: { current: 'na', options: stage === 1 ? o('na') : o('na', 'nb') }, pickers: [] },
+    tenth: { state: stage > 1 ? 'ok' : 'loading', at: 9.7e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
+  let release; const slow = new Promise(r => { release = r; });
+  const history = [ev(1, A, 'config', { model: { current: 'na', options: o('na') }, pickers: [] })];
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'ninth', name: 'Ninth' }, { id: 'tenth', name: 'Tenth' }] } }
+    : a === 'prompt' && (refuse ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} }) });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.models.length === 2 && s.agents[0]?.name === 'Ninth');
+  store.setModelConfig({ modelId: 'nb' });
+  release();
+  let s = await until(store, s => s.chats.find(c => c.id === A).loading === false);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['nb', "Reading Ninth's models… Nb pending: it applies with your next message."], 'the older report does not end a pick the menu offers');
+  stage = 1;
+  const lost = 'No longer offered: nb. Your next message goes without it; pick again.';
+  s = await until(store, s => s.models.length === 1);
+  assert.deepEqual([s.modelMenu.note, s.chats.find(c => c.id === A).pickNote], [lost, lost], 'said in the menu and above the box');
+  stage = 2;
+  s = await until(store, s => s.models.length === 2);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['na', lost], 'offered again, it is not picked again unasked');
+  assert.equal(await store.sendMessage(A, 'Go'), 'Not sent: the agent is busy; it is back in the box.');
+  assert.equal(sends(b).at(-1).model, undefined);
+  assert.deepEqual(['sendError', 'pickNote'].map(k => store.getState().chats.find(c => c.id === A)[k]), ['Not sent: the agent is busy; it is back in the box.', lost], 'a refused send keeps the notice, beside the refusal (each its own line above the box)');
+  refuse = false;
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.deepEqual([sends(b).at(-1).model, store.getState().modelMenu.note, store.getState().chats.find(c => c.id === A).pickNote], [undefined, '', null], 'a taken send ends it');
+  // The other chat's report changes Ninth's list: it drops A's pick, then offers it again.
+  store.setModelConfig({ modelId: 'nb' });
+  const cfg = (n, at, ...v) => ({ ...ev(n, B, 'config', { model: { current: 'na', options: o(...v) }, pickers: [] }), at });
+  b.push(cfg(20, 9.8e12, 'na'));
+  s = await until(store, s => s.chats.find(c => c.id === A).pickNote);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['na', lost], "another chat's report drops it here too");
+  b.push(cfg(21, 9.9e12, 'na', 'nb'));
+  s = await until(store, s => s.models.length === 2);
+  assert.equal(s.chats.find(c => c.id === A).pickNote, lost, 'and offering it again does not pick it again unasked');
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).model, undefined);
+});
+
+test('live store: a taken send ends only the notices it went without, not the same setting dropped again while it was sent', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high') };
+  const A = 'chat-e11';
+  const list = [{ id: A, provider: 'eleventh', title: 'Eleventh chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const lists = () => ({ eleventh: { state: 'ok', at: 9.8e12, model: { current: 'ea', options: o('ea') }, pickers: [effort] } });
+  const cfg = (n, pickers) => ev(n, A, 'config', { model: { current: 'ea', options: o('ea') }, pickers });
+  let take; const held = new Promise(r => { take = r; });
+  const b = bridge({ list, lists, history: [cfg(1, [effort])], act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'eleventh', name: 'Eleventh' }] } } : a === 'prompt' && held });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); take({ status: 202, body: {} }); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.efforts.length === 2 && s.agents[0]?.name === 'Eleventh');
+  const lost = 'No longer offered: low. Your next message goes without it; pick again.', note = () => store.getState().chats.find(c => c.id === A).pickNote;
+  store.setModelConfig({ effort: 'low' });
+  b.push(cfg(20, []));
+  await until(store, s => s.chats.find(c => c.id === A).pickNote === lost);
+  const sent = store.sendMessage(A, 'Go');
+  await until(store, s => s.chats.find(c => c.id === A).sending);
+  b.push(cfg(21, [effort]));
+  await until(store, s => s.modelMenu.efforts.length === 2);
+  store.setModelConfig({ effort: 'low' });
+  assert.equal(note(), null, 'picked again, the notice ends');
+  b.push(cfg(22, []));
+  await until(store, s => s.chats.find(c => c.id === A).pickNote === lost);
+  take({ status: 202, body: {} });
+  assert.equal(await sent, null);
+  assert.equal(sends(b)[0].config, undefined);
+  assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
+});
+
+test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
+  const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const asked = [...new Set([...src.matchAll(/\b(?:call|liveCall)\([^)]{0,20}'([a-z][a-zA-Z]*)'/g)].map(m => m[1]))];
+  const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
+  assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
+  assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -621,7 +917,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: LIST } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
@@ -629,12 +925,24 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
+  }, { LIST, HISTORY: [...HISTORY, { ...ev(2, B, 'config', { model: { current: 'gone', options: [{ value: 'gone', name: 'gone' }] } }), at: 0 }] }); // Old chat reported gone before Codex's newer list
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 }).catch(async e => { throw new Error(`${e.message}\npage errors: ${errors.join(' | ')}\nstatus: ${await page.locator('[data-slot="live-status"]').allInnerTexts()}\nbridge: ${await page.evaluate(() => Object.keys(window.p9 || {}).join())}\ncalls: ${await page.evaluate(() => JSON.stringify(window.__calls || []).slice(0, 800))}`); });
   for (const text of ['Read the deploy log', 'Reading it now.', 'Ran 2 steps', 'Turn ended: refusal', 'Deploy check', 'Old chat'])
     assert.ok(await page.getByText(text, { exact: true }).first().isVisible(), `shows ${text}`);
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake chat is drawn');
+  // The model menu shows the agent's live models (no fake ones, no Effort or Permission it does not have); a pick goes with the send.
+  const trigger = page.locator('[data-slot="model-menu-trigger"]');
+  assert.equal((await trigger.innerText()).trim(), 'Model', 'the chat has not reported a model: none is named');
+  await trigger.click();
+  const pop = page.locator('[data-slot="model-menu-popover"]');
+  await pop.getByText('Quick', { exact: true }).waitFor();
+  assert.equal(await pop.getByText('Model Large', { exact: false }).count(), 0, 'no fake model');
+  assert.equal(await pop.locator('[data-slot="permissions-trigger"], [data-effort]').count(), 0, 'no Permission or Effort the agent does not offer');
+  await pop.getByText('Quick', { exact: true }).click();
+  await page.locator('[data-slot="model-menu-note"]').getByText('Quick pending: it applies with your next message.').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal((await trigger.innerText()).trim(), 'Quick');
   // Enter sends through the bridge and clears the box; a refused send comes back into it with the reason above.
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
   await box.fill('send me');
@@ -642,6 +950,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.equal(await box.inputValue(), '');
   assert.deepEqual(await prompts(), ['send me']);
+  assert.equal(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].model), 'quick', 'the pick went with it');
   assert.equal(await page.getByText('Recorded in the in-memory fake controller', { exact: false }).count(), 0, 'no fake reply');
   // Review #707 r1: two refused sends come back in the order sent, ahead of what was typed since.
   await box.fill('refuse a');
@@ -815,6 +1124,16 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const withFile = await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt' && c[1].text === 'see the log')[1]);
   assert.equal(withFile.text, 'see the log');
   assert.deepEqual(withFile.files.map(f => [f.name, atob(f.data)]), [['slow.txt', 'slow']], 'the text and the file go together');
+  // The rail picked on one chat does not empty another agent's menu; a model the agent no longer lists is named as it is.
+  await trigger.click();
+  await pop.getByRole('button', { name: 'Claude', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByText('Old chat', { exact: true }).first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'gone');
+  await trigger.click();
+  await pop.getByText('Fresh', { exact: true }).waitFor();
+  assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
 });
 
