@@ -733,11 +733,27 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   release();
   let s = await until(store, s => s.chats.find(c => c.id === H)?.messages.length && s.modelMenu.efforts.length === 0);
   assert.equal(s.modelConfig.effort, '');
+  const gone = 'No longer offered: low. Your next message goes without it; pick again.';
+  assert.equal(s.modelMenu.note, gone, 'the effort the chat\'s own report ended is said');
   b.push(ev(10, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] }));
   s = await until(store, s => s.modelMenu.efforts.length === 2);
-  assert.deepEqual([s.modelConfig.effort, s.modelMenu.note], ['high', ''], 'the effort the history ended was not picked again');
+  assert.deepEqual([s.modelConfig.effort, s.modelMenu.note], ['high', gone], 'the effort the history ended was not picked again, and is still said');
   assert.equal(await store.sendMessage(H, 'Go'), null);
   assert.equal(sends(b)[0].config, undefined, 'no Low goes with it');
+  assert.equal(store.getState().modelMenu.note, '', 'the send ends the notice');
+  // A live report that drops a pending effort says so too.
+  store.setModelConfig({ effort: 'low' });
+  b.push(ev(11, H, 'config', { model: { current: 'quick', options: o('deep', 'quick') }, pickers: [] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 0);
+  assert.equal(s.modelMenu.note, gone);
+  // The chat's own model gone while an effort is pending: both are said, and the effort goes with the send.
+  b.push(ev(12, H, 'config', { model: { current: 'old', options: o('deep', 'quick') }, pickers: [effort('high')] }));
+  s = await until(store, s => s.modelMenu.efforts.length === 2);
+  store.setModelConfig({ effort: 'low' });
+  s = store.getState();
+  assert.match(s.modelMenu.note, /^This chat was on old, which Claude no longer lists\. Pick one of these\. .*Low pending: it applies with your next message\.$/);
+  assert.equal(await store.sendMessage(H, 'Again'), null);
+  assert.deepEqual(sends(b).at(-1).config, { effort: 'low' });
   // An unsent chat: the agent's models are offered, none is named as the one it is on.
   store.selectChat(U);
   s = await until(store, s => s.activeChatId === U && s.chats.find(c => c.id === U).loading === false);

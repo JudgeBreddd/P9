@@ -139,7 +139,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // lost: named in the note, not sent, and ended by the next send.
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
-    const lost = [lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean);
+    const lost = [...new Set([...(s.unoffered ?? []), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds };
   };
   const menu = s => {
@@ -152,8 +152,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const said = lost.length && `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.`;
-    const note = !s ? '' : [gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.` : status, said,
-      !gone && next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
+    const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said,
+      next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
       models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
@@ -305,6 +305,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's.
     const { modelPick: model, pick: config, lostModel, lostIds } = live(s);
     if (lostModel) s.modelPick = null;
+    s.unoffered = undefined;
     if (lostIds.length) { s.pick = { ...s.pick }; for (const k of lostIds) delete s.pick[k]; }
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
@@ -369,7 +370,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // the chat itself reported it is on clears the pick; another agent's model is not offered here.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
-      const { options, pk, mine } = live(s);
+      const { options, pk, mine } = live(s); s.unoffered = undefined;
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine ? null : patch.modelId;
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);

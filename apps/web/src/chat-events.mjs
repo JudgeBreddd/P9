@@ -102,8 +102,13 @@ export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 const mine = d => !d.from && !d.info && !d.command;
 // A pick still waiting: one the chat's list offers that is not already what it is on.
 const offered = (l, v) => l.options.some(o => o.value === v && v !== l.current);
-// Ends the picks the chat's own lists no longer leave waiting: after each report, and once after a history replay.
-const prunePicks = s => { if (s.models && !offered(s.models, s.modelPick)) s.modelPick = null; if (s.pickers) for (const k in s.pick) if (!s.pickers.some(p => p.id === k && offered(p, s.pick[k]))) delete s.pick[k]; };
+// Ends the picks the chat's own lists no longer leave waiting: after each report, and once after a history replay. One its
+// list no longer has at all (not one it is now on) is kept in s.unoffered, so a screen can say it went.
+const prunePicks = s => {
+  const end = (l, v) => { if (v != null && v !== l?.current && !l?.options.some(o => o.value === v)) (s.unoffered ??= []).push(v); };
+  if (s.models && !offered(s.models, s.modelPick)) { end(s.models, s.modelPick); s.modelPick = null; }
+  if (s.pickers) for (const k in s.pick) { const p = s.pickers.find(p => p.id === k); if (!p || !offered(p, s.pick[k])) { end(p, s.pick[k]); delete s.pick[k]; } }
+};
 // A chat's history applied by apply(), without its picks: an older report must not end a pick made since, so the picks are
 // checked once against the last report.
 export const replay = (s, apply) => { const { modelPick, pick } = s; s.modelPick = null; s.pick = undefined; apply(); s.modelPick = modelPick; s.pick = pick; prunePicks(s); };
