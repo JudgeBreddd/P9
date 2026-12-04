@@ -56,8 +56,9 @@ export function installGit(outer, { renderChats }) {
     const r = await call('gitAct', { id: s.id, act });
     g.run = null;
     if (r.status === 200) {
-      g.st = r.body.git ?? g.st;
-      outer.toast({ kind: 'git', txt: 'Committed', level: 'ok' }, true);
+      drafts.delete(s.id);
+      const to = act.branch; g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', txt: r.body.moved ? `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.` : 'Committed', level: 'ok' }, true);
     } else {
       // A failed step says which and what git said; a commit made before it is said first (it stays made).
       const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
@@ -73,12 +74,14 @@ export function installGit(outer, { renderChats }) {
 
   // The commit dialog: the files (all ticked; untick to leave one out), the message, Commit, Cancel. On the default
   // branch, or one P9 cannot tell is not it, it says so and the button names the branch.
+  // What the dialog held, kept until a commit lands: a refused one (a hook said no) reopens with the message and ticks.
+  const drafts = new Map();
   function commitDialog(s) {
-    const st = one(s.id).st, dlg = dialog(), label = 'Commit';
+    const st = one(s.id).st, dlg = dialog(), label = 'Commit', was = drafts.get(s.id);
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Commit</h2>
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
-      <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}" checked><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy">${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
-      <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does"></textarea></label>
+      <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy">${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
+      <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
     const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err'), ok = dlg.querySelector('[data-git-ok]');
@@ -87,6 +90,7 @@ export function installGit(outer, { renderChats }) {
     f.onsubmit = async e => {
       e.preventDefault();
       const files = [...f.querySelectorAll('[name=f]:checked')].map(x => st.files[+x.value].path), message = f.msg.value;
+      drafts.set(s.id, { message, off: [...f.querySelectorAll('[name=f]:not(:checked)')].map(x => st.files[+x.value].path) });
       if (!files.length) return say(GIT_WHY['no-files']);
       if (!message.trim()) return say(GIT_WHY['bad-message']);
       // On the default branch (or an unknown one) the button already named it.

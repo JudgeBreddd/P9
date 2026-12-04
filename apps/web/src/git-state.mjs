@@ -13,6 +13,7 @@ export function quickAction(st) {
   if (st.error) return OFF('Git', st.error === 'not-a-repo' ? 'This folder is not a git repository.' : 'Git status could not be read.');
   if (st.branch === null) return OFF('Commit', 'Detached HEAD: check out a branch first.');
   if (st.op) return OFF('Commit', OP(st.op));
+  if (st.unmerged) return OFF('Commit', GIT_WHY.unmerged);
   if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -20,7 +21,7 @@ export function quickAction(st) {
 // The menu's steps, each with the reason it is off.
 export function menuItems(st) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
-    : st.op ? OP(st.op) : st.files.length ? '' : 'No changes to commit.';
+    : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
   return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }];
 }
 
@@ -40,5 +41,7 @@ export const GIT_WHY = {
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
+  'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
+  unmerged: 'Some files still have conflicts: resolve them first.',
   'not-a-repo': 'This folder is not a git repository.',
 };

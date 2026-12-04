@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, chmod, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -180,9 +180,10 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   const hookDoes = async (body) => { await writeFile(hookAt, '#!/bin/sh\n' + body + '\n'); await chmod(hookAt, 0o755); };
   const real = (cmd) => `env -u GIT_INDEX_FILE sh -c '${cmd}'`; // as another program in the checkout, on the real index
   g(repo, 'switch', '-q', '-c', 'feat');
-  // Another program commits while P9 builds its commit: the branch keeps that commit, P9 adds none, staging untouched.
+  // Another program moves the branch while P9 builds its commit (plumbing, which takes no index lock): the branch keeps
+  // that commit, P9 adds none, staging untouched.
   await writeFile(path.join(repo, 'mine.txt'), 'm\n'); await writeFile(path.join(repo, 'theirs.txt'), 't\n');
-  await hookDoes(real('git add theirs.txt && git -c core.hooksPath=/dev/null commit -qm agent'));
+  await hookDoes(real('c=$(git commit-tree HEAD^{tree} -p HEAD -m agent) && git update-ref refs/heads/feat $c'));
   const seen = s.head();
   let r = await git.act(id, { root: s.root, action: 'commit', head: seen, branch: 'feat', message: 'mine', files: ['mine.txt'] });
   assert.equal(r.error, 'branch-moved', JSON.stringify(r));
@@ -191,8 +192,8 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   // The card's commit is not the branch's any more: refused before anything runs.
   r = await git.act(id, { root: s.root, action: 'commit', head: seen, branch: 'feat', message: 'mine', files: ['mine.txt'] });
   assert.equal(r.error, 'branch-moved');
-  // Another program switches branch meanwhile: nothing lands on either branch.
-  await hookDoes(real('git switch -q -c other'));
+  // Another program points HEAD at another branch meanwhile (plumbing): nothing lands on either branch.
+  await hookDoes(real('git branch other && git symbolic-ref HEAD refs/heads/other'));
   const was = s.head();
   r = await git.act(id, { root: s.root, action: 'commit', head: was, branch: 'feat', message: 'mine', files: ['mine.txt'] });
   assert.equal(r.error, 'branch-moved'); assert.equal(g(repo, 'rev-parse', 'feat').trim(), was); assert.equal(g(repo, 'rev-parse', 'other').trim(), was);
@@ -210,6 +211,23 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.equal(g(repo, 'log', '-1', '--format=%B').trim(), 'mine\nSigned: hook'); assert.equal(g(repo, 'status', '--porcelain', '--', 'mine.txt'), '');
   assert.match(g(repo, 'reflog', '-1', 'feat'), /commit: mine/);
   await rm(hookAt); await rm(path.join(repo, '.git/hooks/commit-msg'));
+  // P9 holds the index lock git takes for a commit: another program's switch and add fail on it, as beside a running
+  // git commit, so the commit lands on the branch the person saw and the staging holds only what it committed.
+  const lockLog = path.join(s.top, 'lock.log');
+  await writeFile(path.join(repo, 'lk.txt'), 'l\n');
+  await hookDoes(real(`git switch -q main 2>>${lockLog}; echo sw=$? >>${lockLog}; git add theirs.txt 2>>${lockLog}; echo add=$? >>${lockLog}; exit 0`));
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'lk', files: ['lk.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  const said = await readFile(lockLog, 'utf8');
+  assert.match(said, /index\.lock/); assert.match(said, /sw=[1-9]/); assert.match(said, /add=[1-9]/);
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat'); assert.match(said, /sw=[1-9]/);
+  assert.equal(g(repo, 'log', '-1', '--format=%s').trim(), 'lk'); assert.match(g(repo, 'status', '--porcelain'), /^\?\? theirs\.txt$/m);
+  assert.equal(g(repo, 'diff', '--cached', '--name-only').trim(), ''); assert.ok(!readdirSync(path.join(repo, '.git')).includes('index.lock'));
+  // A lock already there: another git command is running, and Commit waits for it.
+  await writeFile(path.join(repo, '.git/index.lock'), '');
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['theirs.txt'] });
+  assert.equal(r.error, 'index-locked'); assert.equal(g(repo, 'log', '-1', '--format=%s').trim(), 'lk');
+  await rm(path.join(repo, '.git/index.lock')); await rm(hookAt);
   // An unfinished merge: the status says so and Commit refuses; the merge stays for git to finish.
   g(repo, 'switch', '-q', '-c', 'side', 'main'); await writeFile(path.join(repo, 'base.txt'), 'side\n'); g(repo, 'commit', '-qam', 'side');
   g(repo, 'switch', '-q', 'feat'); await writeFile(path.join(repo, 'base.txt'), 'feat\n'); g(repo, 'commit', '-qam', 'feat');
@@ -220,6 +238,13 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'm', files: ['base.txt'] });
   assert.equal(r.error, 'in-progress'); assert.equal(g(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD').trim().length > 0, true);
   g(repo, 'merge', '--abort');
+  // A conflict with no operation file (as a no-commit cherry-pick can leave it): unmerged entries refuse on their own.
+  assert.throws(() => g(repo, 'cherry-pick', '--no-commit', 'side'));
+  await rm(path.join(repo, '.git/CHERRY_PICK_HEAD'), { force: true });
+  const um = await git.status(id); assert.equal(um.op, null); assert.equal(um.unmerged, true); assert.equal(quickAction(um).disabled, true);
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'm', files: ['base.txt'] });
+  assert.equal(r.error, 'unmerged'); assert.match(g(repo, 'status', '--porcelain', '--', 'base.txt'), /^UU base\.txt$/m);
+  g(repo, 'reset', '-q', '--merge');
   // No remote HEAD: a remote main is no proof of the default, so Commit on trunk needs the yes.
   g(repo, 'switch', '-q', '-c', 'trunk'); g(repo, 'push', '-q', '-u', 'origin', 'trunk'); g(repo, 'remote', 'set-head', 'origin', '-d');
   assert.equal(g(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main').trim().length > 0, true);
@@ -229,19 +254,48 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.equal(r.error, 'default-branch');
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 't', files: ['t.txt'], confirmDefault: true });
   assert.equal(r.status, 200, JSON.stringify(r));
-  // Another program moves HEAD to another branch right after the branch is moved: the staging still matches the new
-  // commit, not whatever HEAD names by then.
+  // Another program tries to switch branch right after the branch is moved, before the staging is written back: the
+  // lock still held refuses it, and the staging matches the new commit on the branch the person saw.
   const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\n"${realGit}" "$@"; c=$?\ncase " $* " in *" update-ref "*) [ $c = 0 ] && "${realGit}" symbolic-ref HEAD refs/heads/side ;; esac\nexit $c\n`);
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\n"${realGit}" "$@"; c=$?\ncase " $* " in *" update-ref "*) [ $c = 0 ] && { "${realGit}" switch -q side; echo $? > ${lockLog}.sw; } ;; esac\nexit $c\n`);
   await chmod(path.join(s.bin, 'git'), 0o755);
   await writeFile(path.join(repo, 'u.txt'), 'u\n');
   r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 'u', files: ['u.txt'], confirmDefault: true });
   await rm(path.join(s.bin, 'git'));
   assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'trunk').trim(), 'u\n\nu.txt');
-  assert.match(g(repo, 'status', '--porcelain'), /^A {2}u\.txt$/m, 'u.txt staged as committed');
-  g(repo, 'symbolic-ref', 'HEAD', 'refs/heads/trunk');
+  assert.notEqual((await readFile(lockLog + '.sw', 'utf8')).trim(), '0', 'the switch failed on the lock');
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'trunk'); assert.equal(g(repo, 'status', '--porcelain', '--', 'u.txt'), '');
+  // A switch the lock cannot stop (HEAD pointed elsewhere without touching the index) right after the branch moved:
+  // the commit stays on the branch the person saw, and the staging of the branch now checked out is left alone.
+  g(repo, 'branch', '-q', 'u2side');
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\n"${realGit}" "$@"; c=$?\ncase " $* " in *" update-ref "*) [ $c = 0 ] && "${realGit}" symbolic-ref HEAD refs/heads/u2side ;; esac\nexit $c\n`);
+  await chmod(path.join(s.bin, 'git'), 0o755);
+  await writeFile(path.join(repo, 'u2.txt'), 'u2\n');
+  r = await git.act(id, { root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 'u2', files: ['u2.txt'], confirmDefault: true });
+  await rm(path.join(s.bin, 'git'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.moved, true);
+  assert.equal(g(repo, 'log', '-1', '--format=%s', 'trunk').trim(), 'u2');
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'u2side'); assert.equal(g(repo, 'status', '--porcelain', '--', 'u2.txt'), '?? u2.txt\n');
+  g(repo, 'symbolic-ref', 'HEAD', 'refs/heads/trunk'); g(repo, 'reset', '-q');
   assert.deepEqual(readdirSync(path.join(repo, '.git')).filter(n => n.startsWith('p9-commit-')), [], 'no private index or message left behind');
   assert.ok(LIMITS.actionMs < 600000);
+});
+
+// A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
+test('Git actions: the status read of a partial clone fetches nothing', async () => {
+  const s = await setup(), marker = path.join(s.top, 'fetched');
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') + '\n';
+  await writeFile(path.join(s.repo, 'big.txt'), lines); s.g(s.repo, 'add', 'big.txt'); s.g(s.repo, 'commit', '-qm', 'big'); s.g(s.repo, 'push', '-q');
+  s.g(s.bare, 'config', 'uploadpack.allowFilter', 'true');
+  const pc = path.join(s.top, 'pc');
+  s.g(s.top, 'clone', '-q', '--no-checkout', '--filter=blob:none', 'file://' + s.bare, pc);
+  s.g(pc, 'read-tree', 'HEAD'); s.g(pc, 'rm', '-q', '--cached', 'big.txt');
+  await writeFile(path.join(pc, 'moved.txt'), lines.replace('line 7', 'line seven')); s.g(pc, 'add', 'moved.txt');
+  s.g(pc, 'config', 'remote.origin.url', 'ssh://example.invalid/r'); s.g(pc, 'config', 'core.sshCommand', `touch ${marker}; false`);
+  assert.match(s.g(pc, 'rev-list', '--objects', '--missing=print', 'HEAD'), new RegExp('^\\?' + s.g(s.repo, 'rev-parse', 'HEAD:big.txt').trim(), 'm')); // the old side is not here
+  const id = randomUUID(), git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => pc } });
+  await git.status(id);
+  assert.equal(existsSync(marker), false, 'the read started a fetch');
 });
 
 // The card in the desktop window, on the real daemon: the rows follow the folder's status, and an unticked file stays out.
@@ -307,5 +361,17 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(g('show', '--name-only', '--format=%s', 'HEAD').trim(), 'add a\n\na.txt');
   assert.match(g('status', '--porcelain'), /^\?\? b\.txt$/m);
   await page.locator('#toasts', { hasText: 'Committed' }).waitFor({ state: 'attached', timeout: 5000 });
+  // A hook says no: the toast says why, and the dialog reopens with the message the person wrote.
+  await writeFile(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\necho "lint says no"\nexit 1\n'); await chmod(path.join(repo, '.git/hooks/pre-commit'), 0o755);
+  await git.locator('[data-git-go]').click();
+  await dlg.locator('textarea[name=msg]').fill('add b');
+  await dlg.locator('[data-git-ok]').click();
+  await page.locator('#toasts', { hasText: 'lint says no' }).waitFor({ state: 'attached', timeout: 15000 });
+  await git.locator('[data-git-go]').click();
+  assert.equal(await dlg.locator('textarea[name=msg]').inputValue(), 'add b');
+  assert.equal(await dlg.locator('label', { hasText: 'b.txt' }).locator('input').isChecked(), true);
+  await shot(page, app, 'git-dialog-kept');
+  await page.keyboard.press('Escape');
+  assert.equal(g('log', '-1', '--format=%s').trim(), 'add a');
   assert.deepEqual(errors, []);
 });

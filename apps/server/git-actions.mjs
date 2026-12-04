@@ -4,7 +4,7 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -29,8 +29,9 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
 }
 // Reads: no hooks, no fsmonitor, no optional locks, and every content filter the repository names emptied (status can
 // run a clean filter to compare a file), so a status read runs no repository-configured program and blocks no commit.
-const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false'];
-const look = (cwd, args, off = []) => run('git', [...QUIET, ...off, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0' } });
+// No transport either: a partial clone missing a blob a rename check compares fails the read instead of fetching it.
+const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
+const look = (cwd, args, off = []) => run('git', [...QUIET, ...off, ...args], { cwd, timeout: LIMITS.statusMs, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } });
 // null when the listing failed: the read stops rather than run with filters left on. A clean exit 1 is "no filter set".
 async function filtersOff(cwd) {
   const r = await look(cwd, ['config', '-z', '--get-regexp', '^filter\\.']);
@@ -52,7 +53,7 @@ export function parsePorcelain(text) {
     else if (r.startsWith('# branch.ab ')) { const [a, b] = r.slice(12).split(' '); out.ahead = Math.abs(+a) || 0; out.behind = Math.abs(+b) || 0; }
     else if (r[0] === '1') { const f = r.split(' '); out.files.push({ path: f.slice(8).join(' '), xy: f[1] }); }
     else if (r[0] === '2') { const f = r.split(' '); out.files.push({ path: f.slice(9).join(' '), xy: f[1], from: recs[++i] }); }
-    else if (r[0] === 'u') { const f = r.split(' '); out.files.push({ path: f.slice(10).join(' '), xy: f[1] }); }
+    else if (r[0] === 'u') { const f = r.split(' '); out.files.push({ path: f.slice(10).join(' '), xy: f[1], unmerged: true }); }
     else if (r[0] === '?') out.files.push({ path: r.slice(2), xy: '??' });
   }
   return out;
@@ -105,7 +106,7 @@ export function createGit({ link }) {
     // No upstream: what a push would send is the branch's commits beyond the default branch.
     if (!st.upstream && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
     const isDefault = !!st.branch && st.branch === defaultBranch;
-    return { ...st, root, op, files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
+    return { ...st, root, op, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
       upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, defaultBranch, isDefault, aheadOfDefault };
   }
 
@@ -128,21 +129,30 @@ export function createGit({ link }) {
     if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
     if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const st = await read(f.cwd);
-    if (st.error) return refuse(409, st.error);
+    const first = await read(f.cwd);
+    if (first.error) return refuse(409, first.error);
     // One action at a time per repository (its top folder), whichever chat or package folder it came from.
-    const cwd = st.root;
+    const cwd = first.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
     busy.add(cwd);
     const end = Date.now() + LIMITS.actionMs, left = () => Math.max(1000, end - Date.now());
     const git = (args, o = {}) => run('git', args, { cwd, ...o, timeout: left() });
-    let index = null, msg = null;
+    let index = null, msg = null, lock = null, held = null;
     try {
+      // The index lock git itself takes for a commit, held until the person's staging is written back: meanwhile
+      // another program's switch, add or commit in this checkout fails on it, as it would beside a running git commit,
+      // so neither the branch nor the staging changes under the commit. One already there: another git command runs.
+      const gi = await look(cwd, ['rev-parse', '--git-path', 'index']); if (gi.code !== 0) return refuse(409, 'status-failed');
+      const theirs = path.resolve(cwd, gi.stdout.trim());
+      try { held = await open(theirs + '.lock', 'wx'); lock = theirs + '.lock'; } catch (e) { return refuse(409, e.code === 'EEXIST' ? 'index-locked' : 'status-failed'); }
+      const st = await read(cwd); // read again under the lock: what is checked is what the commit starts from
+      if (st.error) return refuse(409, st.error);
       // Nothing is changed when the checkout is not the folder, branch and commit the person saw.
       if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
       if (st.branch === null) return refuse(409, 'detached');
       if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      if (st.unmerged) return refuse(409, 'unmerged'); // a conflict left with no operation file (cherry-pick --no-commit)
       const done = [];
       const fail = (step, r, error = 'step-failed') => ({ status: 409, body: { error, step, output: r?.out ?? '', done } });
       const listed = new Map(st.files.flatMap(x => [[x.path, x], ...(x.from ? [[x.from, x]] : [])]));
@@ -157,9 +167,9 @@ export function createGit({ link }) {
       // 2. the commit hooks, through git hook run, on the private index: they see what the commit holds.
       // 3. write-tree; a tree with any file the person did not pick (a hook staged it) is refused.
       // 4. commit-tree, then update-ref from the seen commit to the new one, which fails if anything moved the branch.
-      const u = randomUUID(), gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${u}.index`, '--git-path', `p9-commit-${u}.msg`, '--git-path', 'index']);
+      const u = randomUUID(), gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${u}.index`, '--git-path', `p9-commit-${u}.msg`]);
       if (gp.code !== 0) return fail('commit', gp);
-      const [mine, note, theirs] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
+      const [mine, note] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
       index = mine; msg = note;
       const hookEnv = { GIT_INDEX_FILE: index, GIT_EDITOR: ':' }, own = { ...hookEnv, GIT_LITERAL_PATHSPECS: '1' };
       if (b.head) await copyFile(theirs, index).catch(() => {}); // kept file timestamps: git does not read every file again
@@ -191,16 +201,29 @@ export function createGit({ link }) {
       const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
       if (ur.code !== 0) return /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
       done.push('commit');
-      // The person's index now matches the commit for the picked paths, read from that commit (never HEAD, which a
-      // switch meanwhile could point elsewhere); every other entry stays as it was.
-      const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_LITERAL_PATHSPECS: '1' } });
+      // The person's staging, under the lock still held: a copy with the picked paths read from the new commit, written
+      // into the lock and renamed over the index, as git writes one; every other entry stays as it was. A switch the
+      // lock cannot stop (one to a branch on the same commit leaves the index alone, as does symbolic-ref) leaves the
+      // staging as it is: it belongs to the branch now checked out, not to the one that got the commit.
+      const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (still.stdout.trim() !== 'refs/heads/' + b.branch) {
+        const now = await read(cwd);
+        return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
+      }
+      const next = index + '.next';
+      await copyFile(theirs, next).catch(() => {}); // none yet: a repository with no commit
+      const sync = await git(['reset', '-q', commit, '--', ...paths], { env: { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' } });
       if (sync.code !== 0) return fail('index', sync);
+      await held.writeFile(await readFile(next)); await held.close(); held = null;
+      const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
+      await rename(lock, theirs); lock = null;
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
       return { status: 200, body: { done, commit, git: now.error ? null : now } };
     } finally {
+      await held?.close().catch(() => {});
+      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { force: true })));
       busy.delete(cwd);
-      await Promise.all([index, index && index + '.lock', msg].filter(Boolean).map(x => rm(x, { force: true })));
     }
   }
 

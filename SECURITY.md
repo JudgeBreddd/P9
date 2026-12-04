@@ -1839,8 +1839,16 @@ folder.
   read (the rows hide) rather than run with filters on.
 - **Commit runs the repository's hooks.** It runs the repository's own pre-commit, prepare-commit-msg, commit-msg and
   post-commit hooks through `git hook run` (git 2.36 or newer; older answers 409 `git-too-old`), as `git commit` would
-  in a terminal; a hook that fails stops it (step `hook`) and its last output is shown. The dialog says "Repository
+  in a terminal; a pre-commit, prepare-commit-msg or commit-msg hook that fails stops it (step `hook`) and its last
+  output is shown. Post-commit runs after the commit has landed, and its result changes nothing. The dialog says "Repository
   hooks run." A repository the person does not trust can run code on Commit, exactly as `git commit` would.
+- **Commit holds the index lock.** From before the status is read again until the person's staging is written back,
+  P9 holds the repository's `index.lock`, as `git commit` does; another program's `git add`, `git switch` or `git commit`
+  in that checkout fails on it meanwhile, so neither the staging nor the branch changes under the commit. A lock already
+  there answers 409 `index-locked`. A switch that needs no index (to a branch on the same commit, or `symbolic-ref`) is
+  not stopped by the lock: before update-ref it answers 409 `branch-moved`, after it the commit stays on the branch the
+  person saw and the staging is left as it is. A daemon killed mid-commit can leave `index.lock` behind, as a killed git
+  can; git then names the file to remove.
 - **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
   another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
   takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
