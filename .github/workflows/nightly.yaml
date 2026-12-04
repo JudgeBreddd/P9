@@ -57,8 +57,9 @@ jobs:
             case "$(jq -r '.[0].status // "none"' <<< "$tests")" in completed|none) break ;; esac
             sleep 60
           done
+          tags=$(git ls-remote --tags origin)
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
-          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$(git ls-remote --tags origin)" "$releases" > out.txt
+          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$tags" "$releases" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           if grep -q '^go=false' out.txt; then echo "::notice::No nightly: $(sed -n 's/^stop=//p' out.txt)"; fi

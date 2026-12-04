@@ -97,7 +97,10 @@ jobs:
         run: |
           version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
           npm pkg set "version=$version"
-          if [ -n "$NOTES" ]; then node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs" && mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs; fi
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
       - run: pnpm package:win
       - name: Attach to the release
         if: env.TAG != ''
@@ -1008,7 +1011,10 @@ jobs:
         run: |
           version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
           npm pkg set "version=$version"
-          if [ -n "$NOTES" ]; then node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs" && mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs; fi
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
       - run: pnpm package:linux
       # What the AppImage holds, unpacked without FUSE: the feed, the daemon's own Linux node, the bundled daemon.
       - name: Check the AppImage
