@@ -432,10 +432,13 @@ test('A2 step 5: the agent\'s goal shows above the box with its status, follows 
   assert.deepEqual(await shape(), { cut: false, tall: true }, 'the open goal shows the whole objective, wrapped');
   // A goal over the cap (about 1,900 characters) scrolls inside its own height: its last line can be reached, and the box
   // stays in the pane's view.
-  const end = await obj.evaluate(el => { el.scrollTop = el.scrollHeight; const pane = el.closest('section').getBoundingClientRect(),
+  // #755 r1 #1: scrolled with the mouse wheel, as a reader does (setting scrollTop would also move an overflow:hidden box).
+  const end = () => obj.evaluate(el => { const pane = el.closest('section').getBoundingClientRect(),
     box = el.closest('.bottom').querySelector('.composer textarea').getBoundingClientRect();
     return { capped: el.scrollHeight > el.clientHeight + 1, atEnd: el.scrollTop + el.clientHeight >= el.scrollHeight - 1, boxInView: box.top >= pane.top && box.bottom <= pane.bottom + 0.5 }; });
-  assert.deepEqual(end, { capped: true, atEnd: true, boxInView: true }, 'the open goal is capped, scrolls to its end, and the box stays in view');
+  await obj.hover();
+  await until(async () => { if ((await end()).atEnd) return true; await obj.page().mouse.wheel(0, 300); return false; }, 'the wheel scrolled the open goal to its end');
+  assert.deepEqual(await end(), { capped: true, atEnd: true, boxInView: true }, 'the open goal is capped, scrolls to its end, and the box stays in view');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o310-goal-open ' + (await chat.pane.locator('.bottom').screenshot({ type: 'png' })).toString('base64'));
   await chat.pane.locator('.composer textarea').click();
   await until(async () => (await shape()).cut, 'leaving the goal shut it');
