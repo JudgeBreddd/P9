@@ -108,13 +108,24 @@ jobs:
         with:
           node-version: 26.14.0
           package-manager-cache: false
+      # Each step makes its thing only when missing, so a rerun of this job goes on from where it stopped.
       - name: The draft pre-release
         run: |
-          node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$HEAD_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+          if state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft); then
+            test "$state" = true || { echo "::error::$TAG is already published; a rerun never touches it"; exit 1; }
+            echo "Draft $TAG is already there"
+          else
+            node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$HEAD_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+          fi
       # A tag pushed with this run's token starts no other workflow, so the Installers run below is the only build.
       - name: The tag on main's head
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$HEAD_SHA" > /dev/null
+        run: |
+          if at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q .object.sha 2> /dev/null); then
+            test "$at" = "$HEAD_SHA" || { echo "::error::Tag $TAG is on $at, not $HEAD_SHA"; exit 1; }
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$HEAD_SHA" > /dev/null
+          fi
 
   installers:
     needs: [gate, release]
@@ -127,11 +138,12 @@ jobs:
   publish:
     needs: [gate, installers]
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.gate.outputs.tag }}
       VERSION: ${{ needs.gate.outputs.version }}
+      HEAD_SHA: ${{ needs.gate.outputs.head }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -140,27 +152,30 @@ jobs:
         with:
           node-version: 26.14.0
           package-manager-cache: false
+      # Read only, so it also runs on a retry after this release went public.
       - name: The draft holds every file, and its feeds name them
         run: |
           d="$RUNNER_TEMP/draft"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p 'SHA256SUMS-*'
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage'
+          (cd "$d" && sha256sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha256"
+          (cd "$d" && sha512sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha512"
           # The list, not releases/tags/<tag>: that one answers for published releases only.
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size, digest}]")
-          node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" \
-            "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")"
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size}]")
+          node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$RUNNER_TEMP/sha256")" "$(cat "$RUNNER_TEMP/sha512")" \
+            "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")"
       # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
-      - name: Publish, unless a newer nightly went out or main moved past this build
-        env:
-          HEAD_SHA: ${{ needs.gate.outputs.head }}
+      # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
+      - name: Publish, unless a newer release went out or main moved past this build
         run: |
+          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url -q '"\(.isDraft) \(.url)"')
+          if [ "${state%% *}" = false ]; then echo "::notice::$TAG (${state#* }) is already published; only its feeds are checked"; exit 0; fi
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
           newest=$(node scripts/nightly.mjs newest "$releases")
           compare=''
           if [ -n "$newest" ]; then compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$newest...$HEAD_SHA" -q .status); fi
           on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" -q .status)
           if ! refusal=$(node scripts/nightly.mjs publish-check "$TAG" "$HEAD_SHA" "$releases" "$compare" "$on_main"); then
-            url=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url -q .url) || url='its URL unread'
-            echo "::error::This run does not publish $TAG ($url): ${refusal:-the check failed}. Nothing was deleted."
+            echo "::error::Draft $TAG (${state#* }) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
             exit 1
           fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
@@ -179,7 +194,9 @@ jobs:
             done
             echo "::error::$1 does not answer with $3"; return 1
           }
-          answers "$base.atom" newest "releases/tag/$TAG"
+          # The newest published release now: this one, unless a newer one went out before a retry.
+          latest=$(node scripts/nightly.mjs newest "$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)")
+          answers "$base.atom" newest "releases/tag/$latest"
           answers "$base/download/$TAG/latest.yml" feed_version "$VERSION"
           answers "$base/download/$TAG/latest-linux.yml" feed_version "$VERSION"
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)

@@ -109,7 +109,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
         run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
           cat dist/windows/SHA256SUMS-$P9_ARCH
           gh release upload "$TAG" dist/windows/*-$P9_ARCH.exe dist/windows/*-$P9_ARCH.exe.blockmap dist/windows/SHA256SUMS-$P9_ARCH --clobber
       # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last.
@@ -1078,7 +1080,10 @@ jobs:
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
+          gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
@@ -1117,7 +1122,9 @@ jobs:
       - name: Attach the update feeds
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
         run: |
+          if [ -n "$NOTES" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: a nightly's files go on its draft only, never onto a public release"; exit 1; fi
           mkdir -p out
           node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           cp feed/feed-linux-x64/latest-linux.yml out/

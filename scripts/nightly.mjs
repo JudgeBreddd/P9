@@ -35,20 +35,23 @@ export function lastNightly(version, released) {
   return released.map(name => [betaN(core, name), name]).filter(([n]) => n).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
 }
 
-// A nightly tag as [major, minor, patch, n], or null; and the newest published one of any x.y.z.
-const nightlyKey = name => new RegExp(`^v(\\d+)\\.(\\d+)\\.(\\d+)-beta\\.(${SUFFIX})$`).exec(name)?.slice(1).map(Number) ?? null;
+// A release tag as [major, minor, patch, n], a stable release's n above all its betas; or null. The newest published.
+const releaseKey = name => {
+  const m = new RegExp(`^v(\\d+)\\.(\\d+)\\.(\\d+)(?:-beta\\.(${SUFFIX}))?$`).exec(name);
+  return m ? [...m.slice(1, 4).map(Number), m[4] ? Number(m[4]) : Infinity] : null;
+};
 const later = (a, b) => { const i = a.findIndex((x, j) => x !== b[j]); return i >= 0 && a[i] > b[i]; };
-export const newestNightly = released => released.filter(nightlyKey).reduce((a, b) => (!a || later(nightlyKey(b), nightlyKey(a)) ? b : a), null);
+export const newestRelease = released => released.filter(releaseKey).reduce((a, b) => (!a || later(releaseKey(b), releaseKey(a)) ? b : a), null);
 
 // Right before a draft goes public, from live answers: a rerun of failed jobs keeps the gate's old ones, so an older
 // build could otherwise go out after a newer nightly. tag/head: this build. released: published tag names now.
-// compare: head against the newest of them; onMain: head against main now. Returns the refusal, or null to publish.
+// A stable release outranks every beta of its x.y.z and below. compare: head against the newest of them; onMain: head against main now. Returns the refusal, or null to publish.
 export function publishCheck({ tag, head, released, compare = null, onMain = null }) {
   if (!['ahead', 'identical'].includes(onMain)) return `${head} is ${onMain ?? 'not compared'} against main, so it is no longer main's code`;
-  const newest = newestNightly(released);
+  const newest = newestRelease(released);
   if (!newest) return null;
   if (newest === tag) return `${tag} is already published`;
-  if (later(nightlyKey(newest), nightlyKey(tag))) return `${newest}, newer than ${tag}, is already published`;
+  if (later(releaseKey(newest), releaseKey(tag))) return `${newest}, newer than ${tag}, is already published`;
   if (compare !== 'ahead') return `${tag}'s commit ${head} is ${compare ?? 'not compared'} against ${newest}, not ahead of it`;
   return null;
 }
@@ -67,6 +70,7 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
   if (tests.status && tests.status !== 'completed') return { stop: `Tests on main's head ${head} is still ${tests.status} after an hour` };
   if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
+  if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
   const last = lastNightly(version, released);
   if (last && tags.get(last) === head) return { stop: `main is unchanged since ${last} (${head})` };
   // A nightly never carries older code than the one before it under a higher number.
@@ -84,34 +88,39 @@ export const draftFiles = version => [
 ];
 
 // The draft as an installed app would take it: every file there, both feeds naming this version and only attached
-// files of the size attached, and each SHA256SUMS line matching the digest GitHub took on upload. Returns the problems.
-// files: { name: text } for the two feeds and three SHA256SUMS files. assets: [{ name, size, digest }].
-export function checkDraft(version, assets, files) {
+// files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line its sha256.
+// assets: [{ name, size }]. files: { name: text } for the two feeds and three SHA256SUMS files. hashes: { installer:
+// { sha256 (hex), sha512 (base64) } } of the downloaded installers. Returns the problems.
+export function checkDraft(version, assets, files, hashes) {
   const problems = [], byName = new Map(assets.map(a => [a.name, a]));
   for (const name of draftFiles(version)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
   const feeds = {
     'latest.yml': ['x64', 'arm64'].map(arch => `p9-event-horizon-${version}-windows-${arch}.exe`),
     'latest-linux.yml': [`p9-event-horizon-${version}-linux-x86_64.AppImage`],
   };
+  const sha512 = (feed, name, given) => {
+    if (given !== hashes[name]?.sha512) problems.push(`${feed}'s sha512 for ${name} is ${given ?? 'missing'}, not the file's ${hashes[name]?.sha512 ?? '(not downloaded)'}`);
+  };
   for (const [feed, want] of Object.entries(feeds)) {
     const text = files[feed] ?? '', urls = [];
     if (!new RegExp(`^version: ${version.replaceAll('.', '\\.')}$`, 'm').test(text)) problems.push(`${feed} does not say version: ${version}`);
-    for (const m of text.matchAll(/^ *- url: (\S+)\n(?: +\S.*\n)*? +size: (\d+)$/gm)) {
-      urls.push(m[1]);
-      if (!byName.has(m[1])) problems.push(`${feed} names ${m[1]}, which is not on the draft`);
-      else if (byName.get(m[1]).size !== Number(m[2])) problems.push(`${feed} gives ${m[1]} ${m[2]} bytes; the draft's has ${byName.get(m[1]).size}`);
+    for (const [, url, block] of text.matchAll(/^ *- url: (\S+)\n((?: {4,}\S.*(?:\n|$))*)/gm)) {
+      const size = /^ +size: (\d+)$/m.exec(block)?.[1];
+      urls.push(url);
+      if (!byName.has(url)) problems.push(`${feed} names ${url}, which is not on the draft`);
+      else if (byName.get(url).size !== Number(size)) problems.push(`${feed} gives ${url} ${size ?? 'no'} bytes; the draft's has ${byName.get(url).size}`);
+      sha512(feed, url, /^ +sha512: (\S+)$/m.exec(block)?.[1]);
     }
     if (urls.sort().join() !== [...want].sort().join()) problems.push(`${feed} lists ${urls.join(', ') || 'no files'}, not ${want.join(', ')}`);
     const target = /^path: (\S+)$/m.exec(text)?.[1];
     if (!want.includes(target)) problems.push(`${feed}'s path is ${target ?? 'missing'}`);
+    else sha512(feed, target, /^sha512: (\S+)$/m.exec(text)?.[1]);
   }
   const sums = { 'SHA256SUMS-x64': feeds['latest.yml'][0], 'SHA256SUMS-arm64': feeds['latest.yml'][1], 'SHA256SUMS-linux-x64': feeds['latest-linux.yml'][0] };
   for (const [file, installer] of Object.entries(sums)) {
     const line = (files[file] ?? '').split('\n').map(l => l.trim().split(/\s+\*?/)).find(([, name]) => name === installer);
-    // ponytail: an asset GitHub has no digest for is checked by size only (the feed's sha512 needs the 400 MB download).
-    const digest = byName.get(installer)?.digest;
     if (!line) problems.push(`${file} does not list ${installer}`);
-    else if (digest && digest !== `sha256:${line[0]}`) problems.push(`${file}'s ${installer} is not the file on the draft (${digest})`);
+    else if (line[0] !== hashes[installer]?.sha256) problems.push(`${file}'s ${installer} is not the file on the draft (${hashes[installer]?.sha256 ?? 'not downloaded'})`);
   }
   return problems;
 }
@@ -154,18 +163,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       released: names(false), drafts: names(true), compare: compare || null });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
-    // newest <releases json>: the newest published nightly's tag of any x.y.z, or nothing.
-    console.log(newestNightly(JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
+    // newest <releases json>: the newest published release's tag (stable or nightly, any x.y.z), or nothing.
+    console.log(newestRelease(JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
   } else if (command === 'publish-check') {
     // publish-check <tag> <head> <releases json> <compare to newest, or ''> <compare to main>: the refusal, exit 1; or nothing.
     const [tag, head, releases, compare, onMain] = args;
     const refusal = publishCheck({ tag, head, released: JSON.parse(releases).filter(r => !r.isDraft).map(r => r.tagName), compare: compare || null, onMain: onMain || null });
     if (refusal) { console.log(refusal); process.exitCode = 1; }
   } else if (command === 'check-draft') {
-    // check-draft <version> <assets json> <latest.yml> <latest-linux.yml> <SHA256SUMS-x64> <-arm64> <-linux-x64>, as text.
-    const [version, assets, ...texts] = args;
+    // check-draft <version> <assets json> <sha256sum out> <sha512sum out> <latest.yml> <latest-linux.yml> <SHA256SUMS-x64>
+    // <-arm64> <-linux-x64>: the sums of the downloaded installers, then the files' text.
+    const [version, assets, sums256, sums512, ...texts] = args, hashes = {};
+    const sums = text => text.split('\n').map(l => /^([0-9a-f]+) [ *](.+)$/.exec(l.trim())).filter(Boolean);
+    for (const [, hex, name] of sums(sums256)) (hashes[name] ??= {}).sha256 = hex;
+    for (const [, hex, name] of sums(sums512)) (hashes[name] ??= {}).sha512 = Buffer.from(hex, 'hex').toString('base64');
     const names = ['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'];
-    const problems = checkDraft(version, JSON.parse(assets), Object.fromEntries(names.map((name, i) => [name, texts[i] ?? ''])));
+    const problems = checkDraft(version, JSON.parse(assets), Object.fromEntries(names.map((name, i) => [name, texts[i] ?? ''])), hashes);
     for (const problem of problems) console.log(`::error::${problem}`);
     if (problems.length) process.exitCode = 1;
   } else if (command === 'notes') {
