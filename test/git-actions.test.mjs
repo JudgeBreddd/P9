@@ -395,10 +395,11 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
 const shot = async (page, app, name) => { await page.waitForTimeout(400); const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png); };
 
 test('Git actions window: the card shows the branch and changes, and Commit with one file unticked commits only the other', { timeout: 180000 }, async (t) => {
-  // A git that, while the marker file is there, holds a status answer 3 s after git took it (a slow read).
+  // A git that counts status reads (each starts with --show-toplevel) and, while the marker file is there, holds that call
+  // and the status call each the seconds it names: a slow read, every git call in it under the daemon's 10 s limit.
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-git-bin-')), slow = path.join(bin, 'slow'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   t.after(() => rm(bin, { recursive: true, force: true }));
-  await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *status*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep 3; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--show-toplevel*) echo >> "${bin}/reads" ;; esac\ncase "$*" in *--show-toplevel*|*--porcelain=v2*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep "$(cat "${slow}")"; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], path: bin + path.delimiter + process.env.PATH }));
   const repo = path.join(instance.workspace, 'repo'), g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
   await mkdir(repo); g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
@@ -474,10 +475,18 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1');
   await git.locator('[data-git-changes="3"]').waitFor({ timeout: 4000 });
   // A return while a read is still out: that read's answer is older than the return, so the card reads again.
-  await writeFile(slow, ''); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); // a slow read starts
-  await page.waitForTimeout(800); await writeFile(path.join(repo, 'd2.txt'), 'd\n');
+  await writeFile(slow, '3'); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); // a slow read starts
+  await page.waitForTimeout(4000); await writeFile(path.join(repo, 'd2.txt'), 'd\n'); // after its status ran (3 s), while its answer is held
   await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1'); await rm(slow);
   await git.locator('[data-git-changes="4"]').waitFor({ timeout: 7000 });
+  // A read slower than 10 s (two 6 s calls): asked once (no request timeout and retry on the way), and when it ends, the
+  // redraw it causes starts no second read (the 10 s counts from its end); the return that started it is not counted twice.
+  const reads = async () => (await readFile(path.join(bin, 'reads'), 'utf8')).length;
+  const rb = await reads(); await writeFile(slow, '6'); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1');
+  for (let i = 0; i < 40 && await reads() === rb; i++) await page.waitForTimeout(100);
+  const r0 = await reads(); assert.equal(r0, rb + 1, 'the return started one read');
+  await page.waitForTimeout(15000); await rm(slow);
+  assert.equal(await reads(), r0, 'the slow read ending started another read');
   // A file changed in this focus (a terminal): drawn again 10 s on, the card reads the folder again.
   await writeFile(path.join(repo, 'e.txt'), 'e\n'); await page.waitForTimeout(10500);
   await page.locator(`#navList [data-chat="${chat}"]`).click();

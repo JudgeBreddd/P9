@@ -16,17 +16,19 @@ export function installGit(outer, { renderChats }) {
   const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
   const one = id => G.get(id) ?? (G.set(id, {}), G.get(id));
   // Back to the chat, from another focus (an editor save) or another window: every card reads again on its next draw.
-  let seen = 0;
-  const back = () => { seen = Date.now(); renderChats(); };
-  addEventListener('focus', back);
+  // A count of returns, not a time: a read keeps the count it started under, so one started by the return itself (even
+  // in the same millisecond, or drawn before the watcher runs) is not read twice, and one already out reads again.
+  let epoch = 0, was = null;
   const shell = document.querySelector('.shell');
-  if (shell) new MutationObserver(() => { if (shell.dataset.focus === 'chat') back(); }).observe(shell, { attributes: true, attributeFilter: ['data-focus'] });
+  const look = () => { const f = shell?.dataset.focus ?? 'chat'; if (f !== was) { if (f === 'chat') epoch++; was = f; } };
+  addEventListener('focus', () => { epoch++; renderChats(); });
+  if (shell) new MutationObserver(() => { look(); if (was === 'chat') renderChats(); }).observe(shell, { attributes: true, attributeFilter: ['data-focus'] });
   const call = (action, payload) => outer.liveChat.call(action, payload, { quiet: true }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } }));
 
   async function refresh(s) {
     const g = one(s.id); if (g.reading) return; g.reading = true;
-    // The read's start time, not its end: a return to Chat Focus while it was out reads again on the next draw.
-    const t = Date.now(); const r = await call('gitStatus', { id: s.id }); g.reading = false; g.at = t;
+    // The 10 s redraw re-read counts from the read's end, so a read slower than 10 s does not start the next as it ends.
+    g.ep = epoch; const r = await call('gitStatus', { id: s.id }); g.reading = false; g.end = Date.now();
     // Only a real status shows the rows: the phone (403), a chat with no folder, a folder that is not a repository, git
     // missing or a read that failed all hide them until the next read (the turn's end, an action).
     const ok = r.status === 200 && Array.isArray(r.body?.files);
@@ -37,12 +39,12 @@ export function installGit(outer, { renderChats }) {
   }
 
   function section(s) {
-    const g = one(s.id), working = s.state === 'running';
+    look(); const g = one(s.id), working = s.state === 'running';
     if (!g.loaded && !g.reading) refresh(s);
     else if (g.was && !working) refresh(s); // the turn ended: the agent may have changed files
     // Files may have changed outside a turn: back from another focus or window since the last read, or drawn again
     // (another chat, anything that redrew it) more than 10 s after it (a terminal in this focus).
-    else if (!working && !g.reading && !g.run && ((g.at ?? 0) <= seen || Date.now() - (g.at ?? 0) > 10_000)) refresh(s);
+    else if (!working && !g.reading && !g.run && ((g.ep ?? -1) < epoch || Date.now() - (g.end ?? 0) > 10_000)) refresh(s);
     g.was = working;
     if (g.hidden || !g.st) return '';
     const st = g.st, q = g.run ? { label: g.run, disabled: true, why: 'Running' } : quickAction(st);
