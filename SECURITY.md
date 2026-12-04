@@ -1826,7 +1826,7 @@ The chat card's git rows show the chat folder's branch and changes, open the bra
 (`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git and the GitHub CLI (`gh`) as the person
 would in a terminal in that folder, with the person's own logins.
 
-- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
+- **Desktop only.** `GET /chat/:id/git`, `GET /chat/:id/git/pr` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
   hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
   a macro run uses), never a path from the request. Git runs from that folder's repository top folder
@@ -1837,28 +1837,39 @@ would in a terminal in that folder, with the person's own logins.
   run a clean filter to compare a file), `--ignore-submodules=dirty` (a submodule's own edits are not read; a staged
   pointer change still lists) and `GIT_OPTIONAL_LOCKS=0`, with a 10 s limit. A filter list git could not give stops the
   read (the rows hide) rather than run with filters on.
-- **Commit runs the repository's hooks.** It runs as `git commit` in that folder with the repository's own hooks
-  (pre-commit, commit-msg), as in a terminal; a hook that fails stops it and its last output is shown. The dialog says
-  "Repository hooks run." A repository the person does not trust can run code on Commit, exactly as `git commit` would.
+- **Commit runs the repository's hooks.** It runs the repository's own pre-commit, prepare-commit-msg, commit-msg and
+  post-commit hooks through `git hook run` (git 2.36 or newer; older answers 409 `git-too-old`), as `git commit` would
+  in a terminal; a hook that fails stops it (step `hook`) and its last output is shown. The dialog says "Repository
+  hooks run." A repository the person does not trust can run code on Commit, exactly as `git commit` would.
 - **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
   another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
   takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
   it), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
-  private index (HEAD's tree plus those files as they are on disk, `GIT_INDEX_FILE` in the repository's git folder,
-  removed after); the person's own index is touched only once the commit exists, and then only for the committed paths
-  (`git reset -- <paths>`), so other staged work stays staged and a refused hook leaves the staging exactly as it was.
-  The message goes in on stdin (`-F -`), never as an argument. A new branch name must pass
+  private index (`read-tree --reset` of the seen commit's tree plus those files as they are on disk, `GIT_INDEX_FILE` in
+  the repository's git folder, removed after), then `write-tree`, `commit-tree` and `update-ref`: no porcelain command
+  runs, so a merge's MERGE_HEAD or ORIG_HEAD is never cleared. If the hooks leave a path in the tree that was not ticked,
+  nothing is committed (409 `hook-added`, with the paths). The branch moves only from the commit the card saw: the
+  request carries that commit (`head`), it must still be the branch's tip, HEAD must still name that branch, and
+  `update-ref` is given it as the old value, so a commit or branch switch by anything else meanwhile answers 409
+  `branch-moved` and changes nothing. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
+  The person's own index is touched only once the branch has the commit, and then only for the committed paths
+  (`git reset -- <paths>`; a failure there is step `index`, after `done: ['commit']`), so other staged work stays staged
+  and a refused hook leaves the staging exactly as it was. The message goes to the hooks in a file in the git folder
+  (removed after) and to `commit-tree` on stdin, never as an argument. A new branch name must pass
   `git check-ref-format --branch`, may not start with `-` and may not exist yet. A commit on the default branch is
   refused 409 `default-branch` unless the request says `confirmDefault: true`, which the card sends only from the dialog
-  whose button names the branch. One action per repository at a time (409 `busy`); one action, all its commands
+  whose button names the branch. A branch P9 cannot tell is not the default (no `origin/HEAD`, no remote main or
+  master) counts as the default. One action per repository at a time (409 `busy`); one action, all its commands
   together, has an 8 minute limit, inside the window's 10 minute wait.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   and `GH_PROMPT_DISABLED=1` so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
   a remote.
-- **GitHub.** The branch's PR is read only when the remote's URL, as written in the repository's config (before any
+- **GitHub.** The branch's PR is a separate read (`GET /chat/:id/git/pr`) after the git rows show, so a slow GitHub
+  never holds them back; the status read never runs `gh`. The PR is read only when the remote's URL, as written in the repository's config (before any
   `insteadOf`), parses as a github.com repository (`https://github.com/o/r`, `git@github.com:o/r`,
   `ssh://git@github.com/o/r`), with `gh`'s own login and that repository named (`gh pr view <branch> --repo o/r`),
-  never gh's own default repository. gh missing or signed out shows no PR.
+  never gh's own default repository. With no PR there, it asks gh for that repository's parent (a fork's upstream) and
+  the repository's other github.com remotes, at most three, for `owner:branch`. gh missing or signed out shows no PR.
 - **Links.** The page opens a PR's address only through the window's link opener (`window.p9.openLink`), which the main
   process checks again; the card passes only `https:` addresses to it.
 

@@ -1,15 +1,19 @@
 // Git actions (SECURITY.md § Git actions): what the card's git button says and does for a chat folder's git status, and
 // why each menu step is off. Pure, so the daemon's tests and the shell use the same words. st is the daemon's status:
-// { branch (null: detached), isDefault, files: [{ path }], upstream, ahead, behind, aheadOfDefault, remote, gh, pr }.
-// gh: 'ok' when the GitHub CLI is signed in for this remote. pr: the branch's open PR, which View PR opens.
+// { branch (null: detached), op (an unfinished merge, rebase…), isDefault, defaultBranch (null: P9 cannot tell), files: [{ path }],
+// upstream, ahead, behind, remote, pr }. pr: the branch's open PR (read apart, GET /chat/:id/git/pr), which View PR opens.
 const ACT = (label, action, extra) => ({ label, action, disabled: false, why: '', ...extra });
 const OFF = (label, why) => ({ label, action: null, disabled: true, why });
+// A commit here goes to the default branch, or to a branch P9 cannot tell is not it: the button names the branch.
+export const onDefault = st => !!st?.branch && (st.isDefault || !st.defaultBranch);
+const OP = op => `A ${op} is not finished: finish or abort it in a terminal first.`;
 
 export function quickAction(st) {
   if (!st) return OFF('Git', 'Reading git status');
   if (st.error) return OFF('Git', st.error === 'not-a-repo' ? 'This folder is not a git repository.' : 'Git status could not be read.');
   if (st.branch === null) return OFF('Commit', 'Detached HEAD: check out a branch first.');
-  if (st.files.length) return ACT('Commit', 'commit', st.isDefault ? { confirmDefault: true } : {});
+  if (st.op) return OFF('Commit', OP(st.op));
+  if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
   if (st.pr?.state === 'open') return ACT('View PR', 'view', { url: st.pr.url });
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -17,7 +21,7 @@ export function quickAction(st) {
 // The menu's steps, each with the reason it is off.
 export function menuItems(st) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
-    : st.files.length ? '' : 'No changes to commit.';
+    : st.op ? OP(st.op) : st.files.length ? '' : 'No changes to commit.';
   return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }];
 }
 
@@ -31,6 +35,10 @@ export const GH_WHY = {
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
+  'in-progress': 'A merge, rebase, cherry-pick or revert is not finished. Nothing was changed.',
+  'hook-added': 'A commit hook added files you did not pick. Nothing was committed; your staging is as it was.',
+  'nothing-to-commit': 'The picked files match the last commit. Nothing was committed.',
+  'git-too-old': 'Committing from P9 needs git 2.36 or newer.',
   detached: 'Detached HEAD: check out a branch first.',
   'default-branch': 'This is the default branch.',
   'no-files': 'Pick at least one file.',
