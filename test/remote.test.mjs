@@ -258,8 +258,10 @@ test('Server mode macro preview in the window: the saved address through the pro
   let held = null, entered = () => {}, joins = 0, target = 0; // target: where the server's page is, 0 for the page's own port
   // hold(): the next address checks wait until release(); inside settles once the daemon is checking one.
   const hold = () => { let release; held = new Promise(r => { release = r; }); const inside = new Promise(r => { entered = r; }); return { inside, release: () => { held = null; release(); } }; };
-  const stand = previewSock(path.join(remote.state, 'pv.sock'), async (h, p) => { if (held) { entered(); await held; } return h === 'localhost' && (p === saved || p === 80); },
-    () => { joins++; return net.connect(target || site.address().port, '127.0.0.1'); });
+  // O339/O351 (a): when, and in what order, pv.sock was asked and joined, printed if the server joins after the close.
+  const pvTrace = [], pv0 = Date.now(), pvMark = (what) => pvTrace.push((Date.now() - pv0) + ' ms ' + what);
+  const stand = previewSock(path.join(remote.state, 'pv.sock'), async (h, p) => { pvMark('ask ' + h + ':' + p + (held ? ' held' : '')); if (held) { entered(); await held; } return h === 'localhost' && (p === saved || p === 80); },
+    () => { joins++; pvMark('join'); return net.connect(target || site.address().port, '127.0.0.1'); });
   t.after(() => stand.close());
   const project = (await call('/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id, macro = randomUUID();
   assert.equal((await call(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url })).status, 200);
@@ -283,15 +285,15 @@ test('Server mode macro preview in the window: the saved address through the pro
   const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await gate.inside;
   const asked = Date.now();
-  await page.evaluate(() => window.p9.preview({ url: null }));
+  await page.evaluate(() => window.p9.preview({ url: null })); pvMark('closed');
   assert.ok(Date.now() - asked < 800, 'the close waited behind the open (' + (Date.now() - asked) + ' ms)');
   // The close cuts the app's end at once; the ssh forward carries that to pv.sock a moment later.
   await until(() => new Promise(r => stand.getConnections((e, n) => r(!e && n === 0))), 'the closed ask never left pv.sock');
-  gate.release();
+  pvMark('no connection'); gate.release();
   await opening;
   await page.waitForTimeout(1500);
   assert.equal(await view(), null, 'a view opened after the close');
-  assert.equal(joins, before, 'the server joined the page after the close');
+  assert.equal(joins, before, 'the server joined the page after the close: ' + pvTrace.join(', '));
   // A program here on the saved port is not the page, and does not stop the preview (the "in use" line is gone).
   const taken = createServer((req, res) => res.end('this computer'));
   await new Promise(resolve => taken.listen(saved, '127.0.0.1', resolve));
