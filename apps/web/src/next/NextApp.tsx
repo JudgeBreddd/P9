@@ -256,7 +256,8 @@ export default function NextApp() {
   const files = drafts[activeId]?.files ?? []
   const draftsRef = React.useRef(drafts)
   draftsRef.current = drafts
-  // Why a file was not attached (the old screen's words), under the box until the next send or another chat.
+  // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
+  // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   React.useEffect(() => setAttachSay(null), [activeId])
   const patchDraft = (fn: (d: Draft) => Draft) =>
@@ -941,7 +942,7 @@ export default function NextApp() {
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
               {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? activeChat?.sendError ?? attachSay ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
+                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
                 </div>
               )}
               {activeChat?.goal && (
