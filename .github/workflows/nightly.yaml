@@ -1,5 +1,5 @@
-# The nightly cuts itself with no version PR, at 04:00 and 15:00 US Central, and by hand (Actions -> Nightly -> Run
-# workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
+# The nightly cuts itself with no version PR, on the schedule below (its times: AGENTS.md section 9), and by hand
+# (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
 # run is green (waited on up to an hour) and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
 # Installers run), then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly),
