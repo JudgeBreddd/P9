@@ -757,27 +757,41 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   assert.equal(store.getState().modelMenu.note, "Reading Fifth's models… Ftwo pending: it applies with your next message.");
 });
 
-test('live store: an agent\'s list is drawn as it comes while another still loads, and a pick its newer list drops is said and not sent', async (t) => {
+test('live store: an agent\'s list is drawn as it comes while another still loads, and every pick its newer list drops is said and not sent', async (t) => {
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
-  const X = 'chat-x';
-  const list = [{ id: X, provider: 'sixth', title: 'Sixth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' }];
-  // Sixth's list finishes on the third read without sb; Seventh's keeps loading, so the reads go on.
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high') };
+  const X = 'chat-x', Y = 'chat-y';
+  const list = [{ id: X, provider: 'sixth', title: 'Sixth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: Y, provider: 'sixth', title: 'Sixth reported', folder: '/w', created: T0, used: T0 + 8000, state: 'idle' }];
+  // Y reported sa; Sixth's list finishes on the third read with neither sa, sb nor its effort picker. Seventh's keeps
+  // loading, so the reads go on.
+  const history = [ev(1, Y, 'config', { model: { current: 'sa', options: o('sa', 'sb') }, pickers: [] })];
   let reads = 0;
-  const lists = () => (++reads, { sixth: reads < 3 ? { state: 'loading', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sb') }, pickers: [] }
-    : { state: 'ok', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sc') }, pickers: [] },
+  const lists = () => (++reads, { sixth: reads < 3 ? { state: 'loading', at: 9.5e12 + reads, model: { current: 'sa', options: o('sa', 'sb') }, pickers: [effort] }
+    : { state: 'ok', at: 9.5e12 + reads, model: { current: 'sc', options: o('sc', 'sd') }, pickers: [] },
     seventh: { state: 'loading', at: 9.5e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
-  const b = bridge({ list, lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'sixth', name: 'Sixth' }, { id: 'seventh', name: 'Seventh' }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const b = bridge({ list, lists, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'sixth', name: 'Sixth' }, { id: 'seventh', name: 'Seventh' }] } } : a === 'prompt' && { status: 202, body: {} } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  let s = await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2 && s.agents[0]?.name === 'Sixth');
+  await until(store, s => s.activeChatId === X && s.chats.find(c => c.id === X).loading === false && s.models.length === 2 && s.agents[0]?.name === 'Sixth');
+  store.setModelConfig({ modelId: 'sb', effort: 'low' });
+  assert.equal(store.getState().modelMenu.note, "Reading Sixth's models… Sb, Low pending: it applies with your next message.");
+  store.selectChat(Y);
+  await until(store, s => s.activeChatId === Y && s.chats.find(c => c.id === Y).loading === false && s.modelConfig.modelId === 'sa');
   store.setModelConfig({ modelId: 'sb' });
-  assert.equal(store.getState().modelMenu.note, "Reading Sixth's models… Sb pending: it applies with your next message.");
-  s = await until(store, s => s.models.some(m => m.id === 'sc'));
-  assert.equal(s.modelMenu.note, 'sb is no longer offered: your next message goes without it. Pick again.');
+  let s = await until(store, s => s.models.some(m => m.id === 'sc'));
+  assert.equal(s.modelMenu.note, 'This chat was on sa, which Sixth no longer lists. Pick one of these. No longer offered: sb. Your next message goes without it; pick again.',
+    'its own model gone and the pick gone are both said');
   assert.ok(s.models.every(m => m.shortcut === ''), 'no shortcut is printed that nothing answers');
-  assert.equal(await store.sendMessage(X, 'Go'), null);
+  assert.equal(await store.sendMessage(Y, 'Go'), null);
   assert.equal(sends(b).at(-1).model, undefined, 'the dropped pick is not sent');
-  assert.equal(store.getState().modelMenu.note, '', 'and it ended with the send');
+  assert.equal(store.getState().modelMenu.note, 'This chat was on sa, which Sixth no longer lists. Pick one of these.', 'the lost pick ended with the send');
+  store.selectChat(X);
+  s = await until(store, s => s.activeChatId === X);
+  assert.equal(s.modelMenu.note, 'No longer offered: sb, low. Your next message goes without it; pick again.', 'an effort whose whole picker went is said too');
+  assert.equal(await store.sendMessage(X, 'Go'), null);
+  assert.deepEqual([sends(b).at(-1).model, sends(b).at(-1).config], [undefined, undefined]);
+  assert.equal(store.getState().modelMenu.note, '', 'and both ended with the send');
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {

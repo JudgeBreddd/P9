@@ -135,10 +135,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // agent's default, not on what another chat last reported).
     const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
     for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    // A pick a newer list no longer offers: said in the note, and ended by the next send (it is not sent).
-    const lost = [s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) && s.modelPick,
-      ...pk.map(p => { const v = s.pick?.[p.id]; return v !== undefined && !p.options.some(o => o.value === v) && v; })].filter(Boolean);
-    return { own, options, pk, modelPick, pick, mine, lost };
+    // A stored pick the lists no longer offer (the shared prunePicks rule: its picker by id, or its option, is gone) is
+    // lost: named in the note, not sent, and ended by the next send.
+    const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
+    const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
+    const lost = [lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean);
+    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds };
   };
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [] } = s ? live(s) : {};
@@ -149,9 +151,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
-    const note = !s ? '' : gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`
-      : [status, lost.length && `${lost.join(', ')} is no longer offered: your next message goes without it. Pick again.`,
-        next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
+    const said = lost.length && `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.`;
+    const note = !s ? '' : [gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.` : status, said,
+      !gone && next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
       models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
@@ -301,8 +303,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's.
-    const { modelPick: model, pick: config, lost } = live(s);
-    if (lost.length) { if (lost.includes(s.modelPick)) s.modelPick = null; s.pick = Object.fromEntries(Object.entries(s.pick ?? {}).filter(([, v]) => !lost.includes(v))); }
+    const { modelPick: model, pick: config, lostModel, lostIds } = live(s);
+    if (lostModel) s.modelPick = null;
+    if (lostIds.length) { s.pick = { ...s.pick }; for (const k of lostIds) delete s.pick[k]; }
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
