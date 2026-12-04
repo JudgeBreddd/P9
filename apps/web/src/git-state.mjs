@@ -1,0 +1,48 @@
+// Git actions (SECURITY.md § Git actions): what the card's git button says and does for a chat folder's git status, and
+// why each menu step is off. Pure, so the daemon's tests and the shell use the same words. st is the daemon's status:
+// { branch (null: detached), op (an unfinished merge, rebase…), isDefault, defaultBranch (null: P9 cannot tell), files: [{ path }],
+// upstream, ahead, behind, remote }.
+const ACT = (label, action, extra) => ({ label, action, disabled: false, why: '', ...extra });
+const OFF = (label, why) => ({ label, action: null, disabled: true, why });
+// A commit here goes to the default branch, or to a branch P9 cannot tell is not it: the button names the branch.
+export const onDefault = st => !!st?.branch && (st.isDefault || !st.defaultBranch);
+const OP = op => `A ${op} is not finished: finish or abort it in a terminal first.`;
+
+export function quickAction(st) {
+  if (!st) return OFF('Git', 'Reading git status');
+  if (st.error) return OFF('Git', st.error === 'not-a-repo' ? 'This folder is not a git repository.' : 'Git status could not be read.');
+  if (st.branch === null) return OFF('Commit', 'Detached HEAD: check out a branch first.');
+  if (st.op) return OFF('Commit', OP(st.op));
+  if (st.unmerged) return OFF('Commit', GIT_WHY.unmerged);
+  if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
+  return OFF('No changes', 'Nothing to commit.');
+}
+
+// The menu's steps, each with the reason it is off.
+export function menuItems(st) {
+  const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
+    : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }];
+}
+
+// The daemon's refusals, as the toast says them.
+export const GIT_WHY = {
+  'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
+  'in-progress': 'A merge, rebase, cherry-pick or revert is not finished. Nothing was changed.',
+  'hook-added': 'A commit hook added files you did not pick. Nothing was committed; your staging is as it was.',
+  'nothing-to-commit': 'The picked files match the last commit. Nothing was committed.',
+  'git-too-old': 'Committing from P9 needs git 2.36 or newer.',
+  detached: 'Detached HEAD: check out a branch first.',
+  'default-branch': 'This is the default branch.',
+  'no-files': 'Pick at least one file.',
+  'file-not-changed': 'A picked file has no change any more. Look again.',
+  'bad-message': 'Write a commit message.',
+  'bad-branch': 'That is not a branch name git accepts.',
+  'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
+  'bad-root': 'The card had no folder to act on. Look again.',
+  busy: 'A git action is already running in this folder.',
+  'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
+  unmerged: 'Some files still have conflicts: resolve them first.',
+  'staging-changed': 'The staged changes in this folder changed after the dialog opened (another git command ran). Look at them and commit again.',
+  'not-a-repo': 'This folder is not a git repository.',
+};

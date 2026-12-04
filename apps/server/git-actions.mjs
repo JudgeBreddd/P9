@@ -1,0 +1,300 @@
+// Git actions (SECURITY.md § Git actions): a chat folder's git status and a commit on its current branch, from the
+// card's git button. Runs git as the person would in a terminal there: the repository's commit hooks run (the snapshot
+// reads elsewhere turn hooks off; these must not), with the person's git config. The folder
+// is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
+import path from 'node:path';
+import { childEnv } from './child-env.mjs';
+
+// actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
+// code: the exit code; 'missing' (not installed), 'killed' (timed out or a signal), 'error' (anything else), so a caller
+// that reads exit 1 as an answer never mistakes a stopped process for it.
+function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
+  return new Promise((resolve) => {
+    // The environment names each written out (an unset one is left out): every value is a constant or a path this file built.
+    const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: env.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: env.GIT_NO_LAZY_FETCH,
+        GIT_ALLOW_PROTOCOL: env.GIT_ALLOW_PROTOCOL, GIT_DIR: env.GIT_DIR, GIT_COMMON_DIR: env.GIT_COMMON_DIR, GIT_WORK_TREE: env.GIT_WORK_TREE,
+        GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: env.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: env.GIT_INDEX_FILE,
+        GIT_EDITOR: env.GIT_EDITOR, GIT_LITERAL_PATHSPECS: env.GIT_LITERAL_PATHSPECS } },
+    (err, stdout = '', stderr = '') => {
+      const out = (String(stdout) + String(stderr)).slice(-LIMITS.output);
+      resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
+    });
+    if (input !== undefined) child.stdin.end(input); else child.stdin?.end();
+  });
+}
+// Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
+// protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
+const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
+const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
+
+// The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
+// holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
+// no filter, fsmonitor, hook, remote URL or program setting is ever in what it reads, and an edit to the repository's
+// config during the read changes nothing. Any key not named here is left out.
+const KEEP = /^(core\.(repositoryformatversion|ignorecase|precomposeunicode|autocrlf|eol|safecrlf|symlinks|filemode|trustctime|checkstat|excludesfile|protecthfs|protectntfs|longpaths|sparsecheckout|sparsecheckoutcone)|extensions\.(?!worktreeconfig$)[^.]+|index\.[^.]+|status\.[^.]+|diff\.(renames|renamelimit)|branch\..+\.(remote|merge)|remote\..+\.fetch)$/;
+const q = (v) => '"' + v.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\t/g, '\\t') + '"';
+export function frozenConfig(listing) {
+  return listing.split('\0').filter(Boolean).map(r => { const i = r.indexOf('\n'); return i < 0 ? [r, 'true'] : [r.slice(0, i), r.slice(i + 1)]; })
+    .filter(([k]) => KEEP.test(k))
+    .map(([k, v]) => { const a = k.indexOf('.'), z = k.lastIndexOf('.'); return `[${k.slice(0, a)}${a < z ? ' ' + q(k.slice(a + 1, z)) : ''}]\n\t${k.slice(z + 1)} = ${q(v)}\n`; }).join('');
+}
+// { env, done } for the status read, or null (the read stops) when the stand-in could not be made.
+async function frozen(cwd) {
+  const [c, d] = await Promise.all([look(cwd, ['config', '--list', '-z', '--includes']), look(cwd, ['rev-parse', '--absolute-git-dir', '--git-common-dir'])]);
+  if (c.code !== 0 || d.code !== 0) return null;
+  const [gitDir, rel] = d.stdout.trim().split('\n'), common = path.resolve(cwd, rel ?? '');
+  const dir = path.join(common, `p9-status-${randomUUID()}`), done = () => rm(dir, { recursive: true, force: true });
+  try {
+    await mkdir(path.join(dir, 'info'), { recursive: true });
+    await writeFile(path.join(dir, 'config'), frozenConfig(c.stdout));
+    for (const e of await readdir(common, { withFileTypes: true })) {
+      const from = path.join(common, e.name), to = path.join(dir, e.name);
+      if (e.isDirectory() && !['info', 'hooks'].includes(e.name) && !e.name.startsWith('p9-')) await symlink(from, to, 'junction');
+      else if (['packed-refs', 'shallow'].includes(e.name)) await link(from, to).catch(() => copyFile(from, to));
+    }
+    // Ignore rules and attributes (an attribute names a filter only by a config key, and none is copied).
+    for (const f of ['exclude', 'attributes']) await copyFile(path.join(common, 'info', f), path.join(dir, 'info', f)).catch(() => {});
+    return { done, env: { GIT_DIR: gitDir, GIT_COMMON_DIR: dir, GIT_WORK_TREE: cwd, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' } };
+  } catch { await done(); return null; }
+}
+
+// git status --porcelain=v2 --branch -z -> { branch, head (the commit; null when unborn), upstream, ahead, behind, files: [{ path, xy, from? }] }.
+export function parsePorcelain(text) {
+  const out = { branch: null, head: null, upstream: null, ahead: 0, behind: 0, files: [] };
+  const recs = text.split('\0');
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i]; if (!r) continue;
+    if (r.startsWith('# branch.oid ')) { const o = r.slice(13); out.head = o === '(initial)' ? null : o; }
+    else if (r.startsWith('# branch.head ')) { const b = r.slice(14); out.branch = b === '(detached)' ? null : b; }
+    else if (r.startsWith('# branch.upstream ')) out.upstream = r.slice(18);
+    else if (r.startsWith('# branch.ab ')) { const [a, b] = r.slice(12).split(' '); out.ahead = Math.abs(+a) || 0; out.behind = Math.abs(+b) || 0; }
+    else if (r[0] === '1') { const f = r.split(' '); out.files.push({ path: f.slice(8).join(' '), xy: f[1] }); }
+    // A copy (status.renames=copies) is a new file; its source stays as it is, so only a rename keeps its old name.
+    else if (r[0] === '2') { const f = r.split(' '), from = recs[++i]; out.files.push({ path: f.slice(9).join(' '), xy: f[1], ...(f[8][0] === 'R' ? { from } : {}) }); }
+    else if (r[0] === 'u') { const f = r.split(' '); out.files.push({ path: f.slice(10).join(' '), xy: f[1], unmerged: true }); }
+    else if (r[0] === '?') out.files.push({ path: r.slice(2), xy: '??' });
+  }
+  return out;
+}
+
+export function createGit({ link }) {
+  const busy = new Set(); // folders with an action running: one at a time per folder
+
+  async function folderOf(id) {
+    const row = UUID.test(id ?? '') ? link.row(id) : null;
+    if (!row) return { status: 404, body: { error: 'not-found' } };
+    try { return { cwd: await link.cwd(row) }; } catch { return { status: 409, body: { error: 'folder-unavailable' } }; }
+  }
+
+  // The chat folder's repository, read from its top folder (root): status paths are relative to it, and every action
+  // runs there, so a chat linked to a package inside a bigger repository names the same files the card listed.
+  async function read(cwd) {
+    const top = await look(cwd, ['rev-parse', '--show-toplevel']);
+    if (top.code === 'missing') return { error: 'git-missing' };
+    if (top.code !== 0) return { error: /not a git repository/i.test(top.out) ? 'not-a-repo' : 'status-failed' };
+    const root = top.stdout.trim(); cwd = root;
+    const fz = await frozen(cwd); if (!fz) return { error: 'status-failed' };
+    // dirty: a submodule's own edits are not read (that would run git inside it), its staged pointer change still lists.
+    let s, st;
+    try {
+      s = await look(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], fz.env);
+      if (s.code !== 0) return { error: 'status-failed' };
+      st = parsePorcelain(s.stdout);
+      // A file with a content filter whose stat changed lists as changed (the filter does not run here), though git,
+      // running it, may find it unchanged: marked, so the card can say so. A listing that fails marks them all.
+      const wt = st.files.filter(f => f.xy[1] === 'M');
+      if (wt.length) {
+        const a = await look(cwd, ['check-attr', '-z', '--stdin', 'filter'], fz.env, wt.map(f => f.path).join('\0') + '\0'), on = new Set();
+        const p = a.stdout.split('\0'); for (let i = 0; i + 2 < p.length; i += 3) if (!['unspecified', 'unset'].includes(p[i + 2])) on.add(p[i]);
+        for (const f of wt) if (a.code !== 0 || on.has(f.path)) f.filtered = true;
+      }
+    } finally { await fz.done(); }
+    // The staged entries (path, HEAD and index blob of each record staged), so Commit can tell the staging changed since.
+    const stamp = createHash('sha256').update(s.stdout.split('\0').filter(r => /^[12u] [^.]/.test(r)).join('\0')).digest('hex').slice(0, 32);
+    // An unfinished merge, rebase, cherry-pick or revert: a commit from here would not finish it the way git does.
+    const ops = { MERGE_HEAD: 'merge', 'rebase-merge': 'rebase', 'rebase-apply': 'rebase', CHERRY_PICK_HEAD: 'cherry-pick', REVERT_HEAD: 'revert' };
+    const gp = await look(cwd, ['rev-parse', ...Object.keys(ops).flatMap(o => ['--git-path', o])]);
+    if (gp.code !== 0) return { error: 'status-failed' };
+    const at = gp.stdout.trim().split('\n'), names = Object.values(ops);
+    let op = null;
+    for (let i = 0; i < at.length && !op; i++) if (await stat(path.resolve(cwd, at[i])).then(() => true, () => false)) op = names[i];
+    const remotes = (await look(cwd, ['remote'])).stdout.split('\n').filter(Boolean);
+    const cfg = async k => (await look(cwd, ['config', '--get', k])).stdout.trim();
+    // The upstream as configured (a remote name may hold a slash), so a push names exactly where it goes.
+    const upRemote = st.branch && st.upstream ? await cfg(`branch.${st.branch}.remote`) : '';
+    const upBranch = upRemote ? (await cfg(`branch.${st.branch}.merge`)).replace(/^refs\/heads\//, '') : '';
+    const remote = remotes.includes(upRemote) ? upRemote : remotes.includes('origin') ? 'origin' : remotes[0] ?? null;
+    let defaultBranch = null;
+    if (remote) {
+      // The full name: a short one is ambiguous beside a local branch named like it (origin/main).
+      const h = await look(cwd, ['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`]), at = `refs/remotes/${remote}/`, to = h.stdout.trim();
+      if (h.code === 0 && to.startsWith(at)) defaultBranch = to.slice(at.length) || null;
+    }
+    // Only the remote's own HEAD says which branch is the default; a branch named main or master is no proof, so with
+    // no remote HEAD the default is unknown and Commit asks as it does on the default branch.
+    const base = defaultBranch && `refs/remotes/${remote}/${defaultBranch}`;
+    const n = base && st.branch ? await look(cwd, ['rev-list', '--count', `${base}..HEAD`]) : null;
+    const aheadOfDefault = n?.code === 0 ? +n.stdout.trim() || 0 : 0;
+    // No upstream: what a push would send is the branch's commits beyond the default branch.
+    if (!st.upstream && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
+    const isDefault = !!st.branch && st.branch === defaultBranch;
+    return { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
+      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, defaultBranch, isDefault, aheadOfDefault };
+  }
+
+  async function status(id) {
+    const f = await folderOf(id); if (!f.cwd) return f;
+    return { status: 200, body: await read(f.cwd) };
+  }
+
+  const refuse = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
+  const str = (v, max) => typeof v === 'string' && v.length <= max;
+
+  // body: { action: 'commit', root, branch and head (the folder, branch and commit the card showed; head null when the
+  // branch has no commit yet), stamp (the status's, of the staging the card saw), message, files (paths the card listed),
+  // confirmDefault? }
+  async function act(id, body) {
+    const b = Object(body);
+    if (b.action !== 'commit') return refuse(400, 'bad-action');
+    if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    if (!str(b.stamp, 64)) return refuse(400, 'bad-stamp');
+    if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
+    if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const first = await read(f.cwd);
+    if (first.error) return refuse(409, first.error);
+    // One action at a time per repository (its top folder), whichever chat or package folder it came from.
+    const cwd = first.root;
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    const end = Date.now() + LIMITS.actionMs, left = () => Math.max(1000, end - Date.now());
+    const git = (args, o = {}) => run('git', args, { cwd, ...o, timeout: left() });
+    let index = null, msg = null, lock = null, held = null;
+    try {
+      // The index lock git itself takes for a commit, held until the person's staging is written back: meanwhile
+      // another program's switch, add or commit in this checkout fails on it, as it would beside a running git commit,
+      // so neither the branch nor the staging changes under the commit. One already there: another git command runs.
+      const gi = await look(cwd, ['rev-parse', '--git-path', 'index']); if (gi.code !== 0) return refuse(409, 'status-failed');
+      const theirs = path.resolve(cwd, gi.stdout.trim());
+      try { held = await open(theirs + '.lock', 'wx'); lock = theirs + '.lock'; } catch (e) { return refuse(409, e.code === 'EEXIST' ? 'index-locked' : 'status-failed'); }
+      const st = await read(cwd); // read again under the lock: what is checked is what the commit starts from
+      if (st.error) return refuse(409, st.error);
+      // Nothing is changed when the checkout is not the folder, branch and commit the person saw.
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch === null) return refuse(409, 'detached');
+      if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
+      if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      if (st.unmerged) return refuse(409, 'unmerged'); // a conflict left with no operation file (cherry-pick --no-commit)
+      // The staging changed since the card read it: another git command ran, or a switch wrote the other branch's index
+      // and has not yet moved HEAD (git lets go of the index lock in between); the commit would take that branch's files.
+      if (st.stamp !== b.stamp) return refuse(409, 'staging-changed');
+      const done = [];
+      const fail = (step, r, error = 'step-failed') => ({ status: 409, body: { error, step, output: r?.out ?? '', done } });
+      // A row's own path wins over a rename's old name, so a file now at a renamed file's old name is itself.
+      const listed = new Map([...st.files.filter(x => x.from).map(x => [x.from, x]), ...st.files.map(x => [x.path, x])]);
+      if (!b.files.every(p => listed.has(p))) return refuse(409, 'file-not-changed');
+      // The picked files plus a rename's old name, so a rename is committed whole. The old name is only taken out
+      // (update-index --force-remove), never added from disk: a file now there (new, ignored, or past the listed rows) goes only if picked.
+      const picked = [...new Set(b.files.map(p => listed.get(p).path))];
+      const gone = [...new Set(b.files.map(p => listed.get(p).from).filter(f => f && !picked.includes(f)))];
+      const paths = [...picked, ...gone];
+      if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
+      // The commit is built apart and the branch moves last, only from the commit the person saw:
+      // 1. a private index: the person's index, read back to that commit's tree (read-tree, which leaves the
+      //    repository's merge and ORIG_HEAD state alone; --reset, so a staged change does not stop it), plus the picked files as they are on disk (a picked name is
+      //    that file, never a pattern). The person's index is not written until the commit exists.
+      // 2. the commit hooks, through git hook run, on the private index: they see what the commit holds.
+      // 3. write-tree; a tree with any file the person did not pick (a hook staged it) is refused.
+      // 4. commit-tree, then update-ref from the seen commit to the new one, which fails if anything moved the branch.
+      const u = randomUUID(), gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${u}.index`, '--git-path', `p9-commit-${u}.msg`]);
+      if (gp.code !== 0) return fail('commit', gp);
+      const [mine, note] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
+      index = mine; msg = note;
+      const hookEnv = { GIT_INDEX_FILE: index, GIT_EDITOR: ':' }, own = { ...hookEnv, GIT_LITERAL_PATHSPECS: '1' };
+      if (b.head) await copyFile(theirs, index).catch(() => {}); // kept file timestamps: git does not read every file again
+      const rt = await git(b.head ? ['read-tree', '--reset', b.head] : ['read-tree', '--empty'], { env: own }); if (rt.code !== 0) return fail('commit', rt);
+      if (gone.length) { const out = await git(['update-index', '--force-remove', '--', ...gone], { env: own }); if (out.code !== 0) return fail('commit', out); }
+      const add = await git(['add', '-A', '--', ...picked], { env: own }); if (add.code !== 0) return fail('commit', add);
+      const hook = (name, ...args) => git(['hook', 'run', '--ignore-missing', name, ...(args.length ? ['--', ...args] : [])], { env: hookEnv });
+      const pre = await hook('pre-commit');
+      // ponytail: git hook run needs git 2.36 (2022); older git is refused rather than committing past the hooks.
+      if (pre.code !== 0 && /not a git command|unknown subcommand/i.test(pre.out)) return refuse(409, 'git-too-old');
+      if (pre.code !== 0) return fail('hook', pre);
+      await writeFile(msg, (await git(['stripspace'], { input: b.message })).stdout); // as git commit hands it to its hooks
+      const prep = await hook('prepare-commit-msg', msg, 'message'); if (prep.code !== 0) return fail('hook', prep);
+      const cm = await hook('commit-msg', msg); if (cm.code !== 0) return fail('hook', cm);
+      const text = (await git(['stripspace'], { input: await readFile(msg, 'utf8') })).stdout;
+      if (!text.trim()) return refuse(409, 'bad-message');
+      const wt = await git(['write-tree'], { env: own }); if (wt.code !== 0) return fail('commit', wt);
+      const tree = wt.stdout.trim();
+      const d = await git(b.head ? ['diff-tree', '-r', '-z', '--no-renames', '--name-only', b.head, tree] : ['ls-tree', '-r', '-z', '--name-only', tree]);
+      if (d.code !== 0) return fail('commit', d);
+      const changed = d.stdout.split('\0').filter(Boolean), extra = changed.filter(p => !paths.includes(p));
+      if (!changed.length) return refuse(409, 'nothing-to-commit');
+      if (extra.length) return refuse(409, 'hook-added', { files: extra.slice(0, 20) });
+      // A rename's old name not ticked must stay out of the tree: a hook that added a file back there added an unticked file.
+      const rest = gone.length ? await git(['ls-tree', '-z', '--name-only', tree, '--', ...gone], { env: own }) : null;
+      if (rest && rest.code !== 0) return fail('commit', rest);
+      const readded = rest ? rest.stdout.split('\0').filter(Boolean) : [];
+      if (readded.length) return refuse(409, 'hook-added', { files: readded.slice(0, 20) });
+      const sign = (await look(cwd, ['config', '--type=bool', '--get', 'commit.gpgsign'])).stdout.trim() === 'true' ? ['-S'] : [];
+      const ct = await git(['commit-tree', tree, ...(b.head ? ['-p', b.head] : []), ...sign], { input: text }); if (ct.code !== 0) return fail('commit', ct);
+      const commit = ct.stdout.trim(), subject = 'commit: ' + text.split('\n')[0];
+      // The checkout must still be on the branch the person saw; update-ref checks that branch still has the seen commit.
+      const on = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (on.stdout.trim() !== 'refs/heads/' + b.branch) return refuse(409, 'branch-moved', { now: on.stdout.trim().replace(/^refs\/heads\//, '') || null });
+      const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
+      if (ur.code !== 0) return /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
+      done.push('commit');
+      // The person's staging, under the lock still held: a copy with the picked paths read from the new commit, written
+      // into the lock and renamed over the index, as git writes one; every other entry stays as it was. A switch the
+      // lock cannot stop (one to a branch on the same commit leaves the index alone, as does symbolic-ref) leaves the
+      // staging as it is: it belongs to the branch now checked out, not to the one that got the commit.
+      const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (still.stdout.trim() !== 'refs/heads/' + b.branch) {
+        const now = await read(cwd);
+        return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
+      }
+      const next = index + '.next';
+      try {
+        await copyFile(theirs, next).catch(e => { if (e.code !== 'ENOENT') throw e; }); // none yet: a repository with no commit
+        const env = { GIT_INDEX_FILE: next, GIT_LITERAL_PATHSPECS: '1' };
+        // A rename's old name is read back only where the staging still holds the seen commit's file there; anything
+        // the person staged at that name since (a new file, git add -N) stays staged.
+        let back = picked;
+        if (gone.length && b.head) {
+          const di = await git(['diff-index', '--cached', '--name-only', '-z', b.head, '--', ...gone], { env });
+          if (di.code !== 0) return fail('index', di);
+          const kept = new Set(di.stdout.split('\0').filter(Boolean)); back = [...picked, ...gone.filter(f => !kept.has(f))];
+        }
+        const sync = await git(['reset', '-q', commit, '--', ...back], { env });
+        if (sync.code !== 0) return fail('index', sync);
+        await held.writeFile(await readFile(next)); await held.close(); held = null;
+        const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
+        await rename(lock, theirs); lock = null;
+      } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
+      await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
+      const now = await read(cwd);
+      return { status: 200, body: { done, commit, git: now.error ? null : now } };
+    } finally {
+      await held?.close().catch(() => {});
+      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true })));
+      busy.delete(cwd);
+    }
+  }
+
+  // As server.mjs's reply() takes it: { status, ...body }.
+  const flat = ({ status, body }) => ({ status, ...body });
+  return { status: (id) => status(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+}

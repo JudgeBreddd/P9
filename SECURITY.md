@@ -1820,6 +1820,83 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Git actions
+
+The chat card's git rows show the chat folder's branch and changes and commit there on the current branch
+(`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git as the person would in a terminal in that
+folder.
+
+- **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
+  hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
+- **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
+  a macro run uses), never a path from the request. Git runs from that folder's repository top folder
+  (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
+  repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
+- **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
+  `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
+  whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
+  with a 10 s limit. The status read (status can run a clean filter to compare a file) reads a frozen copy of the config,
+  not the repository's: P9 lists the config once, keeps only a fixed allowlist of keys (core file-handling settings,
+  `extensions.*` but `worktreeConfig`, `index.*`, `status.*`, rename detection, branch upstreams and remote fetch
+  specs), writes them to a stand-in common git folder made beside the real one for that read (its folders link to the
+  real ones; removed after), and runs status there with the global and system config off. No filter, fsmonitor, hook,
+  remote URL or program setting can be in what it reads, and an edit to the repository's config during the read changes
+  nothing. `--ignore-submodules=dirty`: a submodule's own edits are not read (a staged pointer change still lists). A
+  config git could not list, or a stand-in P9 could not make, stops the read (the rows hide). A daemon killed mid-read
+  can leave a `p9-status-*` folder in the git folder; git ignores it. Because no filter runs, a file with a content
+  filter (LFS, for one) whose time changed lists as changed though git, running the filter, may find it the same: P9
+  asks `git check-attr filter` (same frozen config) for the files changed on disk and the dialog marks those "maybe
+  changed", with the reason on hover. A `check-attr` that fails marks them all.
+- **Commit runs the repository's hooks.** It runs the repository's own pre-commit, prepare-commit-msg, commit-msg and
+  post-commit hooks through `git hook run` (git 2.36 or newer; older answers 409 `git-too-old`), as `git commit` would
+  in a terminal; a pre-commit, prepare-commit-msg or commit-msg hook that fails stops it (step `hook`) and its last
+  output is shown. Post-commit runs after the commit has landed, and its result changes nothing. The dialog says "Repository
+  hooks run." A repository the person does not trust can run code on Commit, exactly as `git commit` would.
+- **Commit holds the index lock.** From before the status is read again until the person's staging is written back,
+  P9 holds the repository's `index.lock`, as `git commit` does; another program's `git add`, `git switch` or `git commit`
+  in that checkout fails on it meanwhile, so neither the staging nor the branch changes under the commit. A lock already
+  there answers 409 `index-locked`. A `git switch` lets go of the lock after writing the other branch's index and before
+  moving HEAD; the staging stamp (below) catches a commit whose reads fall on both sides of that gap. Known limits, all
+  of them a branch switch in another program racing a click: HEAD is checked before and after `update-ref`, not inside
+  it (folding HEAD into the ref update needs `symref-verify`, git 2.46). A switch that needs no index (to a branch on
+  the same commit, or `symbolic-ref`) is not stopped by the lock. Landing before the first check, it answers 409
+  `branch-moved`; between that check and `update-ref`, or between `update-ref` and the second check, the commit stays
+  on the branch the person saw and the staging is left as it is; after the second check and before the staging is
+  written back, the committed paths are written into the staging now under the other branch (staged as the new
+  commit's content; the files on disk are not touched). If both the card's read and the commit's own read land inside
+  one `git switch`'s gap, both see the same half-switched staging, so the stamp matches: the commit takes the ticked
+  files as the dialog listed them onto the branch the card showed, and the write-back lands in the other branch's
+  staging. A daemon killed mid-commit can leave `index.lock` behind, as a killed git can; git then names the file to
+  remove.
+- **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
+  another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
+  takes only the files ticked in the dialog, each of which must be one the status listed (a rename's other side goes with
+  it; its old name is only taken out of the commit with `update-index --force-remove`, never added from disk, so a file now at that name,
+  listed, ignored or past the listed rows, goes only if ticked, and stays staged as it was; a hook that puts a file back
+  there is refused like any hook-added file; a copy is a new file and leaves its source alone), after `--` and with `GIT_LITERAL_PATHSPECS=1`, so no name is read as an option or a pattern. It is built in a
+  private index (`read-tree --reset` of the seen commit's tree plus those files as they are on disk, `GIT_INDEX_FILE` in
+  the repository's git folder, removed after), then `write-tree`, `commit-tree` and `update-ref`: no porcelain command
+  runs, so a merge's MERGE_HEAD or ORIG_HEAD is never cleared. If the hooks leave a path in the tree that was not ticked,
+  nothing is committed (409 `hook-added`, with the paths). The branch moves only from the commit the card saw: the
+  request carries that commit (`head`), it must still be the branch's tip, HEAD must still name that branch, and
+  `update-ref` is given it as the old value, so a commit or branch switch by anything else meanwhile answers 409
+  `branch-moved` and changes nothing. The request also carries the status's stamp of the staged entries (each staged
+  path with its HEAD and index blob); read again under the lock, a different stamp answers 409 `staging-changed` and
+  changes nothing, so a commit never takes staging the card did not show. A merge, rebase, cherry-pick or revert in progress refuses (409 `in-progress`).
+  The person's own index is touched only once the branch has the commit, and then only for the committed paths
+  (`git reset <the new commit> -- <paths>` on a copy, then renamed over it, never HEAD; any failure there, a copy that
+  fails for a reason other than no index yet included, is step `index`, after `done: ['commit']`, and the staging stays
+  as it was), so other staged work stays staged
+  and a refused hook leaves the staging exactly as it was. The message goes to the hooks in a file in the git folder
+  (removed after) and to `commit-tree` on stdin, never as an argument. A commit on the default branch is
+  refused 409 `default-branch` unless the request says `confirmDefault: true`, which the card sends only from the dialog
+  whose button names the branch. A branch P9 cannot tell is not the default (the remote has no HEAD P9 can read; a
+  branch named main or master is no proof) counts as the default. One action per repository at a time (409 `busy`); one action, all its commands
+  together, has an 8 minute limit, inside the window's 10 minute wait.
+- **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
+  so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
+  a remote.
+
 ## Repository checks
 
 `.github/workflows/no-local-paths.yaml` runs `scripts/no-local-paths.mjs` on every pull request. It reads the

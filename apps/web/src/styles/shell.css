@@ -328,11 +328,11 @@ select option::checkmark{color:var(--primary)}
 .pcard .sp-head .sp-sum{flex:0 1 auto}
 .pcard .pc-split{flex:0 1 auto;min-width:0;display:flex;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);background:var(--background);overflow:hidden}
 .pcard .pc-split>button{display:flex;align-items:center;gap:6px;min-width:0;height:28px;border:0;background:none;color:var(--foreground);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
-.pcard .pc-main{padding:0 10px 0 8px}.pcard .pc-main span{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pcard .pc-main svg,.pcard .pc-more svg{flex:none;width:14px;height:14px}
+.pcard :is(.pc-main,.pc-gmain){padding:0 10px 0 8px}.pcard :is(.pc-main,.pc-gmain) span{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard :is(.pc-main,.pc-gmain) svg,.pcard :is(.pc-more,.pc-gmore) svg{flex:none;width:14px;height:14px}
 .pcard .pc-main time{font-weight:400;font-size:11.5px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 .pcard .pc-split[data-on="true"] .pc-main svg{color:var(--destructive)}
-.pcard .pc-more{padding:0 6px;border-left:1px solid var(--border)!important;color:var(--muted-foreground)!important}.pcard .pc-more svg{transform:rotate(90deg)}
+.pcard :is(.pc-more,.pc-gmore){padding:0 6px;border-left:1px solid var(--border)!important;color:var(--muted-foreground)!important}.pcard :is(.pc-more,.pc-gmore) svg{transform:rotate(90deg)}
 .pcard .pc-split>button:hover:not(:disabled){background:var(--accent)}
 .pcard .pc-split>button:disabled{cursor:default;color:var(--muted-foreground);font-weight:500}
 .pcard[data-folded="true"] .sp-head .sp-sum{max-width:110px}
@@ -342,6 +342,17 @@ select option::checkmark{color:var(--primary)}
 .pcard .pc-goal input:hover{border-color:var(--border)}.pcard .pc-goal input:focus{outline:0;border-color:var(--ring,var(--primary));background:var(--background)}
 .pcard .pc-why{font-size:11.5px;line-height:1.45;color:var(--muted-foreground)}.pcard .pc-why .sp-files{margin:2px 0 0 -6px;color:var(--primary)}
 .pcard .pc-why:is([data-refused],[data-damaged]){color:var(--warn)}
+.pcard .pc-git{display:grid;gap:6px;margin:8px 10px 0;padding-top:8px;border-top:1px solid var(--border)}
+.pcard .pc-gitrow{display:flex;align-items:center;gap:6px;min-width:0;font-size:12.5px}
+.pcard .pc-gitrow b{min-width:0;font-weight:600}.pcard .pc-gico{display:flex;color:var(--muted-foreground)}.pcard .pc-gico svg{width:14px;height:14px}
+.pcard .pc-gsync{flex:none;font-size:11.5px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.pcard .pc-gn{flex:none;margin-left:auto;font-size:11.5px;color:var(--muted-foreground)}
+.pcard .pc-gsplit{justify-self:start}.pcard .pc-gsplit .pc-gmain span{max-width:190px}
+.git-dlg .git-files{max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);padding:6px 8px!important}
+.git-dlg .git-files label{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 0;font-size:12.5px}
+.git-dlg .git-files code{min-width:0;flex:1}.git-dlg .git-xy{flex:none;font-size:11px;color:var(--muted-foreground)}
+.git-dlg [hidden]{display:none!important}
+.git-dlg .git-err{margin:0;font-size:12.5px;color:var(--destructive)}
 .pcard .sp-body>:last-child{margin-bottom:6px}
 .pcard .pc-run{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 8px;border-radius:calc(var(--radius) - 2px)}
 .pcard .pc-run:hover{background:color-mix(in oklch,var(--accent) 60%,transparent)}.pcard .pc-run b{font-weight:600;font-size:12.5px}

@@ -1,0 +1,153 @@
+// Git actions (SECURITY.md § Git actions): the card's git rows (branch, changes, the commit button and its menu) and the
+// commit dialog. macro-card.mjs imports it, so it loads with the card, never at startup. State is the daemon's answer
+// only (GET /chat/:id/git); a click changes nothing until the daemon answers, and every answer redraws.
+// Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
+// on the next draw after a return to Chat Focus or the window.
+import { esc, svg } from './helpers.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY } from './git-state.mjs';
+
+const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
+const COMMIT = ico('<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>');
+const ICON = { commit: COMMIT };
+const DONE = { commit: 'Committed' };
+
+export function installGit(outer, { renderChats }) {
+  const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
+  const one = id => G.get(id) ?? (G.set(id, {}), G.get(id));
+  // Back to the chat, from another focus (an editor save) or another window: every card reads again on its next draw.
+  // A count of returns, not a time: a read keeps the count it started under, so one started by the return itself (even
+  // in the same millisecond, or drawn before the watcher runs) is not read twice, and one already out reads again.
+  let epoch = 0, was = null;
+  const shell = document.querySelector('.shell');
+  const look = () => { const f = shell?.dataset.focus ?? 'chat'; if (f !== was) { if (f === 'chat') epoch++; was = f; } };
+  addEventListener('focus', () => { epoch++; renderChats(); });
+  if (shell) new MutationObserver(() => { look(); if (was === 'chat') renderChats(); }).observe(shell, { attributes: true, attributeFilter: ['data-focus'] });
+  const call = (action, payload) => outer.liveChat.call(action, payload, { quiet: true }).catch(() => ({ status: 503, body: { error: 'daemon-unavailable' } }));
+
+  async function refresh(s) {
+    // Asked while a read is out (a turn's end, an action done, a menu open): that read may have looked before the change,
+    // so its answer is dropped and the folder read again.
+    const g = one(s.id); if (g.reading) { g.again = true; return; } g.reading = true; g.again = false;
+    // The 10 s redraw re-read counts from the read's end, so a read slower than 10 s does not start the next as it ends.
+    g.ep = epoch; const r = await call('gitStatus', { id: s.id }); g.reading = false; g.end = Date.now();
+    if (g.again) return refresh(s);
+    // Only a real status shows the rows: the phone (403), a chat with no folder, a folder that is not a repository, git
+    // missing or a read that failed all hide them until the next read (the turn's end, an action).
+    const ok = r.status === 200 && Array.isArray(r.body?.files);
+    g.st = ok ? r.body : null; g.hidden = !ok; g.loaded = true;
+    // A daemon that did not answer (503) is read again in 15 s, so a short drop does not hide the rows for good.
+    if (r.status === 503) outer.setTimeout(() => refresh(s), 15000);
+    renderChats(); refillMenu(s);
+  }
+
+  function section(s) {
+    look(); const g = one(s.id), working = s.state === 'running';
+    if (!g.loaded && !g.reading) refresh(s);
+    else if (g.was && !working) refresh(s); // the turn ended: the agent may have changed files
+    // Files may have changed outside a turn: back from another focus or window since the last read, or drawn again
+    // (another chat, anything that redrew it) more than 10 s after it (a terminal in this focus).
+    else if (!working && !g.reading && !g.run && ((g.ep ?? -1) < epoch || Date.now() - (g.end ?? 0) > 10_000)) refresh(s);
+    g.was = working;
+    if (g.hidden || !g.st) return '';
+    const st = g.st, q = g.run ? { label: g.run, disabled: true, why: 'Running' } : quickAction(st);
+    const branch = st.branch ?? 'Detached HEAD';
+    const n = st.files.length, more = st.more ? '+' : '';
+    const sync = st.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
+    return `<section class="pc-git" data-git>
+      <div class="pc-gitrow"><span class="pc-gico">${BRANCH}</span><b class="truncate" title="${esc(branch)}">${esc(branch)}</b>${sync ? `<span class="pc-gsync" title="Commits ahead and behind its upstream">${sync}</span>` : ''}<span class="pc-gn" data-git-changes="${n}">${n ? n + more + ' changed' : 'No changes'}</span></div>
+      <span class="pc-split pc-gsplit"><button type="button" class="pc-gmain" data-git-go="${esc(q.action ?? '')}"${q.disabled ? ` disabled title="${esc(q.why)}"` : q.confirmDefault ? ` title="On ${esc(st.branch)}${st.isDefault ? ', the default branch' : ', maybe the default branch'}"` : ''}>${ICON[q.action] ?? COMMIT}<span>${esc(q.label)}</span></button><button type="button" class="pc-gmore" data-git-menu data-more="pgit-${esc(s.id)}" aria-haspopup="menu" aria-label="Git actions">${svg.chev}</button></span>
+    </section>`;
+  }
+
+  // One action: Commit opens the dialog.
+  function go(s, action) {
+    const g = one(s.id), st = g.st; if (!st || g.run) return;
+    if (action === 'commit') return commitDialog(s);
+  }
+
+  async function send(s, act) {
+    const g = one(s.id); g.run = 'Committing…';
+    renderChats();
+    const r = await call('gitAct', { id: s.id, act });
+    g.run = null;
+    if (r.status === 200) {
+      drafts.delete(s.id);
+      const to = act.branch; g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', txt: r.body.moved ? `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.` : 'Committed', level: 'ok' }, true);
+    } else {
+      // A failed step says which and what git said; a commit made before it is said first (it stays made).
+      const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
+      const why = GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
+        : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said : `The ${b.step} step failed: ${said}`);
+      outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + why + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
+    }
+    refresh(s);
+    return r;
+  }
+
+  const dialog = () => { const d = document.getElementById('gitDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'gitDlg', className: 'pj-dlg git-dlg' })); d.setAttribute('aria-labelledby', 'gitT'); d.returnValue = ''; return d; };
+
+  // The commit dialog: the files (all ticked; untick to leave one out), the message, Commit, Cancel. On the default
+  // branch, or one P9 cannot tell is not it, it says so and the button names the branch.
+  // What the dialog held, kept until a commit lands: a refused one (a hook said no) reopens with the message and ticks.
+  const drafts = new Map();
+  function commitDialog(s) {
+    const st = one(s.id).st, dlg = dialog(), label = 'Commit', was = drafts.get(s.id);
+    dlg.innerHTML = `<form novalidate><h2 id="gitT">Commit</h2>
+      <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
+      <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
+      <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
+      <p class="git-err" role="alert" hidden></p>
+      <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
+    const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err'), ok = dlg.querySelector('[data-git-ok]');
+    const say = t => { err.hidden = !t; err.textContent = t || ''; };
+    dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const files = [...f.querySelectorAll('[name=f]:checked')].map(x => st.files[+x.value].path), message = f.msg.value;
+      drafts.set(s.id, { message, off: [...f.querySelectorAll('[name=f]:not(:checked)')].map(x => st.files[+x.value].path) });
+      if (!files.length) return say(GIT_WHY['no-files']);
+      if (!message.trim()) return say(GIT_WHY['bad-message']);
+      // On the default branch (or an unknown one) the button already named it.
+      const act = { action: 'commit', root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(onDefault(st) ? { confirmDefault: true } : {}) };
+      f.querySelector('fieldset')?.setAttribute('disabled', ''); ok.disabled = true; say('');
+      dlg.close(); await send(s, act);
+    };
+    dlg.showModal(); f.msg.focus();
+  }
+
+  let menuChat = null;
+  function fillMenu(menu, s) {
+    const st = one(s.id).st, items = menuItems(st), had = menu.contains(document.activeElement) ? document.activeElement.dataset.gitItem : null;
+    menu.innerHTML = `<div class="lbl">Git</div>` + items.map(i => `<button role="menuitem" data-git-item="${i.action}"${i.disabled ? ` disabled title="${esc(i.why)}"` : ''}>${ICON[i.action]}<span>${esc(i.label)}</span></button>`).join('')
+      + (items.some(i => i.disabled && i.why) ? `<div class="note">${esc(items.find(i => i.disabled && i.why).why)}</div>` : '');
+    menu.querySelectorAll('[data-git-item]').forEach(b => b.onclick = () => { outer.closeMenu(true); go(s, b.dataset.gitItem); });
+    // A refill (the status read the menu started) keeps the keyboard where it was.
+    if (had) (menu.querySelector(`[data-git-item="${had}"]:not(:disabled)`) ?? menu.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+  }
+  function refillMenu(s) { const m = document.querySelector('.lp-menu.git-menu'); if (m && menuChat === s.id) fillMenu(m, s); }
+  function openMenu(s, b) {
+    if (document.querySelector('.lp-menu.git-menu')) return outer.closeMenu(true);
+    const r = b.getBoundingClientRect();
+    outer.openMenu('', { x: r.right - 220, y: r.bottom + 4 }, b);
+    const menu = document.querySelector('.lp-menu'); menu.classList.add('git-menu', 'pc-menu'); menuChat = s.id; fillMenu(menu, s);
+    const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+    menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    refresh(s);
+  }
+
+  function wire(p, s) {
+    p.querySelectorAll('[data-git-go]').forEach(b => b.onclick = () => b.dataset.gitGo && go(s, b.dataset.gitGo));
+    p.querySelectorAll('[data-git-menu]').forEach(b => b.onclick = () => openMenu(s, b));
+  }
+
+  // The command registry: each step as a palette row for the focused chat's folder, off when the menu has it off.
+  function commands(chatAt) {
+    const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
+      return !menuItems(st).find(i => i.action === action)?.disabled; } }];
+    outer.cmds?.set('git', [row('Git: Commit…', 'commit')]);
+  }
+
+  return { section, wire, refresh, commands, state: id => G.get(id) };
+}

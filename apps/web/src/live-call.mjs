@@ -9,8 +9,9 @@ export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
   // checked again after each pause; then unsure. A prompt keeps asking under its one ID for up to 10 minutes
   // (sendCap), showing Sending… while a later send waits behind it in its chat's line, so an answer that comes late is
   // still its own and nothing is sent twice. The cap is for an ID the daemon never finishes: a daemon restarted mid-send
-  // answers outcome-unknown for it for good (ledger.mjs). ponytail: 60 s for every other action.
-  const end = start + (action === 'prompt' ? sendCap : 60000), unknown = { status: 409, body: { error: 'outcome-unknown', operation: body.op } };
+  // answers outcome-unknown for it for good (ledger.mjs). A git action (gitAct) waits as long: a commit hook or a push
+  // can take minutes. ponytail: 60 s for every other action.
+  const end = start + (['prompt', 'gitAct'].includes(action) ? sendCap : 60000), unknown = { status: 409, body: { error: 'outcome-unknown', operation: body.op } };
   // One deadline for the whole call, cleared once it settles, never one timer per try.
   let timer; const cap = body.op && new Promise(res => { timer = setTimeout(() => res(unknown), end - start); });
   const ask = () => body.op ? Promise.race([chat(action, body), cap]) : chat(action, body);
