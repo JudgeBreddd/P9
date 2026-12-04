@@ -476,6 +476,13 @@ test('review #683 r1 #9: sidebar width holds across reloads', { timeout: 30000 }
   assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `sidebar width drifts across reloads: ${widths.join(', ')}`);
 });
 
+// The drawer is a Dialog with an exit animation: after it is told to close it stays in the DOM until the animation ends.
+// A fixed sleep then count() reads 1 on a slow runner (O339), so wait for the dialog itself to leave, then assert.
+async function drawerGone(page) {
+  await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+  return page.locator('[role="dialog"]').count();
+}
+
 test('review #683 r1 #10: phone drawer traps focus and closes on Escape', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 390, height: 844 });
   await page.click('button[aria-label="Open workspace panels"]');
@@ -483,8 +490,7 @@ test('review #683 r1 #10: phone drawer traps focus and closes on Escape', { time
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), true, 'Tab must stay inside the drawer');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(250);
-  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+  assert.equal(await drawerGone(page), 0, 'Escape closes the drawer');
 });
 
 test('review #683 r1 #11: a model can be favorited from the keyboard', { timeout: 30000 }, async (t) => {
@@ -557,8 +563,7 @@ test('review #683 r2 #18: widening the window closes the drawer its floating twi
   await page.waitForTimeout(300);
   assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer opens at 900px');
   await page.setViewportSize({ width: 1600, height: 900 });
-  await page.waitForTimeout(400);
-  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer closes once the stack floats');
+  assert.equal(await drawerGone(page), 0, 'drawer closes once the stack floats');
   await page.setViewportSize({ width: 900, height: 800 });
   await page.waitForTimeout(400);
   assert.equal(await page.locator('[role="dialog"]').count(), 0, 'narrowing again does not bring back a stale drawer');
@@ -652,8 +657,7 @@ test('review #683 r2b #10: cards reopened in the drawer stay open after widening
   await page.waitForTimeout(300);
   assert.equal(await page.locator('[role="dialog"]').count(), 1, 'drawer open at 800');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(400);
-  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'drawer gives way');
+  assert.equal(await drawerGone(page), 0, 'drawer gives way');
   assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the floating stack carries the reopened cards');
 });
 
@@ -663,8 +667,7 @@ test('review #683 r1c #1: every cards control shares one open state across width
   await page.waitForTimeout(300);
   assert.equal(await page.locator('[role="dialog"]').count(), 1, 'phone button opens the drawer');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
-  assert.equal(await page.locator('[role="dialog"]').count(), 0, 'Escape closes the drawer');
+  assert.equal(await drawerGone(page), 0, 'Escape closes the drawer');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(400);
   assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'cards closed in the drawer stay closed after widening');
