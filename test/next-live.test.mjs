@@ -228,10 +228,10 @@ test('live store: a send goes once under one operation ID, and the daemon\'s use
   assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
 });
 
-test('live store: during a run sends queue one at a time; no Stop while one is on its way, then Stop cancels the turn', async (t) => {
+test('live store: during a run sends queue one at a time; /next offers no Stop yet (PR 3d)', async (t) => {
   let release; const first = new Promise(r => { release = r; });
   // A's run is still going: listed as a turn, its history before the turn ended.
-  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : a === 'cancel' ? { status: 200, body: {} } : null });
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : null });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   assert.equal(store.getState().chats.find(c => c.id === A).state, 'running');
@@ -239,14 +239,12 @@ test('live store: during a run sends queue one at a time; no Stop while one is o
   await waitFor(() => sends(b).length === 1, 'the first send');
   await new Promise(r => setTimeout(r, 50));
   assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue']], 'the second waits for the first one\'s answer');
-  assert.equal(store.toggleThreadState(A), false, 'no Stop while a send is on its way (review #707)');
   release({ status: 202, body: {} });
   assert.equal(await one, null);
   assert.equal(await two, null);
   assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue'], ['two', 'queue']], 'in order, each queued');
-  assert.equal(store.toggleThreadState(A), true, 'settled: Stop shows');
-  await waitFor(() => b.calls.some(([a, body]) => a === 'cancel' && body.id === A), 'cancel');
-  assert.equal(store.toggleThreadState(B), false, 'a chat with no run has nothing to stop');
+  assert.equal(store.toggleThreadState(A), false, 'no Stop from /next until PR 3d (the old screen\'s still works)');
+  assert.ok(!b.calls.some(([a]) => a === 'cancel'), 'nothing cancelled');
 });
 
 test('live store: a refused send comes back with the old screen\'s words', async (t) => {
@@ -275,7 +273,7 @@ test('live store: an approval is answered once, by the option clicked', async (t
 });
 
 // Review #707 r1.
-test('live store: a held send is drawn as waiting, and one Stop hands back goes back in the box once', async (t) => {
+test('live store: a held send is drawn as waiting, and what the daemon hands back (a Stop on the old screen) goes back in the box once', async (t) => {
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)] });
   const store = await opened(b), back = [];
   store.onPutBack((id, text) => back.push([id, text]));
@@ -304,6 +302,24 @@ test('live store: an answer retried after a failure clears the failure', async (
   assert.equal(n, 2);
 });
 
+// Review #707 (cut) r2: a success clears only its own request's failure, never another card's.
+test('live store: one card\'s answer going through leaves another card\'s failure shown', async (t) => {
+  const opt = [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }];
+  const asks = [ev(9, A, 'approval', { request: 8, toolCall: { title: 'One' }, options: opt }), ev(10, A, 'approval', { request: 9, toolCall: { title: 'Two' }, options: opt })];
+  let ok;
+  const b = bridge({ history: [...HISTORY, ...asks], act: (a, body) => a === 'answer' && (body.request === 9 ? { status: 409, body: { error: 'not-waiting' } } : new Promise(r => { ok = r; })) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const [one, two] = store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask);
+  assert.equal(store.answerApproval(A, one.id, 'Allow'), true);
+  assert.equal(store.answerApproval(A, two.id, 'Allow'), true);
+  await until(store, s => s.chats.find(c => c.id === A).sendError);
+  ok({ status: 200, body: {} });
+  await waitFor(() => b.calls.filter(([a]) => a === 'answer').length === 2, 'both answers');
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Could not send your answer (not-waiting).', 'card two\'s failure stays');
+});
+
 test('toMessages: a message held by a paused sprint waits for the sprint', () => {
   const m = toMessages({ id: 'x', agent: 'codex', events: [], held: [{ id: 'h', text: 'later', when: 'pause' }, { id: 'q', text: 'next', when: 'queue' }] });
   assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
@@ -321,9 +337,9 @@ test('live store: a suffix never takes a label already in use', async (t) => {
   assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'b');
 });
 
-test('live store: two options with one label answer by the one clicked; a Stop nobody answered says so', async (t) => {
+test('live store: two options with one label answer by the one clicked', async (t) => {
   const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Allow', kind: 'allow_always' }] });
-  const b = bridge({ history: [...HISTORY, ask], act: a => { if (a === 'cancel') throw new Error('ipc gone'); return a === 'answer' && { status: 200, body: {} }; } });
+  const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   const card = store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
@@ -331,9 +347,6 @@ test('live store: two options with one label answer by the one clicked; a Stop n
   assert.equal(store.answerApproval(A, card.id, 'Allow (2)'), true);
   await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
   assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'always');
-  assert.equal(store.toggleThreadState(A), true, 'Stop while it waits for a decision');
-  const s = await until(store, s => s.chats.find(c => c.id === A).sendError);
-  assert.equal(s.chats.find(c => c.id === A).sendError, 'Could not confirm the stop: P9 did not answer. The turn may still be running.');
 });
 
 test('toMessages: asks, attachments and ages', () => {
@@ -408,7 +421,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
 
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
 // ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
-// draws a real chat's transcript; since PR 3 it also sends, stops a turn and answers (prompt, cancel, answer). A packaged build ignores the switch.
+// draws a real chat's transcript; since PR 3 it also sends and answers (prompt, answer). A packaged build ignores the switch.
 test('/next in the desktop app reads the real daemon when started with P9_NEXT=1', { timeout: 120000 }, async t => {
   const { _electron } = await import('@playwright/test');
   const { daemon, http, authenticated } = await import('./helpers.mjs');

@@ -812,9 +812,9 @@ export async function createDesktop({ state, open } = {}) {
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
-  // /next's chat actions so far: reading the list, events and projects, and sending, Stop (the turn) and approve (MIGRATION-PLAN
-  // Part 2 PR 3). Each later PR adds the actions it wires.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer'];
+  // /next's chat actions so far: reading the list, events and projects, and sending and approve (MIGRATION-PLAN Part 2 PR 3).
+  // Each later PR adds the actions it wires (Stop, cancel, is PR 3d).
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
