@@ -309,7 +309,8 @@ test('live store: two options with one label answer by the one clicked; a Stop n
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   const card = store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
-  assert.equal(store.answerApproval(A, card.id, 'Allow', 1), true);
+  assert.deepEqual(card.ask.options, ['Allow', 'Allow (2)'], 'told apart on the card');
+  assert.equal(store.answerApproval(A, card.id, 'Allow (2)'), true);
   await waitFor(() => b.calls.some(([act]) => act === 'answer'), 'the answer');
   assert.equal(b.calls.find(([act]) => act === 'answer')[1].answer.optionId, 'always');
   assert.equal(store.toggleThreadState(A), true, 'Stop while it waits for a decision');

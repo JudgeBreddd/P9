@@ -832,8 +832,8 @@ export default function NextApp() {
                             eyebrow="Needs your decision"
                             question={msg.ask.question}
                             options={msg.ask.options}
-                            onAnswer={(choice: string, index: number) =>
-                              activeChat && store.answerApproval(activeChat.id, msg.id, choice, index)
+                            onAnswer={(choice: string) =>
+                              activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                             }
                           />
                         )}

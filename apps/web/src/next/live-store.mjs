@@ -14,6 +14,9 @@ export const ago = (at, now = Date.now()) => {
   const m = Math.floor((now - at) / 60000);
   return !at || m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 };
+// The labels an ask's buttons show: one shared by two options gets its place added (Allow, Allow (2)), since the card
+// answers by label and the daemon by option ID; the store finds the option by the same label.
+const labels = options => options.map((o, i, all) => all.findIndex(x => x[1] === o[1]) === i ? o[1] : `${o[1]} (${i + 1})`);
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
@@ -39,7 +42,7 @@ export function toMessages(s, titleOf = () => null) {
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }) });
     } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: (e.options ?? []).map(o => o[1]) } });
+    else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: labels(e.options ?? []) } });
   });
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
   for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : 'Waiting for this turn to end' });
@@ -230,12 +233,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
       return true;
     },
-    // An approval, by the option clicked (its place on the card: two options may share a label); each request answered
+    // An approval, by the option clicked (labels: two that share a label are told apart); each request answered
     // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
     // drawn as forms yet, so not answered here.
-    answerApproval(chatId, messageId, choice, index) {
+    answerApproval(chatId, messageId, choice) {
       const s = chats.get(chatId), e = s?.events[Number(String(messageId).split(':').pop())];
-      const option = e?.t === 'approval' && (Number.isInteger(index) ? e.options[index] : e.options.find(o => o[1] === choice));
+      const option = e?.t === 'approval' && e.options[labels(e.options).indexOf(choice)];
       const key = chatId + ':' + e?.request;
       if (!option || answered.has(key)) return false;
       answered.add(key);
