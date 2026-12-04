@@ -148,7 +148,7 @@ test('install.sh update with no Node: it fetches Node for the system check inste
   const run = spawnSync('/bin/bash', ['scripts/install.sh', '--headless'], { cwd: root, encoding: 'utf8', timeout: 30000,
     env: { PATH: bin, HOME: home, XDG_RUNTIME_DIR: home } });
   assert.ok(existsSync(asked), 'went for Node: ' + run.stdout + run.stderr);
-  assert.match(readFileSync(asked, 'utf8'), /nodejs\.org\/dist\/v26\.10\.0\//);
+  assert.match(readFileSync(asked, 'utf8'), /nodejs\.org\/dist\/v26\.14\.0\//);
   assert.doesNotMatch(run.stdout, /P9 is already installed/);
   assert.notEqual(run.status, 0);
 });

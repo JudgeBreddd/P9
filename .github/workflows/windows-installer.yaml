@@ -69,7 +69,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.10.0
+          node-version: 26.14.0
           cache: pnpm
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
@@ -980,7 +980,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.10.0
+          node-version: 26.14.0
           cache: pnpm
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
@@ -1009,7 +1009,7 @@ jobs:
           ! grep -q 'channel:' "$root/app-update.yml" || { echo '::error::app-update.yml names a channel (package-linux.mjs)'; exit 1; }
           test -f dist/linux/latest-linux.yml || { echo '::error::no dist/linux/latest-linux.yml: the feed job attaches only that name'; exit 1; }
           file "$root/daemon/node" | tee /dev/stderr | grep -q 'x86-64, .*, stripped'
-          test "$("$root/daemon/node" --version)" = v26.10.0
+          test "$("$root/daemon/node" --version)" = v26.14.0
           test -f "$root/daemon/apps/server/main.mjs"
           test ! -e "$root/daemon/node.exe"
           # Item 16: the pinned editor server rides along, unchanged (the hash is editor-host.mjs EDITOR_DOWNLOADS.x64).
@@ -1084,7 +1084,7 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.10.0
+          node-version: 26.14.0
           package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:

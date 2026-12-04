@@ -244,16 +244,16 @@ test('install.sh: checks tools and Node, then installs, builds and starts the se
   }
   const stub = (name, body) => writeFile(path.join(bin, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
   for (const tool of ['git', 'npm', 'tmux', 'systemctl', 'systemd-run', 'gzip', 'flock', 'setsid']) await stub(tool, 'exit 0');
-  await stub('node', '[ "$1" = --version ] && { echo "${FAKE_NODE:-v26.10.0}"; exit 0; }\necho "node $*" >> ' + log);
+  await stub('node', '[ "$1" = --version ] && { echo "${FAKE_NODE:-v26.14.0}"; exit 0; }\necho "node $*" >> ' + log);
   await stub('pnpm', 'echo "pnpm $*" >> ' + log);
   // The Node download: curl writes a file, sha256sum passes only with FAKE_SUM_OK, tar unpacks a node that logs as p9node.
   await stub('uname', 'echo x86_64');
   await stub('curl', 'echo "curl $*" >> ' + log + '\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\necho tarball > "$out"');
   await stub('sha256sum', 'read line; echo "sha256sum $line" >> ' + log + '\n[ -n "$FAKE_SUM_OK" ]');
-  await stub('tar', 'echo "tar" >> ' + log + '\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir=$2; shift; done\nmkdir -p "$dir/node-v26.10.0-linux-x64/bin"\n'
-    + 'printf \'#!/bin/sh\\n[ "$1" = --version ] && { echo v26.10.0; exit 0; }\\necho "p9node $*" >> ' + log + '\\n\' > "$dir/node-v26.10.0-linux-x64/bin/node"\n'
-    + 'chmod +x "$dir/node-v26.10.0-linux-x64/bin/node"');
-  const share = path.join(home, '.local', 'share', 'p9'), ownNode = path.join(share, 'node-v26.10.0-linux-x64');
+  await stub('tar', 'echo "tar" >> ' + log + '\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir=$2; shift; done\nmkdir -p "$dir/node-v26.14.0-linux-x64/bin"\n'
+    + 'printf \'#!/bin/sh\\n[ "$1" = --version ] && { echo v26.14.0; exit 0; }\\necho "p9node $*" >> ' + log + '\\n\' > "$dir/node-v26.14.0-linux-x64/bin/node"\n'
+    + 'chmod +x "$dir/node-v26.14.0-linux-x64/bin/node"');
+  const share = path.join(home, '.local', 'share', 'p9'), ownNode = path.join(share, 'node-v26.14.0-linux-x64');
   const run = (env = {}, args = ['ws']) => {
     rmSync(log, { force: true });
     const result = spawnSync('/bin/bash', [path.join(root, 'scripts', 'install.sh'), ...args],
@@ -269,7 +269,7 @@ test('install.sh: checks tools and Node, then installs, builds and starts the se
   assert.equal(ok.log, 'node scripts/deps.mjs --place\npnpm install --frozen-lockfile\npnpm build\nnode scripts/install-editor.mjs\nnode scripts/install-service.mjs ' + path.join(home, 'ws') + '\n');
   assert.ok(existsSync(path.join(home, 'ws')), 'workspace folder made');
 
-  assert.ok(!ok.log.includes('curl'), 'no download when Node v26.10.0 is already there');
+  assert.ok(!ok.log.includes('curl'), 'no download when Node v26.14.0 is already there');
 
   // --headless (a server with no screen): the install skips postinstall, the step that downloads Electron.
   // It still installs the editor server: Dev Focus in Server mode runs it on this server (c10, item 33).
@@ -292,10 +292,10 @@ test('install.sh: checks tools and Node, then installs, builds and starts the se
   // Wrong Node, good download: P9's own Node is pinned, unpacked, and runs the service install.
   const oldNode = run({ FAKE_NODE: 'v24.19.0', FAKE_SUM_OK: '1' });
   assert.equal(oldNode.status, 0, oldNode.stdout + oldNode.stderr);
-  assert.match(oldNode.log, new RegExp('^curl -fsSL -o \\S+/node\\.tar\\.gz https://nodejs\\.org/dist/v26\\.10\\.0/node-v26\\.10\\.0-linux-x64\\.tar\\.gz\n'
-    + 'sha256sum cb5c9ce9c80d7b8821e3a258543c71b939138cf17c74d5cc44bbe85d6dbc5ad8  \\S+/node\\.tar\\.gz\ntar\np9node scripts/deps\\.mjs --place\npnpm install --frozen-lockfile\npnpm build\n'
+  assert.match(oldNode.log, new RegExp('^curl -fsSL -o \\S+/node\\.tar\\.gz https://nodejs\\.org/dist/v26\\.14\\.0/node-v26\\.14\\.0-linux-x64\\.tar\\.gz\n'
+    + 'sha256sum a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c  \\S+/node\\.tar\\.gz\ntar\np9node scripts/deps\\.mjs --place\npnpm install --frozen-lockfile\npnpm build\n'
     + 'p9node scripts/install-editor\\.mjs\np9node scripts/install-service\\.mjs ' + path.join(home, 'ws') + '\n$'));
-  assert.deepEqual(left(), ['node-v26.10.0-linux-x64'], 'temp folder removed');
+  assert.deepEqual(left(), ['node-v26.14.0-linux-x64'], 'temp folder removed');
   assert.ok(oldNode.stdout.includes('export PATH="' + path.join(ownNode, 'bin') + ':$PATH"'), 'PATH line printed');
   const cached = run({ FAKE_NODE: 'v24.19.0' });
   assert.equal(cached.status, 0, cached.stdout + cached.stderr);

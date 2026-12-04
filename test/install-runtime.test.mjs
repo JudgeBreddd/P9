@@ -42,7 +42,7 @@ export async function stage(folder, linger = 'refused', { installed = true, home
   await writeFile(path.join(checkout, 'apps', 'desktop', 'tools.sh'), await readFile(new URL('../apps/desktop/tools.sh', import.meta.url), 'utf8'));
   for (const t of ['git', 'systemd-run', 'sha256sum', 'curl', 'pnpm']) await writeFile(path.join(bin, t), '#!/bin/sh\nexit 0\n');
   await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\necho "$*" >> "' + systemctlLog + '"\n');
-  await writeFile(path.join(bin, 'node'), '#!/bin/sh\n[ "$1" = --version ] && { echo v26.10.0; exit 0; }\necho "XDG=$XDG_RUNTIME_DIR $*" >> "' + log + '"\n' + STUB_DAEMON);
+  await writeFile(path.join(bin, 'node'), '#!/bin/sh\n[ "$1" = --version ] && { echo v26.14.0; exit 0; }\necho "XDG=$XDG_RUNTIME_DIR $*" >> "' + log + '"\n' + STUB_DAEMON);
   // ssh: runs the command as the remote's non-interactive login would, with no XDG_RUNTIME_DIR.
   await writeFile(path.join(bin, 'ssh'), '#!/bin/sh\nfor last; do :; done\nunset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS\nexport HOME="' + home + '" PATH="' + bin + ':$PATH"\nexec sh -c "$last"\n');
   await writeFile(path.join(bin, 'loginctl'), '#!/bin/sh\n[ "$1" = show-user ] && exit 1\necho "$*" >> "' + lingerLog + '"\n[ "$2" = disable-linger ] && exit 0\n'

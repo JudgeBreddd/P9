@@ -165,20 +165,20 @@ system_deps() {
 }
 
 path_added=()
-# Without Node v26.10.0 on PATH, P9 gets its own copy from nodejs.org, checked against the pinned SHA-256 from
-# nodejs.org/dist/v26.10.0/SHASUMS256.txt (the same list package-windows.mjs pins its Windows zip from).
-if [ "$(node --version 2>/dev/null || true)" != "v26.10.0" ]; then
+# Without Node v26.14.0 on PATH, P9 gets its own copy from nodejs.org, checked against the pinned SHA-256 from
+# nodejs.org/dist/v26.14.0/SHASUMS256.txt (the same list package-windows.mjs pins its Windows zip from).
+if [ "$(node --version 2>/dev/null || true)" != "v26.14.0" ]; then
   case "$(uname -m)" in
-    x86_64) arch=x64 sum=cb5c9ce9c80d7b8821e3a258543c71b939138cf17c74d5cc44bbe85d6dbc5ad8 ;;
-    aarch64 | arm64) arch=arm64 sum=423a41bff8e2a2fa15e702fefe2919ef95823b2378744daccb8439302534b44f ;;
-    *) echo "P9 needs Node v26.10.0 and has no download for $(uname -m). Install it yourself, then run this again."; exit 1 ;;
+    x86_64) arch=x64 sum=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c ;;
+    aarch64 | arm64) arch=arm64 sum=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7 ;;
+    *) echo "P9 needs Node v26.14.0 and has no download for $(uname -m). Install it yourself, then run this again."; exit 1 ;;
   esac
-  share="$HOME/.local/share/p9" name="node-v26.10.0-linux-$arch"
+  share="$HOME/.local/share/p9" name="node-v26.14.0-linux-$arch"
   if [ ! -x "$share/$name/bin/node" ]; then
-    echo "Downloading Node v26.10.0 for P9 into $share/$name"
+    echo "Downloading Node v26.14.0 for P9 into $share/$name"
     mkdir -p -- "$share"
     tmp=$(mktemp -d "$share/.download-XXXXXX")
-    url="https://nodejs.org/dist/v26.10.0/$name.tar.gz"
+    url="https://nodejs.org/dist/v26.14.0/$name.tar.gz"
     if command -v curl >/dev/null; then curl -fsSL -o "$tmp/node.tar.gz" "$url"; else wget -q -O "$tmp/node.tar.gz" "$url"; fi
     if ! echo "$sum  $tmp/node.tar.gz" | sha256sum -c --quiet; then
       rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"

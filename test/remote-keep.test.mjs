@@ -219,7 +219,7 @@ test('O8 Turn P9 off there: the user service where one is installed, the backgro
 // RS2: Restart P9 there. A slim (Temporary) remote has no unit, so a systemctl restart did nothing there: start's restart
 // stops the daemon it started, a hung one killed, and starts a new one. Always on: the unit, as the local Restart does it.
 // The stub daemon holds the lock itself, so SIGSTOP (a busy event loop: no TERM handler runs) leaves it held, as a hung one does.
-const HUNG_NODE = (log) => '#!/bin/sh\n[ "$1" = --version ] && { echo v26.10.0; exit 0; }\necho "XDG=$XDG_RUNTIME_DIR $*" >> "' + log + '"\n'
+const HUNG_NODE = (log) => '#!/bin/sh\n[ "$1" = --version ] && { echo v26.14.0; exit 0; }\necho "XDG=$XDG_RUNTIME_DIR $*" >> "' + log + '"\n'
   + 's=; p=; for a; do [ "$p" = --state ] && s=$a; p=$a; done\n[ -n "$s" ] || exit 0\nmkdir -p "$s" "$HOME/.local/state/p9-foundation"\n'
   + 'exec 9>"$HOME/.local/state/p9-foundation/daemon.lock"; flock -n 9 || exit 1\necho "{}" > "$s/desktop.json"\n'
   + 'trap \'rm -f "$s/desktop.json"; exit 0\' TERM\nwhile :; do sleep 1 9>&-; done\n';
