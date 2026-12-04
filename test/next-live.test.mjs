@@ -107,6 +107,26 @@ test('live store: live events apply to the open chat, new chats come in, a delet
   assert.equal(store.getState().chats.find(c => c.id === 'new-chat').loading, false, 'a chat made here has no history to load');
 });
 
+// MIGRATION-PLAN Part 2 PR 2b (review #698 r1 #7): a chat moved in from another P9 comes as its whole old history, its
+// 'created' naming the other computer's project, then 'moved-in'. It shows as the destination's row: stopped, in no project.
+test('live store: a chat moved in shows with its new project and state, its transcript read the normal way', async (t) => {
+  const M = '44444444-4444-4444-8444-444444444444', list = [...LIST];
+  const old = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'carry this over' }), ev(11, M, 'moved-in', { from: 'laptop', to: '/w' })];
+  const b = bridge({ list, history: [...HISTORY, ...old] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  list.push({ id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0 + 11000, state: 'stopped' });
+  b.push(...old);
+  let s = await until(store, s => s.chats.find(c => c.id === M)?.state === 'stopped');
+  assert.deepEqual((({ projectId, projectName, loading }) => ({ projectId, projectName, loading }))(s.chats.find(c => c.id === M)), { projectId: null, projectName: 'No project', loading: false });
+  assert.ok(store.selectChat(M));
+  s = await until(store, s => s.chats.find(c => c.id === M).messages.some(m => m.text === 'carry this over'));
+  const m = s.chats.find(c => c.id === M);
+  assert.equal(m.state, 'stopped');
+  assert.ok(m.messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice, from the history read');
+  assert.ok(b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its history was read, not taken from the live events');
+});
+
 test('live store: an event that lands while a chat loads applies once, on top of its history', async (t) => {
   let release; const slow = new Promise(r => { release = r; });
   const b = bridge({ slowHistory: slow }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
