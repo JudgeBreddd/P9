@@ -263,14 +263,17 @@ test('O335: a history read that starts while a jump reads the head and list is n
   await page.locator('#nav .row[data-chat="' + shown + '"]').click();
   await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 15000 });
   await app.evaluate(({ ipcMain }, id) => {
-    const real = ipcMain._invokeHandlers.get('p9:chat'), hold = globalThis.o335 = { live: true, list: false, history: true, waiting: { live: [], list: [], history: [] }, held: 0, lists: 0, loads: 0 };
+    const real = ipcMain._invokeHandlers.get('p9:chat'), hold = globalThis.o335 = { live: true, list: false, history: true, waiting: { live: [], list: [], history: [] }, held: 0, lists: 0, loads: 0, polls: [] };
     const gate = (kind) => new Promise((resolve) => hold.waiting[kind].push(resolve));
     ipcMain.removeHandler('p9:chat');
     ipcMain.handle('p9:chat', async (event, action, payload) => {
       if (action === 'list' && hold.list) { hold.lists += 1; await gate('list'); }
       else if (action === 'events' && payload?.only?.length === 1 && payload.only[0] === id && !payload.after) { hold.loads += 1; if (hold.history) await gate('history'); }
       else if (action === 'events' && payload?.wait && hold.live) { hold.held += 1; await gate('live'); }
-      return real(event, action, payload);
+      const r = await real(event, action, payload);
+      // #686 r2: each live poll's cursors, so the page that triggered the recheck is shown to be taken once, and read on from.
+      if (action === 'events' && payload?.wait) hold.polls.push({ after: payload.after, cursor: r?.body?.cursor, n: r?.body?.events?.length ?? 0 });
+      return r;
     });
   }, other);
   const read = () => app.evaluate(() => ({ held: globalThis.o335.held, lists: globalThis.o335.lists, loads: globalThis.o335.loads }));
@@ -287,7 +290,11 @@ test('O335: a history read that starts while a jump reads the head and list is n
   await fullPage();
   await until(async () => (await read()).held >= 2, 'the window takes the first page', 30000);
   await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
-  // A second full page: the jump is admitted (no drawn read in flight) and waits on its list read.
+  // A second full page: the jump is admitted (no drawn read in flight) and waits on its list read. The shown chat, already
+  // loaded, answers a marker first, so the page carries it (#686 r2: the page is drawn once, not dropped or replayed).
+  await call(instance, '/chat/' + shown + '/prompt', 'POST', { text: 'marker-686' });
+  await until(() => stored(db, shown).filter(([kind]) => kind === 'turn-end').length >= 2, 'the shown chat answers the marker');
+  const from = (await app.evaluate(() => globalThis.o335.polls.length));
   await app.evaluate(() => { globalThis.o335.list = true; });
   await fullPage();
   await until(async () => (await read()).lists >= 1, 'the jump reads the list', 20000);
@@ -306,6 +313,16 @@ test('O335: a history read that starts while a jump reads the head and list is n
   const pane = page.locator('#chats .pane[data-id="' + other + '"]');
   await pane.locator('.msg.agent', { hasText: 'mode:' }).waitFor({ timeout: 20000 });
   assert.equal(loads, 1, 'the jump cut short the history read that started while it read the list, and read it again');
+  await page.locator('#nav .row[data-chat="' + shown + '"]').click();
+  const marker = page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent', { hasText: 'marker-686' });
+  await marker.first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1000);
+  // Counted in the text, not by bubble: consecutive agent chunks join one bubble, so a replayed chunk shows twice inside it.
+  const drawn = (await page.locator('#chats .pane[data-id="' + shown + '"] .msg.agent').allTextContents()).join('\n').split('marker-686').length - 1;
+  assert.equal(drawn, 1, 'the triggering page\'s reply was drawn ' + drawn + ' times');
+  const polls = (await app.evaluate(() => globalThis.o335.polls)).slice(from);
+  assert.ok(polls.length >= 2 && polls[0].n > 0, 'no page and poll after it: ' + JSON.stringify(polls));
+  for (let i = 1; i < polls.length; i += 1) assert.equal(polls[i].after, polls[i - 1].cursor, 'a live poll did not start at the last page\'s cursor: ' + JSON.stringify(polls));
   assert.equal(await page.locator('#chats .welcome', { hasText: 'Loading this chat' }).count(), 0, 'the chat is still on "Loading this chat…"');
   assert.deepEqual(errors, []);
   console.log('PASS O335 jump recheck');

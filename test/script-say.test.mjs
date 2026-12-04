@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { daemon, http, authenticated, root } from './helpers.mjs';
+import { daemon, http, authenticated, root, ledgerPath } from './helpers.mjs';
 
 const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -122,6 +122,11 @@ test('script-say: a sprint script\'s token sends its lead a note and a queued pr
   assert.equal((await events(worker.chat)).some((e) => JSON.stringify(e.data ?? {}).includes('to an archived chat')), false, 'nothing went in');
   const hiddenNote = await say(env.socket, env.token, { action: 'note', chat: worker.chat, text: 'a note to an archived chat' });
   assert.deepEqual([hiddenNote.status, hiddenNote.body.error], [409, 'chat-archived'], 'a note is refused too, not parked');
+  // #628 r1: refused means not parked either: the worker's waiting notes (prefs parked:<chat>) do not hold it.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true, timeout: 5000 });
+  let parked; try { parked = db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + worker.chat)?.value ?? '[]'; } finally { db.close(); }
+  assert.equal(parked.includes('a note to an archived chat'), false, 'the refused note was parked: ' + parked);
 
   // A text holding the live token is refused, never put in a chat (Reviewer FIX1 on 0609479, P2 (2)).
   const leak = await say(env.socket, env.token, { action: 'note', chat: sprint, text: 'my token: ' + env.token });

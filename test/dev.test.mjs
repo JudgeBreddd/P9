@@ -1003,6 +1003,8 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   // may lie under its place in the window.
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
   const devAt = await devBounds();
+  // #626 r1 #3 (b): a missing or empty Dev view would pass the check below, so it must be there first.
+  assert.ok(devAt && devAt.width > 0 && devAt.height > 0, 'the Dev view is shown: ' + JSON.stringify(devAt));
   const under = devAt ? seen.chips.filter(c => c.x < devAt.x + devAt.width && c.x + c.w > devAt.x && c.y < devAt.y + devAt.height && c.y + c.h > devAt.y) : [];
   assert.deepEqual(under, [], 'no chip under the Dev view ' + JSON.stringify(devAt));
   // Nothing was sent: the chat has no user event.
@@ -1038,7 +1040,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   assert.equal(await shell.locator('.stage').getAttribute('data-side'), 'left', 'the chat docked left');
   const boxSay = async () => { const at = await devBounds(), e = await shell.evaluate(() => { const e = document.querySelector('#sideChats [data-box-say]'); if (!e) return null;
     const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { text: e.textContent, on: !!on && e.contains(on), x: r.x, y: r.y, w: r.width, h: r.height }; });
-    return e && { ...e, clear: !at || !(e.x < at.x + at.width && e.x + e.w > at.x && e.y < at.y + at.height && e.y + e.h > at.y) }; };
+    return e && { ...e, clear: !!at && at.width > 0 && at.height > 0 && !(e.x < at.x + at.width && e.x + e.w > at.x && e.y < at.y + at.height && e.y + e.h > at.y) }; };
   const says = async (want, what) => { let s; for (let i = 0; i < 50 && !(s = await boxSay())?.text.includes(want); i++) await sleep(100);
     assert.ok(s?.text.includes(want) && s.on && s.clear, what + ': ' + JSON.stringify(s)); };
   const sideBox = shell.locator('#sideChats .composer textarea').first();
@@ -1090,21 +1092,39 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
 test('F10 B: Open in Dev leaves the file the active tab with the cursor on the asked line', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const { instance, shell, dev, errors } = await openDevFocus(t, editor, {});
-  await mkdir(path.join(instance.workspace, 'proj'), { recursive: true });
+  // #626 r1 #3 (a): opened from the chat's Changes row (a click), not by calling the bridge: the row's line goes all the way to the cursor.
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    await mkdir(path.join(workspace, 'proj'));
+    await writeFile(path.join(workspace, 'proj', 'kept.md'), 'one\ntwo\nthree\nnew line\nfive\nsix\n');
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+  });
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body) }).then(r => JSON.parse(r.text));
+  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'proj' })).conversation;
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'v2 diff out' });
+  let ended = false;
+  for (let i = 0; i < 100 && !(ended = (await call('/chat/events?after=0&only=' + id)).events.some(e => e.type === 'turn-end')); i++) await sleep(200);
+  assert.ok(ended, 'the agent\'s edit turn ended');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
+  const { shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
   const file = path.join(instance.workspace, 'proj', 'kept.md');
-  await writeFile(file, 'one\ntwo\nthree\nfour\nfive\nsix\n');
   await writeFile(path.join(instance.workspace, 'other.md'), 'other\n');
   await dev.evaluate(() => window.devFocus.open('other.md'));
   const at = () => dev.evaluate(() => { const e = window.devFocus.v.window.activeTextEditor; return e ? { file: e.document.uri.path, line: e.selection.active.line + 1 } : null; });
   const until = async line => { let got; for (let i = 0; i < 60; i++) { got = await at(); if (got?.file.endsWith('/proj/kept.md') && got.line === line) return got; await sleep(150); } return got; };
   await shell.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
   await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat');
-  assert.equal((await shell.evaluate(p => window.p9.openInDev(p, 4), file)).ok, true);
+  await shell.locator('#nav .row[data-chat="' + id + '"]').click();
+  await shell.locator('.pane[data-id="' + id + '"] .ptool [data-chat-files]').click();
+  await shell.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  // The edit's hunk starts at 3 with one context row: its first changed line is 4.
+  await shell.locator('#side li', { hasText: 'kept.md' }).locator('[data-cf-dev]').click();
   await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
   let got = await until(4);
   assert.deepEqual({ file: got?.file.endsWith('/proj/kept.md'), line: got?.line }, { file: true, line: 4 }, 'the file, the cursor on line 4: ' + JSON.stringify(got));
   await shot(dev, 'f10-open-in-dev-cursor');
+  // Already open, at another line: a row always asks for its own first changed line, so this one is the bridge's call.
   assert.equal((await shell.evaluate(p => window.p9.openInDev(p, 6), file)).ok, true);
   got = await until(6);
   assert.deepEqual({ file: got?.file.endsWith('/proj/kept.md'), line: got?.line }, { file: true, line: 6 }, 'already open: the cursor moves to line 6: ' + JSON.stringify(got));
