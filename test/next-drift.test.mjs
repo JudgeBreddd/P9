@@ -118,6 +118,37 @@ test('drift check 4: an inline type import still loads, a bundled .astro script 
   }
 });
 
+test('drift check 5: a script src is followed, a script-shaped string is not a script, names resolve by TypeScript scope', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift5-'));
+  const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
+  try {
+    await put('apps/web/src/components/srcmod.ts', "import './raw';\n");
+    await put('apps/web/src/components/raw.tsx', 'export const R = () => <textarea />;\n');
+    await put('apps/web/src/components/inl.tsx', 'export const Y = () => <select />;\n');
+    await put('apps/web/src/components/fm.tsx', 'export const F = () => <input />;\n');
+    await put('apps/web/src/pages/next.astro', ['---', "const s = \"<script>import '../components/fm';</script>\";", '---',
+      '<div title="<script>import \'../components/fm\';</script>"></div>', '<script src="../components/srcmod.ts"></script>',
+      '<script is:inline src="../components/inl.tsx"></script>', ''].join('\n'));
+    await put('apps/web/src/next/Scope.tsx', [
+      "const C = 'button'; export const k = (xs) => { for (const C of xs) return <C />; };",
+      "const q = { role: 'menu' }; export const c = () => { try { return 1; } catch (q) { return <div {...q} />; } };",
+      "let D = 'button'; D = 'span'; export const d = () => <D />;",
+      "const r = { role: 'dialog' } as const; export const e = () => <div {...r} />;",
+      "const w = { role: 'menu' } satisfies object; export const f = () => <div {...w} />;",
+      "let E = 'button'; export const g = () => <E />;",
+      '',
+    ].join('\n'));
+    assert.deepEqual((await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort(), [
+      'apps/web/src/components/raw.tsx:1 raw-textarea',
+      'apps/web/src/next/Scope.tsx:4 hand-rolled-overlay-role',
+      'apps/web/src/next/Scope.tsx:5 hand-rolled-overlay-role',
+      'apps/web/src/next/Scope.tsx:6 raw-button',
+    ]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test('drift check 2: clean pins pass, one-character edit to an installed component fails', async () => {
   const clean = await checkComponentPins(root);
   assert.ok(clean.count > 0, 'manifest must pin installed components');

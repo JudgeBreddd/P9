@@ -14,19 +14,41 @@ const OVERLAY_ROLES = new Set(['menu', 'menuitem', 'listbox', 'tooltip', 'dialog
 // spread object reads as it runs; text that only looks like markup (a string, a comment) is not markup.
 function scan(file, source) {
   if (file.endsWith('.astro')) {
-    // A bundled <script> is a module the page loads: read it as TS on its own lines. Astro bundles one with no
-    // attributes (or only type="module"); any other attribute leaves it inline. One inside an HTML comment is not code.
-    const out = scan(file + '.tsx', astro(source)), live = source.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
-    for (const m of live.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-      if (m[1].trim() && !/^type\s*=\s*["']module["']$/i.test(m[1].trim())) continue;
-      const at = m.index + m[0].indexOf('>') + 1, s2 = scan(file + '.ts', source.slice(0, at).replace(/[^\n]/g, '') + m[2]);
+    // A bundled <script> is a module the page loads. The markup's own parse finds the tags (not a string or comment that
+    // looks like one). Astro bundles a script whose only attributes are src and type="module"; any other leaves it
+    // inline. Its src is imported; its body is read as TS on its own lines (astro() keeps every line and column).
+    const out = scan(file + '.tsx', astro(source)), starts = [0, ...[...source.matchAll(/\n/g)].map((m) => m.index + 1)];
+    for (const { attrs, from, to } of out.scripts) {
+      if (Object.entries(attrs).some(([k, v]) => k !== 'src' && !(k === 'type' && v === 'module'))) continue;
+      if (attrs.src) { out.imports.push(attrs.src); continue; }
+      const at = (p) => starts[p.line] + p.character, s2 = scan(file + '.ts', '\n'.repeat(from.line) + ' '.repeat(from.character) + source.slice(at(from), at(to)));
       out.findings.push(...s2.findings); out.imports.push(...s2.imports);
     }
     return out;
   }
   const kind = /\.(tsx|jsx|astro)$/.test(file) ? ts.ScriptKind.TSX : file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JSX;
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
-  const findings = [], imports = [];
+  const findings = [], imports = [], scripts = [];
+  // What a name holds where it is used, by TypeScript's own scope lookup: a const, or a let/var nothing assigns again,
+  // read through `as`, `satisfies` and parentheses. A parameter, import, loop or catch binding holds something unknown.
+  const host = { getSourceFile: (n) => (n === file ? sf : undefined), fileExists: (n) => n === file, readFile: () => undefined, writeFile() {},
+    getDefaultLibFileName: () => 'lib.d.ts', useCaseSensitiveFileNames: () => true, getCanonicalFileName: (f) => f, getCurrentDirectory: () => '', getNewLine: () => '\n' };
+  const checker = ts.createProgram([file], { noLib: true, noResolve: true, allowJs: true, jsx: ts.JsxEmit.Preserve }, host).getTypeChecker();
+  const decl = (id) => checker.getSymbolAtLocation(id)?.valueDeclaration, assigned = new Set();
+  const writes = (n) => {
+    const left = ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? n.left
+      : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator) ? n.operand : undefined;
+    if (left && ts.isIdentifier(left)) assigned.add(decl(left)); // ponytail: a destructuring assignment ([T] = ...) is not seen
+    ts.forEachChild(n, writes);
+  };
+  writes(sf);
+  const bound = (id) => {
+    const d = decl(id);
+    if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || assigned.has(d)) return undefined;
+    let e = d.initializer;
+    while (e && (ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) || ts.isTypeAssertionExpression(e))) e = e.expression;
+    return e;
+  };
   const add = (node, rule) => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
     findings.push({ line: line + 1, rule, snippet: node.getText(sf).replace(/\s+/g, ' ').slice(0, 100) });
@@ -39,33 +61,22 @@ function scan(file, source) {
     else if (name === 'aria-haspopup') add(node, 'hand-rolled-haspopup');
   };
   const props = (o) => {
-    if (o && ts.isIdentifier(o)) o = bound(o, o.text);
+    if (o && ts.isIdentifier(o)) o = bound(o);
     if (o && ts.isObjectLiteralExpression(o)) for (const p of o.properties) if (ts.isPropertyAssignment(p)) attr(p, str(p.name) ?? p.name.getText(sf), str(p.initializer));
   };
   const tag = (node, name) => { if (RAW.has(name)) add(node, `raw-${name}`); };
-  // What a name is bound to where it is used: the nearest enclosing block, function or file that declares it (a
-  // parameter or a binding pattern shadows it with something unknown). Only a const/let/var initializer is read.
-  const binds = (n, name) => ts.isIdentifier(n) ? n.text === name
-    : (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) && n.elements.some((e) => !ts.isOmittedExpression(e) && binds(e.name, name));
-  const bound = (at, name) => {
-    for (let p = at.parent; p; p = p.parent) {
-      if (ts.isFunctionLike(p) && p.parameters?.some((q) => binds(q.name, name))) return undefined;
-      const stmts = ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p) ? p.statements : [];
-      for (const st of stmts) {
-        if (ts.isVariableStatement(st)) { const d = st.declarationList.declarations.find((x) => binds(x.name, name)); if (d) return ts.isIdentifier(d.name) ? d.initializer : undefined; }
-        if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name?.text === name) return undefined;
-        const c = ts.isImportDeclaration(st) && st.importClause;
-        if (c && (c.name?.text === name || (c.namedBindings && (ts.isNamespaceImport(c.namedBindings) ? c.namedBindings.name.text === name : c.namedBindings.elements.some((e) => e.name.text === name))))) return undefined;
-      }
-    }
-    return undefined;
-  };
   const visit = (node) => {
+    const el = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : undefined;
+    if (el?.tagName.getText(sf) === 'script') {
+      const attrs = {}, end = ts.isJsxElement(node) ? node.closingElement.getStart(sf) : el.end;
+      for (const a of el.attributes.properties) attrs[ts.isJsxAttribute(a) ? a.name.getText(sf) : '...'] = ts.isJsxAttribute(a) ? str(a.initializer) ?? true : true;
+      scripts.push({ attrs, from: sf.getLineAndCharacterOfPosition(el.end), to: sf.getLineAndCharacterOfPosition(end) });
+    }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const t = node.tagName;
       // A capitalised tag held in a constant (const T = 'button'; <T />) is the tag it holds; a lowercase tag is always
       // the element it names.
-      const name = ts.isIdentifier(t) ? (/^[A-Z]/.test(t.text) ? str(bound(node, t.text)) ?? t.text : t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
+      const name = ts.isIdentifier(t) ? (/^[A-Z]/.test(t.text) ? str(bound(t)) ?? t.text : t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
       if (name) tag(node, name);
       for (const a of node.attributes.properties) {
         if (ts.isJsxAttribute(a)) attr(a, a.name.getText(sf), str(a.initializer));
@@ -84,7 +95,7 @@ function scan(file, source) {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return { findings, imports };
+  return { findings, imports, scripts };
 }
 
 // `import type` / `export type` is gone at run time. An inline `{ type T }` is not: under verbatimModuleSyntax the
