@@ -647,9 +647,10 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   await ta.click(); await page.keyboard.type('/');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context', 'review']);
   // A real agent sends dozens of commands: rows keep their height and the menu scrolls (rows were squashed to slivers).
-  await menu.evaluate((m) => { for (let i = 0; i < 40; i++) m.append(m.firstElementChild.cloneNode(true)); });
+  // Added and measured in one evaluate: a redraw of the menu between two calls (showSlash) dropped the clones (rows: 3, no scroll).
+  const rows = await menu.evaluate((m) => { for (let i = 0; i < 40; i++) m.append(m.firstElementChild.cloneNode(true)); return { min: Math.min(...[...m.children].map((b) => b.offsetHeight)), scrolls: m.scrollHeight > m.clientHeight, menu: m.clientHeight }; });
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu-long.png') });
-  const rows = await menu.evaluate((m) => { const out = { min: Math.min(...[...m.children].map((b) => b.offsetHeight)), scrolls: m.scrollHeight > m.clientHeight, menu: m.clientHeight }; [...m.children].slice(3).forEach((b) => b.remove()); return out; });
+  await menu.evaluate((m) => [...m.children].slice(3).forEach((b) => b.remove()));
   assert.ok(rows.min >= 20 && rows.scrolls, '43 commands: shortest row ' + rows.min + 'px, ' + JSON.stringify(rows));
   await page.keyboard.type('co');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context']);
