@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (macros, usage, the Workspace card, question forms) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
+import { applyEvent, replay, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed } from '../helpers.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
@@ -133,20 +133,22 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
     // agent's default, not on what another chat last reported).
-    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
-    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && !(s.pickers && v === p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    return { own, options, pk, modelPick, pick, mine };
+    // While its messages queue, a pick of what it is on is kept and sent: queued work before it may change the model.
+    const mine = s.profile ? m : s.models?.current, keep = !!(s.working || s.pending || sending.get(s.id)), modelPick = s.modelPick && (keep || s.modelPick !== mine) && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
+    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (keep || !s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
+    return { own, options, pk, modelPick, pick, mine, keep };
   };
   const menu = s => {
-    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {} } = s ? live(s) : {};
-    const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? p.current;
+    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine } = s ? live(s) : {};
+    const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
-    const v = modelPick || own?.current, named = x => options.find(o => o.value === x)?.name || x;
+    const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
-    const note = !s ? '' : gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.` : st === 'loading' ? `Reading ${name}'s models…`
-      : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`)
-      : next.length ? `${next.join(', ')} pending: it applies with your next message.` : '';
+    const status = st === 'loading' ? `Reading ${name}'s models…`
+      : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
+    const note = !s ? '' : gone ? `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`
+      : [status, next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
       models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: i < 9 ? `Ctrl+${i + 1}` : '' })),
@@ -200,13 +202,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
-    // The history replays without the picks (an old report must not clear a pick made since); they are put back after.
-    const f = { ...s, modelPick: null, pick: undefined, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
-    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
-    if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
-    for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
-    f.modelPick = s.modelPick; f.pick = s.pick;
+    replay(f, () => {
+      for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
+      if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+      for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
+    });
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
   };
@@ -359,11 +361,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // the chat itself reported it is on clears the pick; another agent's model is not offered here.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
-      const { options, pk, mine } = live(s);
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine ? null : patch.modelId;
+      const { options, pk, mine, keep } = live(s);
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine && !keep ? null : patch.modelId;
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current && !keep) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       emit();
     },

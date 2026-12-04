@@ -147,8 +147,8 @@ export function ModelMenu({
   const [permOpen, setPermOpen] = React.useState(false)
 
   // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
-  const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : models[0])
-  const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : efforts[Math.min(2, efforts.length - 1)])
+  const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
+  const currentEffort = efforts.find((e) => e.value === config.effort) ?? (config.effort ? { label: config.effort } : undefined)
   const currentPerm = PERMISSIONS.find((p) => p.value === config.permission) ?? PERMISSIONS[1]
   const PermIcon = currentPerm.icon
 

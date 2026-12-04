@@ -102,6 +102,11 @@ export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 const mine = d => !d.from && !d.info && !d.command;
 // A pick still waiting: one the chat's list offers that is not already what it is on.
 const offered = (l, v) => l.options.some(o => o.value === v && v !== l.current);
+// Ends the picks the chat's own lists no longer leave waiting: after each report, and once after a history replay.
+const prunePicks = s => { if (s.models && !offered(s.models, s.modelPick)) s.modelPick = null; if (s.pickers) for (const k in s.pick) if (!s.pickers.some(p => p.id === k && offered(p, s.pick[k]))) delete s.pick[k]; };
+// A chat's history applied by apply(), without its picks: an older report must not end a pick made since, so the picks are
+// checked once against the last report.
+export const replay = (s, apply) => { const { modelPick, pick } = s; s.modelPick = null; s.pick = undefined; apply(); s.modelPick = modelPick; s.pick = pick; prunePicks(s); };
 export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
@@ -139,8 +144,9 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
       s.modelsAt = ev.at; if (!into && !s.profile) on.lists?.(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
       // A pick ends when the chat reports it as current, or reports it no longer offered (so it cannot come back later).
-      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (!offered(d.model, s.modelPick)) s.modelPick = null; }
-      if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const k in s.pick) if (!d.pickers.some(p => p.id === k && offered(p, s.pick[k]))) delete s.pick[k]; }
+      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; }
+      if (Array.isArray(d.pickers)) s.pickers = d.pickers;
+      prunePicks(s);
       break;
     case 'update':
       // Claude Code also runs turns nobody prompted (the continuation after a compaction, a background task's report): no
