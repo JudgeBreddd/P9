@@ -128,7 +128,8 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'moving': settle(); s.state = 'moving'; notice('Moving to the remote: this chat is paused here.'); break;
     case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: switch to Remote mode (the title-bar badge) and open it.'); break;
     case 'move-failed': s.state = 'stopped'; notice('Not moved' + (d.message ? ': ' + d.message : '.') + ' Send a message to carry on here.'); break;
-    case 'moved-in': notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
+    // The daemon takes a moved chat in stopped (move.mjs), with no agent process yet; its replayed history agrees with that row.
+    case 'moved-in': s.state = 'stopped'; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
