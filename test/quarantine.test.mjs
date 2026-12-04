@@ -60,14 +60,26 @@ test('C1: node skips a quarantined name with the shards\' flag and runs it with 
   const { tmpdir } = await import('node:os');
   const dir = await mkdtemp(tmpdir() + '/p9-quarantine-'); t.after(() => rm(dir, { recursive: true, force: true }));
   const file = dir + '/q.test.mjs';
-  await writeFile(file, `import test from 'node:test';\ntest(${JSON.stringify(list[0].name)}, () => {});\ntest('a test beside it', () => {});\n`);
+  await writeFile(file, `import test from 'node:test';\ntest(${JSON.stringify(list[0].name)}, async (t) => { await t.test('its child', () => {}); });\ntest('a test beside it', () => {});\n`);
   // NODE_TEST_CONTEXT cleared: a node --test started inside a test otherwise reports to this runner, not its stdout.
   const childEnv = { ...process.env }; delete childEnv.NODE_TEST_CONTEXT;
   // Node leaves a name-filtered test out of the run (not counted as skipped), so this checks which names ran.
   const ran = (flag) => [...execFileSync(process.execPath, ['--test', '--test-reporter=tap', `${flag}=${shard('pattern')}`, file], { encoding: 'utf8', env: childEnv })
-    .matchAll(/^ok \d+ - (.*)$/gm)].map((m) => m[1]);
-  assert.deepEqual(ran('--test-skip-pattern'), ['a test beside it'], 'the shards skip the quarantined test and run the one beside it');
-  assert.deepEqual(ran('--test-name-pattern'), [list[0].name], 'the quarantine shard runs only the quarantined test');
+    .matchAll(/^\s*ok \d+ - (.*)$/gm)].map((m) => m[1]);
+  assert.deepEqual(ran('--test-skip-pattern'), ['a test beside it'], 'the shards skip the quarantined test, its child too, and run the one beside it');
+  assert.deepEqual(ran('--test-name-pattern'), ['its child', list[0].name], 'the quarantine shard runs only the quarantined test, with its child');
+});
+
+// Quarantined files share a call with other files, and a skip pattern is by title, so a title must be held by its own file only.
+test('C1: no other test file holds a quarantined title', async () => {
+  const { readdirSync } = await import('node:fs');
+  const files = readdirSync(new URL('.', import.meta.url)).filter((n) => n.endsWith('.test.mjs')).map((n) => 'test/' + n);
+  for (const q of list) {
+    // Text, not only test() titles: a subtest (t.test) of the same title is skipped too.
+    const holds = (f) => { const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8'); return src.includes(q.name) || src.includes(q.name.replace(/'/g, "\\'")); };
+    const others = files.filter((f) => f !== q.file && holds(f));
+    assert.deepEqual(others, [], `"${q.name}" is also a test in ${others.join(', ')}: its skip would drop that one too`);
+  }
 });
 
 // #573 r1 blocker 3: a file's pattern holds only that file's entries, so a same-title test in another file still blocks.

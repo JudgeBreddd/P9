@@ -220,8 +220,8 @@ jobs:
             exit 0
           fi
           # O208: a file that times the app (shell-bundle's warm usable ms) runs alone after the others, one node --test each;
-          # so does a quarantined file, and only its own call skips its quarantined tests, and only on automatic shards: a
-          # dispatched file runs in full, since its author asked for it (#573 r1).
+          # each call skips the quarantined tests of its own files, and only on automatic shards: a dispatched file runs in
+          # full, since its author asked for it (#573 r1). Quarantined files run with the others, so the shards keep their time.
           DISPATCHED=$FILES
           if [ -z "$FILES" ]; then FILES=$(node test/shard.mjs "$SHARD" 7); fi
           TOGETHER=$(node test/shard.mjs together $FILES); ALONE=$(node test/shard.mjs alone $FILES); rc=0
