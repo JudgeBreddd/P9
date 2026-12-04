@@ -274,9 +274,10 @@ export default function NextApp() {
   // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
   // belong to that block: an edit that breaks it unmarks them too, so the next text and its files both go first. A message
   // of files alone puts back no text, so no edit can break its marks.
-  // A chat replaced by one on another agent: its box (text, chips, files) moves over once a file still being read is in.
+  // A chat replaced by one on another agent: its box (text, chips, files) moves over once every file still being read is in
+  // (one dropped while waiting joins the chain, so it is waited for too). The old chat stays open until then.
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
-    await addingRef.current.get(old)?.catch(() => {})
+    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)

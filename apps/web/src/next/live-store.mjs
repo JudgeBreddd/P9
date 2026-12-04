@@ -101,7 +101,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
-  const order = () => [...chats.values()].sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
+  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the newest chat not archived, else the newest.
   const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
@@ -110,14 +110,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
   // an agent lists only once it has run show without a reload.
   const seenModes = {};
-  const on = { deleted: s => { chats.delete(s.id); if (active === s.id && !swaps.has(s.id)) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
   // Busy: a turn runs, a question waits, a send is out or a message is held, so a pick of what the
   // chat is on now may still be needed (a held message can change it before the next send).
   const sendNo = new Map();
   // An empty chat (its whole history read, no message, nothing on its way) may still change agent, or a profile's model: the
   // old screen's started() the other way round. swaps: chats being replaced; profiles: GET /profiles (ids, names, model names).
-  const swaps = new Set();
+  // hidden: a replacement not yet handed over (and, while a create is out, any chat that appears: it may be that one), kept
+  // out of the list so nothing is typed into it before the box moves; creating: creates still out.
+  const swaps = new Set(), hidden = new Set(), made = new Set();
+  let creating = 0;
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
@@ -144,7 +147,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const live = s => {
     const a = s.agent, kept = lastModels[a], m = s.profile?.model;
     const pm = s.profile && fresh(s) && profiles.find(p => p.id === s.profile.id)?.models?.filter(x => typeof x === 'string') || null;
-    const own = s.profile ? m ? { current: m, options: (pm?.includes(m) ? pm : [m]).map(x => ({ value: x, name: x })) } : null
+    const own = s.profile ? m ? { current: m, options: (pm ? pm.includes(m) ? pm : [m, ...pm] : [m]).map(x => ({ value: x, name: x })) } : null
       : s.models && kept && (s.modelsAt || 0) < (listsAt[a] || 0) ? { current: s.models.current, options: kept.options } : s.models || kept || null;
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
@@ -232,7 +235,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
-    if (ev.type === 'created') { const d = ev.data ?? {}; if (!chats.has(ev.conversation)) chats.set(ev.conversation, { ...stubOf({ id: ev.conversation, ...d, created: ev.at }), loaded: true }); return; }
+    if (ev.type === 'created') {
+      const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
+      if (creating && !c) hidden.add(ev.conversation);
+      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created']) if (d[k] !== undefined) c[k] = st[k];
+      return;
+    }
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
     const was = picks(s);
@@ -347,16 +355,23 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown.
   const replace = async (s, agent, model, profile = null) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    creating++;
     const r = await call('create', { provider: agent, ...(s.project ? { project: s.project } : s.folder && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
-    const fail = words => { swaps.delete(old); const c = chats.get(old); if (c) c.swapNote = words; emit(); };
-    if (!id) return fail(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
+    if (id) { made.add(id); hidden.add(id); }
+    if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
+    const end = words => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
+    if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
     if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder: s.folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     const d = await call('deleteChat', { id: old, empty: true });
-    if (d?.status !== 200) { call('deleteChat', { id, empty: true }); chats.delete(id); return fail(d?.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
+    // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
+    // An answer that never came (the connection dropped) may be a delete done: the box moves anyway, and the old chat, if
+    // it is still there, stays in the list rather than take the draft with it.
+    if (!s.gone && [400, 409, 500].includes(d?.status)) { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
     const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
-    swaps.delete(old); chats.delete(old);
+    swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
+    if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);
     if (active === old) show(id); else emit();
   };
   const swappers = new Set();
@@ -505,7 +520,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     toggleFavoriteModel(id) {
-      const k = chats.get(active)?.agent + ':' + id; if (!favs.delete(k)) favs.add(k);
+      // The menu hands only the model's ID: it is the open chat's agent's when that agent lists it, else the first other agent's
+      // that does (an empty chat lists them all). ponytail: two other agents listing one ID star the first one's.
+      const m = menu(chats.get(active)).models, row = m.find(x => x.id === id && x.agentId === chats.get(active)?.agent) || m.find(x => x.id === id);
+      const k = (row?.agentId ?? chats.get(active)?.agent) + ':' + id; if (!favs.delete(k)) favs.add(k);
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
       emit();
     },
