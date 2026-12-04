@@ -106,5 +106,7 @@ test('C1: `report <log>` says passed, failed or no result for each quarantined t
   assert.match((await report(`P9_PASS test/other.test.mjs :: ${q.name}\n# a comment naming ${q.name}\n`))[0], /^- no result /, 'a pass from another file or a mention is no result');
   assert.match((await report(`P9_PASS ${q.file} :: ${q.name}\n✖ failed now: ${q.name} (${q.file}:12)\n`))[0], /^- passed and failed: /, 'both lines');
   assert.match((await report(`P9_PASS ${q.file} :: ${q.name} and more\n✖ failed now: ${q.name} (test/other.test.mjs:3)\n  ✖ ${q.name} (3.1s)\n`))[0], /^- no result /, 'a longer title, another file, a fileless line');
+  // A pass on the second try in the same job (scripts/retry-once.mjs) is passed, and says so.
+  assert.match((await report(`✖ failed now: ${q.name} (${q.file}:12)\nP9_PASS ${q.file} :: ${q.name}\nP9_FLAKE ${q.file} :: ${q.name}\n`))[0], /^- passed on retry \(P9_FLAKE\): /);
   assert.equal((await report('')).length, list.length, 'one line per entry');
 });

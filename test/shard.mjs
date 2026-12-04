@@ -26,13 +26,15 @@ if (mode === 'pattern' || mode === 'quarantine') {
 }
 // #573 r1 #4-#5, #580 r1 (O293): `report <log>` prints each entry's outcome in the quarantine job's log, by exact file and
 // title from test/file-limit.mjs's lines: passed (`P9_PASS <file> :: <title>`), failed (`✖ failed now: <title> (<file>:<line>)`),
-// or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file, so they are not read.
+// or no result, which is an entry whose test no longer runs. spec's ✖ lines carry no file, so they are not read. A test that
+// failed and then passed on its retry (`P9_FLAKE <file> :: <title>`, scripts/retry-once.mjs) is passed on retry.
 if (mode === 'report') {
   const q = JSON.parse(readFileSync(new URL('quarantine.json', import.meta.url), 'utf8')), log = readFileSync(list[0], 'utf8').split('\n').map((l) => l.replace(/^\S+Z /, '').trimEnd());
   for (const t of q) {
     // #580 r2: both lines (a retry, or two runs of one file) say so instead of passed.
     const passed = log.includes(`P9_PASS ${t.file} :: ${t.name}`), failed = log.some((l) => l.startsWith(`✖ failed now: ${t.name} (${t.file}:`));
-    const outcome = passed && failed ? 'passed and failed' : passed ? 'passed' : failed ? 'failed' : 'no result (the test did not run: fix the entry)';
+    const flaked = log.includes(`P9_FLAKE ${t.file} :: ${t.name}`);
+    const outcome = flaked ? 'passed on retry (P9_FLAKE)' : passed && failed ? 'passed and failed' : passed ? 'passed' : failed ? 'failed' : 'no result (the test did not run: fix the entry)';
     console.log(`- ${outcome}: ${t.name} (${t.file}, ${t.row})`);
   }
   process.exit(0);

@@ -3,7 +3,7 @@
 // A fake gh on PATH serves the runs, jobs and logs from a fixture folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -220,4 +220,41 @@ test('green check: a run still going only for its quarantine job passes; one sti
   refused(run({ runs: [going], jobs: jobs.map((j) => j.id === 11 ? { ...j, status: 'in_progress', conclusion: null } : j), logs: { 12: 'tests ok' } }), 'is not complete (Tests)');
   refused(run({ runs: [going], jobs: jobs.filter((j) => j.id !== 12), logs: { 11: LOG } }), 'is not complete (Tests)');
   refused(run({ runs: [going], jobs: jobs.map((j) => j.id === 11 ? { ...j, conclusion: 'failure' } : j), logs: { 11: LOG, 12: 'tests ok' } }), 'is not green (Tests failed job)');
+});
+
+// A failed test file runs once more in the same job (scripts/retry-once.mjs, CI's test command), only its tests that have not
+// passed: a pass then is green with one P9_FLAKE line in the log and the job summary; a second failure stays red. The green
+// check takes a P9_FLAKE test as passed and says so; one that failed twice it refuses.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+function retried(fixture) {
+  const dir = mkdtempSync(join(tmpdir(), 'retry-once-')), env = { ...process.env, TMPDIR: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
+  delete env.NODE_TEST_CONTEXT; // set inside a test file; the child would skip running files
+  try {
+    const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', process.execPath, '--test', 'test/fixtures/retry/' + fixture], { cwd: ROOT, env, encoding: 'utf8' });
+    const read = (name) => { try { return readFileSync(join(dir, name), 'utf8'); } catch { return null; } };
+    return { status: r.status, log: r.stdout + r.stderr, summary: read('summary.md'), steady: read('steady'), flaky: read('flaky') };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const lines = (log, start) => log.split('\n').filter((l) => l.startsWith(start));
+
+test('retry once: a test that fails once then passes is green with one P9_FLAKE line; one that always fails is red, twice', () => {
+  const flaky = retried('flaky-once.test.mjs');
+  assert.equal(flaky.status, 0, flaky.log);
+  assert.deepEqual(lines(flaky.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs :: flaky fails once'], flaky.log);
+  assert.equal(flaky.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/flaky-once.test.mjs :: flaky fails once\n');
+  assert.equal(flaky.flaky, '2');
+  assert.equal(flaky.steady, '1', 'the test that passed ran again on the retry');
+  assert.equal(lines(flaky.log, 'P9_PASS test/fixtures/retry/flaky-once.test.mjs :: steady passes').length, 1, flaky.log);
+  const broken = retried('always-fails.test.mjs');
+  assert.notEqual(broken.status, 0, broken.log);
+  assert.equal(lines(broken.log, '✖ failed now: broken always fails (test/fixtures/retry/always-fails.test.mjs:').length, 2, broken.log);
+  assert.deepEqual(lines(broken.log, 'P9_FLAKE'), []);
+  assert.equal(broken.summary, null);
+
+  const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/fixtures/retry/flaky-once.test.mjs::flaky fails once | test/fixtures/retry/flaky-once.test.mjs::steady passes\n'
+    + '- [ ] O8: done means x; role hand; Tests: test/fixtures/retry/always-fails.test.mjs::broken always fails\n';
+  const ok = run({ plan, logs: { 11: flaky.log } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.equal(ok.out, 'green: item O7, 2 named tests passed in CI on abcdef12; passed on retry (P9_FLAKE): test/fixtures/retry/flaky-once.test.mjs::flaky fails once');
+  refused(run({ plan, logs: { 11: flaky.log + broken.log }, args: ['--item', 'O8', '--commit', SHA, '--repo', 'o/r', '--plan', 'sprint.md'] }), 'test/fixtures/retry/always-fails.test.mjs::broken always fails failed in CI (');
 });
