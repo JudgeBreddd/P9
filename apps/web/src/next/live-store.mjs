@@ -4,7 +4,8 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE } from '../helpers.mjs';
+import { fillAgents, sentMode } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -119,7 +120,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? said(live(s).lost) : null,
   });
-  const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error }, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), chats: order().map(thread), activeChatId: active, projects, live: { error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: only the open chat's agent is offered (changing agent waits for its own row), the first Fast-mode picker is the
@@ -142,24 +143,28 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
-    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds };
+    // The mode: the chat's own (its 'mode' event), and a pick of one its agent lists (GET /agents) that it is not on.
+    const modePick = s.modePick && s.modePick !== s.mode && modes[a]?.includes(s.modePick) ? s.modePick : null;
+    return { own, options, pk, modelPick, pick, mine, lost, lostModel, lostIds, modePick };
   };
   const menu = s => {
-    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [] } = s ? live(s) : {};
+    const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
-    const next = [modelPick && named(modelPick), ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
+    const next = [modelPick && named(modelPick), modePick, ...[eff, fast].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
+    // The Permission control: the agent's modes, each said by its tier (the catalog's words), a loosened one by its warning.
+    const perms = (s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' }));
     const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       agents: s ? [{ id: a, name, icon: 'bot' }] : [],
       models: options.map((o, i) => ({ id: o.value, name: o.name, agentId: a, favorite: favs.has(a + ':' + o.value), shortcut: '' })),
-      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: 'ask' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: false, note },
+      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modePick || s?.mode || '' },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
@@ -176,6 +181,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
   // same value. The shared handler is main's: it ends only a pick the chat reports it is on.
   const settle = (s, was = picks(s)) => {
+    if (s.modePick && s.modePick === s.mode) s.modePick = null;
     if (!was.modelPick && !Object.keys(was.pick).length) return;
     s.modelPick = was.modelPick !== s.models?.current ? was.modelPick : null;
     s.pick = {}; for (const k in was.pick) if (s.pickers?.find(p => p.id === k)?.current !== was.pick[k]) s.pick[k] = was.pick[k];
@@ -185,6 +191,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (lostModel) { s.unoffered[''] = { v: lostModel }; s.modelPick = null; }
     for (const k of lostIds) { s.unoffered[k] = { v: s.pick[k] }; delete s.pick[k]; }
   };
+  // A mode pick goes with the next send and ends when the chat reports that mode; the last pick is kept per agent for new
+  // chats (the old Mode pill's p9-mode:).
+  let ask = null;
+  const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
+  const setMode = (s, m) => { s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m); };
+  const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
@@ -271,6 +283,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // GET /agents names the agents (a failed read, the daemon still starting, asks again every 10 s); favorites are this
   // computer's. While the daemon reads an agent's models fresh, the list is asked again every 1.5 s until it is done.
   let agentList = null, asking = false;
+  // Each agent's modes as GET /agents lists them ({ name, tier }); fillAgents fills the shared tables (modes, LOOSE).
+  const agentModes = {};
   const favs = new Set((() => { try { return JSON.parse(localStorage.getItem('p9-next-favorite-models')) || []; } catch { return []; } })());
   // Every agent the daemon sent a list for (a key that is not an agent id is skipped).
   const ids = lists => Object.keys(lists ?? {}).filter(a => /^[a-z0-9-]+$/.test(a));
@@ -278,7 +292,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     for (;;) {
       const r = await call('agents', {});
       if (stopped) return;
-      if (r?.status === 200 && Array.isArray(r.body?.agents)) { agentList = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id)).map(a => ({ id: a.id, name: a.short || a.name })); emit(); return; }
+      if (r?.status === 200 && Array.isArray(r.body?.agents)) {
+        const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
+        agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
+        for (const a of ok) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : [];
+        emit(); return;
+      }
       await pause(10000);
     }
   };
@@ -327,13 +346,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's.
     settle(s);
-    const { modelPick: model, pick: config } = live(s), told = s.unoffered;
+    const { modelPick: model, pick: config, modePick } = live(s), told = s.unoffered, mode = modePick && sentMode(s.agent, modePick);
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
     if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
-      const body = async () => ({ id, text, ...(when && { when }), ...(model && { model }), ...(Object.keys(config).length && { config }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
+      const body = async () => ({ id, text, ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
       const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       if (r.status === 202 && files.length && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, files); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
@@ -399,6 +418,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
         if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
+      if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
+        if (LOOSE[patch.permission] && !store('p9-mode-ok:' + patch.permission)) ask = { id: s.id, mode: patch.permission };
+        else setMode(s, patch.permission);
+      }
+      emit();
+    },
+    // The red question before a loosened mode: 'yes' turns it on for this chat, 'never' also stops asking on this device
+    // (the old dialog's key, which Settings' warning switch clears); anything else keeps the mode as it was.
+    answerMode(answer) {
+      const a = ask; ask = null; const s = a && chats.get(a.id);
+      if (s && (answer === 'yes' || answer === 'never')) { if (answer === 'never') store('p9-mode-ok:' + a.mode, '1'); setMode(s, a.mode); }
       emit();
     },
     toggleFavoriteModel(id) {

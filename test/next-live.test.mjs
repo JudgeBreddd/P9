@@ -893,6 +893,50 @@ test('live store: a taken send ends only the notices it went without, not the sa
   assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
 });
 
+// The Permission control is the chat's live mode (PR 4a2): the agent's modes from GET /agents, the chat's own from its
+// 'mode' event; a pick goes with the next send and ends when the chat reports it; a loosened mode asks first.
+test('live store: the Permission control offers the agent\'s modes, a pick goes with the next send, and a loosened one asks first', async (t) => {
+  const A = 'chat-m12';
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const menu = () => store.getState().modelMenu, mode = () => store.getState().modelConfig.permission;
+  assert.deepEqual(menu().permissions.map(p => [p.value, p.tier]), [['Look', 0], ['Ask', 1], ['Free', 4]]);
+  assert.equal(menu().permission, true);
+  assert.equal(mode(), 'Ask', 'the chat\'s own mode is checked');
+  assert.match(menu().permissions[2].hint, /acts without asking first/, 'a loosened mode is said by its warning');
+  // A pick is pending and goes with the next send, by name (the daemon maps it); a mode the agent does not list is not taken.
+  store.setModelConfig({ permission: 'Nope' });
+  assert.equal(mode(), 'Ask');
+  store.setModelConfig({ permission: 'Look' });
+  assert.equal(mode(), 'Look');
+  assert.match(menu().note, /Look pending: it applies with your next message\./);
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).mode, 'Look');
+  assert.match(menu().note, /Look pending/, 'pending until the chat reports it');
+  b.push(ev(20, A, 'mode', { mode: 'look', name: 'Look' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(mode(), 'Look');
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, undefined, 'the chat is on it: no pick goes');
+  // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
+  store.setModelConfig({ permission: 'Free' });
+  assert.deepEqual(store.getState().modeAsk, { title: 'Turn on Free for Twelfth?', text: menu().permissions[2].hint });
+  assert.equal(mode(), 'Look', 'nothing picked until the answer');
+  store.answerMode('no');
+  assert.equal(store.getState().modeAsk, null);
+  assert.equal(mode(), 'Look');
+  store.setModelConfig({ permission: 'Free' });
+  store.answerMode('yes');
+  assert.equal(store.getState().modeAsk, null);
+  assert.equal(mode(), 'Free');
+  assert.equal(await store.sendMessage(A, 'Free now'), null);
+  assert.equal(sends(b).at(-1).mode, 'Free');
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
