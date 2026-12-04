@@ -371,7 +371,7 @@ test('live store: an approval is answered once, by the option clicked', async (t
 // Review #707 r1.
 // Review #718 r1: a queued send's files wait with it by held ID, and come back with its text when the daemon hands it back
 // (a declined plan cancels the turn), whether the hand-back comes after the 202 or before it.
-test('live store: a held send\'s files come back with its text, after its 202 or before it', async (t) => {
+test('live store: a held send\'s files come back with its text in one piece, after its 202 or before it', async (t) => {
   let gate = null;
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
     if (a !== 'prompt') return null;
@@ -388,13 +388,17 @@ test('live store: a held send\'s files come back with its text, after its 202 or
   assert.deepEqual(back, [[A, 'first', ['notes.txt']]], 'text and file back once');
   const late = store.sendMessage(A, 'late', 'user', { files: [pic] });
   await waitFor(() => gate, 'the second send asked');
-  b.push(ev(32, A, 'unheld', { id: 'h2', text: 'late', why: 'cancelled' }));
-  await b.polled(32);
+  // Handed back before its 202: nothing comes back until the 202 names it, then text and file in one piece, so the text
+  // is never in the box to be sent again without its file. Another message handed back meanwhile (h8, not this send's)
+  // comes back once the send with files has its answer.
+  b.push(ev(32, A, 'unheld', { id: 'h2', text: 'late', why: 'cancelled' }), ev(33, A, 'unheld', { id: 'h8', text: 'other', why: 'cancelled' }));
+  await b.polled(33);
+  assert.equal(back.length, 1, 'nothing back while its answer is on the way');
   gate();
   await late;
-  assert.deepEqual(back.slice(1), [[A, 'late', []], [A, '', ['shot.png']]], 'its text back on the event, its file once its 202 came');
-  b.push(ev(33, A, 'user', { text: 'sent', held: ['h9'] }));
-  await b.polled(33);
+  assert.deepEqual(back.slice(1), [[A, 'late', ['shot.png']], [A, 'other', []]], 'its text and file together once its 202 came, then the other');
+  b.push(ev(34, A, 'user', { text: 'sent', held: ['h9'] }));
+  await b.polled(34);
   assert.equal(back.length, 3, 'nothing more');
 });
 

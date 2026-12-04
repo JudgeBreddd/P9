@@ -87,6 +87,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
   // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
   const carry = new Map(), taken = new Map();
+  // A message handed back while a send with files still waits for its answer may be that send: its text waits (parked:
+  // held ID -> chat and text) so text and files go back in one piece, never text alone to be sent again without them.
+  // filing: chat -> sends with files not yet answered. Unclaimed once they all answered, the text goes back alone.
+  const parked = new Map(), filing = new Map();
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
@@ -121,7 +125,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     try { applyEvent(s, ev, null, on); } catch {}
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
-    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) { const h = ev.data.id; carry.has(h) || taken.set(h, 1); back(ev.conversation, ev.data.text ?? '', carry.get(h) ?? []); }
+    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
+      const h = ev.data.id, text = ev.data.text ?? '';
+      if (carry.has(h)) back(ev.conversation, text, carry.get(h));
+      else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text); }
+    }
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
@@ -222,17 +230,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     s.earlierError = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
+    if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       const body = async () => ({ id, text, ...(when && { when }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
       const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
-      if (r.status === 202 && files.length && r.body?.held) { const h = r.body.held, was = taken.get(h); taken.delete(h); if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, files); }
+      if (r.status === 202 && files.length && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); parked.delete(h); if (was && !stopped) back(id, p?.text ?? '', files); else if (was === undefined) carry.set(h, files); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
+      if (files.length && !filing.set(id, filing.get(id) - 1).get(id)) for (const [h, p] of parked) if (p.chat === id) { parked.delete(h); if (!stopped) back(id, p.text); }
       if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files); }
       if (!stopped) emit();
       return why;
