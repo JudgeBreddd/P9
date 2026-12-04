@@ -43,7 +43,9 @@ const dist = path.join(root, 'apps/web/dist');
 // TAIL_MAX (+581 on 475600, measured on this branch merged with main).
 // 474405: the icon table shares one stroke frame, paying for the spent dollars on the usage rows; locked to the measured
 // size on this branch merged with main.
-const BUDGET = 474405;
+// 474335: the goal line opens in place while it has focus (CSS, tabindex only), paid for by the Drafts button using the
+// shared ghost-button attributes (-70 on 474405; measured on this branch).
+const BUDGET = 474335;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

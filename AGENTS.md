@@ -156,6 +156,7 @@ The one place for these rules. Workflow and script comments say only what their 
 - **Dependency bot PRs.** Patch and minor updates (not the agent engines, not Node) open in the bot's night window and
   merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
-- **Nightly.** Twice a day, at 04:00 and 15:00 US Central, started by the `schedule` in
-  `.github/workflows/nightly.yaml`, and by hand from main. It cuts main's head only when that commit's Tests push run
+- **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time; the `schedule` in
+  `.github/workflows/nightly.yaml` is the backstop (GitHub's schedule can run late or not at all), and it can be run by
+  hand from main. It cuts main's head only when that commit's Tests push run
   is green and it is ahead of the last published nightly. Deploying stays by hand.
