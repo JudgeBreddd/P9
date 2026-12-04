@@ -367,10 +367,12 @@ jobs:
   # passes when quick passed and each heavy job passed, or was skipped because quick said the change does not need it or
   # the PR is a draft (the quarantine shard cannot fail it). A run by hand skips quick on purpose, so there the job only
   # says so and passes, under another name: a dispatched run on a PR's head never adds a `tests` result to that commit.
+  # O343 (audit note): a draft's run passes on quick alone, so it too reports under another name; otherwise its green
+  # `tests` sits on the head for the seconds before marking it ready starts the full run, and a merge then needs only quick.
   # #577 r1: this file comes from the PR itself, so the gate is only as good as its review; the ruleset also requires
   # `review` (R5), the reviewer's pass on that exact head, which a change to this job needs like any other.
   tests:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'tests (by hand)' || 'tests' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && 'tests (by hand)' || github.event.pull_request.draft && 'tests (draft)' || 'tests' }}
     needs: [quick, linux, windows]
     if: ${{ always() }}
     runs-on: ubuntu-latest

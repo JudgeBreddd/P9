@@ -39,10 +39,14 @@ test('each required check from Actions is a job that reports on every pull reque
   // #577 r1 #2: test.yaml comes from the PR, so the reviewer's pass on the exact head (R5's commit status) is required too.
   assert.ok(rule('required_status_checks').parameters.required_status_checks.some((c) => c.context === 'review' && !c.integration_id));
   assert.equal(field('tests', 'if'), '${{ always() }}', 'tests runs even when the jobs it waits for fail or skip');
-  const name = field('tests', 'name').replace(/^\$\{\{(.*)\}\}$/, '$1').replace(/==/g, '===');
-  const named = (event) => new Function('github', `return (${name});`)({ event_name: event });
+  const name = field('tests', 'name').replace(/^\$\{\{(.*)\}\}$/, '$1').replace(/==/g, '===').replace(/\.pull_request\./g, '.pull_request?.'); // GitHub reads a missing object's field as null
+  const named = (event, draft) => new Function('github', `return (${name});`)({ event_name: event, event: { pull_request: event === 'pull_request' ? { draft } : null } });
   assert.equal(named('pull_request'), 'tests');
   assert.notEqual(named('workflow_dispatch'), 'tests', 'a run by hand never reports as tests');
+  // O343: a draft passes on quick alone, so its run never reports as tests either; a ready PR and a push to main do.
+  assert.notEqual(named('pull_request', true), 'tests', 'a draft never reports as tests');
+  assert.equal(named('pull_request', false), 'tests');
+  assert.equal(named('push'), 'tests');
   // It waits for every job a pull request runs; the rest run by hand only.
   // #577 r1 #3 (O293): except the quarantine job, which never blocks, so tests does not wait for it.
   assert.equal(field('quarantine', 'continue-on-error'), 'true');
