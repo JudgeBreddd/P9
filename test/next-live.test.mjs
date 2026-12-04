@@ -53,7 +53,8 @@ function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST
     }
     if (action === 'events') {
       if (!queued.length) await new Promise(res => waiting.push(res));
-      const events = queued; queued = [];
+      // Only what is after the asked cursor, as the daemon answers: a test cannot hand the store events it already has.
+      const events = queued.filter(e => e.cursor > body.after); queued = [];
       return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
     }
     return (act && await act(action, body)) || { status: 404, body: { error: 'not-found' } };
@@ -105,6 +106,77 @@ test('live store: live events apply to the open chat, new chats come in, a delet
   s = await until(store, s => !s.chats.some(c => c.id === B));
   assert.ok(store.selectChat('new-chat'));
   assert.equal(store.getState().chats.find(c => c.id === 'new-chat').loading, false, 'a chat made here has no history to load');
+});
+
+// MIGRATION-PLAN Part 2 PR 2b (review #698 r1 #7): a chat moved in from another P9 comes as its whole old history, its
+// 'created' naming the other computer's project, then 'moved-in'. It shows as the destination's row: stopped, in no project.
+// Review #714 r1: the move arrives after startup; the imported history's project and archive end at moved-in.
+test('live store: a chat moved in is stopped and in no project here, before and after its transcript is read', async (t) => {
+  const M = '44444444-4444-4444-8444-444444444444', history = [...HISTORY];
+  const b = bridge({ history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  // A move is refused while a turn runs (move.mjs turn-running), so a moved history ends with its turn closed.
+  const old = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'project', { project: 'p1' }), ev(11, M, 'archived', { archived: true }),
+    ev(12, M, 'user', { text: 'carry this over' }), chunk(13, M, 'On it.'), ev(14, M, 'turn-end', { stopReason: 'end_turn' }), ev(15, M, 'moved-in', { from: 'laptop', to: '/w' })];
+  history.push(...old);
+  const lists = b.calls.filter(([a]) => a === 'list').length;
+  b.push(...old);
+  await b.polled(15);
+  const row = () => store.getState().chats.find(c => c.id === M);
+  assert.deepEqual([row().state, row().projectId, row().projectName, row().archived], ['stopped', null, 'No project', false]);
+  assert.ok(store.selectChat(M));
+  await until(store, s => s.chats.find(c => c.id === M).messages.some(m => m.text === 'carry this over'));
+  assert.deepEqual([row().state, row().projectId, row().archived], ['stopped', null, false], 'its replayed history ends at the move');
+  assert.ok(row().messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice, from the history read');
+  assert.ok(b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its history was read, not taken from the live events');
+  assert.equal(b.calls.filter(([a]) => a === 'list').length, lists, 'no list read: nothing to fail or come back late');
+  // After the boundary this computer's events apply as any chat's.
+  history.push(ev(16, M, 'project', { project: 'p1' })); b.push(ev(16, M, 'project', { project: 'p1' }));
+  await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');
+});
+
+// Review #714 r2 #5: the chat is open before the poll that holds moved-in; the read goes through the boundary.
+test('live store: a moved chat open before its moved-in poll reads through the boundary and keeps that poll\'s later events', async (t) => {
+  const M = '55555555-5555-4555-8555-555555555555', history = [...HISTORY];
+  const b = bridge({ history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  const first = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'first part' }), chunk(11, M, 'Ok.'), ev(12, M, 'turn-end', { stopReason: 'end_turn' })];
+  history.push(...first); b.push(...first);
+  await b.polled(12);
+  assert.ok(store.selectChat(M));
+  const second = [ev(13, M, 'project', { project: 'p1' }), ev(14, M, 'user', { text: 'second part' }), chunk(15, M, 'Done.'), ev(16, M, 'turn-end', { stopReason: 'end_turn' }),
+    ev(17, M, 'moved-in', { from: 'laptop', to: '/w' }), ev(18, M, 'archived', { archived: true })];
+  history.push(...second); b.push(...second);
+  await until(store, s => { const c = s.chats.find(c => c.id === M); return c.messages.some(m => m.text === 'second part') && c.archived; });
+  const row = store.getState().chats.find(c => c.id === M);
+  assert.equal(row.projectId, null, 'the imported project ended at moved-in');
+  assert.ok(row.messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice is in the read');
+  assert.equal(row.state, 'stopped');
+});
+
+// Review #714 redesign r1 #1: the move lands while the moved chat's read is still out; it opens on one page, not all of it.
+test('live store: a move that lands while its chat is being read opens on one page with Show earlier', async (t) => {
+  const M = '66666666-6666-4666-8666-666666666666', history = [...HISTORY];
+  let release = () => {}; const slow = new Promise(r => { release = r; });
+  const list = [...LIST, { id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0, state: 'stopped' }];
+  const b = bridge({ history, list, slowHistory: slow }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); release(); });
+  await b.polled(8);
+  assert.ok(store.selectChat(M));
+  await waitFor(() => b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its first read');
+  const old = Array.from({ length: 250 }, (_, i) => ev(9 + i, M, 'user', { text: 'u' + (9 + i) }));
+  old.push(ev(259, M, 'moved-in', { from: 'laptop', to: '/w' }), ev(260, M, 'user', { text: 'after the move' }));
+  history.push(...old); b.push(...old);
+  await b.polled(260);
+  release();
+  const m = () => store.getState().chats.find(c => c.id === M);
+  await until(store, () => m().messages.some(x => x.text === 'after the move'));
+  assert.ok(!m().messages.some(x => x.text === 'u9'), 'the oldest imported message is left for Show earlier');
+  assert.equal(m().more, true);
+  assert.ok(m().messages.some(x => /Moved here from another computer/.test(x.divider)));
+  assert.equal(m().messages.filter(x => x.text === 'after the move').length, 1, 'the event after the move once');
 });
 
 test('live store: an event that lands while a chat loads applies once, on top of its history', async (t) => {

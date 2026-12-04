@@ -114,15 +114,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     try { applyEvent(s, ev, null, on); } catch {}
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
+    // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
+    // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
+    // rest of this poll's events go to the read's buffer), not kept from the live events.
+    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active) load(s, ev.cursor); }
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
   // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
   // events after it update them). more: the daemon left older events out (tailed). A failed read keeps trying and says why.
-  const load = async s => {
+  const load = async (s, until = cursor, buf = []) => {
     if (!s || s.reading || s.loaded) return;
-    s.reading = true; s.buf = [];
-    const until = cursor;
+    s.reading = true; s.buf = buf;
     let r;
     for (;;) {
       r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
@@ -133,6 +136,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       await pause(2000);
       if (chats.get(s.id) !== s || stopped) return;
     }
+    // A move that landed during this read brought its whole history through the buffer, past the page: read again through
+    // moved-in, keeping only what came after it.
+    const mv = s.buf.findLast(e => e.type === 'moved-in');
+    if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
     const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, {}); } catch {}
