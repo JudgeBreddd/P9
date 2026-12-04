@@ -240,9 +240,9 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # C1 (O286): runs test/quarantine.json's tests and shell-bundle's warm-usable timing (P9_TIMED), prints pass or fail for
-  # each, and never blocks. #577 r1 #3 (O293): its own job, not a leg of linux, so `tests` (which needs linux) never waits
-  # for it; the linux job's env and steps (YAML anchors), with a one-entry matrix so matrix.shard reads quarantine.
+  # Runs test/quarantine.json's tests and shell-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
+  # never blocks. Its own job, not a leg of linux, so `tests` (which needs linux) never waits for it; the linux job's env
+  # and steps (YAML anchors), with a one-entry matrix so matrix.shard reads quarantine.
   quarantine:
     name: linux (${{ matrix.shard }})
     needs: quick
