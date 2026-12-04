@@ -1,11 +1,5 @@
 [
   {
-    "file": "test/remote.test.mjs",
-    "name": "Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
     "file": "test/remote-switcher.test.mjs",
     "name": "O248 the switcher opens at once on a remote over a slow link",
     "row": "O339",

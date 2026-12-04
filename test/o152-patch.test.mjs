@@ -81,3 +81,20 @@ test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the
   }, ['<div data-key="plan">Plan</div>' + row, row]);
   assert.deepEqual(kept, [true, 1, true], 'the × keeps focus and stays the same node');
 });
+
+// The macro card loads after the chat's first draw and is drawn first in the pane. Without a key, morph paired the pane's
+// children by position, so the chat's .hist node was patched into the header row (a reader's scroll and a test's read of the
+// chat landed on the header). The card's own opening tag is read from the shipped source.
+test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s node', { timeout: 30000 }, async (t) => {
+  const card = /<aside class="pcard"[^>]*>/.exec(await readFile(path.join(root, 'apps/web/src/macro-card.mjs'), 'utf8'))[0].replace(/\$\{[^}]*\}/g, 'x');
+  const page = await open(t);
+  const chat = '<div class="ptool">Long chat</div><div class="hist">answer 300.</div>';
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    window.setHTML(box, before);
+    const was = box.querySelector('.hist');
+    window.setHTML(box, after);
+    return [box.querySelector('.hist') === was, was.className, was.textContent];
+  }, [chat, card + 'Macros</aside>' + chat]);
+  assert.deepEqual(kept, [true, 'hist', 'answer 300.'], 'the chat stays the same node under the card');
+});
