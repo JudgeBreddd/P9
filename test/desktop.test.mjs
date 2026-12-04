@@ -13,6 +13,7 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-desktop-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const application = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 15000 });
+  const proc = application.process();
   try {
     const page = await application.firstWindow({ timeout: 15000 });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -258,7 +259,14 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     // The popup was refused: the only pages are the shell, (since Phase 8) the Dev Focus view and the cards overlay.
     assert.deepEqual(application.windows().map(page => page.url()).filter(url => !url.startsWith('p9://dev/') && !url.startsWith('p9://cards/')), ['p9://app/']);
     if (process.env.P9_SCREENSHOTS) await writeFile(path.join(process.env.P9_SCREENSHOTS, 'navigation-check.json'), JSON.stringify(navigation, null, 2));
-  } finally { await application.close(); await rm(profile, { recursive: true, force: true }); }
+  } finally {
+    // O345: close has no limit of its own; raced as openFirst does, so a hung close cannot hide the real failure
+    // behind the test's timeout, and a close() rejection in a finally cannot replace it (the bug this bounds).
+    // The kill keeps a stuck app from writing into the profile while rm removes it.
+    await Promise.race([application.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 15000))]);
+    proc.kill();
+    await rm(profile, { recursive: true, force: true });
+  }
 });
 
 // The floating terminal has its own test so its flaky corner resize can sit in test/quarantine.json without taking
@@ -268,6 +276,7 @@ test('Floating terminal: dragging the title bar moves it with the cursor and sel
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   t.after(() => rm(profile, { recursive: true, force: true })); // runs even when launch or close throws
   const application = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 15000 });
+  const proc = application.process();
   try {
     const page = await application.firstWindow({ timeout: 15000 });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -344,7 +353,12 @@ test('Floating terminal: dragging the title bar moves it with the cursor and sel
     if (!wasFloat) await page.click('#dFloat'); await page.keyboard.press('Control+Backquote');
     console.log('PASS floating terminal: drag follows the cursor with no selection, corner resize');
     assert.deepEqual(errors, []);
-  } finally { await application.close(); }
+  } finally {
+    // O345: raced as openFirst bounds its close, so a hung close cannot hide the real failure behind the test's
+    // timeout; a close() rejection in a finally cannot replace it. The profile has its own t.after above.
+    await Promise.race([application.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 15000))]);
+    proc.kill();
+  }
 });
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -360,7 +374,9 @@ const openFirst = async (t, instance) => {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  // O345: inside the daemon's own stop hook (helpers.mjs startDaemon), not a t.after of ours: hooks run in registration
+  // order, so our own hook would close the app only after the daemon had already been killed.
+  instance.beforeStop(async () => { await Promise.race([app.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.locator('#rChat').waitFor();
   const shot = async (name, locator = page) => { await page.waitForTimeout(500); const png = await locator.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };

@@ -12,5 +12,8 @@ import path from 'node:path';
 if (process.env.NODE_TEST_CONTEXT && !process.env.P9_FILE_TMP) {
   const dir = mkdtempSync(path.join(path.dirname(os.tmpdir()), 'p9-file-'));
   Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir, P9_FILE_TMP: dir });
-  process.on('exit', () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  // O345: a child still writing into the folder can fail this rmSync (ENOTEMPTY past maxRetries); an uncaught throw
+  // in an exit handler fails an all-green file with exit 1. Leave the folder (the dev space's /tmp ends with its
+  // container) and keep the tests' exit code.
+  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} });
 }

@@ -20,6 +20,9 @@ const [command, ...rest] = process.argv.slice(2);
 const pre = (name) => ['--import', pathToFileURL(path.join(import.meta.dirname, name)).href];
 const args = command === 'node' && rest.includes('--test') ? [...pre('tmp-per-file.mjs'), ...pre('launch-diag.mjs'), ...rest] : rest;
 const result = spawnSync(command, args, { stdio: 'inherit', env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, P9_FIRST_RUN: process.env.P9_FIRST_RUN ?? 'off' } });
-rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+// O345: a grandchild still writing into the folder can fail this rmSync (ENOTEMPTY past maxRetries); uncaught it
+// dropped the child's exit code for exit 1 on an all-green run. Leave the folder (the dev space's /tmp ends with its
+// container) and report the child's code.
+try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
 if (result.status === null) console.error(`with-tmp: ${command} ended by ${result.signal ?? result.error?.message}, no exit code`);
 process.exit(result.status ?? 1);
