@@ -436,6 +436,8 @@ details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overf
 .plan{border:1px solid color-mix(in oklch,var(--glow2) 30%,var(--border));border-radius:calc(var(--radius) - 2px);padding:10px 14px;font-size:13px;background:color-mix(in oklch,var(--glow2) 5%,transparent)}
 .plan .eyebrow{margin-bottom:6px}
 .plan summary{display:flex;gap:10px;align-items:baseline;cursor:pointer;list-style:none}.plan summary::-webkit-details-marker{display:none}
+/* The folded plan's disclosure cue: a chevron at the end of the line, pointing right when shut and down when open. */
+.plan summary::after{content:'';flex:none;align-self:center;margin-left:auto;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;color:var(--muted-foreground);transform:rotate(-45deg);transition:transform .15s}.plan[open] summary::after{transform:rotate(45deg)}
 .plan summary .eyebrow{margin:0;flex:none}.plan .now{display:flex;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.plan .now .i{width:14px;text-align:center;flex:none;color:var(--primary)}
 .plan[open] .now{display:none}.plan[open] summary{margin-bottom:6px}.plan > .open-plan{float:right;margin:0}
 .plan li{list-style:none;display:flex;gap:8px;align-items:baseline;padding:2px 0}
