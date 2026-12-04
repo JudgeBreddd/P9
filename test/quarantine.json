@@ -184,5 +184,11 @@
     "name": "Delegate window: workers indented under their chat and folded past three; a worker's approval and question answered from the parent chat; Settings > Delegation saves",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/next-chat-layout.test.mjs",
+    "name": "review #683 r2b #10: cards reopened in the drawer stay open after widening",
+    "row": "O339",
+    "since": "2026-12-03"
   }
 ]
