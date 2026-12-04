@@ -5,6 +5,8 @@
     "One rule for every package Renovate offers: a version under 3 days old is held back. No branch and no PR is made for it; it is listed by name under 'Pending Status Checks' on the Dependency Dashboard issue until it is old enough.",
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
+    "Renovate rebases a PR only when it has a merge conflict (rebaseWhen conflicted, 2026-12-03). With automerge on, its default rebased every PR each time main moved, so each run restarted CI and an automerge PR could wait for main to sit still. main does not require up-to-date branches, so a PR green on an older main merges as it is.",
+    "At most one new Renovate PR an hour (prHourlyLimit 1, 2026-12-03): each PR runs the full suite, and with three bot PRs and the day's own PRs open at once, Tests jobs waited 15 to 23 minutes for a runner.",
     "Not covered: the age of packages pulled in underneath (the lockfile's transitive entries); Renovate does not pass the wait to pnpm. Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
   ],
   "extends": ["config:recommended"],
@@ -13,6 +15,8 @@
   "internalChecksFilter": "strict",
   "enabledManagers": ["npm", "github-actions"],
   "platformAutomerge": false,
+  "rebaseWhen": "conflicted",
+  "prHourlyLimit": 1,
   "packageRules": [
     {
       "description": "The agent engines (Claude and Codex adapters, the ACP SDK) come as one PR, checked at any time, and never merge themselves: an upgrade re-records test/fixtures/acp/ and updates contracts.md.",
