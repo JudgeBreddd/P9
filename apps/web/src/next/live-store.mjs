@@ -123,9 +123,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
   // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
   // events after it update them). more: the daemon left older events out (tailed). A failed read keeps trying and says why.
-  const load = async (s, until = cursor) => {
+  const load = async (s, until = cursor, buf = []) => {
     if (!s || s.reading || s.loaded) return;
-    s.reading = true; s.buf = [];
+    s.reading = true; s.buf = buf;
     let r;
     for (;;) {
       r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
@@ -136,6 +136,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       await pause(2000);
       if (chats.get(s.id) !== s || stopped) return;
     }
+    // A move that landed during this read brought its whole history through the buffer, past the page: read again through
+    // moved-in, keeping only what came after it.
+    const mv = s.buf.findLast(e => e.type === 'moved-in');
+    if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
     const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, {}); } catch {}

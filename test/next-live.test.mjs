@@ -156,6 +156,29 @@ test('live store: a moved chat open before its moved-in poll reads through the b
   assert.equal(row.state, 'stopped');
 });
 
+// Review #714 redesign r1 #1: the move lands while the moved chat's read is still out; it opens on one page, not all of it.
+test('live store: a move that lands while its chat is being read opens on one page with Show earlier', async (t) => {
+  const M = '66666666-6666-4666-8666-666666666666', history = [...HISTORY];
+  let release = () => {}; const slow = new Promise(r => { release = r; });
+  const list = [...LIST, { id: M, provider: 'claude', title: 'Moved', folder: '/w', project: null, created: T0, used: T0, state: 'stopped' }];
+  const b = bridge({ history, list, slowHistory: slow }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); release(); });
+  await b.polled(8);
+  assert.ok(store.selectChat(M));
+  await waitFor(() => b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its first read');
+  const old = Array.from({ length: 250 }, (_, i) => ev(9 + i, M, 'user', { text: 'u' + (9 + i) }));
+  old.push(ev(259, M, 'moved-in', { from: 'laptop', to: '/w' }), ev(260, M, 'user', { text: 'after the move' }));
+  history.push(...old); b.push(...old);
+  await b.polled(260);
+  release();
+  const m = () => store.getState().chats.find(c => c.id === M);
+  await until(store, () => m().messages.some(x => x.text === 'after the move'));
+  assert.ok(!m().messages.some(x => x.text === 'u9'), 'the oldest imported message is left for Show earlier');
+  assert.equal(m().more, true);
+  assert.ok(m().messages.some(x => /Moved here from another computer/.test(x.divider)));
+  assert.equal(m().messages.filter(x => x.text === 'after the move').length, 1, 'the event after the move once');
+});
+
 test('live store: an event that lands while a chat loads applies once, on top of its history', async (t) => {
   let release; const slow = new Promise(r => { release = r; });
   const b = bridge({ slowHistory: slow }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
