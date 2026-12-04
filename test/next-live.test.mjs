@@ -369,6 +369,35 @@ test('live store: an approval is answered once, by the option clicked', async (t
 });
 
 // Review #707 r1.
+// Review #718 r1: a queued send's files wait with it by held ID, and come back with its text when the daemon hands it back
+// (a declined plan cancels the turn), whether the hand-back comes after the 202 or before it.
+test('live store: a held send\'s files come back with its text, after its 202 or before it', async (t) => {
+  let gate = null;
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
+    if (a !== 'prompt') return null;
+    if (body.text === 'late') await new Promise(r => { gate = r; });
+    return { status: 202, body: { held: body.text === 'late' ? 'h2' : 'h1' } };
+  } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text, files) => back.push([id, text, files.map(f => f.name)]));
+  t.after(() => { store.stop(); b.push(); });
+  const doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' }, pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' };
+  await store.sendMessage(A, 'first', 'user', { files: [doc] });
+  b.push(ev(30, A, 'held', { id: 'h1', text: 'first', when: 'queue' }), ev(31, A, 'unheld', { id: 'h1', text: 'first', why: 'cancelled' }));
+  await b.polled(31);
+  assert.deepEqual(back, [[A, 'first', ['notes.txt']]], 'text and file back once');
+  const late = store.sendMessage(A, 'late', 'user', { files: [pic] });
+  await waitFor(() => gate, 'the second send asked');
+  b.push(ev(32, A, 'unheld', { id: 'h2', text: 'late', why: 'cancelled' }));
+  await b.polled(32);
+  gate();
+  await late;
+  assert.deepEqual(back.slice(1), [[A, 'late', []], [A, '', ['shot.png']]], 'its text back on the event, its file once its 202 came');
+  b.push(ev(33, A, 'user', { text: 'sent', held: ['h9'] }));
+  await b.polled(33);
+  assert.equal(back.length, 3, 'nothing more');
+});
+
 test('live store: a held send is drawn as waiting, and what the daemon hands back (a Stop on the old screen) goes back in the box once', async (t) => {
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)] });
   const store = await opened(b), back = [];
@@ -482,6 +511,20 @@ test('live store: a sent picture is read once from the daemon\'s copy and drawn;
   await waitFor(() => b.calls.filter(([a]) => a === 'image').length === 2, 'the missing one asked');
   store.imageOf(A, gone); store.imageOf(A, h);
   assert.deepEqual(b.calls.filter(([a]) => a === 'image').map(([, x]) => [x.id, x.hash]), [[A, h], [A, gone]], 'each asked once, with its chat');
+});
+
+// Review #718 r1: a picture whose read failed (P9 briefly not reached) is asked again and drawn, with no other event.
+test('live store: a sent picture whose read failed is read again and drawn', async (t) => {
+  const h = 'd'.repeat(64);
+  // Twice: one read is one request and its own retry (liveCall), both failing, then P9 answers again.
+  let fails = 2;
+  const b = bridge({ act: (a) => a === 'image' && (fails-- > 0 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } }) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(store.imageOf(A, h), '');
+  await until(store, () => store.imageOf(A, h));
+  assert.equal(store.imageOf(A, h), 'data:image/png;base64,iVBO');
+  assert.equal(b.calls.filter(([a]) => a === 'image').length, 3, 'read once more after its wait');
 });
 
 test('toMessages: asks, attachments and ages', () => {
@@ -605,6 +648,42 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));
   await page.getByText('Not attached: Four files a message at most.').waitFor();
   assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt']);
+  // A big text paste that cannot attach (four files already) goes in as text where it was pasted; Ctrl+Shift+V keeps
+  // a big paste as text (the page leaves the paste to the browser).
+  const LONG = 'x'.repeat(6000);
+  const pasteText = (text, plainKey = false) => page.evaluate(({ text, plainKey }) => {
+    const ta = document.querySelector('[data-slot="chat-dock"] textarea'), dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    if (plainKey) ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', code: 'KeyV', ctrlKey: true, shiftKey: true, bubbles: true }));
+    return ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, { text, plainKey });
+  await box.fill('ab');
+  await box.evaluate(ta => ta.setSelectionRange(1, 1));
+  assert.equal(await pasteText(LONG), false, 'a big paste is taken to attach');
+  await boxHas('a' + LONG + 'b');
+  assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt'], 'the four files stay');
+  assert.equal(await pasteText(LONG, true), true, 'Ctrl+Shift+V leaves it to paste as text');
+  for (const n of ['keep.txt', 'a.txt', 'b.txt', 'c.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  // A send while a file still reads is refused with the old screen's words, so the text never leaves without it.
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL, held = new Promise(r => { window.__release = r; });
+    FileReader.prototype.readAsDataURL = function (blob) { held.then(() => read.call(this, blob)); };
+  });
+  await box.fill('see the log');
+  await put('paste', [{ name: 'slow.txt', type: 'text/plain', text: 'slow' }]);
+  const before = await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length);
+  await box.press('Enter');
+  await page.getByText('Still attaching a file. Send again in a moment.').waitFor();
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length), before, 'nothing sent while it reads');
+  assert.equal(await box.inputValue(), 'see the log', 'the text stays in the box');
+  await page.evaluate(() => window.__release());
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await box.press('Enter');
+  // Sends go one at a time and this page's prompts wait to be refused: let the older ones go until this one is asked.
+  await page.waitForFunction(() => { (window.__holds || []).splice(0).forEach(r => r()); return window.__calls.some(c => c[0] === 'prompt' && c[1].text === 'see the log'); }, null, { polling: 50 });
+  const withFile = await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt' && c[1].text === 'see the log')[1]);
+  assert.equal(withFile.text, 'see the log');
+  assert.deepEqual(withFile.files.map(f => [f.name, atob(f.data)]), [['slow.txt', 'slow']], 'the text and the file go together');
   assert.deepEqual(errors, []);
 });
 
@@ -661,6 +740,17 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await box.press('Enter');
   await page.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 30000 });
   await page.getByText('permission:allow', { exact: true }).waitFor({ timeout: 30000 });
+  // A pasted picture goes to the real agent through the desktop bridge and is drawn back from the daemon's copy (PR 3b).
+  await box.fill('with a picture');
+  await page.evaluate(png => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'dot.png', { type: 'image/png' }));
+    document.querySelector('[data-slot="chat-dock"] textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+  await page.locator('[data-slot="attach-chip"]').first().waitFor();
+  await box.press('Enter');
+  await page.getByText(/^echo:with a picture\[image image\/png \d+\]$/).waitFor({ timeout: 30000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('img[alt="Sent picture"]')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 30000 });
   assert.equal(await page.evaluate(() => window.p9.chat('create', { provider: 'claude' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();

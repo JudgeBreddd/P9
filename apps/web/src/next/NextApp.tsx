@@ -281,24 +281,35 @@ export default function NextApp() {
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
   // Paperclip, paste and drop on a live chat: each file read and checked as the old screen does (attach.mjs), against the
   // box as it is when that file is read; a refused one says why and the rest still attach.
-  const addFiles = async (picked: File[]) => {
-    if (!isLive || !activeChat || !picked.length) return
-    const id = activeChat.id, say: string[] = []
+  // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
+  // while one reads, so no message leaves without the file just picked. true: every file attached.
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  const addFiles = (picked: File[]): Promise<boolean> => {
+    if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
+    const id = activeChat.id, adding = addingRef.current
+    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
+    adding.set(id, run)
+    run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
+    return run
+  }
+  const attachNow = async (id: string, picked: File[]) => {
+    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there.
+    const say = (words: string | null) => { if (activeIdRef.current === id) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
-    if (!m) return setAttachSay("Could not load attaching; nothing was attached. Try again.")
-    const now = () => draftsRef.current[id]?.files ?? []
+    if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
+    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = []
     for (const file of picked) {
       const full = m.attachFull(file, now())
-      if (full) { say.push(full + "."); continue }
+      if (full) { why.push(full + "."); continue }
       try {
         const got = (await m.readAttachment(file, now())) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
         if (late) throw new Error(late)
         draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
-      } catch (e) { say.push(`${file.name}: ${(e as Error)?.message || e}.`) }
+      } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
-    // Read after the user went to another chat: its chips are there, its words are not said on this one.
-    if (activeIdRef.current === id) setAttachSay(say.length ? `Not attached: ${say.join(" ")}` : null)
+    say(why.length ? `Not attached: ${why.join(" ")}` : null)
+    return !why.length
   }
   // The paperclip: the system's own file picker (no input in the page; next-drift keeps raw controls out).
   const pickFiles = () => {
@@ -307,14 +318,27 @@ export default function NextApp() {
     el.click()
   }
   // A paste of pictures or files, or a very long text, attaches it (helpers.mjs pastedFiles: over its size a paste is
-  // pasted.txt); a paste over selected text stays text. ponytail: the old screen's Ctrl+Shift+V plain paste is not here.
+  // pasted.txt); a paste over selected text, or with Ctrl+Shift+V, stays text. A big paste that cannot attach (four files
+  // already, or too big) goes into the box as text where it was pasted, or after what was typed since: never lost.
+  const plainPaste = React.useRef(false)
+  const onDockKey = (e: React.KeyboardEvent) => {
+    plainPaste.current = e.type === "keydown" && !e.nativeEvent.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === "KeyV"
+  }
   const onPasteFiles = (e: React.ClipboardEvent) => {
-    const ta = e.target as HTMLTextAreaElement
-    if (!isLive || ta.tagName !== "TEXTAREA") return
-    const got = pastedFiles(e.clipboardData, ta.selectionStart !== ta.selectionEnd) as File[]
+    const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
+    plainPaste.current = false
+    if (!isLive || !activeChat || ta.tagName !== "TEXTAREA") return
+    const got = pastedFiles(e.clipboardData, plain || ta.selectionStart !== ta.selectionEnd) as File[]
     if (!got.length) return
     e.preventDefault()
-    void addFiles(got)
+    const id = activeChat.id, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
+    void addFiles(got).then((ok) => {
+      if (ok || !text) return
+      setDrafts((all) => {
+        const d = all[id] ?? { text: "", chips: [] }, now = d.text
+        return { ...all, [id]: { ...d, text: now === was ? was.slice(0, at) + text + was.slice(at) : now + (now ? "\n" : "") + text } }
+      })
+    })
   }
   const onDropFiles = (e: React.DragEvent) => {
     if (!isLive || !e.dataTransfer?.files?.length) return
@@ -443,6 +467,7 @@ export default function NextApp() {
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if ((!trimmed && !(isLive && files.length)) || !activeChat) return
+    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still attaching a file. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }) })
     if (!sent) return
@@ -934,6 +959,9 @@ export default function NextApp() {
           <div
             data-slot="chat-dock"
             onPaste={onPasteFiles}
+            onKeyDown={onDockKey}
+            onKeyUp={onDockKey}
+            onBlur={() => { plainPaste.current = false }}
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
           >
             <div
