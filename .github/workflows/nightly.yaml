@@ -58,7 +58,8 @@ jobs:
             sleep 60
           done
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
-          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$(git ls-remote --tags origin)" "$releases" | tee out.txt
+          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$(git ls-remote --tags origin)" "$releases" > out.txt
+          cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           if grep -q '^go=false' out.txt; then echo "::notice::No nightly: $(sed -n 's/^stop=//p' out.txt)"; fi
           echo "last=$(sed -n 's/^last=//p' out.txt)" >> "$GITHUB_ENV"
