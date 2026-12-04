@@ -97,7 +97,7 @@ test('drift check 4: an inline type import still loads, a bundled .astro script 
     await put('apps/web/src/components/ui/inline.tsx', 'export type U = string;\n');
     await put('apps/web/src/components/boot.tsx', 'export const Z = () => <dialog />;\n');
     await put('apps/web/src/components/inl.tsx', 'export const Y = () => <select />;\n');
-    await put('apps/web/src/pages/next.astro', ['---', '---', '<body></body>', '<script>', "import '../components/boot';", "createElement('button');", '</script>', "<script is:inline>import '../components/inl';</script>", ''].join('\n'));
+    await put('apps/web/src/pages/next.astro', ['---', '---', '<body></body>', '<script>', "import '../components/boot';", "createElement('button');", '</script>', "<script is:inline>import '../components/inl';</script>", "<!-- <script>import '../components/inl';</script> -->", '<script type="application/json">{}</script>', ''].join('\n'));
     await put('apps/web/src/next/Small.tsx', [
       "import { type U } from '@/components/ui/inline';",
       "const p = { role: 'menu' }; export const S = () => <div {...p} />;",

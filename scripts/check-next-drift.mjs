@@ -14,10 +14,11 @@ const OVERLAY_ROLES = new Set(['menu', 'menuitem', 'listbox', 'tooltip', 'dialog
 // spread object reads as it runs; text that only looks like markup (a string, a comment) is not markup.
 function scan(file, source) {
   if (file.endsWith('.astro')) {
-    // A bundled <script> (not is:inline) is a module the page loads: read it as TS on its own lines.
-    const out = scan(file + '.tsx', astro(source));
-    for (const m of source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-      if (/\bis:inline\b|\bsrc\s*=/.test(m[1])) continue;
+    // A bundled <script> is a module the page loads: read it as TS on its own lines. Astro bundles one with no
+    // attributes (or only type="module"); any other attribute leaves it inline. One inside an HTML comment is not code.
+    const out = scan(file + '.tsx', astro(source)), live = source.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+    for (const m of live.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+      if (m[1].trim() && !/^type\s*=\s*["']module["']$/i.test(m[1].trim())) continue;
       const at = m.index + m[0].indexOf('>') + 1, s2 = scan(file + '.ts', source.slice(0, at).replace(/[^\n]/g, '') + m[2]);
       out.findings.push(...s2.findings); out.imports.push(...s2.imports);
     }
