@@ -107,6 +107,7 @@ type ChatThread = {
   pages?: number
   sending?: boolean
   sendError?: string | null
+  pickNote?: string | null
 }
 
 function readSavedSidebarWidth(): number {
@@ -978,10 +979,10 @@ export default function NextApp() {
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, a pick no longer offered, or Sending…. */}
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.pickNote || activeChat?.sending) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
+                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.sending ? "Sending…" : activeChat?.pickNote)}
                 </div>
               )}
               {activeChat?.goal && (

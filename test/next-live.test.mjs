@@ -816,6 +816,42 @@ test('live store: an agent\'s list is drawn as it comes while another still load
   assert.equal(store.getState().modelMenu.note, '', 'and both ended with the send');
 });
 
+test('live store: a pick the menu offers outlives an older history report, a dropped one stays dropped when a list offers it again, and a refused send keeps its notice', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const A = 'chat-n9', B = 'chat-n9b';
+  const list = [{ id: A, provider: 'ninth', title: 'Ninth chat', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: B, provider: 'ninth', title: 'Ninth other', folder: '/w', created: T0, used: T0 + 8000, state: 'idle' }];
+  // The chat's own report (older) offers na only; Ninth's newer list offers nb too, then drops it, then offers it again.
+  // Tenth's keeps loading, so the reads go on.
+  let stage = 0, reads = 0, refuse = true;
+  const lists = () => (++reads, { ninth: { state: stage ? 'ok' : 'loading', at: 9.7e12 + stage, model: { current: 'na', options: stage === 1 ? o('na') : o('na', 'nb') }, pickers: [] },
+    tenth: { state: 'loading', at: 9.7e12 + reads, model: { current: 'z', options: o('z') }, pickers: [] } });
+  let release; const slow = new Promise(r => { release = r; });
+  const history = [ev(1, A, 'config', { model: { current: 'na', options: o('na') }, pickers: [] })];
+  const b = bridge({ list, lists, history, slowHistory: slow, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'ninth', name: 'Ninth' }, { id: 'tenth', name: 'Tenth' }] } }
+    : a === 'prompt' && (refuse ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} }) });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); release(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.models.length === 2 && s.agents[0]?.name === 'Ninth');
+  store.setModelConfig({ modelId: 'nb' });
+  release();
+  let s = await until(store, s => s.chats.find(c => c.id === A).loading === false);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['nb', "Reading Ninth's models… Nb pending: it applies with your next message."], 'the older report does not end a pick the menu offers');
+  stage = 1;
+  const lost = 'No longer offered: nb. Your next message goes without it; pick again.';
+  s = await until(store, s => s.models.length === 1);
+  assert.deepEqual([s.modelMenu.note, s.chats.find(c => c.id === A).pickNote], [lost, lost], 'said in the menu and above the box');
+  stage = 2;
+  s = await until(store, s => s.models.length === 2);
+  assert.deepEqual([s.modelConfig.modelId, s.modelMenu.note], ['na', lost], 'offered again, it is not picked again unasked');
+  assert.equal(await store.sendMessage(A, 'Go'), 'Not sent: the agent is busy; it is back in the box.');
+  assert.equal(sends(b).at(-1).model, undefined);
+  assert.equal(store.getState().chats.find(c => c.id === A).pickNote, lost, 'a refused send keeps the notice');
+  refuse = false;
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.deepEqual([sends(b).at(-1).model, store.getState().modelMenu.note, store.getState().chats.find(c => c.id === A).pickNote], [undefined, '', null], 'a taken send ends it');
+});
+
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
