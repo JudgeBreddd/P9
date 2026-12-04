@@ -71,8 +71,19 @@ test('live plan: three plan updates are kept in order; the desktop strip and the
     if (n > 1) assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheetBody .pinned').scrollTop, document.activeElement?.mark]), [20, '1'], 'the update kept the sheet\'s scroll and focus at step ' + n);
     if (n === 1) {
       assert.equal(await strip.locator('.plan li').first().isVisible(), false, 'the list starts folded');
+      // #629 r1 (a): the folded plan shows a chevron that turns when open; Enter on the focused line shuts and opens it.
+      const turn = () => strip.locator('.plan summary').evaluate((el) => getComputedStyle(el, '::after').transform);
+      const shut = await turn();
+      assert.notEqual(shut, 'none', 'the folded plan has a chevron');
       await strip.locator('.plan summary').click();
       await until(async () => strip.locator('.plan li').first().isVisible(), 'the list opens on a click');
+      await until(async () => await turn() !== shut, 'the chevron turns when the plan opens');
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT plan-chevron-open ' + (await strip.screenshot({ type: 'png' })).toString('base64'));
+      await strip.locator('.plan summary').press('Enter');
+      await until(async () => !(await strip.locator('.plan li').first().isVisible()) && await turn() === shut, 'Enter shuts the plan and the chevron turns back');
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT plan-chevron-shut ' + (await strip.screenshot({ type: 'png' })).toString('base64'));
+      await strip.locator('.plan summary').press('Enter');
+      await until(async () => strip.locator('.plan li').first().isVisible(), 'Enter opens the plan again');
     } else assert.equal(await strip.locator('details.plan').evaluate((d) => d.open), true, 'the opened plan stays open after update ' + n);
   }
 
