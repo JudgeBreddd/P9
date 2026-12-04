@@ -123,29 +123,39 @@ A comment says **what** a function or block is and **why** it is needed. Nothing
 
 The one place for these rules. Workflow and script comments say only what their own step does.
 
-- **Draft until the review passes.** A branch push alone runs nothing; its PR does. A draft PR runs only `quick`. Mark
-  it ready once per review round, after the review passes, as its own step after the push: ready runs the full jobs.
-  `quick` decides whether the change needs them, and a job it skips counts as passed. A head merges only on a full run
-  whose Linux shards ran, or whose `quick` said they were not needed.
-- **One automatic retry: the failover.** A failed test file runs once more in the same job, after the others, only its
-  tests that have not passed (`scripts/retry-once.mjs`). A pass then is green and writes
-  `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails twice fails the job.
+- **What runs when.** Pushes to `main` run Tests; a push to any other branch runs nothing by itself, its PR does. A
+  draft PR runs only `quick`. Marking it ready runs the full jobs: `quick` decides whether the change needs the Linux
+  shards and the Windows jobs (`heavy`), and a job it skips counts as passed. The `tests` job sums it all up.
+- **Draft until the review passes.** Mark the PR ready once per review round, after the review passes, as its own step
+  after the push.
+- **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
+  (the review passed on that head) and `tests` from the ready PR's run. A draft's run reports `tests (draft)` and a
+  dispatch reports `tests (by hand)`; neither counts.
+- **One automatic retry: the failover.** When test files fail, the job runs them once more, after the others, only
+  their tests that have not passed (`scripts/retry-once.mjs`). It retries only a test's own failure in a file that
+  finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
+  is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
+  twice fails the job.
 - **No hand rerun as the fix.** A rerun of a whole run costs a full run and a review round, and hides the cause. When a
-  shard is red after the retry:
+  job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.
-  2. It covers code the PR did not touch: quarantine it in the PR with an entry in `test/quarantine.json` (`file`,
-     `name`, `row`, `since`) and an open row for its root cause, then push. The shards skip it; the `quarantine` shard
-     runs it and reports, never blocking. `test/quarantine.test.mjs` fails on an entry older than 14 days or without
-     an open row. Windows steps have no quarantine: open the row, name the test in the PR body, and merge only once it
-     is fixed or a maintainer accepts the red.
-  3. No test failed (a download, install or runner error): rerun the failed jobs once, then stop and report it.
+  2. It covers code the PR did not touch, on a Linux shard: quarantine it in the PR with an entry in
+     `test/quarantine.json` (`file`, `name`, `row`, `since`) and an open row for its root cause, then push. The
+     automatic shards skip it and the `quarantine` job runs it and reports, never blocking; a Tests dispatch that names
+     the file runs it in full. `test/quarantine.test.mjs` checks each entry's test exists, its row id is well formed and
+     it is at most 14 days old; that the row is still open is checked by hand, and whoever closes the row removes the
+     entry.
+  3. The same on a Windows job: Windows has no quarantine, so the red keeps `tests` red. Open the row and fix the test,
+     in the PR or first on `main`; the PR waits for it.
+  4. No test failed (a download, install or runner error): rerun the failed jobs once, then stop and report it.
 - **Flake count.** Maintainers count, per week, the share of main push runs whose first attempt was red, and each
   test's `P9_FLAKE` and failed lines. A test with three `P9_FLAKE` lines in 7 days gets a row.
-- **Main red.** Red on code the last merge changed: revert that merge first, then fix on a branch. Red on a test the
-  merge did not touch: quarantine it, as above. No other merge while main is red.
-- **Merging.** Squash only; the branch is deleted on merge. A PR merges when the review passed on its exact head and
-  that head's full run is green.
-- **Dependency bot PRs** merge themselves when green, on the schedule and limits in `.github/renovate.json`.
+- **Main red.** Red on code the last merge changed: revert that merge first, then fix on a branch. Red on a Linux test
+  the merge did not touch: quarantine it, as above. While main is red, the only merge is that revert, quarantine or
+  fix; maintainers' merge tooling stops every other one.
+- **Dependency bot PRs.** Patch and minor updates (not the agent engines, not Node) open in the bot's night window and
+  merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
+  The details are `.github/renovate.json`.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central, started by the `schedule` in
   `.github/workflows/nightly.yaml`, and by hand from main. It cuts main's head only when that commit's Tests push run
   is green and it is ahead of the last published nightly. Deploying stays by hand.

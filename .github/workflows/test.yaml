@@ -189,7 +189,7 @@ jobs:
           # log stopped at the first P9_SHOT line (a 69 KB picture), so its failing test and summary never showed there.
           systemctl --user is-system-running || true
           run() { xvfb-run -a node scripts/retry-once.mjs node scripts/with-tmp.mjs node --test --test-timeout=600000 --test-force-exit --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/file-limit.mjs --test-reporter-destination=stderr "$@" 2>&1 | tee -a "$RUNNER_TEMP/tests.log" | cut -c1-2000; }
-          # run() retries a failed test file once (scripts/retry-once.mjs). The quarantine shard runs test/quarantine.json's
+          # run() wraps the command in scripts/retry-once.mjs, which retries eligible test failures once. The quarantine shard runs test/quarantine.json's
           # entries, exits 0 and lists which failed in its summary. When to retry, rerun or quarantine: AGENTS.md section 9.
           if [ "$SHARD" = quarantine ]; then
             # #573 r1 #4, #580 r1 (O293): each call's exit code and each entry's outcome, so a call that dies before any result
