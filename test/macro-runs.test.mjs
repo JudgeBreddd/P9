@@ -382,6 +382,25 @@ test('test 9 (R2b): a pane read dead before tmux has its exit status still ends 
   assert.deepEqual([row.state, row.code], ['failed', 127]);
 });
 
+test('test 9 (R2c): a tmux that never fills the status or signal still ends the run (128) after its wait; a Stop in that wait keeps the failure', async (t) => {
+  const s = await setup(t);
+  let stripped = 0;
+  const macros = make(s, { tmux: async (args) => {
+    const out = await s.tmux(args);
+    if (!args.includes('list-panes')) return out;
+    return { ...out, stdout: out.stdout.replace(/^(\S+ \S+ 1) (\d*) (\d*)$/gm, (line, head) => { stripped++; return head + '  '; }) };
+  } });
+  const m = await saved(s, macros, { command: 'p9-no-such-command-anywhere' });
+  const first = await go(s, macros, m);
+  assert.equal(first.status, 201, JSON.stringify(first));
+  assert.deepEqual((({ state, code }) => [state, code])(await ended(s, macros, first.run.id)), ['failed', 128]);
+  // The next run exits; a poll sees it dead with no status (not ended yet), then Stop: it still ends failed, not stopped.
+  const second = await go(s, macros, m);
+  for (let i = 0; i < 50 && !stripped; i++) { stripped = 0; await macros.tick().catch(() => {}); if (!stripped) await wait(50); }
+  assert.ok(stripped > 0, 'no poll saw the second pane dead');
+  assert.equal((await macros.stop(s.chat, m.id)).run.state, 'failed');
+});
+
 test('test 9 (R1): a poll that began while starting never marks the run lost', async (t) => {
   const s = await setup(t);
   let macros;

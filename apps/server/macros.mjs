@@ -197,7 +197,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
   // Every pane of P9's tmux server: pane id -> { session, dead, code }, and the sessions. A command a signal ended has no
   // status: its code is 128 + the signal, as a shell reports it. A pane whose pty closed before tmux reaped the command shows
   // dead with neither yet: it is not dead until one is there, so a later poll reads the real code (not 128 + nothing). A tmux
-  // without pane_dead_signal never fills it: after REAP_MS such a pane is dead with 128, as before.
+  // without pane_dead_signal never fills it: after REAP_MS such a pane is dead with 128, as before. exited is tmux's own
+  // pane_dead, for an end that cannot wait for the next poll (settle): it records what tmux has, as before.
   // No server: no sessions, so every run's is gone.
   const REAP_MS = 2000, unreaped = new Map(); // pane id -> when a poll first saw it dead with no status or signal
   const isDead = (id, dead, status, signal) => {
@@ -209,8 +210,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     try {
       const { stdout } = await tmux(['list-panes', '-a', '-F', '#{pane_id} #{session_name} #{pane_dead} #{pane_dead_status} #{pane_dead_signal}']);
       const lines = stdout.split('\n').filter(Boolean).map((line) => line.split(' '));
-      return { sessions: new Set(lines.map((l) => l[1])), panes: new Map(lines.map(([id, session, dead, status, signal]) =>
-        [id, { session, dead: isDead(id, dead, status, signal), code: status ? Number(status) : 128 + (Number(signal) || 0) }])) };
+      const listed = new Map(lines.map(([id, session, dead, status, signal]) =>
+        [id, { session, dead: isDead(id, dead, status, signal), exited: dead === '1', code: status ? Number(status) : 128 + (Number(signal) || 0) }]));
+      for (const id of unreaped.keys()) if (!listed.has(id)) unreaped.delete(id); // gone panes; ids restart at %0 with the server
+      return { sessions: new Set(lines.map((l) => l[1])), panes: listed };
     } catch (error) {
       if (await gone(error)) return { sessions: new Set(), panes: new Map() };
       throw error;
@@ -268,7 +271,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
     if (row?.state !== 'ending') return row;
     if (row.pane && row.why !== 'exit') {
       const pane = paneOf(await panes(), row); // a failed read throws: the row stays ending and the next try still sees the exit
-      if (pane?.dead) db.prepare("UPDATE macro_runs SET why = 'exit', code = ?, tail = ? WHERE id = ? AND state = 'ending' AND why <> 'exit'")
+      if (pane?.exited) db.prepare("UPDATE macro_runs SET why = 'exit', code = ?, tail = ? WHERE id = ? AND state = 'ending' AND why <> 'exit'")
         .run(pane.code, await capture(row).catch(() => UNREAD), id);
     }
     await kill(row);
@@ -289,7 +292,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, ensureSe
       const pane = paneOf(now, row);
       // B3: a run whose chat was deleted is stopped, except that chat's settle run, which has settleMs to clean up.
       if (pane && !pane.dead && (link.row(row.chat) || (row.trigger === 'settle' && Date.now() - row.started < settleMs))) return;
-      if (pane && !pane.dead) toEnding(row.id, 'running', 'stop');
+      if (pane && !pane.exited) toEnding(row.id, 'running', 'stop');
+      else if (pane && !pane.dead) return; // exited, its status not read yet: the next poll has it
       else if (!pane) toEnding(row.id, 'running', 'lost');
       else {
         let tail;
