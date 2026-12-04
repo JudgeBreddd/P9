@@ -51,12 +51,14 @@ test('drift check 3: what /next imports is checked wherever it lives; tags and a
       "const T = 'textarea'; export const E = () => <T />;",
       "// <button> in a comment, and '<select role=\"menu\">' in a string: text, not markup",
       "export const F = () => <p>{'<input popover>'}</p>;",
+      "const input = 'search'; export const G = () => <input />;",
       '',
     ].join('\n'));
     assert.deepEqual(await rules(), [
       'apps/web/src/components/helper.tsx:1 raw-button',
       'apps/web/src/components/ui/loose.tsx:1 unpinned-ui',
       'apps/web/src/next/Entry.tsx:10 raw-textarea',
+      'apps/web/src/next/Entry.tsx:13 raw-input',
       'apps/web/src/next/Entry.tsx:6 raw-button',
       'apps/web/src/next/Entry.tsx:7 hand-rolled-overlay-role',
       'apps/web/src/next/Entry.tsx:9 hand-rolled-overlay-role',

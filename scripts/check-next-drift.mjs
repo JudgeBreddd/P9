@@ -26,7 +26,8 @@ function scan(file, source) {
     else if (name === 'aria-haspopup') add(node, 'hand-rolled-haspopup');
   };
   const tag = (node, name) => { if (RAW.has(name)) add(node, `raw-${name}`); };
-  // A tag held in a constant (const T = 'button'; <T />) is the tag it holds.
+  // A capitalised tag held in a constant (const T = 'button'; <T />) is the tag it holds; a lowercase tag is always the
+  // element it names, whatever a constant of that name holds.
   const collect = (node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && str(node.initializer) !== undefined) aliases.set(node.name.text, str(node.initializer));
     ts.forEachChild(node, collect);
@@ -35,7 +36,7 @@ function scan(file, source) {
   const visit = (node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const t = node.tagName;
-      const name = ts.isIdentifier(t) ? (aliases.get(t.text) ?? t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
+      const name = ts.isIdentifier(t) ? (/^[A-Z]/.test(t.text) ? aliases.get(t.text) ?? t.text : t.text) : ts.isPropertyAccessExpression(t) ? t.name.text : undefined;
       if (name) tag(node, name);
       for (const a of node.attributes.properties) {
         if (ts.isJsxAttribute(a)) attr(a, a.name.getText(sf), str(a.initializer));
