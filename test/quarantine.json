@@ -25,12 +25,6 @@
   },
   {
     "file": "test/settings-chats.test.mjs",
-    "name": "Settings > Chats (O302): Archive unused chats after is read from P9 and saved to it; a check the window missed and the save's own each get one Notification Center line, no toast, and neither is said again",
-    "row": "O339",
-    "since": "2026-12-03"
-  },
-  {
-    "file": "test/settings-chats.test.mjs",
     "name": "Models and slash commands: the Model pill lists the agent's own models, typing / lists its commands, a picked model reaches the agent",
     "row": "O339",
     "since": "2026-12-03"
