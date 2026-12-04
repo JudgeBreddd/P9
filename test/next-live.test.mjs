@@ -403,6 +403,30 @@ test('live store: a held send\'s files come back with its text in one piece, aft
   assert.equal(back.length, 3, 'nothing more');
 });
 
+// Review #718 r1c: a held send whose files are known waits behind one handed back before it while a send with files is
+// still on its way, so the two go back in the order handed back.
+test('live store: held sends handed back while a send with files waits go back in the order handed back', async (t) => {
+  let gate = null;
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
+    if (a !== 'prompt') return null;
+    if (body.text === 'third') await new Promise(r => { gate = r; });
+    return { status: 202, body: { held: body.text === 'third' ? 'h4' : 'h3' } };
+  } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text, files) => back.push([text, files.map(f => f.name)]));
+  t.after(() => { store.stop(); b.push(); });
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }, doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' };
+  await store.sendMessage(A, 'shot', 'user', { files: [pic] });
+  const third = store.sendMessage(A, 'third', 'user', { files: [doc] });
+  await waitFor(() => gate, 'the third send asked');
+  b.push(ev(30, A, 'unheld', { id: 'h7', text: 'words', why: 'cancelled' }), ev(31, A, 'unheld', { id: 'h3', text: 'shot', why: 'cancelled' }));
+  await b.polled(31);
+  assert.deepEqual(back, [], 'both wait while the third send is on its way');
+  gate();
+  await third;
+  assert.deepEqual(back, [['words', []], ['shot', ['shot.png']]], 'in the order handed back');
+});
+
 test('live store: a held send is drawn as waiting, and what the daemon hands back (a Stop on the old screen) goes back in the box once', async (t) => {
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)] });
   const store = await opened(b), back = [];
@@ -526,6 +550,28 @@ test('live store: a sent picture is read once from the daemon\'s copy and drawn;
   assert.equal(store.imageOf(A, gone), 'data:image/png;base64,iVBO');
 });
 
+// Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.
+test('live store: a picture sent again while its old read is on its way is read again and drawn', async (t) => {
+  const h = 'd'.repeat(64);
+  let release = null, n = 0;
+  const b = bridge({ act: async (a) => {
+    if (a !== 'image') return null;
+    if (++n === 1) { await new Promise(r => { release = r; }); return { status: 404, body: { error: 'not-found' } }; }
+    return { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(store.imageOf(A, h), '');
+  await waitFor(() => release, 'the first read asked');
+  b.push(ev(40, A, 'user', { text: 'again', images: [{ hash: h, mimeType: 'image/png' }] }));
+  await b.polled(40);
+  release();
+  await new Promise(r => setTimeout(r, 20));
+  store.imageOf(A, h);
+  await until(store, () => store.imageOf(A, h));
+  assert.equal(store.imageOf(A, h), 'data:image/png;base64,iVBO');
+});
+
 // Review #718 r1: a picture whose read failed (P9 briefly not reached) is asked again and drawn, with no other event.
 test('live store: a sent picture whose read failed is read again and drawn', async (t) => {
   const h = 'd'.repeat(64);
@@ -579,7 +625,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'prompt' && !body.text.startsWith('refuse')) return { status: 202, body: {} };
+      if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       return new Promise(() => {});
     } };
@@ -695,6 +741,20 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.equal(await box.inputValue(), 'refuse h\nrefuse i');
   assert.deepEqual(await chipNames(), ['h2.txt', 'new.txt']);
   for (const n of ['h2.txt', 'new.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  // Review #718 r1c: two refused messages of files alone come back in the order sent (no text marks where they go).
+  await box.fill('');
+  for (const n of ['refuse1.txt', 'refuse2.txt']) {
+    await put('paste', [{ name: n, type: 'text/plain', text: n }]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+    await box.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 0);
+  }
+  await refuseNext();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await refuseNext();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 2);
+  assert.deepEqual(await chipNames(), ['refuse1.txt', 'refuse2.txt']);
+  for (const n of ['refuse1.txt', 'refuse2.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
   await put('paste', [{ name: 'keep.txt', type: 'text/plain', text: 'k' }]);
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
   await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));

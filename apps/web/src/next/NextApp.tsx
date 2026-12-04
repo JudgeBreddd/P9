@@ -268,10 +268,11 @@ export default function NextApp() {
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   // Text a live chat hands back (a refused send, or a held one Stop returned) goes in front of what was typed since, after
   // what came back before it (back: the put-back block at the top of the box), so two come back in the order sent.
-  // Its files come back the same way: after the files marked back at the front, in front of any attached since.
+  // Its files come back the same way: after the files marked back at the front, in front of any attached since. A mark
+  // stays until its chip goes, whatever happens to the text: a message of files alone puts back no text.
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
-    const files: Att[] = keep ? was.files ?? [] : (was.files ?? []).map(({ back: _, ...f }) => f), n = files.findIndex((f) => !f.back)
+    const files = was.files ?? [], n = files.findIndex((f) => !f.back)
     const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
     const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)] }
     if (!text) return { ...all, [id]: d }

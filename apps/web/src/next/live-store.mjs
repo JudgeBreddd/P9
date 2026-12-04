@@ -82,8 +82,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   const back = (id, text, files = []) => { for (const fn of backs) fn(id, text, files); };
   // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
-  // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again.
-  const imgs = new Map(), tries = new Map(), gone = new Set();
+  // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
+  // on its way; a new message with that picture starts over, and the older read's answer is dropped.
+  const imgs = new Map(), tries = new Map(), gone = new Set(), reads = new Map();
   // A held send's files wait with it (carry: held ID -> files) until the daemon sends it or hands it back. One handed back
   // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
   // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
@@ -130,10 +131,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
       const h = ev.data.id, text = ev.data.text ?? '';
-      if (carry.has(h)) back(ev.conversation, text, carry.get(h));
+      // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
+      if (carry.has(h)) { parked.set(h, { chat: ev.conversation, text, files: carry.get(h) }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text); }
     }
-    if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash)) imgs.delete(i.hash);
+    if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
@@ -267,7 +269,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.
     imageOf(chatId, hash) {
-      if (!imgs.has(hash)) { imgs.set(hash, ''); call('image', { id: chatId, hash }).then(r => { if (r?.status === 200 && r.body?.data) { imgs.set(hash, `data:${r.body.mimeType};base64,${r.body.data}`); emit(); } else if (r?.status === 404) gone.add(hash); else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
+      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call('image', { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); if (r?.status === 200 && r.body?.data) { imgs.set(hash, `data:${r.body.mimeType};base64,${r.body.data}`); emit(); } else if (r?.status === 404) gone.add(hash); else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
       return imgs.get(hash);
     },
     // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
