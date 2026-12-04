@@ -282,10 +282,11 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await shot('macro-card-phone-folded');
   // #647 phone width: the folded card never hides the first lines of the chat. Scrolled to the top, the first message starts
   // below the card, or the card sits clear of the text column. Checked in the split pane, a phone-wide window and desktop widths.
+  let last647;
   const clear = async (label) => { const r = await narrow.evaluate(c => { const pane = c.closest('.pane'), h = pane.querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTop = 0;
     const b = c.getBoundingClientRect(), col = h.querySelector('.col'), first = col && [...col.children].find(e => e.getBoundingClientRect().height > 0), cr = col?.getBoundingClientRect();
     return { folded: c.dataset.folded, w: Math.round(b.width), h: Math.round(b.height), pane: Math.round(pane.getBoundingClientRect().width), first: !!first, pad: getComputedStyle(col).paddingTop, beside: b.left >= cr.right - 0.5, ok: !!first && (b.bottom <= first.getBoundingClientRect().top + 0.5 || b.left >= cr.right - 0.5) }; });
-    console.log('#647 ' + label + ' ' + JSON.stringify(r)); assert.ok(r.first && r.ok, `${label}: the folded card covers the chat's first lines ${JSON.stringify(r)}`)
+    last647 = r; console.log('#647 ' + label + ' ' + JSON.stringify(r)); assert.ok(r.first && r.ok, `${label}: the folded card covers the chat's first lines ${JSON.stringify(r)}`)
     if (r.beside) assert.equal(r.pad, '0px', `${label}: a card beside the column adds no room above it`); };
   await clear('split 1000');
   // A fold the person chose is kept across a resize: open it by hand at phone width, then widen and narrow again.
@@ -297,6 +298,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await page.waitForFunction(() => document.querySelectorAll('#chats .pane').length === 1, null, { timeout: 5000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(360, 500)); // the desktop's 720 px floor; a phone has none
   for (const w of [390, 900, 1100, 1300, 1500, 1600]) { await sizeTo(app, w, 800); await settle(page, w); await frames(); await clear(w + ' px'); }
+  assert.equal(last647.beside, true, '1600 px: the folded card sits beside the column (#756 r1 #1), so the 0 room check above ran');
   if (!process.env.GITHUB_ACTIONS) { await sizeTo(app, 390, 800); await settle(page, 390); await frames(); await shot('macro-card-phone-clear'); }
   // #756 r2 #3: a repaint clears the pane's room for the card; it must be back before the scroll is restored, or a reader at
   // the bottom ends up the room's height short of the newest reply.
