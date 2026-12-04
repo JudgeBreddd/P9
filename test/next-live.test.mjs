@@ -390,13 +390,14 @@ test('live store: a held send\'s files come back with its text in one piece, aft
   await waitFor(() => gate, 'the second send asked');
   // Handed back before its 202: nothing comes back until the 202 names it, then text and file in one piece, so the text
   // is never in the box to be sent again without its file. Another message handed back meanwhile (h8, not this send's)
-  // comes back once the send with files has its answer.
-  b.push(ev(32, A, 'unheld', { id: 'h2', text: 'late', why: 'cancelled' }), ev(33, A, 'unheld', { id: 'h8', text: 'other', why: 'cancelled' }));
+  // comes back once the send with files has its answer, and they come back in the order handed back (Review #718 r1b):
+  // h8 was handed back first, so it goes first.
+  b.push(ev(32, A, 'unheld', { id: 'h8', text: 'other', why: 'cancelled' }), ev(33, A, 'unheld', { id: 'h2', text: 'late', why: 'cancelled' }));
   await b.polled(33);
   assert.equal(back.length, 1, 'nothing back while its answer is on the way');
   gate();
   await late;
-  assert.deepEqual(back.slice(1), [[A, 'late', ['shot.png']], [A, 'other', []]], 'its text and file together once its 202 came, then the other');
+  assert.deepEqual(back.slice(1), [[A, 'other', []], [A, 'late', ['shot.png']]], 'in the order handed back, its text and file together once its 202 came');
   b.push(ev(34, A, 'user', { text: 'sent', held: ['h9'] }));
   await b.polled(34);
   assert.equal(back.length, 3, 'nothing more');
@@ -505,7 +506,8 @@ test('live store: two options with one label answer by the one clicked', async (
 
 test('live store: a sent picture is read once from the daemon\'s copy and drawn; a missing one stays a tag', async (t) => {
   const h = 'b'.repeat(64), gone = 'c'.repeat(64);
-  const b = bridge({ act: (a, body) => a === 'image' && (body.hash === h ? { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } } : { status: 404, body: { error: 'not-found' } }) });
+  let stored = false;
+  const b = bridge({ act: (a, body) => a === 'image' && (body.hash === h || stored ? { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } } : { status: 404, body: { error: 'not-found' } }) });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
   assert.equal(store.imageOf(A, h), '', 'nothing yet while it reads');
@@ -515,6 +517,13 @@ test('live store: a sent picture is read once from the daemon\'s copy and drawn;
   await waitFor(() => b.calls.filter(([a]) => a === 'image').length === 2, 'the missing one asked');
   store.imageOf(A, gone); store.imageOf(A, h);
   assert.deepEqual(b.calls.filter(([a]) => a === 'image').map(([, x]) => [x.id, x.hash]), [[A, h], [A, gone]], 'each asked once, with its chat');
+  // Review #718 r1b: the same picture sent again (the daemon stores it again) is read again and drawn, without a reload.
+  stored = true;
+  b.push(ev(40, A, 'user', { text: 'again', images: [{ hash: gone, mimeType: 'image/png' }] }));
+  await b.polled(40);
+  store.imageOf(A, gone);
+  await until(store, () => store.imageOf(A, gone));
+  assert.equal(store.imageOf(A, gone), 'data:image/png;base64,iVBO');
 });
 
 // Review #718 r1: a picture whose read failed (P9 briefly not reached) is asked again and drawn, with no other event.
@@ -649,6 +658,23 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await boxHas('refuse e');
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
   assert.deepEqual(await chipNames(), ['keep.txt'], 'the refused file came back');
+  // Review #718 r1b: two refused sends with files: the files come back in the order sent, as the text does, ahead of one
+  // attached since.
+  await box.fill('refuse f');
+  await box.press('Enter');
+  await put('paste', [{ name: 'g.txt', type: 'text/plain', text: 'g' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await box.fill('refuse g');
+  await box.press('Enter');
+  await put('paste', [{ name: 'since.txt', type: 'text/plain', text: 's' }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 1);
+  await refuseNext();
+  await refuseNext();
+  await boxHas('refuse g');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 3);
+  assert.equal(await box.inputValue(), 'refuse f\nrefuse g');
+  assert.deepEqual(await chipNames(), ['keep.txt', 'g.txt', 'since.txt']);
+  for (const n of ['g.txt', 'since.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
   await put('paste', ['a', 'b', 'c', 'd'].map(n => ({ name: n + '.txt', type: 'text/plain', text: n })));
   await page.getByText('Not attached: Four files a message at most.').waitFor();
   assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt']);
