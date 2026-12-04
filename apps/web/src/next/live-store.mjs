@@ -133,10 +133,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
     // agent's default, not on what another chat last reported).
-    // While its messages queue, a pick of what it is on is kept and sent: queued work before it may change the model.
-    const mine = s.profile ? m : s.models?.current, keep = !!(s.working || s.pending || sending.get(s.id)), modelPick = s.modelPick && (keep || s.modelPick !== mine) && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
-    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (keep || !s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
-    return { own, options, pk, modelPick, pick, mine, keep };
+    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && s.modelPick !== mine && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
+    for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current) && p.options.some(o => o.value === v)) pick[p.id] = v; }
+    return { own, options, pk, modelPick, pick, mine };
   };
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine } = s ? live(s) : {};
@@ -361,11 +360,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // the chat itself reported it is on clears the pick; another agent's model is not offered here.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s || patch.agentId && patch.agentId !== s.agent) return;
-      const { options, pk, mine, keep } = live(s);
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine && !keep ? null : patch.modelId;
+      const { options, pk, mine } = live(s);
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) s.modelPick = patch.modelId === mine ? null : patch.modelId;
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current && !keep) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; if (s.pickers && patch[k] === p.current) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       emit();
     },

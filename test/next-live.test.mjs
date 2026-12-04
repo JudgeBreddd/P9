@@ -707,7 +707,7 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
   assert.equal(store.getState().modelConfig.modelId, 'lab-1');
 });
 
-test('live store: an unsent chat names no model it is not on, a setting gone after a slow history stays gone, a queued pick of the running model is sent, and a pick shows while the list is read', async (t) => {
+test('live store: an unsent chat names no model it is not on, a setting gone after a slow history stays gone, a queued pick is sent, and a pick shows while the list is read', async (t) => {
   const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
   const effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: o('low', 'high') });
   const H = 'chat-h', U = 'chat-u', W = 'chat-w', L = 'chat-l';
@@ -744,15 +744,12 @@ test('live store: an unsent chat names no model it is not on, a setting gone aft
   assert.deepEqual([s.models.map(m => m.id), s.modelConfig.modelId, s.modelConfig.effort], [['deep', 'quick'], '', '']);
   store.setModelConfig({ modelId: 'deep' });
   assert.equal(store.getState().modelConfig.modelId, 'deep');
-  // A running chat: deep queued, then quick (what it is on) picked for the next message; each message carries its own.
+  // A running chat: a pick made while it works goes with the queued message.
   store.selectChat(W);
   s = await until(store, s => s.activeChatId === W && s.chats.find(c => c.id === W).loading === false);
   store.setModelConfig({ modelId: 'deep' });
   assert.equal(await store.sendMessage(W, 'one'), null);
-  store.setModelConfig({ modelId: 'quick' });
-  assert.equal(store.getState().modelMenu.note, 'Quick pending: it applies with your next message.');
-  assert.equal(await store.sendMessage(W, 'two'), null);
-  assert.deepEqual(sends(b).slice(-2).map(x => [x.text, x.model, x.when]), [['one', 'deep', 'queue'], ['two', 'quick', 'queue']]);
+  assert.deepEqual(sends(b).slice(-1).map(x => [x.text, x.model, x.when]), [['one', 'deep', 'queue']]);
   // While the agent's list is read, a pick still says it is pending.
   store.selectChat(L);
   s = await until(store, s => s.activeChatId === L && s.models.length === 2);
