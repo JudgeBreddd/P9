@@ -196,5 +196,11 @@
     "name": "O180: the last reply line stays in view when the pinned chip row appears",
     "row": "O339",
     "since": "2026-12-03"
+  },
+  {
+    "file": "test/macro-runs.test.mjs",
+    "name": "blocker 8: a folder removed while tmux starts: the command never runs in another folder and the run ends failed",
+    "row": "O351",
+    "since": "2026-12-04"
   }
 ]

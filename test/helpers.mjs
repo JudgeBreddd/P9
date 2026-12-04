@@ -58,6 +58,20 @@ export async function stopChild(child, ms = 10000, killMs = 5000) {
     exited.catch(() => {});
   }
 }
+// Ends a Playwright-launched Electron app bounded: close() has no limit of its own, so a hung close would hold the
+// test until its own timeout, and a rejecting close in a finally would replace the test's real failure — race it
+// against 15 s and clear that timer once it settles (it must not outlive a good close), then wait for the process to
+// actually be gone before the caller's cleanup runs: kill() only signals, and a profile removed or a daemon stopped
+// around a child still writing is the race this closes.
+export async function closeApp(app, ms = 15000) {
+  const proc = app.process();
+  let late;
+  try {
+    await Promise.race([Promise.resolve().then(() => app.close()).catch(() => {}),
+      new Promise((resolve) => { late = setTimeout(resolve, ms); })]);
+  } finally { clearTimeout(late); }
+  await stopChild(proc).catch(() => {});
+}
 export async function daemon(t, entry = 'apps/server/main.mjs', nested = false, setup) {
   const fixturePaths = await fixture();
   if (nested) {
@@ -83,7 +97,12 @@ async function startDaemon(t, entry, fixturePaths, extra) {
   const command = windows ? 'powershell.exe' : daemonArgs.shift();
   const inherited = windows ? Object.fromEntries(['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'USERNAME',
     'TEMP', 'TMP', 'ProgramData'].flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]]])) : {};
-  const environment = { ...inherited, PATH: extra.path ?? process.env.PATH, ...extra.env, P9_TEST_HOME: fixturePaths.directory,
+  // O345: TMPDIR/TEMP/TMP too. The clean env dropped them, so every parallel test daemon wrote its temp files (usage
+  // reads, shell snapshots, scratch folders) into the real /tmp, which a run never empties, instead of this file's
+  // per-file folder (tmp-per-file.mjs), which is removed when the file ends. Passed on only when the test process has
+  // one; extra.env still overrides.
+  const tmp = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
+  const environment = { ...inherited, ...tmp, PATH: extra.path ?? process.env.PATH, ...extra.env, P9_TEST_HOME: fixturePaths.directory,
     XDG_STATE_HOME: fixturePaths.directory, ...(windows ? { LOCALAPPDATA: path.join(fixturePaths.directory, 'local-app-data'),
       APPDATA: path.join(fixturePaths.directory, 'roaming-app-data') } : {}) };
   const payload = Buffer.from(JSON.stringify({ argv: daemonArgs, env: environment })).toString('base64');
@@ -101,14 +120,26 @@ async function startDaemon(t, entry, fixturePaths, extra) {
     // in one busy minute. Only a start that fails waits longer.
     const timer = setTimeout(() => reject(new Error('daemon-timeout' + said() + stuck(child.pid, fixturePaths.directory))),
       20000);
-    child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`daemon-exit-${code}` + said())); });
+    // O345: 'close', not 'exit' — the stdio streams have drained by then, so a failed start's message carries its whole
+    // output: a P9_START_FAILED_CODE EADDRINUSE line can land after 'exit' fires (and remoteDaemon retries on it). A
+    // daemon that said P9_READY and then died resolves here first, so this reject is its no-op.
+    child.once('close', (code) => { clearTimeout(timer); reject(new Error(`daemon-exit-${code}` + said())); });
     child.stdout.on('data', () => { if (output.includes('P9_READY')) { clearTimeout(timer); resolve(); } });
   });
   // A daemon that ignores SIGTERM would hold this test's result line back forever (probe run 2026-10-23-134527): SIGKILL after 10 s.
-  t.after(() => stopChild(child));
+  // O345: t.after hooks run in registration order (probed on this node: first-registered first), so a cleanup registered
+  // after this one — openFirst's app close, remoteDaemon's /stop-all for its tmux servers and windows — ran against a
+  // daemon this hook had already killed. One hook: whatever must stop while the daemon still answers registers on
+  // beforeStop and runs first. Each callback bounds itself (the existing ones do: http()'s timeout, openFirst's 15 s
+  // race) and is best-effort, so a failed one cannot leave the daemon alive.
+  const beforeStop = [];
+  // Each callback is caught around its own await — a synchronous throw (Promise.resolve(stop()) called stop before
+  // any catch existed) used to skip the later callbacks — and the stop itself sits in a finally, so nothing above
+  // can leave the daemon alive.
+  t.after(async () => { try { for (const stop of beforeStop) { try { await stop(); } catch {} } } finally { await stopChild(child); } });
   await ready;
   const credentials = JSON.parse(await readFile(path.join(fixturePaths.state, 'desktop.json'), 'utf8'));
-  return { ...fixturePaths, child, credentials, extra };
+  return { ...fixturePaths, child, credentials, extra, beforeStop: (stop) => beforeStop.push(stop) };
 }
 
 // Where a start hung: the files the daemon wrote (how far it got; this path has no log file) and, on Windows, every
@@ -135,14 +166,31 @@ async function freePort() {
 }
 
 export async function remoteDaemon(t, extra = {}) {
-  const port = await freePort();
-  const origin = 'http://app.p9.localhost:' + port, host = 'app.p9.localhost:' + port;
-  const tmux = 'p9t-' + randomUUID().slice(0, 8);
-  const instance = await daemon(t, undefined, false, async (paths) => {
-    const configured = extra.setup ? await extra.setup(paths) : {};
-    return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux,
-      ...(configured.args ?? []), ...(extra.args ?? [])] };
-  });
+  // O345: freePort's port is only free until its probe closes it, so a parallel file's daemon can take the port before
+  // this one binds it (the daemon refuses port 0, so it cannot pick and report its own). The daemon answers with
+  // P9_START_FAILED_CODE EADDRINUSE, which startDaemon now reports from drained stdio; retry on that with a fresh
+  // port. extra.port pins the first attempt (the retry's test); a retry always takes a fresh port.
+  let port, origin, host, instance;
+  for (let attempt = 0; ; attempt++) {
+    port = !attempt && extra.port !== undefined ? extra.port : await freePort();
+    origin = 'http://app.p9.localhost:' + port;
+    host = 'app.p9.localhost:' + port;
+    const tmux = 'p9t-' + randomUUID().slice(0, 8);
+    try {
+      instance = await daemon(t, undefined, false, async (paths) => {
+        const configured = extra.setup ? await extra.setup(paths) : {};
+        return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux,
+          ...(configured.args ?? []), ...(extra.args ?? [])] };
+      });
+      break;
+    } catch (error) {
+      // Retry only the daemon's own failed start on a taken port — the exact P9_START_FAILED_CODE EADDRINUSE marker
+      // on a daemon-exit rejection — never an error from this file's setup, or a timeout, that merely mentions the
+      // code in its diagnostic text.
+      const lostPort = /^Error: daemon-exit-/.test(String(error)) && String(error).includes('P9_START_FAILED_CODE EADDRINUSE');
+      if (attempt >= 2 || !lostPort) throw error;
+    }
+  }
   const desk = async (route, method = 'GET', body) => {
     const result = await http({ socketPath: instance.credentials.socketPath, route, method,
       headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -151,7 +199,10 @@ export async function remoteDaemon(t, extra = {}) {
     try { parsed = JSON.parse(result.text); } catch {}
     return { ...result, body: parsed };
   };
-  t.after(() => desk('/stop-all', 'POST').catch(() => {}));
+  // O345: this was a t.after of its own, which (hooks run in registration order) ran after startDaemon's hook had
+  // already stopped the daemon — it called a daemon already killed, and the tmux servers and windows it was to stop
+  // stayed for the rest of the shard. Inside the daemon's own hook it runs before the stop, while it still answers.
+  instance.beforeStop(() => desk('/stop-all', 'POST').catch(() => {}));
   const remote = async (route, { method = 'GET', session, body, headers = {} } = {}) => {
     const result = await http({ port, route, method, body: body === undefined ? undefined : JSON.stringify(body),
       headers: { host, origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -224,6 +275,11 @@ export function http({ socketPath, port, route = '/health', method = 'GET', head
       res.setEncoding('utf8');
       res.on('data', (chunk) => { text += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
+      // O345: a response cut after its headers (the daemon dying mid-body: FIN before the content-length is reached)
+      // settles nowhere — no 'end', no request 'error'; the abort lands on the response, which nobody was listening to.
+      // Reject the moment the response says it ended early. After 'end' both are no-ops (the promise has settled).
+      res.on('error', reject);
+      res.on('close', () => reject(new Error('response closed before end')));
     });
     req.on('error', reject);
     req.on('timeout', () => req.destroy(new Error('timeout')));
