@@ -13,7 +13,9 @@
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
 # A candidate (Run workflow with a version, e.g. 0.1.5-rc.1, and no tag): the check build with that version, set here for
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
-# A nightly (nightly.yaml calls this): its tag, its <x.y.z>-beta.<n> version and the update list for its what's-new.
+# A nightly (nightly.yaml calls this): its tag, its <x.y.z>-beta.<n> version and the update list for its what's-new. A tag
+# built by hand or by a tag push must be the source's own version (scripts/candidate-version.mjs), so a nightly's tag is
+# never rebuilt with other feeds.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
@@ -89,13 +91,13 @@ jobs:
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
       - name: Candidate version
-        if: inputs.version != ''
+        if: inputs.version != '' || env.TAG != ''
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
-          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG" "$NOTES")
           npm pkg set "version=$version"
           if [ -n "$NOTES" ]; then
             node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
@@ -1004,12 +1006,12 @@ jobs:
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
       - name: Candidate version
-        if: inputs.version != ''
+        if: inputs.version != '' || env.TAG != ''
         env:
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
         run: |
-          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG")
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG" "$NOTES")
           npm pkg set "version=$version"
           if [ -n "$NOTES" ]; then
             node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
