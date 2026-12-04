@@ -256,6 +256,8 @@ export default function NextApp() {
   const files = drafts[activeId]?.files ?? []
   const draftsRef = React.useRef(drafts)
   draftsRef.current = drafts
+  const activeIdRef = React.useRef(activeId)
+  activeIdRef.current = activeId
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
@@ -295,7 +297,8 @@ export default function NextApp() {
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
       } catch (e) { say.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
-    setAttachSay(say.length ? `Not attached: ${say.join(" ")}` : null)
+    // Read after the user went to another chat: its chips are there, its words are not said on this one.
+    if (activeIdRef.current === id) setAttachSay(say.length ? `Not attached: ${say.join(" ")}` : null)
   }
   // The paperclip: the system's own file picker (no input in the page; next-drift keeps raw controls out).
   const pickFiles = () => {
