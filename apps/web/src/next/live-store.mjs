@@ -52,7 +52,7 @@ export function toMessages(s, titleOf = () => null) {
     else if (e.t === 'approval' || e.t === 'question') out.push({ id, role: 'assistant', author, text: '', ask: { question: e.title, options: labels(e.options ?? []) } });
   });
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : 'Waiting for this turn to end' });
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
   return out;
 }
 
@@ -71,9 +71,9 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000) {
   const chats = new Map(), listeners = new Set();
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
-  // send's promise (a chat's sends go one at a time, in order: the old screen's O255 line), a mark that changes on
-  // each Stop (a send still waiting in the line goes back to the box), the last refusal, and the asks answered.
-  const sending = new Map(), lines = new Map(), stops = new Map(), refused = new Map(), answered = new Set(), backs = new Set();
+  // send's promise (a chat's sends go one at a time, in order: the old screen's O255 line), the last refusal, the asks
+  // answered, and the words of an answer that failed (cleared when its retry goes through).
+  const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   const back = (id, text) => { for (const fn of backs) fn(id, text); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
@@ -200,16 +200,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
   const send = (id, text) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
-    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined, stop = stops.get(id);
+    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
     refused.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
-    const live = () => stops.get(id) === stop, halted = 'Not sent: the chat was stopped. It is back in the box.';
     const go = async () => {
-      if (!live()) return halted;
-      // After a Stop (live) it asks nothing more: an unsure try ends unsure and says so (the old screen's words), never
-      // a definite Not sent; only a try that surely never landed is halted.
-      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap, live).catch(() => ({ r: {}, start: Date.now() }));
-      return r.status === 200 || r.status === 202 ? null : !live() && r.body?.error !== 'outcome-unknown' ? halted
-        : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
+      const { r, start } = await liveCall(chat, 'prompt', { id, text, ...(when && { when }) }, sendCap).catch(() => ({ r: {}, start: Date.now() }));
+      return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
@@ -230,11 +225,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
-    // The box's Stop, as the old box's: the running turn ends (cancel), the chat stays open for the next message, and a
-    // send still waiting in this chat's line goes back to the box. A turn already over (no-turn) is nothing to say.
+    // The box's Stop, as the old box's: the running turn ends (cancel) and the chat stays open for the next message;
+    // what the daemon held comes back through its unheld events. A turn already over (no-turn) is nothing to say.
+    // ponytail: no Stop while a send of ours is still on its way (review #707): a Stop then races the send's own answer
+    // (a prompt still starting, a put-back from both ends). The page hides it too; the send settles, then Stop shows.
     toggleThreadState(chatId) {
-      const s = chats.get(chatId); if (!s || !['running', 'needs-review'].includes(state(s))) return false;
-      stops.set(chatId, {}); refused.delete(chatId); emit();
+      const s = chats.get(chatId); if (!s || sending.get(chatId) || !['running', 'needs-review'].includes(state(s))) return false;
+      refused.delete(chatId); emit();
       call('cancel', { id: chatId }).then(r => {
         if (stopped || (r?.status < 400) || r?.body?.error === 'no-turn') return;
         refused.set(chatId, !r?.status ? 'Could not confirm the stop: P9 did not answer. The turn may still be running.' : chatFailed('cancel', r.body, 0) ?? `Could not stop the turn (${r.body?.error || 'HTTP ' + r.status}).`); emit();
@@ -251,8 +248,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!option || answered.has(key)) return false;
       answered.add(key);
       call('answer', { id: chatId, request: e.request, answer: { optionId: option[0] } }).then(r => {
-        if (r?.status < 400) return;
-        answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`); emit();
+        // A retry that went through clears the failed try's words (only those: a send's refusal stays).
+        if (r?.status < 400) { if (refused.get(chatId) === failedAnswer.get(chatId)) { refused.delete(chatId); emit(); } return; }
+        answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`);
+        failedAnswer.set(chatId, refused.get(chatId)); emit();
       });
       return true;
     },

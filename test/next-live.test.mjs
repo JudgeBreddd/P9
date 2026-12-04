@@ -228,7 +228,7 @@ test('live store: a send goes once under one operation ID, and the daemon\'s use
   assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
 });
 
-test('live store: during a run sends queue one at a time; Stop cancels the turn and a send still waiting goes back', async (t) => {
+test('live store: during a run sends queue one at a time; no Stop while one is on its way, then Stop cancels the turn', async (t) => {
   let release; const first = new Promise(r => { release = r; });
   // A's run is still going: listed as a turn, its history before the turn ended.
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : a === 'cancel' ? { status: 200, body: {} } : null });
@@ -239,13 +239,13 @@ test('live store: during a run sends queue one at a time; Stop cancels the turn 
   await waitFor(() => sends(b).length === 1, 'the first send');
   await new Promise(r => setTimeout(r, 50));
   assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue']], 'the second waits for the first one\'s answer');
-  assert.equal(store.toggleThreadState(A), true);
-  await waitFor(() => b.calls.some(([a, body]) => a === 'cancel' && body.id === A), 'cancel');
+  assert.equal(store.toggleThreadState(A), false, 'no Stop while a send is on its way (review #707)');
   release({ status: 202, body: {} });
   assert.equal(await one, null);
-  assert.equal(await two, 'Not sent: the chat was stopped. It is back in the box.');
-  assert.equal(sends(b).length, 1, 'the waiting send never went out');
-  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the chat was stopped. It is back in the box.');
+  assert.equal(await two, null);
+  assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue'], ['two', 'queue']], 'in order, each queued');
+  assert.equal(store.toggleThreadState(A), true, 'settled: Stop shows');
+  await waitFor(() => b.calls.some(([a, body]) => a === 'cancel' && body.id === A), 'cancel');
   assert.equal(store.toggleThreadState(B), false, 'a chat with no run has nothing to stop');
 });
 
@@ -289,33 +289,24 @@ test('live store: a held send is drawn as waiting, and one Stop hands back goes 
   assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
 });
 
-test('live store: a send that never reached the daemon is not tried again after Stop', async (t) => {
-  const b = bridge({ act: a => a === 'prompt' ? { status: 503, body: { error: 'daemon-unavailable' } } : a === 'cancel' && { status: 409, body: { error: 'no-turn' } } });
-  const store = await opened(b), back = [];
-  store.onPutBack((id, text) => back.push(text));
+// Review #707 (cut) r1: a retried answer that goes through clears the failed one's words; a sprint pause says so.
+test('live store: an answer retried after a failure clears the failure', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 8, toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
+  let n = 0;
+  const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && (n++ ? { status: 200, body: {} } : { status: 409, body: { error: 'not-waiting' } }) });
+  const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
-  const sent = store.sendMessage(A, 'too late');
-  await waitFor(() => sends(b).length === 1, 'the first try');
-  assert.equal(store.toggleThreadState(A), true, 'Sending… can be stopped');
-  assert.equal(await sent, 'Not sent: the chat was stopped. It is back in the box.');
-  assert.equal(sends(b).length, 1, 'no retry after Stop');
-  assert.deepEqual(back, ['too late']);
-  assert.equal(store.getState().chats.find(c => c.id === A).sendError, 'Not sent: the chat was stopped. It is back in the box.', 'no-turn adds nothing');
+  const card = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true);
+  await until(store, s => s.chats.find(c => c.id === A).sendError);
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true, 'a failed answer can be clicked again');
+  await until(store, s => !s.chats.find(c => c.id === A).sendError);
+  assert.equal(n, 2);
 });
 
-// Review #707 r2: an unsure try is not asked again after Stop, and it says it may have arrived, never Not sent.
-test('live store: an unsure send asks nothing more after Stop and stays unsure', async (t) => {
-  const b = bridge({ act: a => a === 'prompt' ? { status: 503, body: { error: 'daemon-unavailable', unsure: true } } : a === 'cancel' && { status: 409, body: { error: 'no-turn' } } });
-  const store = await opened(b), back = [];
-  store.onPutBack((id, text) => back.push(text));
-  t.after(() => { store.stop(); b.push(); });
-  const sent = store.sendMessage(A, 'maybe landed');
-  await waitFor(() => sends(b).length === 1, 'the first try');
-  assert.equal(store.toggleThreadState(A), true);
-  const at = sends(b).length, why = await sent;
-  assert.equal(sends(b).length, at, 'nothing asked after Stop');
-  assert.match(why, /^Still not sure your message arrived/, 'unsure, not Not sent');
-  assert.deepEqual(back, ['maybe landed']);
+test('toMessages: a message held by a paused sprint waits for the sprint', () => {
+  const m = toMessages({ id: 'x', agent: 'codex', events: [], held: [{ id: 'h', text: 'later', when: 'pause' }, { id: 'q', text: 'next', when: 'queue' }] });
+  assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
 });
 
 test('live store: a suffix never takes a label already in use', async (t) => {

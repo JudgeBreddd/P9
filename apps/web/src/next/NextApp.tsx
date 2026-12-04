@@ -879,7 +879,7 @@ export default function NextApp() {
                 value={draft}
                 onValueChange={setDraft}
                 onSubmit={handleSend}
-                running={!!activeChat && busy(activeChat)}
+                running={!!activeChat && busy(activeChat) && !activeChat.sending}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
                   isDesktop

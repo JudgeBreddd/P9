@@ -1,9 +1,7 @@
 // The live-chat transport: one daemon chat call with its operation ID (the idempotency key) and retry rules.
 // Pure: no page, no toasts. controller.mjs wraps it with its error toast; /next uses it directly.
 // chat(action, body) is window.p9.chat; sendCap is how long a prompt keeps asking under its one ID.
-// wanted(): false once the user stopped the chat; then nothing more is asked: a sure miss is not retried, and an unsure
-// try ends as outcome-unknown (it may have landed; a retry after the Stop could start it).
-export async function liveCall(chat, action, payload = {}, sendCap = 600000, wanted = () => true) {
+export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
   const body = ['list', 'events', 'lock'].includes(action) ? payload : { op: crypto.randomUUID(), ...payload }, start = Date.now();
   // outcome-unknown is the daemon still running the first try of this ID. The same ID again gets that try's own
   // answer once it ends (a prompt answers when its turn starts), never a second copy. Once unsure, a dropped connection (503)
@@ -24,15 +22,15 @@ export async function liveCall(chat, action, payload = {}, sendCap = 600000, wan
     // before any retry: a plain 503 after it must not send it back to the box, since the daemon may have taken it.
     let unsure = r.status === 503 && !!r.body?.unsure;
     // ponytail: one retry with the same operation ID after an unanswered request; the daemon replays it or says outcome-unknown.
-    if (r.status === 503 && body.op && !unsure && wanted()) { await pause(); if (Date.now() < end && wanted()) r = await ask(); }
+    if (r.status === 503 && body.op && !unsure) { await pause(); if (Date.now() < end) r = await ask(); }
     // A link that dropped after the request went out (main says unsure: teh.mjs failedReply) is unsure too, even
     // before any outcome-unknown: the daemon may have taken it, so it keeps asking under its ID rather than coming back to be
     // sent again. One that never went out (nothing listening) is not, and comes back at once.
     while (body.op) {
       if ((r.status === 409 && r.body?.error === 'outcome-unknown') || (r.status === 503 && r.body?.unsure)) unsure = true; else if (!(unsure && r.status === 503)) break;
-      if (end - Date.now() <= 1000 || !wanted()) { r = unknown; break; }
+      if (end - Date.now() <= 1000) { r = unknown; break; }
       await pause();
-      if (Date.now() >= end || !wanted()) { r = unknown; break; } // a pause that woke late (a suspended timer) asks nothing more
+      if (Date.now() >= end) { r = unknown; break; } // a pause that woke late (a suspended timer) asks nothing more
       r = await ask();
     }
   } finally { clearTimeout(timer); }
