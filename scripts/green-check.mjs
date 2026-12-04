@@ -41,16 +41,16 @@ export function rowOf(plan, item) {
   return plan.split('\n').map((l) => /^\s*- \[[ xX]\] (.+)$/.exec(l)?.[1].trim()).find((t) => t && t.split(':')[0].trim() === item) ?? null;
 }
 // test/file-limit.mjs's lines, `P9_<kind> <id> :: <title>` with id `<file>:<line>:<column>[:(n)]` (a P9_PASS may carry the
-// file alone): PASS (passed), FAIL (failed), FLAKE (passed only on its retry), FAIL_FILE (a failure no test explains,
-// which counts as an unknown ✖). Other ✖ lines (spec's, file-limit's) are failures with only a title. Without the log's
+// file alone): PASS (passed), FAIL and FAIL_PARENT (failed), FLAKE (passed only on its retry), FAIL_FILE (a failure no
+// test explains, which counts as an unknown ✖). Other ✖ lines (spec's, file-limit's) are failures with only a title. Without the log's
 // timestamp and spec's "(12.3ms)"; Windows' backslashes become slashes. file-limit's own `✖ failed now:` duplicates its P9_FAIL.
 export function results(log) {
   const out = [];
   for (const line of log.split('\n')) {
-    const p9 = /^(?:\S+Z )?P9_(PASS|FAIL|FLAKE|FAIL_FILE) (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
+    const p9 = /^(?:\S+Z )?P9_(PASS|FAIL|FLAKE|FAIL_FILE|FAIL_PARENT) (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
     if (p9 && p9[1] !== 'FAIL_FILE') {
       const id = p9[2].replaceAll('\\', '/'), file = /^(.+?)(?::\d+:\d+(?::\(\d+\))?)?$/.exec(id)[1];
-      out.push({ ...{ PASS: { ok: true }, FAIL: { ok: false }, FLAKE: { flake: true } }[p9[1]], file, title: p9[3], ...(id !== file && { id }) });
+      out.push({ ...{ PASS: { ok: true }, FAIL: { ok: false }, FAIL_PARENT: { ok: false }, FLAKE: { flake: true } }[p9[1]], file, title: p9[3], ...(id !== file && { id }) });
     } else if (p9) out.push({ ok: false, title: p9[3] });
     else if (fail && !fail[1].startsWith('failed now: ')) out.push({ ok: false, title: fail[1] });
   }

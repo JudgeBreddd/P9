@@ -4,7 +4,8 @@
 // runs only the tests that have not passed. It retries only a run that finished (test/file-limit.mjs's P9_RUN_DONE, an exit
 // code and no signal) whose every failure is one test (a P9_FAIL line, none P9_FAIL_FILE); file-limit is added as a
 // reporter when the command names none. The second run is green only when it exits 0 and each failed test, by its place
-// and occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary.
+// and occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
+// each parent of theirs (P9_FAIL_PARENT) that has a fresh P9_PASS.
 // Anything else stays red as it was, with both runs in the log.
 // node scripts/retry-once.mjs <command ... --test [flags] files>
 import { spawn } from 'node:child_process';
@@ -47,7 +48,8 @@ if (code !== 0 && first.done && failed.length && !marked(first.lines, 'P9_FAIL_F
   // A test the second run skipped instead of passing has no fresh pass line, so it is still red.
   code = second.code === 0 && !(second.done && failed.every((f) => passed.has(f))) ? 1 : second.code;
   if (code === 0) {
-    const lines = failed.map((f) => 'P9_FLAKE ' + f);
+    const parents = marked(first.lines, 'P9_FAIL_PARENT').filter((p) => passed.has(p));
+    const lines = [...failed, ...parents].map((f) => 'P9_FLAKE ' + f);
     console.log(lines.join('\n'));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Passed on retry\n${lines.map((l) => '- ' + l).join('\n')}\n`);
   } else console.log(`retry-once: failed again${second.code === 0 ? ' (a test that failed first did not pass the second time)' : ''}`);

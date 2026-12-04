@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { namedTests, results, rowOf } from '../scripts/green-check.mjs';
+import fileLimit from './file-limit.mjs';
 import { isPlan } from '../apps/server/sprint-files.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/green-check.mjs', import.meta.url));
@@ -227,8 +228,8 @@ test('green check: a run still going only for its quarantine job passes; one sti
 // check takes a P9_FLAKE test as passed and says so; one that failed twice it refuses.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // runner: the command before --test (node, or a stand-in runner, or with-tmp in front). count[name]: that fixture's run count.
-function retried(fixture, runner = [process.execPath]) {
-  const dir = mkdtempSync(join(tmpdir(), 'retry-once-')), env = { ...process.env, TMPDIR: dir, RETRY_COUNT_DIR: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
+function retried(fixture, runner = [process.execPath], extra = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'retry-once-')), env = { ...process.env, ...extra, TMPDIR: dir, RETRY_COUNT_DIR: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
   delete env.NODE_TEST_CONTEXT; // set inside a test file; the child would skip running files
   try {
     const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', ...runner, '--test', 'test/fixtures/retry/' + fixture], { cwd: ROOT, env, encoding: 'utf8' });
@@ -281,10 +282,48 @@ test('retry once stays red for a runner that died, a file that failed outside it
   const killed = retried('signal-after-fail.test.mjs');
   red(killed, 'a failed test, then the file process died by signal');
   assert.equal(killed.count.signal, '1', 'a file that died by signal is not retried\n' + killed.log);
+  const hung = retried('hang-after-fail.test.mjs', undefined, { P9_FILE_LIMIT_S: '2' });
+  red(hung, 'a failed test, then the file hung until the per-file limit killed it');
+  assert.equal(hung.count.hang, '1', 'a file the per-file limit killed is not retried\n' + hung.log);
   red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
   red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
 });
 
+// A parent that failed only because its child did is green when both pass on the retry; one whose own setup fails stays red.
+test('retry once: a parent named in a plan is green when its child failed once; a parent whose setup fails is refused', () => {
+  const flaky = retried('parent-flaky.test.mjs');
+  assert.equal(flaky.status, 0, flaky.log);
+  assert.deepEqual(lines(flaky.log, 'P9_FLAKE').map((l) => l.split(' :: ')[1]), ['child fails once', 'parent of a flaky child'], flaky.log);
+  const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/fixtures/retry/parent-flaky.test.mjs::parent of a flaky child\n'
+    + '- [ ] O8: done means x; role hand; Tests: test/fixtures/retry/parent-setup-fails.test.mjs::parent with broken setup\n';
+  const ok = run({ plan, logs: { 11: flaky.log } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /passed on retry \(P9_FLAKE\): test\/fixtures\/retry\/parent-flaky\.test\.mjs::parent of a flaky child$/);
+  const broken = retried('parent-setup-fails.test.mjs');
+  assert.notEqual(broken.status, 0, broken.log);
+  assert.deepEqual(lines(broken.log, 'P9_FLAKE'), [], broken.log);
+  refused(run({ plan, logs: { 11: flaky.log + broken.log }, args: ['--item', 'O8', '--commit', SHA, '--repo', 'o/r', '--plan', 'sprint.md'] }), 'test/fixtures/retry/parent-setup-fails.test.mjs::parent with broken setup failed in CI (');
+});
+// Node can drop a file's own test:fail after one of its tests failed; its test:complete still carries how the file exited.
+test('file limit: a file that exited abnormally after a failed test is a file failure, from test:complete alone, once', async () => {
+  const file = join(ROOT, 'test/fixtures/retry/x.test.mjs'), own = { file, name: file, nesting: 0 };
+  const exit = (exitCode, signal = null) => ({ failureType: 'subtestsFailed', exitCode, signal });
+  const report = async (events) => {
+    const out = [], write = process.stderr.write;
+    process.stderr.write = (chunk) => { out.push(String(chunk)); return true; };
+    try { for await (const _ of fileLimit((async function* () { yield* events; })())); } finally { process.stderr.write = write; }
+    return out.join('').split('\n').filter((l) => l.startsWith('P9_FAIL'));
+  };
+  const failed = { type: 'test:fail', data: { file, name: 'fails first', nesting: 0, line: 7, column: 1, details: { error: { failureType: 'testCodeFailure', cause: new Error('no') } } } };
+  const done = (error) => [{ type: 'test:dequeue', data: own }, failed, { type: 'test:complete', data: { ...own, details: { passed: false, error } } }];
+  const fileFail = (n) => [...Array(n)].map(() => `P9_FAIL_FILE test/fixtures/retry/x.test.mjs :: ${file}`);
+  assert.deepEqual(await report(done(exit(1))), ['P9_FAIL test/fixtures/retry/x.test.mjs:7:1 :: fails first'], 'one failed test, then a normal exit');
+  assert.deepEqual((await report(done(exit(3)))).slice(1), fileFail(1), 'exit code 3 after a failed test');
+  assert.deepEqual((await report(done(exit(null, 'SIGKILL')))).slice(1), fileFail(1), 'killed after a failed test');
+  const both = done(exit(3));
+  both.splice(2, 0, { type: 'test:fail', data: { ...own, details: { error: exit(3) } } });
+  assert.deepEqual((await report(both)).slice(1), fileFail(1), 'a Node that also sends the file\'s test:fail');
+});
 // A retry's pass clears only its own failure: the same place and occurrence in the same job, once per P9_FLAKE line.
 test('green check: a P9_FLAKE clears only the failure it names, by place, not another test or a second failed call', () => {
   const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/a.test.mjs::flaky one\n';

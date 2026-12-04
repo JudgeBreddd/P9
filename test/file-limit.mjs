@@ -66,15 +66,18 @@ export default async function* fileLimit(source) {
       id = n === undefined ? base : `${base}:(${n})`;
     }
     const error = details?.error, failure = error?.failureType;
-    // A file's own entry fails with subtestsFailed and exit code 1 when one of its tests failed; that test says so itself.
-    const fileExit = file && (error?.signal || error?.exitCode !== 1 || failure !== 'subtestsFailed');
-    if (event.type === 'test:fail' && (fileExit || (!file && failure !== 'subtestsFailed'))) {
+    // A file's own entry is judged at test:complete, which Node always sends (it can drop that entry's test:fail after one
+    // of the file's tests failed). It fails with subtestsFailed and exit code 1 when one of its tests failed; that test says so.
+    const fileExit = file && event.type === 'test:complete' && error && (error.signal || error.exitCode !== 1 || failure !== 'subtestsFailed');
+    if (fileExit || (event.type === 'test:fail' && !file)) {
       const cause = error?.cause ?? error, why = String(cause?.stack || cause?.message || cause).split('\n').slice(0, 8).join('\n  ');
       const exit = error?.exitCode != null || error?.signal ? ` exited with ${error.signal ? 'signal ' + error.signal : 'code ' + error.exitCode}` : '';
       process.stderr.write(`✖ failed now: ${name} (${from ? where(from) : '?'}:${line ?? '?'})${exit}\n  ${why}\n`);
-      // P9_FAIL is one test that failed; P9_FAIL_FILE is a failure no single test explains (a load or setup failure, a
-      // file process that crashed or was killed, a failure with no place), which retry-once never retries.
-      process.stderr.write(file || line == null ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `P9_FAIL ${id} :: ${name}\n`);
+      // P9_FAIL is one test that failed; P9_FAIL_PARENT is a test that failed only because a test inside it did; P9_FAIL_FILE
+      // is a failure no single test explains (a load or setup failure, a file process that crashed or was killed, a failure
+      // with no place), which retry-once never retries.
+      const kind = failure === 'subtestsFailed' ? 'P9_FAIL_PARENT' : 'P9_FAIL';
+      process.stderr.write(file || line == null ? `P9_FAIL_FILE ${from ? where(from) : '?'} :: ${name}\n` : `${kind} ${id} :: ${name}\n`);
     }
     // The green check (scripts/green-check.mjs): spec's ✔ lines carry no file, so each test that ran and passed is named
     // here; a skipped or todo test is not, nor one a --test-rerun-failures run skipped as passed before.
@@ -86,6 +89,7 @@ export default async function* fileLimit(source) {
         const how = process.platform === 'linux' ? killTree(file) : 'not killed off Linux';
         killed.add(file);
         process.stderr.write(`✖ ${path.relative(process.cwd(), file)} still running after ${limit} s (per-file limit, P9_FILE_LIMIT_S); ${how}\n`);
+        process.stderr.write(`P9_FAIL_FILE ${where(file)} :: ran past the per-file limit\n`); // a timeout is never retried
       }, limit * 1000).unref());
     } else if (event.type === 'test:complete') {
       reported.add(file);
