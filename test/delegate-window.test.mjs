@@ -351,12 +351,13 @@ test('a pinned worker keeps its group and lead in sight, in a closed project too
     const conv = (id, extra = {}) => ({ id, provider: 'claude', title: id, folder: '~', created: now, state: 'running', sent: 1, used: now, said: now, project: 'project1', archived: false, parent: null, ...extra });
     const rows = [conv('lead', { used: now - 100, said: now - 100 }), ...Array.from({ length: 4 }, (_, i) => conv('worker' + i, { parent: 'lead', ...(i === 2 && { pinned: true }) })), ...Array.from({ length: 6 }, (_, i) => conv('chat' + i))];
     ipcMain.removeHandler('p9:chat');
-    ipcMain.handle('p9:chat', async (_e, action) => {
+    ipcMain.handle('p9:chat', async (_e, action, payload = {}) => {
       if (action === 'list') return { status: 200, body: { conversations: rows, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [project] } };
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'events') { await new Promise(resolve => setTimeout(resolve, 100)); return { status: 200, body: { events: [], cursor: 0, more: false } }; }
       if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'pinChat') { rows.find(c => c.id === payload.id).pinned = payload.on; return { status: 200, body: { on: payload.on } }; }
       return { status: 404, body: {} };
     });
   });
@@ -376,6 +377,26 @@ test('a pinned worker keeps its group and lead in sight, in a closed project too
   assert.deepEqual((await shown()).sort(), ['lead', 'worker0', 'worker1', 'worker2', 'worker3'], 'a closed project still shows the pinned worker and its lead');
   assert.equal(await zone.locator('[data-chat="chat0"]').count(), 0, 'and nothing else');
   await shot(page, 'sidebar-closed-project-pinned-worker');
+  // #622 r1 #2: the held Hide wrote no fold preference. The owner opens the group by hand, a worker is pinned, its held Hide
+  // is clicked, then the worker is unpinned: the group stays open as the owner left it (4 workers fold closed by default).
+  const togglePin = async (id) => { await zone.locator(`.row[data-chat="${id}"]`).hover(); await zone.locator(`[data-more="${id}"]`).click(); await page.locator('.lp-menu [data-pjchat=pin]').click(); };
+  await zone.locator('[data-toggle="project1"]').click();
+  await until(async () => (await projectRow.getAttribute('aria-expanded')) === 'true', 'the project opened again');
+  await togglePin('worker2');
+  const more = zone.locator('[data-showmore="project1"]');
+  await until(async () => !(await shown()).includes('worker2'), 'unpinned, the group folds by default');
+  if (await more.count() && /more/.test(await more.textContent())) await more.click();
+  await until(async () => (await shown()).join() === 'lead', 'the lead with its group folded');
+  await hide.click();
+  await until(async () => (await shown()).length === 5, 'the owner opened the group');
+  await togglePin('worker2');
+  await until(async () => hide.isDisabled(), 'the pinned worker holds the group');
+  // Dispatched on the label: the browser gives a real click on a disabled button to no handler, so only this reaches the
+  // panel's own check (the case it guards is a click landing before the redraw disables the row).
+  await hide.locator('.t').dispatchEvent('click'); await page.waitForTimeout(200);
+  await togglePin('worker2');
+  await until(async () => !(await hide.isDisabled()), 'unpinned again');
+  assert.equal((await shown()).length, 5, 'the group stays open as the owner left it');
   assert.deepEqual(errors, []);
 });
 
