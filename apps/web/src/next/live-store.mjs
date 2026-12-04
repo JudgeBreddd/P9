@@ -74,7 +74,7 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000) {
   const chats = new Map(), listeners = new Set();
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
-  // send's promise (a chat's sends go one at a time, in order: the old screen's O255 line), the last refusal, the asks
+  // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
   const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
@@ -229,8 +229,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     sendMessage(chatId, text, role = 'user') { return role === 'user' && chats.get(chatId)?.loaded && text.trim() ? send(chatId, text) : null; },
-    // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): Stop beside our own sends raced them three review
-    // rounds running (#707), so it gets its own row and design. The old screen's Stop still works.
+    // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
+    // needs its own design. The old screen's Stop still works.
     toggleThreadState: () => false,
     // An approval, by the option clicked (labels: two that share a label are told apart); each request answered
     // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
