@@ -6,7 +6,7 @@
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
     "Renovate rebases a PR only when it has a merge conflict (rebaseWhen conflicted, 2026-12-03). With automerge on, its default rebased every PR each time main moved, so each run restarted CI and an automerge PR could wait for main to sit still. main does not require up-to-date branches, so a PR green on an older main merges as it is.",
-    "At most one new Renovate PR an hour (prHourlyLimit 1, 2026-12-03): each PR runs the full suite, and with three bot PRs and the day's own PRs open at once, Tests jobs waited 15 to 23 minutes for a runner.",
+    "Patch and minor npm PRs open only at night, 23:00 to 05:00 America/Chicago, when no one is working (O343): each PR runs the full suite, and in the day bot runs took runner slots from the day's own PRs. At most 3 bot PRs are open at once (prConcurrentLimit 3, a full run is 12 jobs and the account runs 40 at once) and 3 open an hour so the night fits them. Security fixes ignore the schedule (vulnerabilityAlerts schedule []).",
     "Not covered: the age of packages pulled in underneath (the lockfile's transitive entries); Renovate does not pass the wait to pnpm. Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
   ],
   "extends": ["config:recommended"],
@@ -14,9 +14,11 @@
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "enabledManagers": ["npm", "github-actions"],
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "rebaseWhen": "conflicted",
-  "prHourlyLimit": 1,
+  "prHourlyLimit": 3,
+  "prConcurrentLimit": 3,
+  "vulnerabilityAlerts": { "schedule": [] },
   "packageRules": [
     {
       "description": "The agent engines (Claude and Codex adapters, the ACP SDK) come as one PR, checked at any time, and never merge themselves: an upgrade re-records test/fixtures/acp/ and updates contracts.md.",
@@ -29,7 +31,7 @@
       "groupName": "agent engines"
     },
     {
-      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). This also covers the weekly GitHub Actions group's minor and patch pins. platformAutomerge is off so the repository's auto-merge setting stays as it is: Renovate merges on its next run.",
+      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). This also covers the weekly GitHub Actions group's minor and patch pins. platformAutomerge is on (O343) and the repository allows auto-merge, so GitHub merges the PR the moment the required checks are green instead of waiting for Renovate's next run, by which time main has moved. These PRs open only at night (the schedule); majors, the agent engines and Node keep opening at any time.",
       "matchUpdateTypes": ["minor", "patch"],
       "matchPackageNames": [
         "!@agentclientprotocol/claude-agent-acp",
@@ -38,7 +40,8 @@
         "!node"
       ],
       "automerge": true,
-      "addLabels": ["automerge"]
+      "addLabels": ["automerge"],
+      "schedule": ["* 23 * * *", "* 0-4 * * *"]
     },
     {
       "description": "GitHub Actions come as one PR, weekly (Monday before 04:00).",
@@ -58,6 +61,13 @@
       "matchManagers": ["npm"],
       "matchPackageNames": ["@codingame/**", "vscode"],
       "allowedVersions": "<34"
+    },
+    {
+      "description": "Patch and minor updates of the editor packages come as one PR (O343): they are pinned to one version, so one package alone fails install.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["@codingame/**", "vscode"],
+      "groupName": "editor"
     },
     {
       "description": "A major update of the Electron package is its own PR.",
