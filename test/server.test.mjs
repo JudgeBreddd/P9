@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat, mkdtemp, readFile, rm, writeFile, mkdir, utimes } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import os from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -63,14 +64,16 @@ test('real daemon: owner permissions, full-route login matrix, origin, CSRF and 
   assert.match(mine[0], /\s127\.0\.0\.1:\d+\s/, 'and it is on 127.0.0.1 only: ' + mine[0]);
   const unix = execFileSync('ss', ['-lxnpH'], { encoding: 'utf8' });
   const owned = unix.split('\n').filter((line) => line.includes(`pid=${instance.child.pid},`));
-  assert.equal(owned.length, 1);
-  assert.ok(owned[0].includes(socketPath));
+  // The daemon's own socket and the macro preview's pv.sock (0600, in the state folder) the remote tunnel forwards; nothing else.
+  const preview = path.join(instance.state, 'pv.sock');
+  assert.deepEqual(owned.map((line) => line.includes(socketPath) ? 'daemon' : line.includes(preview) ? 'pv' : line).sort(), ['daemon', 'pv'], owned.join(' | '));
+  assert.equal(statSync(preview).mode & 0o777, 0o600);
   const duplicate = spawnSync(process.execPath, ['--import', './test/home-fixture.mjs', 'apps/server/main.mjs', '--workspace', instance.workspace, '--state', instance.state, '--recovery', instance.recovery],
     { cwd: root, env: { PATH: process.env.PATH, P9_TEST_HOME: instance.directory, XDG_STATE_HOME: instance.directory } });
   assert.equal(duplicate.status, 1);
   assert.deepEqual(JSON.parse(await readFile(path.join(instance.state, 'desktop.json'), 'utf8')), instance.credentials);
   assert.equal((await http({ socketPath, headers })).status, 200);
-  console.log('PASS listener sweep: ss TCP=0 Unix=1; route/method 401, hostile origin 403, CSRF and WS, duplicate daemon safe');
+  console.log('PASS listener sweep: ss TCP=1 (MCP) Unix=2 (daemon, pv.sock 0600); route/method 401, hostile origin 403, CSRF and WS, duplicate daemon safe');
 });
 
 test('isolated dormant remote transport rejects cookie and forged proxy identity', async (t) => {
