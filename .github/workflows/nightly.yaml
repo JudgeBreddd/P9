@@ -141,13 +141,23 @@ jobs:
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
           echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
 
-  # Names the failed job; a failure before Publish leaves the draft unpublished.
+  # Names the failed job and the draft it leaves (delete it by hand); a failure before Publish leaves it unpublished.
   failed:
     needs: [gate, release, installers, publish]
     if: failure()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.gate.outputs.tag }}
     steps:
       - run: |
-          echo "::error::Nightly ${{ needs.gate.outputs.tag }} failed: gate ${{ needs.gate.result }}, release ${{ needs.release.result }}, installers ${{ needs.installers.result }}, publish ${{ needs.publish.result }}. Before Publish the draft stays unpublished; the next run takes the next number."
+          draft='no draft was made'
+          if [ -n "$TAG" ]; then
+            state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url -q '"\(.isDraft) \(.url)"' 2>/dev/null) && case "$state" in
+              true*) draft="draft $TAG (${state#true }) stays unpublished, with tag $TAG if it was made: delete both by hand" ;;
+              *) draft="release $TAG (${state#false }) is published with every file; only the feed check after it failed" ;;
+            esac
+          fi
+          echo "::error::Nightly ${TAG:-(no version)} failed: gate ${{ needs.gate.result }}, release ${{ needs.release.result }}, installers ${{ needs.installers.result }}, publish ${{ needs.publish.result }}. The $draft. The next run takes the next number."
           exit 1
