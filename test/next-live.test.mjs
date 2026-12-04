@@ -136,6 +136,26 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');
 });
 
+// Review #714 r2 #5: the chat is open before the poll that holds moved-in; the read goes through the boundary.
+test('live store: a moved chat open before its moved-in poll reads through the boundary and keeps that poll\'s later events', async (t) => {
+  const M = '55555555-5555-4555-8555-555555555555', history = [...HISTORY];
+  const b = bridge({ history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  const first = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'user', { text: 'first part' }), chunk(11, M, 'Ok.'), ev(12, M, 'turn-end', { stopReason: 'end_turn' })];
+  history.push(...first); b.push(...first);
+  await b.polled(12);
+  assert.ok(store.selectChat(M));
+  const second = [ev(13, M, 'project', { project: 'p1' }), ev(14, M, 'user', { text: 'second part' }), chunk(15, M, 'Done.'), ev(16, M, 'turn-end', { stopReason: 'end_turn' }),
+    ev(17, M, 'moved-in', { from: 'laptop', to: '/w' }), ev(18, M, 'archived', { archived: true })];
+  history.push(...second); b.push(...second);
+  await until(store, s => { const c = s.chats.find(c => c.id === M); return c.messages.some(m => m.text === 'second part') && c.archived; });
+  const row = store.getState().chats.find(c => c.id === M);
+  assert.equal(row.projectId, null, 'the imported project ended at moved-in');
+  assert.ok(row.messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice is in the read');
+  assert.equal(row.state, 'stopped');
+});
+
 test('live store: an event that lands while a chat loads applies once, on top of its history', async (t) => {
   let release; const slow = new Promise(r => { release = r; });
   const b = bridge({ slowHistory: slow }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();

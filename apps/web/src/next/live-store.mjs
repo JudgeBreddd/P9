@@ -115,17 +115,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) back(ev.conversation, ev.data.text ?? '');
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
-    // archived). Its transcript is then read the normal way, up to that boundary and past it, not kept from the live events.
-    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active) load(s); }
+    // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
+    // rest of this poll's events go to the read's buffer), not kept from the live events.
+    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active) load(s, ev.cursor); }
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
   // the list's fields (title, named, pin, archive, project, the asks and run it said were open; its history and the
   // events after it update them). more: the daemon left older events out (tailed). A failed read keeps trying and says why.
-  const load = async s => {
+  const load = async (s, until = cursor) => {
     if (!s || s.reading || s.loaded) return;
     s.reading = true; s.buf = [];
-    const until = cursor;
     let r;
     for (;;) {
       r = await call('events', { after: 0, only: [s.id], until, tail: TAIL });
