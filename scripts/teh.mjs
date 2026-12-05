@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { request } from 'node:http';
+import { Agent, request } from 'node:http';
 import { connect } from 'node:net';
 import { appendFile, chmod, copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile, execFileSync } from 'node:child_process';
@@ -45,12 +45,18 @@ export const health = (state, timeout = 2000) => withCredentials(state, (credent
 // A request that starts an agent waits for it: the daemon allows 45 s for the start (chat.mjs START_MS), then up to 5 s each for the
 // mode, model and up to 6 effort settings. Everything else keeps the 10 s default.
 export const AGENT_START_MS = 90_000;
+// Reads share one small kept-alive pool. Without a cap, a burst of reads on a busy remote link opens a new connection per
+// read, and the daemon still counts finished ones as open (their closes queue behind a big download) until its
+// 32-connection cap cuts the next request, a save, with no answer. 8 covers the widest burst (Settings' reads) in one round
+// and leaves the rest of the 32 to changes and terminals. The other options are Node's own global pool's.
+const reads = new Agent({ keepAlive: true, scheduling: 'lifo', timeout: 5000, maxSockets: 8 });
 // One authenticated request to the daemon over its Unix socket; resolves { status, body }.
 // A 401 is not a result: the request was refused before it did anything, so it is sent again with desktop.json read again.
 export async function daemonRequest(state, method, route, body, op = randomUUID(), timeout = 10000) {
   const data = body === undefined ? undefined : JSON.stringify(body);
   return withCredentials(state, (credentials) => { const send = (first) => new Promise((resolve, reject) => {
-    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: route, method, timeout, ...((!first || method !== 'GET') && { agent: false }),
+    const pooled = first && method === 'GET';
+    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: route, method, timeout, agent: pooled ? reads : false,
       headers: { host: 'p9.local', origin: ORIGIN, cookie: `p9=${credentials.cookie}`, 'x-p9-csrf': credentials.csrf,
         ...(method === 'GET' ? {} : { 'x-p9-op': op }), ...(data ? { 'content-type': 'application/json' } : {}) } }, (res) => {
       let text = '';
@@ -70,6 +76,14 @@ export async function daemonRequest(state, method, route, body, op = randomUUID(
     // "never reached", and sent again it could answer outcome-unknown while the first still runs.
     req.on('error', (error) => first && req.reusedSocket && error.code === 'ECONNRESET' ? send(false).then(resolve, reject) : reject(error));
     req.on('timeout', () => req.destroy(new Error('timeout')));
+    // A pooled read can wait for a socket, and Node's timeout starts only once it has one (then it counts time with no
+    // data, so a long answer still arriving is not cut). The same limit bounds that wait. It rejects itself: Node holds the
+    // error of a request destroyed in the queue until a socket frees, which is the wait this limit is for.
+    if (pooled) {
+      const wait = setTimeout(() => { const error = new Error('timeout'); reject(error); req.destroy(error); }, timeout);
+      req.once('socket', () => clearTimeout(wait));
+      req.once('close', () => clearTimeout(wait));
+    }
     req.end(data);
   }); return send(true); }).catch((error) => {
     // Still refused with desktop.json just read: the 401 as it was before the cache, a reply and not an error.
