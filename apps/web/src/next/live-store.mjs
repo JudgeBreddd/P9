@@ -137,7 +137,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // They go back in the order the daemon handed them back: one claimed by its 202 waits behind an earlier one still parked.
   const parked = new Map(), filing = new Map();
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen;
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -390,15 +390,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     emit();
   };
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
-  const loadProjects = () => projectsRead ||= (async () => {
-    for (;;) {
-      const r = await call('projects', {});
-      if (stopped) break;
-      if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder })); emit(); break; }
-      await pause(2000);
-    }
+  // Asked again while a read is out, it reads once more after it: that read may have left before the change.
+  const loadProjects = () => { if (projectsRead) { projectsAgain = true; return projectsRead; } return projectsRead = (async () => {
+    do {
+      projectsAgain = false;
+      for (;;) {
+        const r = await call('projects', {});
+        if (stopped) break;
+        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder })); emit(); break; }
+        await pause(2000);
+      }
+    } while (projectsAgain && !stopped);
     projectsRead = null;
-  })();
+  })(); };
   // GET /agents names the agents (a failed read, the daemon still starting, asks again every 10 s); favorites are this
   // computer's. While the daemon reads an agent's models fresh, the list is asked again every 1.5 s until it is done.
   let agentList = null, asking = false, agentsAsk = 0;
@@ -493,6 +497,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (error !== why(r)) { error = why(r); emit(); } await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
+      // A project saved or deleted (a rename has no chat event): the daemon's count moved, so read the projects again. The
+      // first reply reads once too: a change between the first read and it has no other sign.
+      if (r.body.projects !== projectsSeen) loadProjects();
+      projectsSeen = r.body.projects;
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }

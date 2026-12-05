@@ -320,6 +320,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return goals.get(id);
   };
   const listeners = new Set();
+  let projectsSeen = 0; // raised on every project saved or deleted; the live poll's reply carries it (events, below)
   const stops = new Map(); // conversation -> the Stop in progress
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
@@ -2005,6 +2006,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
+    changed: () => { projectsSeen++; for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
@@ -3003,7 +3005,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         });
         events = ledger.after(after);
       }
-      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after };
+      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen };
     },
     // Daemon shutdown: wake every long poll so the server can close, stop every session, and return 'cleanup-failed'
     // if any scope may still hold work (the next start stops leftover scopes again).

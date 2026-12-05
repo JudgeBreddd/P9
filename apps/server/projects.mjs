@@ -56,7 +56,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -82,7 +82,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     } catch { return null; }
   }
   const instructions = (id) => readFile(path.join(folderOf(id), 'instructions.md'), 'utf8').catch(() => '');
-  const save = (value) => replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n');
+  // changed: a window reading the projects reads them again (a rename shows without a reload).
+  const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(); };
   async function files(id) {
     const names = await readdir(filesOf(id)).catch(() => []);
     const out = [];
@@ -269,6 +270,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
+      changed();
       return { status: 200, deleted: id, moved };
     },
     // Added files: saved in files/ only, never over a name already there.
