@@ -65,4 +65,5 @@ export const GIT_WHY = {
   'not-a-repo': 'This folder is not a git repository.',
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
+  'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };

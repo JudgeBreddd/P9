@@ -354,6 +354,9 @@ test('Git actions: push sends the commit the card saw to one named destination, 
   // No remote: refused before anything runs.
   g(repo, 'switch', '-q', '-c', 'lone'); g(repo, 'remote', 'remove', 'origin');
   st = await git.status(id); assert.equal(st.remote, null); assert.equal((await push(st)).error, 'no-remote');
+  // A remote the repository's config names like an option is never handed to git.
+  g(repo, 'config', 'remote.--receive-pack=touch pwned.url', bare);
+  st = await git.status(id); assert.equal(st.remote, '--receive-pack=touch pwned'); assert.equal((await push(st)).error, 'bad-remote');
 });
 
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {

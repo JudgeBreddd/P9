@@ -317,6 +317,7 @@ export function createGit({ link }) {
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
       const remote = st.upRemote && st.upBranch ? st.upRemote : st.remote, ref = st.upRemote && st.upBranch ? st.upBranch : st.branch;
       if (!remote) return refuse(409, 'no-remote');
+      if (remote.startsWith('-')) return refuse(409, 'bad-remote'); // a name from the repository's config, never an option
       if (st.upstream && st.upRemote && !st.ahead) return refuse(409, 'up-to-date');
       // The URL the push really goes to (a pushurl wins over url); the default branch P9 knows is the fetch URL's, so a
       // different push URL counts as one P9 cannot tell, and asks.
@@ -328,7 +329,7 @@ export function createGit({ link }) {
         const c = Object(b.confirm);
         if (c.remote !== remote || c.url !== url || c.ref !== ref) return refuse(409, 'confirm-push', { remote, url, ref, isDefault: ref === def });
       }
-      const p = await run('git', ['push', '--porcelain', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env: { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } });
+      const p = await run('git', ['push', '--porcelain', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env: { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } });
       if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
       // A first push makes that branch the upstream, as push -u does (which needs the branch, not the commit, as source).
       let tracked = true;

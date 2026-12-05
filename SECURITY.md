@@ -1893,9 +1893,23 @@ folder.
   whose button names the branch. A branch P9 cannot tell is not the default (the remote has no HEAD P9 can read; a
   branch named main or master is no proof) counts as the default. One action per repository at a time (409 `busy`); one action, all its commands
   together, has an 8 minute limit, inside the window's 10 minute wait.
+- **Push sends the commit the card saw to one named place.** The request carries the folder, branch and commit the card
+  showed; a different one answers 409 (`folder-moved`, `branch-moved`, `detached`) and nothing is sent. P9 runs
+  `git push --porcelain -- <remote> <that commit>:refs/heads/<branch>`: the source is the commit, never whatever HEAD is by
+  then, and the destination is written out (the branch's upstream, else a branch of the same name on the branch's remote,
+  which then becomes its upstream), so no `push.default`, `pushRemote` or push refspec sends it elsewhere. No force: a
+  remote that has moved refuses it, and git's message is shown. A remote name starting with `-` is refused (409 `bad-remote`). Before a push
+  to the remote's default branch, or to any branch when P9 cannot tell the default (the remote has no HEAD P9 can read,
+  or its push URL differs from the fetch URL the HEAD came from), the push answers 409 `confirm-push` naming the remote,
+  the URL `git remote get-url --push` gives and the branch; the card shows them, and only a request whose `confirm` names
+  the same three pushes, so a URL changed after the dialog asks again. A merge or rebase in progress, no remote, or nothing
+  ahead of the upstream refuses (409 `in-progress`, `no-remote`, `up-to-date`). Push runs as `git push` would in a
+  terminal: the repository's pre-push hook runs (a failing one stops the push, step `push`, with its output), and the
+  repository's remote settings (a `receivepack` program for a local remote, for one) apply, so a repository the person
+  does not trust can run code on Push. It shares Commit's one-action-per-repository rule and 8 minute limit.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
-  so nothing waits on a prompt nobody can see. No ssh agent is passed: nothing here talks to
-  a remote.
+  so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
+  push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
 
 ## Repository checks
 
