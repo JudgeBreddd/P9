@@ -3,7 +3,7 @@
 // the old card's (macro-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
-import { folderTakes, paceOf, windowState, countdown, ageOf, RUN_LABEL } from '../helpers.mjs';
+import { folderTakes, paceOf, windowState, ageOf, RUN_LABEL } from '../helpers.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
