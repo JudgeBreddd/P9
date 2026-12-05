@@ -57,11 +57,12 @@ export function viewPr(st, p) {
   return { action: 'view-pr', label: on ? `View PR #${pr.pr.number}` : 'View PR', disabled: !!why, why, ...(on ? { url: pr.pr.url, title: pr.pr.title } : {}) };
 }
 
-// Open PR: off while the branch has an open PR (View PR has it), and until the source branch on the remote is this commit.
+// Open PR: off while the branch has an open PR (View PR has it). Whether GitHub has this commit is the daemon's answer to
+// the click (a clone's tracking ref can be behind a push from elsewhere), so the menu does not guess it.
 export function openPr(st, p) {
   const pr = prFor(st, p), v = viewPr(st, p);
   const why = !v.disabled ? `This branch already has pull request #${pr.pr.number}.` : !pr || pr.gh !== 'ok' ? v.why
-    : pr.head !== st.head ? 'Looking for a pull request…' : pr.pushed === null ? GIT_WHY['ref-unread'] : !pr.pushed ? GIT_WHY.unpushed : '';
+    : pr.head !== st.head ? 'Looking for a pull request…' : '';
   return { action: 'open-pr', label: 'Open PR…', disabled: !!why, why };
 }
 
@@ -89,7 +90,7 @@ export const GIT_WHY = {
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
-  unpushed: 'Push this branch first: the pull request shows what GitHub has.',
+  unpushed: 'GitHub does not show this branch at this commit. Push it first, or check that gh can read this repository.',
   'pr-same-branch': 'This branch is the repository\'s default branch, which a pull request goes into.',
   'gh-missing': 'Install the GitHub CLI (gh) to open a pull request.',
   'gh-signed-out': 'Sign in to GitHub in a terminal (gh auth login) to open a pull request.',

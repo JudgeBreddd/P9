@@ -113,7 +113,9 @@ export function installGit(outer, { renderChats }) {
       if (r.status === 200) {
         const p = r.body.pr;
         outer.toast({ kind: 'git', txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? ' as a draft' : ''}. View PR opens it.`, level: 'ok' }, true);
-        prDrafts.delete(s.id); g.pr = null; // the menu reads it again
+        // This branch's kept fields only (from any source: a reused PR's answer names none); other branches keep theirs.
+        for (const k of prDrafts.keys()) if (k.startsWith(s.id + '\0') && k.endsWith('\0' + act.branch)) prDrafts.delete(k);
+        g.pr = null; // the menu reads it again
       } else if (r.body?.error === 'confirm-pr') { renderChats(); prDialog(s, act, r.body); return r; }
       else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
       refresh(s);
@@ -163,10 +165,11 @@ export function installGit(outer, { renderChats }) {
   // description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the person says.
   // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
   // source repository and branch only, never on another branch's PR.
-  const prDrafts = new Map();
+  // Kept per chat, source repository and branch, so one branch's PR never clears another's.
+  const prDrafts = new Map(), draftKey = (s, x) => [s.id, x.source, x.branch].join('\0');
   function prDialog(s, act, c) {
     const dlg = dialog(); if (!dlg) return busyDialog('Open PR');
-    const src = c.source + '\0' + c.branch, kept = prDrafts.get(s.id), was = kept?.src === src ? kept : null;
+    const was = prDrafts.get(draftKey(s, c));
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
       <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
       <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
@@ -180,7 +183,7 @@ export function installGit(outer, { renderChats }) {
       e.preventDefault();
       if (!f.title.value.trim()) { err.hidden = false; err.textContent = 'Write a title.'; return; }
       const pr = { title: f.title.value, body: f.body.value, draft: f.draft.checked };
-      prDrafts.set(s.id, { ...pr, src }); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
+      prDrafts.set(draftKey(s, c), pr); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
     };
     dlg.showModal(); f.title.focus();
   }

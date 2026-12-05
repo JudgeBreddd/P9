@@ -437,7 +437,7 @@ export function createGit({ link }) {
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).
     const m = await movedFrom(id, f.cwd, d); if (m) return refuse(409, 'branch-moved', m);
-    return { status: 200, body: { ...r.key, repo: r.repo, gh: r.gh, pr: r.pr, head: st.head, pushed: r.pushed } };
+    return { status: 200, body: { ...r.key, repo: r.repo, gh: r.gh, pr: r.pr, head: st.head } };
   }
 
   // Null while the chat's folder, its status and its push destination are still d's (and the head, when given);
@@ -476,12 +476,11 @@ export function createGit({ link }) {
     return repo ? { ...out, repo } : { ...out, repo: null, gh: 'not-github' };
   }
 
-  // The PR read for a status and its destination d: { key, repo, gh, pr, pushed (the source branch on GitHub is this
-  // commit: true, false, or null when GitHub did not answer that read), tip (asks GitHub that again), branch, owner,
-  // parent, api, why }.
+  // The PR read for a status and its destination d: { key, repo, gh, pr, tip (is the source branch on GitHub this
+  // commit; Open PR's alone, so View PR never waits on it), branch, owner, parent, api, why }.
   async function prRead(st, d, end) {
     const left = () => Math.max(1, end - Date.now()), { key, branch, repo } = d;
-    if (d.gh) return { key, repo: null, gh: d.gh, pr: null, pushed: false };
+    if (d.gh) return { key, repo: null, gh: d.gh, pr: null };
     const lc = (x) => String(x ?? '').toLowerCase();
     // ms: a call's own budget (the create, and the branch read just before it), else what is left of the read's.
     const api = (args, input, ms) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: ms ?? left(), input });
@@ -500,25 +499,22 @@ export function createGit({ link }) {
     // GitHub's own name for the repository and its parent: after a rename or an owner's rename the remote's old name
     // still answers (redirected), but PRs carry the new one.
     const v = await api([`repos/${repo}`, '--jq', '.full_name + " " + (.parent.full_name // "")']);
-    if (v.code !== 0) return { key, repo, gh: why(v), pr: null, pushed: false };
+    if (v.code !== 0) return { key, repo, gh: why(v), pr: null };
     const [name, par] = v.stdout.trim().split(' ');
     canon = githubRepo('https://github.com/' + name);
     const parent = par ? githubRepo('https://github.com/' + par) : null;
-    if (!canon) return { key, repo, gh: 'error', pr: null, pushed: false };
+    if (!canon) return { key, repo, gh: 'error', pr: null };
     owner = canon.split('/')[0];
     // Pushed: GitHub's own branch is this commit (not this clone's tracking ref, which a push from another clone or a
-    // fetch refspec of another layout leaves behind). A branch GitHub does not have answers 404: not pushed. Any other
-    // failure (a token without contents read, a timeout) is no answer: null, never "push again".
+    // fetch refspec of another layout leaves behind): true; false for another commit or a 404 (no such branch, or a
+    // token GitHub hides it from: the reason says both); null for any other failure (a 403, a timeout).
     const tip = async (ms) => {
       const x = await api([`repos/${canon}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, '--jq', '.object.sha'], undefined, ms);
       return x.code === 0 ? x.stdout.trim() === st.head : /HTTP 404/.test(x.out) ? false : null;
     };
-    // Read beside the PR lookups, never ahead of them: a slow branch read leaves View PR's answer (the parent's too) whole.
-    const pending = tip();
     let found = await open(canon);
     if (found.gh === 'ok' && !found.pr && parent) found = await open(parent);
-    const pushed = await pending;
-    return { key, repo: canon, gh: found.gh, pr: found.pr ?? null, pushed, tip, branch, owner, parent, api, why };
+    return { key, repo: canon, gh: found.gh, pr: found.pr ?? null, tip, branch, owner, parent, api, why };
   }
 
   // body: { action: 'open-pr', root, branch, head (what the card showed), confirm? (the token of the 'confirm-pr'
@@ -550,7 +546,8 @@ export function createGit({ link }) {
       const r = await prRead(st, d, Date.now() + LIMITS.prMs);
       if (r.gh !== 'ok') return refuse(409, 'gh-' + r.gh);
       if (r.pr) return reuse(r);
-      if (r.pushed !== true) return refuse(409, r.pushed === null ? 'ref-unread' : 'unpushed');
+      // Only now, with no open PR to answer: GitHub's branch is this commit.
+      const now = await r.tip(); if (now !== true) return refuse(409, now === null ? 'ref-unread' : 'unpushed');
       const base = r.parent ?? r.repo, v = await r.api([`repos/${base}`, '--jq', '.default_branch']);
       if (v.code !== 0) return refuse(409, 'gh-' + r.why(v));
       const baseBranch = v.stdout.trim();
