@@ -109,6 +109,11 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent)) { const viewport = one<HTMLMetaE
 let tallest = innerHeight;
 function fit() {
   const vv = window.visualViewport, height = vv?.height ?? innerHeight;
+  // With the keyboard up, iOS scrolls the page itself to show the box. The column follows (--vvtop below) and is drawn in the
+  // right place, but taps still hit where the buttons were before that scroll until something else changes the layout: Send
+  // and Comment did nothing until a key was typed or the keyboard closed. The column already fits the visible part, so the page
+  // is scrolled back to the top and nothing is offset. Not while pinch-zoomed: that offset is the user's own.
+  if (vv && vv.offsetTop > 0 && vv.scale <= 1.01) scrollTo(0, 0);
   tallest = Math.max(tallest, innerHeight);
   document.documentElement.style.setProperty('--vvh', height + 'px');
   document.documentElement.style.setProperty('--vvtop', (vv?.offsetTop ?? 0) + 'px');
@@ -159,8 +164,16 @@ const loadAgents = (): Promise<boolean> => { const seq = ++agentsAsked;
     try { if (usageData) usageLines(usageData); } catch { /* the next Usage read draws it */ } // its plan cards are named from these (USE-1): drawn again from the last read, not read again
     return true; }).catch(() => false); };
 // A deadline for a read, kept by a timer (AbortSignal.timeout is missing in older browsers).
-const deadline = (ms: number) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
-async function request(path: string, signal?: AbortSignal) {
+// also: a second signal that ends it early (the live poll's wake, listen()).
+const deadline = (ms: number, also?: AbortSignal) => { const stop = new AbortController(); setTimeout(() => stop.abort(new Error('no answer')), ms); if (also) also.addEventListener('abort', () => stop.abort(also.reason), { once: true }); return stop.signal; };
+// Coming back to the app ends the live poll's read at once: one sent before the phone slept may never answer, and the
+// next read catches up from the cursor without waiting out the deadline or the retry pause.
+let wake = new AbortController();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake.abort(new Error('woken')); wake = new AbortController(); } });
+// Every read has a deadline: on a phone a socket can die while the app is in the background, and its read then never
+// answers. One such read held readChat's queue (loads), and with it every later list read, the drain after coming back
+// online and a new chat's open. 30 s, as a Mission folder scan can take a while; the long poll passes its own.
+async function request(path: string, signal: AbortSignal = deadline(30000)) {
   const response = await fetch(path, { cache: 'no-store', signal });
   if (response.status === 401) toLogin();
   const body = await response.json().catch(() => ({}));
@@ -317,7 +330,7 @@ let jumps = 0;
 async function pull(extra: string, wait = 0, live = false): Promise<boolean> {
   let batch: Json[];
   do {
-    const sent = jumps, result = await request('/chat/events?shots=1&after=' + state.cursor + '&wait=' + wait + extra); wait = 0;
+    const sent = jumps, result = await request('/chat/events?shots=1&after=' + state.cursor + '&wait=' + wait + extra, deadline(wait + 20000, live ? wake.signal : undefined)); wait = 0;
     if (sent !== jumps) return false;
     batch = result.events as Json[] ?? [];
     if (live && batch.length === 500) return true;
@@ -706,6 +719,9 @@ function markRead(id: string) {
   const item = state.conversations.find((entry) => entry.id === id); if (!item) return;
   const mark = rowInfo(item).last.slice(0, 60); if (read[id] !== mark) { read[id] = mark; keepRead(); }
 }
+// A project folded on this phone, and a group of workers the reader opened or closed (nested's opened), kept across reloads.
+let shutProjects = new Set<string>(), workersOpen: Record<string, boolean> = {};
+try { shutProjects = new Set(JSON.parse(localStorage.getItem('p9-folded') ?? '[]')); workersOpen = JSON.parse(localStorage.getItem('p9-workers') ?? '{}') ?? {}; } catch {}
 const listHeld = pressHold(one('#chatList'), renderList); // O247: not redrawn under a tap (press-hold.mjs)
 function renderList() {
   if (listHeld()) return;
@@ -717,9 +733,12 @@ function renderList() {
     const second = run === 'working' ? 'Working…' : run === 'needs' ? 'Needs you' : escape(plain(info.last) || (info.last.trim() ? 'Code' : '')); // a reply that opens with a code fence
     return `<button type="button" class="row" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
   };
-  const section = (label: string, items: Json[], project?: string) => project ? `<h2 class="sec"><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button></h2>${items.map(row).join('')}`
-    : items.length ? `<h2 class="sec">${label}</h2>${items.map(row).join('')}` : '';
-  const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section) // N1 point 12: by project (phone-projects.mjs)
+  const ent = (e: Json) => e.s ? row(e.s).replace('<button type="button" class="row"', `<button type="button" class="row" data-depth="${Math.min(e.depth, 3)}"`)
+    : `<button type="button" class="row subs" data-subs="${escape(e.fold)}" data-depth="${Math.min(e.depth, 3)}" aria-expanded="${e.open}"${e.held ? ' disabled' : ''}>${e.open ? 'Hide' : 'Show'} ${e.n} workers</button>`;
+  const section = (label: string, items: Json[], project?: string, shut = false) => project
+    ? `<h2 class="sec"><button type="button" class="sec-fold" data-fold="${escape(project)}" aria-expanded="${!shut}" aria-label="${shut ? 'Show' : 'Hide'} chats of ${label}"></button><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button><button type="button" class="sec-new" data-newin="${escape(project)}" aria-label="New chat in ${label}"></button></h2>${items.map(ent).join('')}`
+    : items.length ? `<h2 class="sec">${label}</h2>${items.map(ent).join('')}` : '';
+  const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section, { folded: shutProjects, opened: workersOpen, cur: openId ? [openId] : [] }) // N1 point 12: by project (phone-projects.mjs)
     || '<div class="empty">No chats yet. Tap + to start one.</div>';
   if (seeded) keepRead();
   if (html !== listSig) { listSig = html; one('#chatList').innerHTML = html; }
@@ -763,6 +782,8 @@ function chatBar(id: string, run: string) {
 }
 // Where the reader is: the list ('') or a chat. Opening pushes a history entry (#chat=<id>, as "Continue on phone" links),
 // so the browser's own back, the iOS edge swipe included, returns to the list.
+const SETTLE_MS = 200; // the bottom lock's wait after the reader's last move (toBottom)
+let touching = false, movedAt = 0, wrote = -1, settleTimer = 0;
 let pushed = false, stuck = true, windowSize = 60, hiddenBlocks = 0, seenItems = 0;
 const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
@@ -860,7 +881,7 @@ function render() {
     const canPick = !!asked && !asked.unavailable && !!info && !info.unavailable && !item?.project && !item?.sent;
     events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
   }
-  if (stuck) body.scrollTop = body.scrollHeight;
+  if (stuck) toBottom();
   else if (hold) { // older blocks inserted above, or one above that grew, keep the reader where they were
     const node = [...events.children as HTMLCollectionOf<HTMLElement>].find((item) => item.dataset.key === hold!.key);
     if (node) body.scrollTop += node.getBoundingClientRect().top - hold.top;
@@ -977,12 +998,27 @@ one('#earlier').addEventListener('click', async () => {
     if (openId === id) render();
   } catch { button.disabled = false; button.textContent = 'Not loaded · Tap to try again'; }
 });
+// The bottom lock never moves the chat under a finger, or while a fling still carries it: in iOS Safari a scrollTop
+// written during a touch scroll fights it, so a reader scrolling down into the last 80 px while the agent wrote saw
+// the chat jump back and forth. A move the reader makes holds the lock off until the finger is up and the chat has
+// been still for SETTLE_MS; then it goes to the bottom once. The page's own moves (written, not scrolled) do not count.
+function toBottom() {
+  clearTimeout(settleTimer);
+  const wait = touching ? SETTLE_MS : movedAt + SETTLE_MS - performance.now();
+  if (wait > 0) { settleTimer = window.setTimeout(() => { if (stuck) toBottom(); }, wait); return; }
+  const top = body.scrollHeight - body.clientHeight;
+  if (Math.abs(body.scrollTop - top) >= 1) { body.scrollTop = top; wrote = body.scrollTop; }
+}
+body.addEventListener('touchstart', () => { touching = true; movedAt = performance.now(); }, { passive: true });
+for (const end of ['touchend', 'touchcancel']) body.addEventListener(end, () => { touching = false; movedAt = performance.now(); }, { passive: true });
 body.addEventListener('scroll', () => {
+  if (body.scrollTop !== wrote) movedAt = performance.now();
+  wrote = -1;
   stuck = body.scrollHeight - body.scrollTop - body.clientHeight < 80; one<HTMLElement>('#jump').hidden = stuck;
   if (body.scrollTop < 60 && hiddenBlocks > 0) { windowSize += 60; render(); } // older history loads when the reader reaches the top
 }, { passive: true });
-new ResizeObserver(() => { if (stuck) body.scrollTop = body.scrollHeight; }).observe(body);
-new ResizeObserver(() => { if (stuck) body.scrollTop = body.scrollHeight; }).observe(one('#events'));
+new ResizeObserver(() => { if (stuck) toBottom(); }).observe(body);
+new ResizeObserver(() => { if (stuck) toBottom(); }).observe(one('#events'));
 one<HTMLButtonElement>('#jump').innerHTML = ICON.down;
 one<HTMLButtonElement>('#jump').onclick = () => body.scrollTo({ top: body.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 one<HTMLElement>('#chips').onclick = (event) => {
@@ -990,7 +1026,13 @@ one<HTMLElement>('#chips').onclick = (event) => {
   if (target.closest('[data-chip-close]')) { try { localStorage.setItem('p9-pins-closed:' + openId, pinSig); } catch {} render(); return; }
   if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; pinChat = openId; }
 };
-one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target as Element).closest<HTMLElement>('[data-chip],[data-chat],[data-project]'); if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project); };
+one<HTMLElement>('#chatList').onclick = (event) => {
+  const row = (event.target as Element).closest<HTMLElement>('[data-fold],[data-subs],[data-newin],[data-chip],[data-chat],[data-project]');
+  if (row?.dataset.fold) { const id = row.dataset.fold; if (!shutProjects.delete(id)) shutProjects.add(id); try { localStorage.setItem('p9-folded', JSON.stringify([...shutProjects])); } catch {} renderList(); }
+  else if (row?.dataset.subs) { workersOpen[row.dataset.subs] = row.getAttribute('aria-expanded') !== 'true'; try { localStorage.setItem('p9-workers', JSON.stringify(workersOpen)); } catch {} renderList(); }
+  else if (row?.dataset.newin) openNewChatSheet(row.dataset.newin);
+  else if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project);
+};
 // O210 (plan A): a project's heading opens its sprints, read from GET /projects/:id on the phone's own listener. Each
 // sprint not closed has one button that opens a chat of the project with the ask typed in; sending it is the ask, and the
 // agent's start_sprint or close_sprint asks the user here. No sprint press on the phone (SECURITY.md stays as it is).
@@ -1179,10 +1221,12 @@ async function listen() {
       if (woke) void drain();
       // A chat made, used, stopped or closed anywhere moves in the picker.
       // A stub's row reads its state from the list, so a turn's end or a question asked or answered lists again too.
-      if (state.events.slice(held).some((event) => ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
+      // A run nobody prompted sends only agent output: a stub's row (state from the list) not yet Working lists again.
+      const idle = (event: Json) => { const id = String(event.conversation), item = state.stubs.has(id) && state.conversations.find((c) => String(c.id) === id); return !!item && item.state !== 'turn' && !item.unprompted; };
+      if (state.events.slice(held).some((event) => (event.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(String((event.data as Json | undefined)?.sessionUpdate)) && idle(event)) || ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
       render();
     }
-    catch { await pause(3000); }
+    catch (error) { if ((error as Error)?.message !== 'woken') await pause(3000); }
   }
 }
 // PH2: the phone keeps its queue. A message typed offline, or while the agent waits on a question or approval (sent then it
@@ -1218,7 +1262,9 @@ const asking = perChat((events) => {
     const kind = String(event.type), request = String((event.data as Json | undefined)?.request);
     if (kind === 'approval' || kind === 'question') open.add(request);
     else if (kind === 'answered') open.delete(request);
-    else if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(kind)) open.clear();
+    // A failed turn (an error that ends it) and a closed tab end the ask too, as the daemon's waiting reads them: missed,
+    // a question stayed open on this phone for good and its queue never sent.
+    else if (['turn-end', 'interrupted', 'exited', 'stopped', 'closed'].includes(kind) || kind === 'error' && (event.data as Json | undefined)?.ends) open.clear();
   }
   return open.size > 0;
 });
@@ -1280,7 +1326,7 @@ const putBack = (id: string, text: string) => editDraft(id, (now) => text + (now
 addEventListener('pagehide', keepDraft); document.addEventListener('visibilitychange', () => { if (document.hidden) keepDraft(); });
 function label() {
   const id = openId, send = one<HTMLButtonElement>('#composer button[type="submit"]');
-  const local = !navigator.onLine || asking(id) || queued(id).length > 0, busy = !local && running(id);
+  const local = !navigator.onLine || queued(id).length > 0, busy = !local && running(id);
   const empty = !one<HTMLTextAreaElement>('#prompt').value.trim() && !boxFiles(id).length && !(quotes.get(id) ?? []).length;
   const again = sending.has(id) && !going.has(id); // O262: any send button sends that one again first
   const box = one<HTMLTextAreaElement>('#prompt');
@@ -1341,14 +1387,16 @@ async function drain() {
   if (draining) { rerun = true; return; }
   if (!navigator.onLine) return;
   draining = true;
-  let sent = false;
+  let sent = false, lost = false;
   try {
     for (const chat of state.conversations) {
       const id = String(chat.id);
       if (Date.now() < (retryAt.get(id) ?? 0)) continue;
       for (let next = queued(id)[0]; next && !asking(id); next = queued(id)[0]) {
         const { qid, pick, spends, ...body } = next, seen = ends.get(id);
-        const result = await mutate('/chat/' + encodeURIComponent(id) + '/prompt', { ...body, when: 'queue' }, 0, qid); // O267: its qid is its operation, across reloads
+        // Its own deadline: a send that never answers (a socket dead after the phone slept) held draining for good, and every
+        // later message joined a queue that never went. Its qid is its operation, so the next try is the same send.
+        const result = await mutate('/chat/' + encodeURIComponent(id) + '/prompt', { ...body, when: 'queue' }, SEND_DEADLINE, qid);
         // O62: refused because the turn is still ending (a Stop just pressed: the daemon holds nothing for a turn that is
         // stopping). The message stays queued and goes a moment later; it used to come back into the box as "Not sent".
         if (result.status === 409 && (result.body.error === 'turn-running' || result.body.error === 'outcome-unknown')) {
@@ -1369,8 +1417,10 @@ async function drain() {
         else { putBack(id, next.text); dropRefused(id, (body as { model?: string }).model, pick); if (id === openId) { note(`Not sent: ${result.body.error ?? result.status}`); render(); } }
       }
     }
-  } catch { /* a lost request keeps its message and its ID; the next drain sends it again */ }
+  } catch { lost = true; } // a lost request keeps its message and its ID; the next drain sends it again
   finally { draining = false; }
+  // ponytail: a fixed 5 s retry, not a backoff; each try is the same operation, so the daemon runs it once.
+  if (lost) setTimeout(() => void drain(), 5000);
   // O267 review 6: a wake that came during this drain runs first, so a refresh that fails or stalls cannot hold it back.
   if (rerun) { rerun = false; void drain(); }
   if (sent) { await fetchEvents().catch(() => {}); render(); } else renderQueue();
@@ -1420,7 +1470,11 @@ async function submitFromBox(event: Event) {
   if (waiting) { // after Stop (O262 round 3): a send with no answer never takes Stop away
     if (art !== null) { note('Your last message has no answer yet. Send it again or take it back first.'); return false; }
     if (waiting.expired) { note(EXPIRED); return false; }
-    return post(id, waiting);
+    // The tap went to that earlier message, not the words in the box: said, or the tap looks dead (the earlier one has often
+    // arrived already and only its answer was lost, so nothing new shows in the chat).
+    const went = await post(id, waiting);
+    if (went === true && id === openId && (input.value.trim() || boxFiles(id).length)) note('Sent your earlier message first. Tap Send again for the one in the box.');
+    return went;
   }
   if (art === null && id && adding.has(id)) { note('Still attaching a file. Send again in a moment.'); return false; }
   const text = quoted(qs, typed);
@@ -1440,15 +1494,17 @@ async function submitFromBox(event: Event) {
   // O206, O209: which picks this send carries, each by its pid, so a refusal clears those and not newer ones of the same value.
   const pids = Object.fromEntries([...chosen.get(id) ?? []].map(([key, pick]) => [key, pick.pid ?? ''])), sentPick = pids.model;
   // Behind a queued message it queues too, so they go in the order typed. Attachments are not queued (up to 12 MiB does not
-  // fit this phone's storage): they stay attached and the box says why.
-  if (!navigator.onLine || asking(id) || queued(id).length) {
+  // fit this phone's storage): they stay attached and the box says why. Not while the agent asks: the daemon takes the
+  // message and declines the ask with it, where kept here it waited for an answer the user might never give.
+  if (!navigator.onLine || queued(id).length) {
     if (images.length) { note('Not sent: attachments go only with a message sent now. Send again when the agent is free' + (navigator.onLine ? '.' : ' and the phone is online.')); return; }
     if (!keepQueue(id, [...queued(id), { qid: crypto.randomUUID(), at: Date.now(), ...(sentPick && { pick: sentPick }), ...body }])) { note('Not queued: this phone\'s storage is full. Your message is still in the box.'); return; }
     spend(id, picked); if (art === null) input.value = ''; dropQuotes(id, qs); renderQueue(); label(); void drain(); return true;
   }
   // P18: Interrupt goes as when 'now': the daemon stops the turn and sends this first (O255), in one request, so there is no
   // wait here for the turn to end that a reload could cut in two. Mid-turn the default is Steer.
-  const when = running(id) ? (submitter?.dataset.when ?? 'steer') : undefined;
+  // While it asks, Queue goes as Steer: a queued message waits for a turn end the open ask holds back.
+  const chose = submitter?.dataset.when ?? 'steer', when = running(id) ? (chose === 'queue' && asking(id) ? 'steer' : chose) : undefined;
   // O262: from the tap on, this send is its own record (its own key, written now) and the box is the next message. The record is
   // written first, then the emptied box, in the same task, so no code runs between them; either refused (storage full), nothing
   // is sent and the box is as it was.
@@ -1904,7 +1960,7 @@ one<HTMLTextAreaElement>('#prompt').addEventListener('paste', (event) => {
   if (!files.length) return; // over a selection it stays text, so it replaces what was selected as any paste does
   const id = openId, was = box.value, at = box.selectionStart, text = event.clipboardData?.files.length ? '' : event.clipboardData?.getData('text/plain') ?? '';
   // Round 9 review: a file does not queue, so while this message would queue (agent busy or asking, a queue, offline) a big paste stays text.
-  if (text && (!navigator.onLine || running(id) || asking(id) || queued(id).length)) { note('A big paste stays as text while the agent is busy or the phone is offline, so it can wait in the queue.'); return; }
+  if (text && (!navigator.onLine || running(id) || queued(id).length)) { note('A big paste stays as text while the agent is busy or the phone is offline, so it can wait in the queue.'); return; }
   event.preventDefault();
   void addImages(files).then((ok) => { // a refused big paste (four files already, or over 6 MiB) goes back into its own chat's box as text, not lost:
     if (!text || !id) return; if (ok) { if (openId === id) note('A big paste went in as pasted.txt. Remove it with ✕.'); return; }
@@ -2982,7 +3038,7 @@ one<HTMLButtonElement>('#loadDisk').onclick = async () => {
 // ---- c18: the theme picker, Settings and Rebuild + reload, as on the desktop ----
 // The Chats list's page-level actions, as the desktop's top bar has them: New chat, Theme and Settings (its icons, its ids).
 function chatsBar(): BarOptions {
-  return { title: 'Chats', acts: [{ id: 'newChat', label: 'New chat', icon: ICON.plus },
+  return { title: 'Chats', acts: [{ id: 'refreshChats', label: 'Refresh', icon: ICON.refresh }, { id: 'newChat', label: 'New chat', icon: ICON.plus },
     { id: 'themeBtn', label: 'Theme', icon: desktopIcons.palette }, { id: 'setBtn', label: 'Settings', icon: desktopIcons.gear }] };
 }
 // The look is DUWOP's, saved on this phone (localStorage p9-look) the way the desktop saves its own, so each keeps its pick.
@@ -3082,8 +3138,10 @@ async function rebuildUi(button: HTMLButtonElement) {
   one('#mtRebuildNote').textContent = 'Could not rebuild P9 (' + String(result.body.error ?? 'no-answer') + (result.body.detail ? ': ' + String(result.body.detail) : '') + ')';
 }
 one('[data-bar="chat"]').addEventListener('click', (event) => {
-  const id = (event.target as Element).closest('button')?.id;
+  const button = (event.target as Element).closest('button'), id = button?.id;
   if (id === 'themeBtn') openTheme(); else if (id === 'setBtn') void openSettings();
+  // The list and every chat's new events read again now, and the live read starts over (as on coming back to the app).
+  else if (id === 'refreshChats') { wake.abort(new Error('woken')); wake = new AbortController(); void refreshing(button!, loadChat); }
 });
 
 addEventListener('offline', online);

@@ -662,6 +662,21 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   assert.equal(await ta.inputValue(), '/compact ');
   assert.equal(await menu.isHidden(), true, 'menu closes once a space follows the name');
   await ta.fill('');
+  // A redraw while a long menu is open keeps its rows and its scroll. Each redraw used to empty the menu and build every
+  // row again, once per chat event (the scroll survived that, the rows did not).
+  const idle = page.locator('#navList .rowwrap[data-live]:not(:has([data-busy])) .row[data-chat="' + id + '"]');
+  await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'heavy 1' });
+  await pane.getByText('Read shot0.png').waitFor({ timeout: 15000 }); await idle.waitFor({ timeout: 15000 });
+  await ta.click(); await page.keyboard.type('/');
+  await page.waitForFunction((pid) => document.querySelectorAll('.pane[data-id="' + pid + '"] [data-slash] [data-cmd]').length === 60, id, { timeout: 10000 });
+  const scrolled = await menu.evaluate((m) => { m.scrollTop = m.scrollHeight; m.firstElementChild.kept = 'yes'; return m.scrollTop; });
+  assert.ok(scrolled > 0, 'the 60-row menu scrolls');
+  await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'mode' });
+  await pane.getByText('mode:').first().waitFor({ timeout: 15000 }); await idle.waitFor({ timeout: 15000 });
+  assert.deepEqual(await menu.evaluate((m) => ({ top: m.scrollTop, kept: m.firstElementChild.kept, hidden: m.hidden, value: m.closest('.composer').querySelector('textarea').value })),
+    { top: scrolled, kept: 'yes', hidden: false, value: '/' }, 'a turn redrew the open menu');
+  await ta.fill(''); await ta.dispatchEvent('input');
+  assert.equal(await menu.isHidden(), true, 'an empty box closes the menu');
   // Flashing: a turn updates the pane and its panel row in place; rebuilt ones restart every animation.
   await pane.evaluate((el) => { el.kept = 'yes'; }); await page.locator('#nav .row[data-chat="' + id + '"]').evaluate((el) => { el.kept = 'yes'; });
   await choose(page, pane, 'Model', 'Opus');

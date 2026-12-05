@@ -800,3 +800,72 @@ test('phone: new chat back history, delayed creates, + focus stability, and spri
   }
   assert.match(await page.locator('#sheet[open] [data-create-error]').textContent(), /folder-unavailable/, 'refusal notice shows inside open Theme sheet');
 });
+test('phone: workers sit under the chat that started them, a project folds, and its + starts a chat in it', { timeout: 180000 }, async (t) => {
+  const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
+  const project = async (name) => { const r = await call(server, '/projects', { name, work: { kind: 'p9' } }); assert.equal(r.status, 201, JSON.stringify(r)); return r.project.id; };
+  const chat = async (body) => { const r = await call(server, '/chat', { provider: 'claude', ...body }); assert.equal(r.status, 201, JSON.stringify(r)); return r.conversation; };
+  const site = await project('Site');
+  // Made in this order, so the newest-first list drew each worker above its lead before nesting.
+  const lead = await chat({ project: site }), worker = await chat({ project: site }), ask = await chat({ project: site });
+  const big = await chat({}), crew = [await chat({}), await chat({}), await chat({}), await chat({})];
+  // The HTTP route cannot name a parent (only Delegate can), so the page's own reads of GET /chat get the lineage added
+  // (in the page: Node cannot resolve the test host). test-lineage in storage: { parents, waits }.
+  const lineage = { parents: { [worker]: lead, ...Object.fromEntries(crew.map((id) => [id, big])) }, waits: [] };
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'phone-nest-fold');
+  const session = await enrollDevice(server, device);
+  const { page, context } = device;
+  await context.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init), url = new URL(String(input instanceof Request ? input.url : input), location.href);
+      if (url.pathname !== '/chat' || (init?.method ?? 'GET') !== 'GET') return res;
+      const { parents = {}, waits = [] } = JSON.parse(localStorage.getItem('test-lineage') ?? '{}'), body = await res.json();
+      for (const c of body.conversations ?? []) { if (parents[c.id]) c.parent = parents[c.id]; if (waits.includes(c.id)) c.waiting = true; }
+      return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
+    };
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined; });
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate(([csrf, l]) => { sessionStorage.setItem('p9-csrf', csrf); localStorage.setItem('test-lineage', l); }, [session.csrf, JSON.stringify(lineage)]);
+  await page.reload();
+  await page.waitForSelector('h1:text("Chats")');
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('#chatList > .row')].map((el) => el.dataset.chat ? `${el.dataset.chat}@${el.dataset.depth}` : `fold:${el.textContent}`));
+  // Chats made in the same millisecond may sort either way: what counts is the worker right under its lead.
+  const site0 = [`${ask}@0`, `${lead}@0`, `${worker}@1`];
+  const siteOpen = (r) => [...r.slice(0, 3)].sort().join() === [...site0].sort().join() && r.indexOf(`${worker}@1`) === r.indexOf(`${lead}@0`) + 1;
+  await until(async () => siteOpen(await rows()), 'the worker under its lead: ' + JSON.stringify(await rows()));
+  assert.deepEqual((await rows()).slice(3), [`${big}@0`, 'fold:Show 4 workers'], 'more than three workers start folded behind one row');
+  await page.waitForTimeout(300);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-list-nested ' + (await page.screenshot()).toString('base64'));
+
+  await page.click('#chatList [data-subs]');
+  await until(async () => (await rows()).length === 9, 'the four workers shown: ' + JSON.stringify(await rows()));
+  assert.deepEqual([...(await rows()).slice(4, 8)].sort(), crew.map((id) => `${id}@1`).sort(), 'the workers under their lead');
+  assert.equal((await rows())[8], 'fold:Hide 4 workers');
+
+  // A folded project keeps a chat that waits on the reader, and stays folded after a reload.
+  await page.click(`#chatList [data-fold="${site}"]`);
+  await until(async () => !(await rows()).some((r) => site0.includes(r)), 'Site folded: ' + JSON.stringify(await rows()));
+  assert.equal(await page.getAttribute(`#chatList [data-fold="${site}"]`, 'aria-expanded'), 'false');
+  lineage.waits.push(ask);
+  await page.evaluate((l) => localStorage.setItem('test-lineage', l), JSON.stringify(lineage));
+  await page.reload();
+  await page.waitForSelector('h1:text("Chats")');
+  await until(async () => JSON.stringify((await rows()).slice(0, 2)) === JSON.stringify([`${ask}@0`, `${big}@0`]), 'only the waiting chat under folded Site: ' + JSON.stringify(await rows()));
+  await page.waitForTimeout(300);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-list-folded ' + (await page.screenshot()).toString('base64'));
+  await page.click(`#chatList [data-fold="${site}"]`);
+  await until(async () => siteOpen(await rows()), 'Site open again: ' + JSON.stringify(await rows()));
+
+  // The heading's + opens New chat for that project straight away.
+  await page.click(`#chatList [data-newin="${site}"]`);
+  await page.locator('#sheet[open]', { hasText: 'New chat in Site' }).waitFor({ timeout: 5000 });
+  await page.click(`#sheet[open] [data-new="claude"][data-project="${site}"]`);
+  await until(async () => (await call(server, '/chat')).conversations.length === 9, 'the chat made from the +');
+  const made = (await call(server, '/chat')).conversations.find((c) => ![lead, worker, ask, big, ...crew].includes(c.id));
+  assert.equal(made.project, site, 'the + made the chat in Site');
+});
