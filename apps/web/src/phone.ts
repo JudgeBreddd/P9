@@ -159,8 +159,16 @@ const loadAgents = (): Promise<boolean> => { const seq = ++agentsAsked;
     try { if (usageData) usageLines(usageData); } catch { /* the next Usage read draws it */ } // its plan cards are named from these (USE-1): drawn again from the last read, not read again
     return true; }).catch(() => false); };
 // A deadline for a read, kept by a timer (AbortSignal.timeout is missing in older browsers).
-const deadline = (ms: number) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
-async function request(path: string, signal?: AbortSignal) {
+// also: a second signal that ends it early (the live poll's wake, listen()).
+const deadline = (ms: number, also?: AbortSignal) => { const stop = new AbortController(); setTimeout(() => stop.abort(new Error('no answer')), ms); if (also) also.addEventListener('abort', () => stop.abort(also.reason), { once: true }); return stop.signal; };
+// Coming back to the app ends the live poll's read at once: one sent before the phone slept may never answer, and the
+// next read catches up from the cursor without waiting out the deadline or the retry pause.
+let wake = new AbortController();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake.abort(new Error('woken')); wake = new AbortController(); } });
+// Every read has a deadline: on a phone a socket can die while the app is in the background, and its read then never
+// answers. One such read held readChat's queue (loads), and with it every later list read, the drain after coming back
+// online and a new chat's open. 30 s, as a Mission folder scan can take a while; the long poll passes its own.
+async function request(path: string, signal: AbortSignal = deadline(30000)) {
   const response = await fetch(path, { cache: 'no-store', signal });
   if (response.status === 401) toLogin();
   const body = await response.json().catch(() => ({}));
@@ -317,7 +325,7 @@ let jumps = 0;
 async function pull(extra: string, wait = 0, live = false): Promise<boolean> {
   let batch: Json[];
   do {
-    const sent = jumps, result = await request('/chat/events?shots=1&after=' + state.cursor + '&wait=' + wait + extra); wait = 0;
+    const sent = jumps, result = await request('/chat/events?shots=1&after=' + state.cursor + '&wait=' + wait + extra, deadline(wait + 20000, live ? wake.signal : undefined)); wait = 0;
     if (sent !== jumps) return false;
     batch = result.events as Json[] ?? [];
     if (live && batch.length === 500) return true;
@@ -1213,7 +1221,7 @@ async function listen() {
       if (state.events.slice(held).some((event) => (event.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(String((event.data as Json | undefined)?.sessionUpdate)) && idle(event)) || ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
       render();
     }
-    catch { await pause(3000); }
+    catch (error) { if ((error as Error)?.message !== 'woken') await pause(3000); }
   }
 }
 // PH2: the phone keeps its queue. A message typed offline, or while the agent waits on a question or approval (sent then it
@@ -1372,14 +1380,16 @@ async function drain() {
   if (draining) { rerun = true; return; }
   if (!navigator.onLine) return;
   draining = true;
-  let sent = false;
+  let sent = false, lost = false;
   try {
     for (const chat of state.conversations) {
       const id = String(chat.id);
       if (Date.now() < (retryAt.get(id) ?? 0)) continue;
       for (let next = queued(id)[0]; next && !asking(id); next = queued(id)[0]) {
         const { qid, pick, spends, ...body } = next, seen = ends.get(id);
-        const result = await mutate('/chat/' + encodeURIComponent(id) + '/prompt', { ...body, when: 'queue' }, 0, qid); // O267: its qid is its operation, across reloads
+        // Its own deadline: a send that never answers (a socket dead after the phone slept) held draining for good, and every
+        // later message joined a queue that never went. Its qid is its operation, so the next try is the same send.
+        const result = await mutate('/chat/' + encodeURIComponent(id) + '/prompt', { ...body, when: 'queue' }, SEND_DEADLINE, qid);
         // O62: refused because the turn is still ending (a Stop just pressed: the daemon holds nothing for a turn that is
         // stopping). The message stays queued and goes a moment later; it used to come back into the box as "Not sent".
         if (result.status === 409 && (result.body.error === 'turn-running' || result.body.error === 'outcome-unknown')) {
@@ -1400,8 +1410,10 @@ async function drain() {
         else { putBack(id, next.text); dropRefused(id, (body as { model?: string }).model, pick); if (id === openId) { note(`Not sent: ${result.body.error ?? result.status}`); render(); } }
       }
     }
-  } catch { /* a lost request keeps its message and its ID; the next drain sends it again */ }
+  } catch { lost = true; } // a lost request keeps its message and its ID; the next drain sends it again
   finally { draining = false; }
+  // ponytail: a fixed 5 s retry, not a backoff; each try is the same operation, so the daemon runs it once.
+  if (lost) setTimeout(() => void drain(), 5000);
   // O267 review 6: a wake that came during this drain runs first, so a refresh that fails or stalls cannot hold it back.
   if (rerun) { rerun = false; void drain(); }
   if (sent) { await fetchEvents().catch(() => {}); render(); } else renderQueue();
