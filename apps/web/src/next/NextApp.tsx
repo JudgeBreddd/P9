@@ -1028,7 +1028,7 @@ export default function NextApp() {
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
                       {msg.text && (
                         <QuoteBox
-                          onAdd={(c) => addQuote(msg.id, msg.text, c)}
+                          onAdd={(c) => addQuote(msg.id, msg.text ?? "", c)}
                           trigger={
                             <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
                               <QuoteIcon className="size-3" /> Quote
