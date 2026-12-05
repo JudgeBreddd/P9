@@ -434,9 +434,9 @@ export function createGit({ link }) {
     const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch };
     if (!st.remote || !st.branch) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
     // The source: the remote git pushes the branch to, and the branch's name there, by git's own rule: a push refspec's
-    // remote ref; else push.default upstream, or simple to the upstream's own remote, pushes to the upstream's branch;
-    // else (current, matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream
-    // refuses one to another remote than the upstream's. Never read off a tracking ref, whose prefix the fetch refspec chooses.
+    // remote ref; else push.default upstream to the upstream's own remote pushes to the upstream's branch; else (current,
+    // matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream refuses one to
+    // another remote than the upstream's. Never read off a tracking ref, whose prefix the fetch refspec chooses.
     const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
     const [pushRemote, remoteRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
     const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
