@@ -548,6 +548,12 @@ test('live store: a send while the agent\'s question or approval is open goes ba
     assert.equal(await one, null); assert.equal(await two, null);
     assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', undefined], ['two', 'queue']], `${ask.type}: the first steers, the next waits behind it`);
   }
+  // #817 r1: a message the daemon already holds stays ahead: one sent after it queues behind it, ask open or not.
+  const b = bridge({ history: [...HISTORY.slice(0, -1), ev(8, A, 'question', { request: 'q1', message: 'Deploy where?', form: null }), ev(9, A, 'held', { id: 'h1', text: 'earlier', when: 'queue' })], list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async a => a === 'prompt' ? { status: 202, body: {} } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(await store.sendMessage(A, 'later'), null);
+  assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['later', 'queue']], 'behind the held message');
 });
 
 test('live store: a refused send comes back with the old screen\'s words', async (t) => {
