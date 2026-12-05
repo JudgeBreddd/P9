@@ -274,6 +274,15 @@ export default function NextApp() {
   // Its files come back the same way: after the files marked back at the front, in front of any attached since. The marks
   // belong to that block: an edit that breaks it unmarks them too, so the next text and its files both go first. A message
   // of files alone puts back no text, so no edit can break its marks.
+  // A chat replaced by one on another agent: its box (text, chips, files) moves over once every file still being read is in
+  // (one dropped while waiting joins the chain, so it is waited for too). The old chat stays open until then.
+  React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
+    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
+    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
+    draftsRef.current = move(draftsRef.current)
+    setDrafts(move)
+    movedRef.current.set(old, id)
+  }), [store])
   React.useEffect(() => store.onPutBack?.((id: string, text: string, back_files: Att[] = []) => setDrafts((all) => {
     const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
     const broke = !!was.back && !keep
@@ -292,10 +301,15 @@ export default function NextApp() {
   // box as it is when that file is read; a refused one says why and the rest still attach.
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  // A picker opened before its chat was replaced attaches to the chat that took its box.
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
+  // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
+  React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => {
     if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
-    const id = activeChat.id, adding = addingRef.current
+    let id = activeChat.id
+    while (movedRef.current.has(id)) id = movedRef.current.get(id)!
+    const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
     adding.set(id, run)
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})

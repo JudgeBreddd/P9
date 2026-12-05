@@ -120,6 +120,7 @@ export function createFakeStore(initial = {}) {
     },
     // The fake sends nothing anywhere, so nothing comes back to the box (the live store's onPutBack).
     onPutBack(_fn) { return () => {}; },
+    onReplaced(_fn) { return () => {}; },
     // Nor holds sent pictures (the live store's imageOf reads them from the daemon).
     imageOf(_chatId, _hash) { return ''; },
     answerApproval(chatId, messageId, choice) {
