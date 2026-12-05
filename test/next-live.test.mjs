@@ -1297,6 +1297,18 @@ test('live store: an agent change on an empty project chat keeps the chat\'s own
   assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
 });
 
+test('live store: an agent change on an empty project chat in the workspace itself keeps that folder', async (t) => {
+  const E = 'chat-s14';
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '', project: 'p1', created: T0, used: T0, state: 'idle' }] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
+  store.setModelConfig({ modelId: 'x', agentId: 'other' });
+  await until(store, s => s.activeChatId === N0);
+  const made = b.calls.find(([a]) => a === 'create')[1];
+  assert.deepEqual([made.project, made.folder], ['p1', ''], 'an empty folder is the workspace, not the project\'s start folder');
+});
+
 test('live store: an agent change on an empty chat whose folder is a daemon marker sends the project alone', async (t) => {
   const E = 'chat-s13';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: ':project-files', project: 'p1', created: T0, used: T0, state: 'idle' }] });
@@ -1319,6 +1331,20 @@ test('live store: a profile list that failed at start is read again, so an empty
   await until(store, s => s.activeChatId === P && s.models.length === 2);
   assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the failed read');
+});
+
+test('live store: a profile read that ends outcome-unknown at the call\'s deadline is read again', async (t) => {
+  const P = 'chat-s15', pr = { id: 'pr4', name: 'Router', model: 'a' }, real = Date.now;
+  let asked = 0;
+  // The first read's deadline passes (the clock jumps, so the call gives up at once); the next read answers.
+  const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }],
+    profiles: () => asked++ ? (Date.now = real, { status: 200, body: { profiles: [{ id: 'pr4', name: 'Router', models: ['a', 'b'] }] } })
+      : (Date.now = () => real() + 120000, { status: 409, body: { error: 'outcome-unknown' } }) });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { Date.now = real; store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === P && s.models.length === 2);
+  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  assert.ok(asked >= 2, 'the list was read again after the read that got no answer');
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {
@@ -1354,7 +1380,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
-      if (action === 'deleteChat') { await new Promise(r => (window.__delHolds ||= []).push(r)); return { status: 200, body: {} }; }
+      if (action === 'deleteChat') { if (!window.__delOnce) { window.__delOnce = 1; await new Promise(r => (window.__delHolds ||= []).push(r)); } return { status: 503, body: { error: 'daemon-unavailable' } }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY: [...HISTORY, { ...ev(2, B, 'config', { model: { current: 'gone', options: [{ value: 'gone', name: 'gone' }] } }), at: 0 }] }); // Old chat reported gone before Codex's newer list
@@ -1603,6 +1629,13 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await late.setFiles({ name: 'late.md', mimeType: 'text/markdown', buffer: Buffer.from('# late') });
   await page.getByText('late.md', { exact: true }).waitFor({ timeout: 5000 });
   assert.deepEqual(await page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim())), ['late.md']);
+  // The delete never got through, so Old chat is still listed: a file added there once it is opened again stays there.
+  await page.getByText('Old chat', { exact: true }).first().click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="attach-chip"]'));
+  const [back] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await back.setFiles({ name: 'old.md', mimeType: 'text/markdown', buffer: Buffer.from('# old') });
+  await page.getByText('old.md', { exact: true }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim())), ['old.md']);
   assert.deepEqual(errors, []);
 });
 

@@ -354,19 +354,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (me !== agentsAsk) return;
     }
   };
-  // Read at start, and again every 3 s until a read works (a refusal ends it).
+  // Read at start, and again every 3 s until a read works (a refusal ends it; outcome-unknown is no answer, so it does not).
   // ponytail: a profile saved later shows its other models after a reload.
   const loadProfiles = async () => { for (;;) { const r = await call('profiles', {}); if (stopped) return;
     if (r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); return; }
-    if (r?.status && r.status < 500) return; await pause(3000); } };
+    if (r?.status && r.status < 500 && r.body?.error !== 'outcome-unknown') return; await pause(3000); } };
   // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
   // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
   // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown.
   const replace = async (s, agent, model, profile = null) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
-    // The folder goes too, so the new chat starts where the old one did; a ':' value is the daemon's own marker, found again from the project.
-    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(s.folder && !s.folder.startsWith(':') && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
+    // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
+    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(typeof s.folder === 'string' && !s.folder.startsWith(':') && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
     if (id) { made.add(id); hidden.add(id); }
     if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);

@@ -303,6 +303,8 @@ export default function NextApp() {
   // while one reads, so no message leaves without the file just picked. true: every file attached.
   // A picker opened before its chat was replaced attaches to the chat that took its box.
   const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
+  // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
+  React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => {
     if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
     let id = activeChat.id
