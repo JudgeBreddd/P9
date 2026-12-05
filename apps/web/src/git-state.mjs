@@ -45,6 +45,7 @@ const PR_WHY = {
   missing: 'Install the GitHub CLI (gh) to see this branch\'s pull request.',
   'signed-out': 'Sign in to GitHub in a terminal (gh auth login) to see this branch\'s pull request.',
   'not-github': 'This repository\'s remote is not on GitHub.',
+  several: 'This branch pushes to several places: open its pull request on GitHub.',
   error: 'GitHub did not answer. Open this menu again to ask again.',
 };
 // View PR: the branch's open pull request, with the reason it is off.

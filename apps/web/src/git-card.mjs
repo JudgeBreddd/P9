@@ -53,6 +53,8 @@ export function installGit(outer, { renderChats }) {
     g.prReading = true; g.prAgain = false; refillMenu(s);
     const r = await call('gitPr', { id: s.id }); g.prReading = false;
     if (r.status === 200 && r.body?.root) g.pr = r.body;
+    // The checkout moved while GitHub answered: no answer holds; the status is read again, and with it the PR.
+    else if (r.status === 409 && r.body?.error === 'branch-moved') { g.pr = null; g.prMoved = true; if (!g.prAgain) refresh(s); }
     else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, gh: 'error', pr: null };
     if (g.prAgain) return readPr(s);
     refillMenu(s);
@@ -91,8 +93,9 @@ export function installGit(outer, { renderChats }) {
   const prKey = (st) => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
   // The click is bound to the folder, remote and branch on screen: a checkout switched while GitHub answers opens nothing.
   async function viewPull(s) {
-    const g = one(s.id), was = prKey(g.st), seen = viewPr(g.st, prShown(g)).url; await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
-    if (prKey(g.st) !== was) return outer.toast({ kind: 'git', txt: 'The branch changed while GitHub answered. Nothing was opened; look again.', level: 'warn' });
+    const g = one(s.id), was = prKey(g.st), seen = viewPr(g.st, prShown(g)).url; g.prMoved = false;
+    await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
+    if (g.prMoved || prKey(g.st) !== was) return outer.toast({ kind: 'git', txt: 'The branch changed while GitHub answered. Nothing was opened; look again.', level: 'warn' });
     const v = viewPr(g.st, g.pr);
     if (v.disabled) return outer.toast({ kind: 'git', txt: v.why, level: 'warn' });
     // GitHub's answer names another PR than the one clicked (closed and reopened, the push target changed): open nothing.

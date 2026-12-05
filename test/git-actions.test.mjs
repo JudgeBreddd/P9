@@ -328,7 +328,8 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
   // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  // The mv file names a branch the checkout switches to while GitHub answers.
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { owner: { login: owner } } }, ...extra });
@@ -387,7 +388,13 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   // A push URL naming another host: the fetch URL is never the PR's repository then.
   g(repo, 'config', 'remote.origin.pushurl', 'https://git.example.com/x/y.git'); await rm(log);
   r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['not-github', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
-  g(repo, 'config', '--unset', 'remote.origin.pushurl');
+  // Two push URLs: git pushes to both, so no one repository answers for the branch; GitHub is not asked.
+  g(repo, 'config', 'remote.origin.pushurl', 'https://github.com/example/repo.git'); g(repo, 'config', '--add', 'remote.origin.pushurl', 'https://github.com/me/repo.git');
+  r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['several', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
+  g(repo, 'config', '--unset-all', 'remote.origin.pushurl');
+  // The checkout switches while GitHub answers: no answer for the old branch comes back, the move is said.
+  await writeFile(f('mv'), 'main');
+  r = await git.pr(id); assert.deepEqual([r.status, r.error, r.now, r.pr], [409, 'branch-moved', 'main', undefined], JSON.stringify(r)); assert.ok((await calls()).length > 0);
   g(repo, 'switch', '-q', 'feat');
   // No open PR anywhere: none, not an error.
   await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]');
@@ -427,6 +434,7 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   assert.match(viewPr(st, { ...read, pr: null }).why, /no open pull request/);
   assert.match(viewPr(st, { ...read, gh: 'missing', pr: null }).why, /Install the GitHub CLI/);
   assert.match(viewPr(st, { ...read, gh: 'signed-out', pr: null }).why, /gh auth login/);
+  assert.match(viewPr(st, { ...read, gh: 'several', pr: null }).why, /pushes to several places/);
   // The default branch can be a PR's source (a fork's main): looked for like any other.
   assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
   assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr']);
@@ -828,11 +836,12 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await writeFile(prs, JSON.stringify([{ ...api[0], number: 13, html_url: 'https://github.com/example/repo/pull/13' }])); await view.click();
   await page.locator('#toasts', { hasText: 'it is now #13. Nothing was opened' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(existsSync(path.join(bin, 'opened')), false); await writeFile(prs, JSON.stringify(api));
-  // The click is bound to the branch on screen: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
+  // The click is bound to the checkout: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
   await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
   await writeFile(ghSlow, ''); await view.click();
-  g('switch', '-q', '-c', 'other'); await page.keyboard.press('Control+3'); await page.keyboard.press('Control+1');
-  await git.locator('.pc-gitrow b', { hasText: /^other$/ }).waitFor({ timeout: 10000 }); await rm(ghSlow); // the click's read is still out
+  // No refresh of the card: its status still names the old branch when GitHub answers, so only the daemon's read
+  // after the answer can see the switch.
+  g('switch', '-q', '-c', 'other'); await rm(ghSlow); // the click's read is still out
   let said = '';
   for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }
   assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}`);
