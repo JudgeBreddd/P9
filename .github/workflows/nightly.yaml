@@ -1,4 +1,4 @@
-# The nightly cuts itself with no version PR, on the schedule below (its times: AGENTS.md section 9), and by hand
+# The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
 # (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
 # run is green (waited on up to an hour) and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
 # Installers run), then every installer built with that version and attached, the merged feeds, a check that every
@@ -9,11 +9,7 @@
 name: Nightly
 
 on:
-  # GitHub's own Chicago time: daylight saving needs no edit, and a run the queue delays still cuts. Clear of the Tests
-  # schedule at 10:17 UTC.
-  schedule:
-    - cron: '0 4,15 * * *'
-      timezone: America/Chicago
+  # Dispatch only: a maintainers' timer starts it on time. GitHub's own schedule ran late and cut an extra build.
   workflow_dispatch:
 
 permissions:
