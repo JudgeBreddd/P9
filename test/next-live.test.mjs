@@ -596,6 +596,31 @@ test('live store: a send refused by a Stop goes back after the held messages the
   assert.deepEqual(back, ['held one', 'late'], 'in send order');
 });
 
+test('live store: a send refused by a Stop waits behind a held text parked for a send with a file still out', async (t) => {
+  let release, out; const late = new Promise(r => { release = r; }), third = new Promise(r => { out = r; });
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'late' ? late : body.text === 'third' ? third : { status: 202, body: { held: 'h1' } }) : a === 'cancel' ? { status: 200, body: { ok: true } } : null });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push(text));
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(await store.sendMessage(A, 'held one'), null);
+  const sent = store.sendMessage(A, 'late');
+  await waitFor(() => sends(b).length === 2, 'the late send asked');
+  store.toggleThreadState(A);
+  release({ status: 409, body: { error: 'turn-stopping' } });
+  assert.ok(await sent, 'refused');
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' };
+  const done = store.sendMessage(A, 'third', 'user', { files: [pic] });
+  b.push(ev(30, A, 'turn-end', { stopReason: 'cancelled' }));
+  await waitFor(() => sends(b).length === 3, 'the file send goes after the turn-end');
+  b.push(ev(31, A, 'unheld', { id: 'h1', text: 'held one', why: 'cancelled' }));
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(back, [], 'the held text waits for the file send; the late one waits behind it');
+  out({ status: 202, body: {} });
+  await done;
+  await waitFor(() => back.length === 2, 'both back');
+  assert.deepEqual(back, ['held one', 'late'], 'in send order');
+});
+
 test('live store: a Stop with no answer says the turn may still be running; one that finds no turn ends it', async (t) => {
   let answer = { status: 503, body: { error: 'daemon-unavailable' } };
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async a => a === 'cancel' ? answer : null });

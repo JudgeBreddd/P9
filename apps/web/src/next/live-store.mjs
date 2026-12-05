@@ -139,10 +139,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A Stop (stops: chat -> { done, end }) lasts from its cancel to that chat's turn-end, or STOP_WAIT for one that never comes;
   // sends made meanwhile wait behind it in the chat's line. ours: chat -> IDs of our sends the daemon holds (their 202), until
   // sent or handed back. A send refused turn-stopping left after them (sends go one at a time), so its text waits (later:
-  // chat -> put-backs) until they are all sent or handed back, then goes in the box behind them; STOP_WAIT for one never handed back.
+  // chat -> put-backs) until they are all sent or handed back, and any of theirs parked has gone back, then goes in the box
+  // behind them; STOP_WAIT for one never handed back.
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000;
-  const behind = id => { const l = later.get(id); if (!l || ours.get(id)?.size) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
-  const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } };
+  const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
+  const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen;
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
@@ -557,7 +558,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (why) {
         refused.set(id, why); failedAnswer.delete(id);
         const put = () => back(id, text, files, keep);
-        if (!stopped && !macro) if (code === 'turn-stopping' && ours.get(id)?.size) { const l = later.get(id) ?? { backs: [], t: setTimeout(() => { ours.delete(id); behind(id); }, STOP_WAIT) }; l.backs.push(put); later.set(id, l); } else put();
+        if (!stopped && !macro) if (code === 'turn-stopping' && ours.get(id)?.size) { const l = later.get(id) ?? { backs: [], t: setTimeout(() => { ours.delete(id); behind(id, true); }, STOP_WAIT) }; l.backs.push(put); later.set(id, l); } else put();
       }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
       const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
