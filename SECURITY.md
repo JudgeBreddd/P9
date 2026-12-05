@@ -1903,10 +1903,11 @@ folder.
   the dialog, whose button then names it; no `confirmDefault` needed, as the seen branch does not move): the name must
   pass `git check-ref-format --branch` unchanged and not start with `-` (400 `bad-new-branch`) and must not exist (409
   `branch-exists`). One `update-ref --stdin` transaction checks the seen branch still has the seen commit and creates
-  the new branch at the new commit, or does neither. Then, under `HEAD.lock` and the index lock, the staging is written
-  as above and HEAD is written to name the new branch through that lock (as git switch writes it), and a `checkout:
-  moving from <old> to <new>` line goes into HEAD's log where one exists, so `git switch -` comes back. A HEAD changed by
-  anything else before the lock leaves the checkout where it is (`moved`, the commit stands on the new branch). One action per repository at a time (409 `busy`); one action, all its commands
+  the new branch at the new commit, or does neither. Then the staging is written as above, both locks are let go, and
+  `git switch --no-guess <new>` moves the checkout (git writes HEAD in the repository's own ref format, its log, and runs
+  `post-checkout`). A switch git refuses leaves the checkout where it is: the commit stands on the new branch and
+  `switched` carries git's last lines; the card says where the folder is from the status read after the hooks. A HEAD
+  changed by anything else before the lock leaves the checkout where it is (`moved`, the commit stands on the new branch). One action per repository at a time (409 `busy`); one action, all its commands
   together, has an 8 minute limit, inside the window's 10 minute wait.
 - **Push sends the commit the card saw to where the branch pulls from.** The request carries the folder, branch and
   commit the card showed; a different one answers 409 (`folder-moved`, `branch-moved`, `detached`) and nothing is sent.

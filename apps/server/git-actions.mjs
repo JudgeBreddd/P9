@@ -4,8 +4,7 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { access, appendFile, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -356,21 +355,22 @@ export function createGit({ link }) {
         // switch let in by a free index lock never finds HEAD still locked after writing its files. Both go before
         // post-commit, which may switch.
         await rename(next, theirs);
-        // A new branch: HEAD moves onto it through the lock held, as git switch writes it, and HEAD's log says so,
-        // so git switch - comes back. The staging just written is the new branch's: its tip is the commit.
-        if (nb) {
-          await headHeld.write(`ref: refs/heads/${nb}\n`); await headHeld.close(); headHeld = null; await rename(headLock, headFile); headLock = null;
-          done.push('switch');
-          const logs = path.join(path.dirname(headFile), 'logs', 'HEAD'), who = await look(cwd, ['var', 'GIT_COMMITTER_IDENT']);
-          // ponytail: only where HEAD already has a log (git's default in a working tree); none is started.
-          if (who.code === 0 && existsSync(logs)) await appendFile(logs, `${b.head ?? '0'.repeat(commit.length)} ${commit} ${who.stdout.trim()}\tcheckout: moving from ${b.branch} to ${nb}\n`).catch(() => {});
-        }
-        else { await headHeld.close(); headHeld = null; await rm(headLock); headLock = null; }
+        await headHeld.close(); headHeld = null; await rm(headLock); headLock = null;
         await held.close(); held = null; await rm(lock); lock = null;
       } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
+      // A new branch: git itself switches onto it (HEAD in any ref format, its log, post-checkout). The staging just
+      // written already matches the new commit for the picked paths and every other path is the same in both commits,
+      // so the switch carries the rest as it is. If git refuses, the commit stands on the new branch and the answer
+      // says the checkout stayed; the card reads where the folder is from the status read after.
+      let switched = null;
+      if (nb) {
+        const sw = await git(['switch', '--no-guess', nb], { env: { GIT_EDITOR: ':' } });
+        switched = sw.code === 0; if (switched) done.push('switch');
+        else switched = String(sw.out ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || false;
+      }
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
-      return { status: 200, body: { done, commit, ...(nb ? { branch: nb } : {}), git: now.error ? null : now } };
+      return { status: 200, body: { done, commit, ...(nb ? { branch: nb, switched } : {}), git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
       if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above

@@ -134,9 +134,13 @@ test('Git actions: Commit on a new branch makes it from the seen commit, moves t
   let r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: 'f'.repeat(40), branch: 'main', message: 'x', files: ['a.txt'], newBranch: 'topic' });
   assert.equal(r.error, 'branch-moved'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/topic'));
   assert.equal(s.head(), main0); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
-  // On the default branch with no confirm: the commit goes on topic, made from main's commit; main stays; HEAD is on topic.
+  // On the default branch with no confirm: the commit goes on topic, made from main's commit; main stays; git switches
+  // HEAD to topic itself, so post-checkout runs with git's arguments (old commit, new commit, 1 for a branch switch).
+  const hooks = path.join(repo, '.git/hooks'), sawCheckout = path.join(s.top, 'post-checkout-saw');
+  await writeFile(path.join(hooks, 'post-checkout'), `#!/bin/sh\necho "$1 $2 $3 $(git branch --show-current)" > "${sawCheckout}"\n`); await chmod(path.join(hooks, 'post-checkout'), 0o755);
   r = await go({ newBranch: 'topic' });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'switch']); assert.equal(r.branch, 'topic');
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'switch']); assert.equal(r.branch, 'topic'); assert.equal(r.switched, true);
+  assert.equal((await readFile(sawCheckout, 'utf8')).trim(), `${main0} ${g(repo, 'rev-parse', 'topic').trim()} 1 topic`); await rm(path.join(hooks, 'post-checkout'));
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.equal(g(repo, 'rev-parse', 'main').trim(), main0);
   assert.equal(g(repo, 'rev-parse', 'topic^').trim(), main0); assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'topic').trim(), 'add a\n\na.txt');
   assert.equal(r.git.branch, 'topic'); assert.equal(r.git.files.find(f => f.path === 'a.txt'), undefined);
@@ -154,6 +158,20 @@ test('Git actions: Commit on a new branch makes it from the seen commit, moves t
   await rm(path.join(repo, '.git', 'HEAD.lock'));
   assert.deepEqual([r.error, r.step, r.done], ['step-failed', 'commit', []], JSON.stringify(r)); assert.match(r.output, /HEAD\.lock/);
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/next'));
+  // Git refuses the switch: the commit stands on the new branch, the checkout stays on topic and the answer says why.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *"switch --no-guess"*) echo "fatal: cannot switch here" >&2; exit 128 ;; esac\nexec "${real}" "$@"\n`); await chmod(path.join(s.bin, 'git'), 0o755);
+  const topic0 = s.head();
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: topic0, branch: 'topic', message: 'add c', files: ['c.txt'], newBranch: 'next' });
+  await rm(path.join(s.bin, 'git'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit']); assert.match(String(r.switched), /cannot switch here/);
+  assert.equal(r.git.branch, 'topic'); assert.equal(g(repo, 'rev-parse', 'topic').trim(), topic0); assert.equal(g(repo, 'rev-parse', 'next^').trim(), topic0);
+  // A post-commit hook that moves the checkout: the answer's status is read after it, so it names where the folder is.
+  await writeFile(path.join(repo, 'd.txt'), 'd\n');
+  await writeFile(path.join(hooks, 'post-commit'), '#!/bin/sh\ngit switch -q main\n'); await chmod(path.join(hooks, 'post-commit'), 0o755);
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'topic', message: 'add d', files: ['d.txt'], newBranch: 'later' });
+  await rm(path.join(hooks, 'post-commit'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.switched, true); assert.equal(r.git.branch, 'main'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
 });
 
 test('Git actions: a failing hook stops the commit and its output comes back', async (t) => {
