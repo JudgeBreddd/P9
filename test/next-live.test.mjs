@@ -1297,6 +1297,18 @@ test('live store: an agent change on an empty project chat keeps the chat\'s own
   assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
 });
 
+test('live store: an agent change on an empty chat whose folder is a daemon marker sends the project alone', async (t) => {
+  const E = 'chat-s13';
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: ':project-files', project: 'p1', created: T0, used: T0, state: 'idle' }] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
+  store.setModelConfig({ modelId: 'x', agentId: 'other' });
+  await until(store, s => s.activeChatId === N0);
+  const made = b.calls.find(([a]) => a === 'create')[1];
+  assert.deepEqual([made.project, 'folder' in made], ['p1', false], 'the daemon finds the marked folder again from the project');
+});
+
 test('live store: a profile list that failed at start is read again, so an empty profile chat still offers its models', async (t) => {
   const P = 'chat-s12', pr = { id: 'pr3', name: 'Router', model: 'a' };
   let asked = 0;

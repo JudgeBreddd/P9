@@ -365,7 +365,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const replace = async (s, agent, model, profile = null) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
-    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(s.folder && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
+    // The folder goes too, so the new chat starts where the old one did; a ':' value is the daemon's own marker, found again from the project.
+    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(s.folder && !s.folder.startsWith(':') && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
     if (id) { made.add(id); hidden.add(id); }
     if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
