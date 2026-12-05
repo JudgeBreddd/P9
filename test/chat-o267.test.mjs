@@ -746,12 +746,24 @@ test('#817 r1: a message sent while the turn waits on a question, with a changed
   const { chat, id, seen, until } = await setup(t, 'pr817-pick');
   assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
   await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
-  const s = await chat.prompt(id, { text: 'nudge', config: { effort: 'high' } });
+  const s = await chat.prompt(id, { text: 'config', config: { effort: 'high' } });
   assert.equal(s.status, 202, JSON.stringify(s));
   assert.ok(s.held, 'held for the pick, not steered: ' + JSON.stringify(s));
   await until((e) => e.type === 'answered' && e.data?.answer?.action === 'cancel', 'the question was declined');
-  await until(echoed('nudge'), 'the message ran as the next prompt');
+  await until((e) => e.type === 'update' && /^config:.*effort=high/.test(e.data?.content?.text ?? ''), 'the message ran as the next prompt, on the picked effort');
   assert.ok(seen.some(said('ask:' + JSON.stringify({ action: 'cancel' }))), 'the question ended declined');
+});
+
+test('#817 r2: a /goal line sent while the turn waits on a question waits for the turn, and leaves the question open', async (t) => {
+  const { chat, id, seen, until } = await setup(t, 'pr817-goal');
+  assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
+  await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
+  const s = await chat.prompt(id, { text: '/goal status' });
+  assert.equal(s.status, 202, JSON.stringify(s));
+  assert.ok(s.held, 'held for the turn end: ' + JSON.stringify(s));
+  // hold() and a decline both write before prompt() returns, so the page with the held event has any answered one too.
+  await until((e) => e.type === 'held', 'the /goal line is shown waiting');
+  assert.ok(!seen.some((e) => e.type === 'answered'), 'the question is still open');
 });
 
 test('O275 T11: in a locked chat, a message sent while the turn waits on a question declines it and runs as the next prompt', async (t) => {
