@@ -3,7 +3,7 @@
 // the old card's (macro-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
-import { folderTakes, paceOf, windowState, countdown, RUN_LABEL } from '../helpers.mjs';
+import { folderTakes, paceOf, windowState, countdown, ageOf, RUN_LABEL } from '../helpers.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
@@ -47,11 +47,12 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
   // so a project change during it (applyEvent clears folderAsked) reads again; overlapping answers are ordered by their
   // cursors, found or not (folderTakes). The daemon's folder event keeps it current after that. A daemon that did not
-  // answer (503, no answer) is asked again after RETRY; any other answer is final: no folder is 'Folder unavailable'.
+  // answer (503, no answer, or liveCall's outcome-unknown at its deadline) is asked again after RETRY; any other answer is
+  // final: no folder is 'Folder unavailable'.
   const readFolder = async s => {
     const id = s.id; s.folderAsked = true;
     const r = await call('chatFolder', { id }).catch(() => null), c = chat(id);
-    if (!r?.status || r.status === 503) { wait(() => { const c = chat(id); if (c) c.folderAsked = false; emit(); }, RETRY); return; }
+    if (!r?.status || r.status === 503 || r.body?.error === 'outcome-unknown') { wait(() => { const c = chat(id); if (c) c.folderAsked = false; emit(); }, RETRY); return; }
     const ok = r.status === 200, at = typeof r.body?.cursor === 'number' ? r.body.cursor : undefined;
     if (c && folderTakes(at, c.folderAt)) { if (at !== undefined) c.folderAt = at; c.cwd = ok && r.body?.folder || 'Folder unavailable'; c.branch = ok && r.body?.branch || null; }
     emit();
@@ -103,7 +104,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       if (!runsRead.has(s.id)) readRuns(s.id);
       if (!s.folderAsked) readFolder(s); // again when its project changes (applyEvent clears it)
       const now = Date.now(), defs = lists.get(s.project)?.macros ?? [];
-      const runRow = run => ({ state: RUN_LABEL[run.state], ...(run.started && { elapsed: countdown(now - run.started) }) });
+      const runRow = run => ({ state: RUN_LABEL[run.state], ...(run.started && { elapsed: ageOf(run.started, now) }) });
       return {
         macros: [...defs.map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);

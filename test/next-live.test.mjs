@@ -278,17 +278,21 @@ test('live card: a folder is read once, again on a project change during its rea
   first({ status: 200, body: { folder: '/x', cursor: 3 } }); await tick();
   assert.equal(card.view(chats.a).workspace.folder, 'Folder unavailable', 'the newer answer shows, whichever lands last');
   assert.equal(n('chatFolder', 'a'), 3, 'and the folder is not read again once answered');
-  folder = { status: 503, body: { error: 'daemon-unavailable' } }; chats.a.folderAsked = false; card.view(chats.a); await tick();
-  card.view(chats.a); await tick();
-  assert.equal(n('chatFolder', 'a'), 4, 'a daemon that did not answer is not asked again at once');
-  folder = { status: 200, body: { folder: '/y', cursor: 6 } }; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
-  assert.equal(card.view(chats.a).workspace.folder, '/y', 'and is asked again after the wait');
+  // A daemon that did not answer: a 503, or the bridge's own answer at its deadline (live-call.mjs).
+  for (const [k, none] of [[4, { status: 503, body: { error: 'daemon-unavailable' } }], [6, { status: 409, body: { error: 'outcome-unknown' } }]]) {
+    folder = none; chats.a.folderAsked = false; card.view(chats.a); await tick();
+    card.view(chats.a); await tick();
+    assert.equal(n('chatFolder', 'a'), k, `${none.body.error}: not asked again at once`);
+    folder = { status: 200, body: { folder: '/y' + k, cursor: 6 + k } }; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
+    assert.equal(card.view(chats.a).workspace.folder, '/y' + k, `${none.body.error}: asked again after the wait, and what it says shows`);
+  }
   const l = n('macros', 'p'); card.turnEnded(chats.a); card.view(chats.a); await tick();
   assert.equal(n('macros', 'p'), l + 1, 'a turn\'s end reads the macros again');
-  chats.a.mruns = [{ id: 'r7', macro: 'gone', name: 'Old deploy', state: 'running', started: Date.now() }];
+  chats.a.mruns = [{ id: 'r7', macro: 'gone', name: 'Old deploy', state: 'running', started: Date.now() - 45000 }];
   const rows = card.view(chats.a).macros;
   assert.deepEqual(rows.map(m => [m.id, m.title, m.running]), [['m1', 'Tests', false], ['gone', 'Old deploy', true]], 'a run whose macro was removed keeps its row');
   assert.equal(card.run(chats.a, 'gone')?.id, 'r7', 'and its Stop finds the run');
+  assert.equal(rows[1].elapsed, '<1 min', 'a run 45 s old reads under a minute, as on the old card (not rounded up)');
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {
