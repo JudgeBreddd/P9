@@ -1,5 +1,5 @@
-// Git actions (SECURITY.md § Git actions): a chat folder's git status and a commit on its current branch, from the
-// card's git button. Runs git as the person would in a terminal there: the repository's commit hooks run (the snapshot
+// Git actions (SECURITY.md § Git actions): a chat folder's git status, a commit on its current branch and a push of
+// it, from the card's git button. Runs git as the person would in a terminal there: the repository's commit hooks run (the snapshot
 // reads elsewhere turn hooks off; these must not), with the person's git config. The folder
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
@@ -16,14 +16,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
 // code: the exit code; 'missing' (not installed), 'killed' (timed out or a signal), 'error' (anything else), so a caller
 // that reads exit 1 as an answer never mistakes a stopped process for it.
-function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env = {} }) {
+function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) {
+  // The environment names each written out (an unset one is left out): every value is a constant or a path this file
+  // built, but a push's SSH_AUTH_SOCK, the person's own ssh agent, as in their terminal.
+  const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: x.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: x.GIT_NO_LAZY_FETCH,
+    GIT_ALLOW_PROTOCOL: x.GIT_ALLOW_PROTOCOL, GIT_DIR: x.GIT_DIR, GIT_COMMON_DIR: x.GIT_COMMON_DIR, GIT_WORK_TREE: x.GIT_WORK_TREE,
+    GIT_CONFIG_GLOBAL: x.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: x.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: x.GIT_INDEX_FILE,
+    GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK };
   return new Promise((resolve) => {
-    // The environment names each written out (an unset one is left out): every value is a constant or a path this file built.
-    const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
-      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: env.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: env.GIT_NO_LAZY_FETCH,
-        GIT_ALLOW_PROTOCOL: env.GIT_ALLOW_PROTOCOL, GIT_DIR: env.GIT_DIR, GIT_COMMON_DIR: env.GIT_COMMON_DIR, GIT_WORK_TREE: env.GIT_WORK_TREE,
-        GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: env.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: env.GIT_INDEX_FILE,
-        GIT_EDITOR: env.GIT_EDITOR, GIT_LITERAL_PATHSPECS: env.GIT_LITERAL_PATHSPECS } },
+    const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
       const out = (String(stdout) + String(stderr)).slice(-LIMITS.output);
       resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
@@ -164,6 +165,7 @@ export function createGit({ link }) {
   // confirmDefault? }
   async function act(id, body) {
     const b = Object(body);
+    if (b.action === 'push') return push(id, b);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -292,6 +294,51 @@ export function createGit({ link }) {
       await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true })));
       busy.delete(cwd);
     }
+  }
+
+  // body: { action: 'push', root, branch, head (the folder, branch and commit the card showed), confirm? ({ remote, url,
+  // ref }: what the person confirmed, as a 'confirm-push' refusal named it) }. Pushes the commit the card showed, never
+  // whatever HEAD is by then, to one named destination: the branch's upstream, or a new branch of the same name on the
+  // remote (which then becomes its upstream). Named, so no push.default, pushRemote or push refspec sends it elsewhere.
+  async function push(id, b) {
+    if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const cwd = st.root;
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    try {
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch === null) return refuse(409, 'detached');
+      if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
+      if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      const remote = st.upRemote && st.upBranch ? st.upRemote : st.remote, ref = st.upRemote && st.upBranch ? st.upBranch : st.branch;
+      if (!remote) return refuse(409, 'no-remote');
+      if (st.upstream && st.upRemote && !st.ahead) return refuse(409, 'up-to-date');
+      // The URL the push really goes to (a pushurl wins over url); the default branch P9 knows is the fetch URL's, so a
+      // different push URL counts as one P9 cannot tell, and asks.
+      const [pu, fu, h] = await Promise.all([look(cwd, ['remote', 'get-url', '--push', remote]), look(cwd, ['remote', 'get-url', remote]),
+        look(cwd, ['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`])]);
+      if (pu.code !== 0) return refuse(409, 'no-remote');
+      const url = pu.stdout.trim(), at = `refs/remotes/${remote}/`, def = h.code === 0 && h.stdout.trim().startsWith(at) && url === fu.stdout.trim() ? h.stdout.trim().slice(at.length) : null;
+      if (ref === def || !def) {
+        const c = Object(b.confirm);
+        if (c.remote !== remote || c.url !== url || c.ref !== ref) return refuse(409, 'confirm-push', { remote, url, ref, isDefault: ref === def });
+      }
+      const p = await run('git', ['push', '--porcelain', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env: { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } });
+      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
+      // A first push makes that branch the upstream, as push -u does (which needs the branch, not the commit, as source).
+      let tracked = true;
+      if (!st.upRemote) {
+        const k = `branch.${st.branch}.`, cfg = (key, v) => run('git', ['config', k + key, v], { cwd });
+        tracked = (await cfg('remote', remote)).code === 0 && (await cfg('merge', 'refs/heads/' + ref)).code === 0;
+      }
+      const now = await read(cwd);
+      return { status: 200, body: { done: ['push'], remote, ref, tracked, git: now.error ? null : now } };
+    } finally { busy.delete(cwd); }
   }
 
   // As server.mjs's reply() takes it: { status, ...body }.

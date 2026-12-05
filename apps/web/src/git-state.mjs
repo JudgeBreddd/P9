@@ -15,14 +15,32 @@ export function quickAction(st) {
   if (st.op) return OFF('Commit', OP(st.op));
   if (st.unmerged) return OFF('Commit', GIT_WHY.unmerged);
   if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
+  const p = pushWhy(st);
+  if (!p) return ACT('Push', 'push');
+  if (st.upstream && st.behind) return OFF('Pull', p);
+  if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
+}
+
+// Why Push is off ('' when on): it needs a branch with a commit, a remote, and commits the upstream lacks (a branch with
+// no upstream yet pushes as a new branch). Behind its upstream, the remote would refuse it.
+export function pushWhy(st) {
+  if (!st || st.error) return 'Git status could not be read.';
+  if (st.branch === null) return 'Detached HEAD: check out a branch first.';
+  if (st.op) return OP(st.op);
+  if (!st.head) return 'This branch has no commit yet.';
+  if (!st.remote) return 'This repository has no remote to push to.';
+  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
+  if (st.upstream && st.upRemote && !st.ahead) return 'Everything is pushed.';
+  return '';
 }
 
 // The menu's steps, each with the reason it is off.
 export function menuItems(st) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
     : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
-  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }];
+  const p = st ? pushWhy(st) : 'Reading git status';
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }];
 }
 
 // The daemon's refusals, as the toast says them.
@@ -45,4 +63,6 @@ export const GIT_WHY = {
   unmerged: 'Some files still have conflicts: resolve them first.',
   'staging-changed': 'The staged changes in this folder changed after the dialog opened (another git command ran). Look at them and commit again.',
   'not-a-repo': 'This folder is not a git repository.',
+  'no-remote': 'This repository has no remote to push to.',
+  'up-to-date': 'Everything is pushed.',
 };

@@ -1,5 +1,5 @@
-// Git actions (SECURITY.md § Git actions): the card's git rows (branch, changes, the commit button and its menu) and the
-// commit dialog. macro-card.mjs imports it, so it loads with the card, never at startup. State is the daemon's answer
+// Git actions (SECURITY.md § Git actions): the card's git rows (branch, changes, the commit or push button and its menu),
+// the commit dialog and the push confirmation. macro-card.mjs imports it, so it loads with the card, never at startup. State is the daemon's answer
 // only (GET /chat/:id/git); a click changes nothing until the daemon answers, and every answer redraws.
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
@@ -9,8 +9,8 @@ import { quickAction, menuItems, onDefault, GIT_WHY } from './git-state.mjs';
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
 const COMMIT = ico('<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>');
-const ICON = { commit: COMMIT };
-const DONE = { commit: 'Committed' };
+const PUSH = ico('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
+const ICON = { commit: COMMIT, push: PUSH };
 
 export function installGit(outer, { renderChats }) {
   const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
@@ -60,30 +60,56 @@ export function installGit(outer, { renderChats }) {
     </section>`;
   }
 
-  // One action: Commit opens the dialog.
+  // One action: Commit opens the dialog; Push sends the commit the card shows.
   function go(s, action) {
     const g = one(s.id), st = g.st; if (!st || g.run) return;
     if (action === 'commit') return commitDialog(s);
+    if (action === 'push') return send(s, { action: 'push', root: st.root, branch: st.branch, head: st.head });
   }
 
   async function send(s, act) {
-    const g = one(s.id); g.run = 'Committing…';
+    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : 'Committing…';
     renderChats();
     const r = await call('gitAct', { id: s.id, act });
     g.run = null;
+    if (act.action === 'push') {
+      if (r.status === 200) {
+        g.st = r.body.git ?? g.st;
+        outer.toast({ kind: 'git', txt: `Pushed to ${r.body.ref} on ${r.body.remote}` + (r.body.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: r.body.tracked ? 'ok' : 'warn' }, true);
+      } else if (r.body?.error === 'confirm-push') { refresh(s); pushConfirm(s, act, r.body); return r; }
+      else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      refresh(s);
+      return r;
+    }
     if (r.status === 200) {
       drafts.delete(s.id);
       const to = act.branch; g.st = r.body.git ?? g.st;
       outer.toast({ kind: 'git', txt: r.body.moved ? `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.` : 'Committed', level: 'ok' }, true);
     } else {
-      // A failed step says which and what git said; a commit made before it is said first (it stays made).
-      const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
-      const why = GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
-        : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said : `The ${b.step} step failed: ${said}`);
-      outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + why + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
+      const b = r.body ?? {};
+      outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
     }
     refresh(s);
     return r;
+  }
+  // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
+  function failText(r) {
+    const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
+    return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
+      : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
+      : b.step === 'push' ? 'The push failed: ' + said : `The ${b.step} step failed: ${said}`);
+  }
+
+  // A push P9 asks about first (the remote's default branch, or a destination whose default P9 cannot tell): the
+  // dialog names the remote, its push URL and the branch, and the daemon pushes only to exactly that.
+  function pushConfirm(s, act, c) {
+    const dlg = dialog();
+    dlg.innerHTML = `<form novalidate><h2 id="gitT">Push to ${esc(c.ref)}?</h2>
+      <p class="body2">${c.isDefault ? `<b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : `P9 cannot tell whether <b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.`} The push goes to <code class="git-root" title="${esc(c.url)}">${esc(c.url)}</code>.</p>
+      <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc('Push to ' + c.ref)}</button></div></form>`;
+    dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    dlg.querySelector('form').onsubmit = e => { e.preventDefault(); dlg.close(); send(s, { ...act, confirm: { remote: c.remote, url: c.url, ref: c.ref } }); };
+    dlg.showModal(); dlg.querySelector('[data-git-ok]').focus();
   }
 
   const dialog = () => { const d = document.getElementById('gitDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'gitDlg', className: 'pj-dlg git-dlg' })); d.setAttribute('aria-labelledby', 'gitT'); d.returnValue = ''; return d; };
@@ -146,7 +172,7 @@ export function installGit(outer, { renderChats }) {
   function commands(chatAt) {
     const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
       return !menuItems(st).find(i => i.action === action)?.disabled; } }];
-    outer.cmds?.set('git', [row('Git: Commit…', 'commit')]);
+    outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push')]);
   }
 
   return { section, wire, refresh, commands, state: id => G.get(id) };
