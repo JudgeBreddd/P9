@@ -1960,16 +1960,18 @@ folder.
 - **Open PR writes to GitHub only after the person confirms the target.** `POST /chat/:id/git` with `open-pr` carries
   the folder, branch and commit the card showed; a moved checkout, a detached HEAD or another action running in the
   repository is refused first. It finds the source and the open PR exactly as View PR does (same host, filter and
-  budget): an open PR is answered as is, never a second one, and a branch whose source on the remote is not this commit
-  (as the clone last fetched or pushed it) is refused. The target is the default branch of the source repository's
+  budget): an open PR is answered as is (after the checkout is read again), never a second one, and a branch that
+  GitHub's own copy (`repos/<source>/git/ref/heads/<branch>`) does not show at this commit is refused. The target is the default branch of the source repository's
   parent, else of the source repository (`repos/<owner/name>`'s `default_branch`); a PR from that branch into itself is
   refused. The first call only answers with the target and a token over the target and the commit; the dialog names
   the head, the base repository and branch, and nothing is created until a second call brings that token back, so a
-  repository repointed, a parent changed or a commit made in between makes it ask again. The create is one
-  `gh api --hostname github.com --method POST repos/<base>/pulls` with title, description, head and base as raw `-f`
-  strings (no `@file` reading, no number parsing) and draft as a boolean; the title is at most 256 characters and the
-  description 60,000. If GitHub refuses, P9 reads again and answers an open PR made meanwhile; else GitHub's message
-  is shown and nothing else is tried.
+  repository repointed, a parent changed or a commit made in between makes it ask again. Just before the create, GitHub's
+  branch is read again and must still be the confirmed commit. The create is one
+  `gh api --hostname github.com --method POST repos/<base>/pulls --input -` with the fields as JSON on stdin (title,
+  description, head, base, draft, and `head_repo` for a fork and its parent under one owner), so no field is an argument
+  or a file name; the title is at most 256 characters and the description 60,000. If GitHub refuses, P9 reads again
+  (with a time budget of its own) and answers an open PR made meanwhile; a create cut off by the time limit, or a read
+  after it that GitHub did not answer, is said as unknown; else GitHub's message is shown and nothing else is tried.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.

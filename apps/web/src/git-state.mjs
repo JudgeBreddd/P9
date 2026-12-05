@@ -95,6 +95,7 @@ export const GIT_WHY = {
   'gh-signed-out': 'Sign in to GitHub in a terminal (gh auth login) to open a pull request.',
   'gh-not-github': 'This repository\'s remote is not on GitHub.',
   'gh-error': 'GitHub did not answer. Nothing was opened; try again.',
+  'pr-unknown': 'GitHub did not say whether the pull request was opened. Look with View PR before you try again.',
   'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
   unmerged: 'Some files still have conflicts: resolve them first.',
   'staging-changed': 'The staged changes in this folder changed after the dialog opened (another git command ran). Look at them and commit again.',
