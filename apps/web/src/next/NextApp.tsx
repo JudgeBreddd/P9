@@ -330,7 +330,7 @@ export default function NextApp() {
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
-  // The preview's sample chips; a live chat never holds text chips (its artifact rows add quotes: quoteArtifact).
+  // The preview's sample chips; a live chat never holds text chips, so no made-up name reaches a real agent.
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => "live" in store.getState() ? {} : ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
@@ -394,8 +394,7 @@ export default function NextApp() {
   }), [store])
   const quoteNo = React.useRef(0)
   // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
-  // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go. A quote
-  // added again while the send was out (the same artifact re-added) gives way to the one coming back, which keeps its place.
+  // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
   React.useEffect(() => store.onPutBack?.((id: string, sentText: string, back_files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) => {
     const text = kept ? kept.typed : sentText
     setDrafts((all) => {
@@ -403,12 +402,8 @@ export default function NextApp() {
       const broke = !!was.back && !keep
       const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
       const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
-      const same = (a: Quote, b: Quote) => a.msg === b.msg && a.text === b.text && a.comment === b.comment
-      const had = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? []
-      const took = new Set<number>(), copy = (q: Quote) => { const o = had.find((o) => !o.back && !took.has(o.key) && same(o, q)); if (o) took.add(o.key); return o }
-      const qs = had.filter((o) => o.back || !kept?.quotes.some((q) => same(o, q))), m = qs.findIndex((q) => !q.back)
-      // A returned quote takes the key of the copy it replaces, so a comment open on that copy stays open.
-      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, key: copy(q)?.key ?? q.key, back: true }))
+      const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
+      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
       const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
       if (!text) return { ...all, [id]: d }
       // A line of the block the user went on typing stays whole: the next comes after the end of that line.
@@ -696,13 +691,6 @@ export default function NextApp() {
   const handleAttachChip = (label: string) => {
     setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
   }
-  // A live chat's artifact goes in the box as a quote of its name, as the old screen puts a file in (chat-view.mjs toChat):
-  // sent as a '> ' line with the box's words, handed back on a refusal, its chip leading to the reply that carries it.
-  // The same artifact twice is one chip.
-  const quoteArtifact = (art: { msg: string; title: string; kind: string }) => {
-    const text = `${art.kind}: ${art.title}`
-    if (!quotes.some((q) => q.msg === art.msg && q.text === text)) addQuote(art.msg, text, "")
-  }
 
   const renderSidebarContent = () => (
     <div
@@ -973,17 +961,24 @@ export default function NextApp() {
               className={panelClass}
             >
               <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
-                {snap.artifacts.map((art: { id: string; msg: string; title: string; kind: string; detail: string }) => (
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
+                  // A live chat's row opens nothing yet (the old screen opens the artifact; that comes with its own row):
+                  // greyed, never a chip the agent would get as a made-up name.
                   <PanelRow
                     key={art.id}
-                    onClick={() => (isLive ? quoteArtifact(art) : handleAttachChip(art.title))}
-                    className="items-center justify-between gap-2 py-1.5"
+                    disabled={isLive}
+                    title={isLive ? "Opening an artifact here is coming soon" : undefined}
+                    onClick={() => handleAttachChip(art.title)}
+                    className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
                       <span className="truncate text-[12.5px] font-medium">{art.title}</span>
                     </span>
-                    <Tag className="shrink-0 text-[10.5px]">{art.kind}</Tag>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {isLive && <Tag className="text-[10px]">Coming soon</Tag>}
+                      <Tag className="text-[10.5px]">{art.kind}</Tag>
+                    </span>
                   </PanelRow>
                 ))}
               </div>

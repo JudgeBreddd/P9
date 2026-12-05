@@ -16,7 +16,7 @@ const RETRY = 15000, USAGE_EVERY = 60000;
 
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);
 // emit: draw again; later: setTimeout.
-export function liveCard({ call, usage, idOf, chat, emit, later = setTimeout }) {
+export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const lists = new Map(), runsRead = new Set(), arts = new WeakMap();
   const reading = new Set(), timers = new Set();
   // listStale: project ids whose macros are read again at the next draw (a turn's end, the window's focus). One that goes
@@ -85,22 +85,11 @@ export function liveCard({ call, usage, idOf, chat, emit, later = setTimeout }) 
     const st = windowState(w), pace = paceOf(w, mins);
     return [{ id: label, label, usedPercent: st ? Math.round(st.used) : 0, pacePercent: pace ? Math.round(pace.elapsed * 100) : 0, status: pace ? PACE[pace.state] : 'under' }];
   });
-  // Every artifact the chat's replies carry, newest last; a reply is parsed again only when its text grew. msg: the
-  // message id of the reply that carries it (live-store.mjs toMessages), so its chip in the box leads back to that reply.
-  // Only finished lines are read: a fence line still streaming would show, and let a chip keep, half a title.
+  // Every artifact the chat's replies carry, newest last; a reply is parsed again only when its text grew.
   const artifactsOf = s => s.events.filter(e => e.t === 'agent').flatMap(e => {
-    const c = arts.get(e), list = c?.n === e.text?.length ? c.list : artifactsIn(String(e.text ?? '').replace(/[^\n]*$/, ''));
-    if (c?.list !== list) arts.set(e, { n: e.text?.length, list });
-    // A name an earlier artifact of the reply has gets the first free number, so its row and quote say which one it is.
-    // Only earlier ones count: a reply only grows, so a name once given never changes under a chip already in the box.
-    const msg = idOf(s, e), k = (a, t) => a.kind + '\0' + t, given = new Set();
-    return list.map(a => {
-      let t = a.title, n = 2;
-      if (given.has(k(a, t))) { while (given.has(k(a, `${a.title} (${n})`))) n++; t = `${a.title} (${n})`; }
-      given.add(k(a, t));
-      return [a, msg, t];
-    });
-  }).map(([a, msg, title], i) => ({ id: 'art-' + i, msg, title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang }));
+    const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
+    const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
+  }).map((a, i) => ({ id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang }));
   const newest = (s, mid) => (s.mruns || []).find(r => r.macro === mid);
   // An idle row's line: a command changed outside P9 says so and what it runs (it asks before running: live-store's
   // toggleMacro), else how its last run ended.
