@@ -9,36 +9,43 @@ import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { quickAction, menuItems, onDefault } from '../apps/web/src/git-state.mjs';
+import { createServer } from 'node:http';
+import { quickAction, menuItems, onDefault, GIT_WHY } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
-const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
+const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', upRemote: 'origin', head: 'a'.repeat(40), ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
 const one = [{ path: 'a.txt' }];
 
 test('Git actions: the button follows the state, and each off step says why', () => {
   const q = (o) => { const r = quickAction(ST(o)); return r.disabled ? 'off:' + r.label : r.label + '>' + r.action; };
+  const m0 = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
   assert.equal(q({ files: one }), 'Commit>commit');
   assert.equal(quickAction(ST({ files: one, isDefault: true })).confirmDefault, true);
   assert.equal(quickAction(ST({ files: one })).confirmDefault, undefined);
   // A default branch P9 cannot tell counts as one; an unfinished merge turns Commit off.
   assert.equal(quickAction(ST({ files: one, defaultBranch: null })).confirmDefault, true); assert.equal(onDefault(ST({ defaultBranch: null })), true);
   assert.match(quickAction(ST({ files: one, op: 'merge' })).why, /merge is not finished/); assert.match(menuItems(ST({ files: one, op: 'rebase' }))[0].why, /rebase/);
-  assert.equal(q({}), 'off:No changes');
+  assert.equal(q({}), 'off:Up to date');
+  // Push: commits the upstream lacks, or a branch with no upstream yet; behind it, Pull says why; no remote or commit, off.
+  assert.equal(q({ ahead: 2 }), 'Push>push'); assert.equal(q({ upstream: null, upRemote: null }), 'Push>push');
+  assert.equal(q({ ahead: 1, behind: 1 }), 'off:Pull'); assert.match(quickAction(ST({ behind: 1 })).why, /1 commit this branch lacks/);
+  assert.equal(q({ remote: null, upstream: null, upRemote: null }), 'off:No changes'); assert.equal(q({ head: null, upstream: null, upRemote: null }), 'off:No changes');
+  assert.match(m0({ remote: null, upstream: null }).push, /no remote/); assert.match(m0({ head: null, upstream: null }).push, /no commit/);
   assert.equal(q({ branch: null }), 'off:Commit');
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on' });
-  assert.deepEqual(m({}), { commit: 'No changes to commit.' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
 test('Git actions: porcelain v2 parse keeps renames whole, copies as new files, and spaces in names', () => {
   const t = ['# branch.oid abc', '# branch.head feat', '# branch.upstream origin/feat', '# branch.ab +2 -1',
     '1 .M N... 100644 100644 100644 a b my file.txt', '2 R. N... 100644 100644 100644 a b R100 new.txt', 'old.txt', '2 A. N... 000000 100644 100644 0 b C100 copy.txt', 'src.txt', '? un tracked.md', ''].join('\0');
-  assert.deepEqual(parsePorcelain(t), { branch: 'feat', head: 'abc', upstream: 'origin/feat', ahead: 2, behind: 1, files: [
+  assert.deepEqual(parsePorcelain(t), { branch: 'feat', head: 'abc', upstream: 'origin/feat', gone: false, ahead: 2, behind: 1, files: [
     { path: 'my file.txt', xy: '.M' }, { path: 'new.txt', xy: 'R.', from: 'old.txt' }, { path: 'copy.txt', xy: 'A.' }, { path: 'un tracked.md', xy: '??' }] }, 'a copy keeps no old name: committing it alone must not delete its source');
   assert.equal(parsePorcelain('# branch.head (detached)\0').branch, null); assert.equal(parsePorcelain('# branch.oid (initial)\0').head, null);
 });
@@ -106,7 +113,7 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   await writeFile(path.join(repo, 'b.txt'), 'b2\n'); g(repo, 'checkout', '-q', '--detach');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'] });
   assert.equal(r.error, 'detached');
-  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'push', branch: 'feat' });
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'pull', branch: 'feat' });
   assert.equal(r.error, 'bad-action');
 });
 
@@ -315,6 +322,163 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.ok(LIMITS.actionMs < 600000);
 });
 
+test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
+  const s = await setup();
+  t.after(() => rm(s.top, { recursive: true, force: true }));
+  const { git, id, repo, root, bare, g, head } = s;
+  const remoteHead = (b) => { try { return g(bare, 'rev-parse', 'refs/heads/' + b).trim(); } catch { return null; } };
+  const push = (st, o = {}) => git.act(id, { action: 'push', root, branch: st.branch, head: st.head, ...o });
+  // Every push asks first; this one says yes to exactly what was asked.
+  const yes = async (st) => { const c = await push(st); assert.equal(c.error, 'confirm-push', JSON.stringify(c)); return push(st, { confirm: c.token }); };
+  const tmps = async () => readdirSync(os.tmpdir()).filter(n => n.startsWith('p9-push-')).sort().join();
+  const tmpsBefore = await tmps();
+  // A new branch with no upstream: pushed as a branch of the same name, which becomes its upstream.
+  g(repo, 'switch', '-q', '-c', 'feat'); await writeFile(path.join(repo, 'f.txt'), 'f\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'f');
+  let st = await git.status(id);
+  assert.equal(st.upstream, null); assert.equal(quickAction(st).action, 'push'); assert.equal(st.pushBlock, null);
+  // Not the default branch, as this clone last saw the remote's HEAD (which can be stale): it asks all the same.
+  let r = await push(st);
+  assert.deepEqual([r.error, r.ref, r.isDefault], ['confirm-push', 'feat', false]); assert.equal(remoteHead('feat'), null);
+  r = await push(st, { confirm: r.token });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.remote, r.ref, r.tracked], ['origin', 'feat', true]);
+  assert.equal(remoteHead('feat'), head()); assert.equal(g(repo, 'config', 'branch.feat.merge').trim(), 'refs/heads/feat');
+  assert.equal(r.git.upstream, 'origin/feat'); assert.equal(r.git.ahead, 0); assert.equal(quickAction(r.git).label, 'Up to date');
+  assert.equal((await push(r.git)).error, 'up-to-date');
+  // The card's commit, not HEAD: a commit made after the card read refuses, and nothing is pushed.
+  await writeFile(path.join(repo, 'f.txt'), 'f2\n'); g(repo, 'commit', '-qam', 'f2');
+  st = await git.status(id); const seen = st.head;
+  await writeFile(path.join(repo, 'f.txt'), 'f3\n'); g(repo, 'commit', '-qam', 'f3');
+  r = await push(st); assert.equal(r.error, 'branch-moved'); assert.notEqual(remoteHead('feat'), seen);
+  // A pre-push hook that refuses: its words come back, the remote is unchanged.
+  st = await git.status(id); const before = remoteHead('feat');
+  await writeFile(path.join(repo, '.git/hooks/pre-push'), '#!/bin/sh\necho no pushing today >&2\nexit 1\n'); await chmod(path.join(repo, '.git/hooks/pre-push'), 0o755);
+  r = await yes(st); assert.equal(r.error, 'step-failed'); assert.equal(r.step, 'push'); assert.match(r.output, /no pushing today/); assert.equal(remoteHead('feat'), before);
+  await rm(path.join(repo, '.git/hooks/pre-push'));
+  // The destination's default branch asks first, naming the remote, the URL and the branch; only the token of that
+  // exact question pushes, and the card never holds the raw URL.
+  g(repo, 'switch', '-q', 'main'); await writeFile(path.join(repo, 'm.txt'), 'm\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'm');
+  st = await git.status(id); assert.equal(st.ahead, 1);
+  r = await push(st);
+  assert.equal(r.status, 409); assert.equal(r.error, 'confirm-push'); assert.deepEqual([r.remote, r.ref, r.isDefault, r.label], ['origin', 'main', true, bare]);
+  assert.match(r.token, /^[0-9a-f]{32}$/); assert.equal('url' in r, false);
+  assert.equal((await push(st, { confirm: '0'.repeat(32) })).error, 'confirm-push', 'another token is no confirmation');
+  assert.equal((await push(st, { confirm: true })).error, 'bad-confirm');
+  assert.notEqual(remoteHead('main'), st.head);
+  r = await push(st, { confirm: r.token });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(remoteHead('main'), st.head);
+  // Pushed by the remote's name: git moved origin/main itself, and a pre-push hook saw "origin", as from a terminal.
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), st.head);
+  const hook = path.join(repo, '.git/hooks/pre-push'), saw = path.join(s.top, 'hook-saw');
+  await writeFile(hook, `#!/bin/sh\necho "$1" > '${saw}'\n`); await chmod(hook, 0o755);
+  // A default branch P9 cannot tell (no origin/HEAD) asks too.
+  g(repo, 'switch', '-q', 'feat'); g(repo, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+  await writeFile(path.join(repo, 'f.txt'), 'f4\n'); g(repo, 'commit', '-qam', 'f4');
+  st = await git.status(id); assert.equal(st.defaultBranch, null);
+  r = await push(st); assert.equal(r.error, 'confirm-push', JSON.stringify(r)); assert.deepEqual([r.ref, r.isDefault], ['feat', null]);
+  // A tag the branch reaches stays behind, though push.followTags is on.
+  g(repo, 'tag', '-a', '-m', 't', 't1'); g(repo, 'config', 'push.followTags', 'true');
+  r = await push(st, { confirm: r.token }); assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal(remoteHead('feat'), st.head); assert.equal(g(bare, 'tag', '-l').trim(), '', 'the push sent a tag');
+  assert.equal((await readFile(saw, 'utf8')).trim(), 'origin'); await rm(hook);
+  // The token holds the URL: the remote moved to another URL before the yes, the old token is refused, nothing goes anywhere.
+  const other = path.join(s.top, 'other.git'); g(s.top, 'init', '-q', '--bare', other);
+  await writeFile(path.join(repo, 'f.txt'), 'f5\n'); g(repo, 'commit', '-qam', 'f5'); st = await git.status(id);
+  r = await push(st); assert.equal(r.error, 'confirm-push'); const asked = r.token;
+  g(repo, 'remote', 'set-url', 'origin', other);
+  r = await push(st, { confirm: asked }); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, other); assert.notEqual(r.token, asked);
+  assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // Git reads the URL again when it pushes: a push URL added between P9's check and git's read (a git wrapper adds it
+  // just before the push runs) is caught by P9's own pre-push hook, and nothing goes to either place; a repository
+  // setting that turns the pre-push event off (git versions with hook config) does not switch P9's hook off.
+  g(repo, 'config', 'hook.pre-push.enabled', 'false');
+  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), PATH = process.env.PATH;
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *" push --porcelain "*) '${realGit}' -C '${repo}' config remote.origin.pushurl '${other}' ;; esac\nexec '${realGit}' "$@"\n`);
+  await chmod(path.join(s.bin, 'git'), 0o755); process.env.PATH = s.bin + path.delimiter + PATH;
+  try {
+    r = await yes(st); assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.match(r.output, /other than the one you confirmed/);
+    assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+  } finally { process.env.PATH = PATH; await rm(path.join(s.bin, 'git')); }
+  g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'config', '--unset', 'hook.pre-push.enabled');
+  // An HTTP remote that redirects: git does not follow it to a server the confirmation and the hook never saw.
+  let hits = 0; const to = createServer((q, a) => { hits++; a.writeHead(404); a.end(); }), from = createServer((q, a) => { a.writeHead(302, { location: `http://127.0.0.1:${to.address().port}${q.url}` }); a.end(); });
+  await Promise.all([to, from].map(v => new Promise(ok => v.listen(0, '127.0.0.1', ok))));
+  try {
+    const u = `http://127.0.0.1:${from.address().port}/r.git`; g(repo, 'remote', 'set-url', 'origin', u);
+    r = await yes(st); assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect');
+    // A repository setting for that very URL (more specific than a general one) does not turn redirects back on.
+    for (const k of [`http.${u}.followRedirects`, `http.http://127.0.0.1:${from.address().port}/.followRedirects`]) {
+      g(repo, 'config', k, 'true'); r = await yes(st); g(repo, 'config', '--unset', k);
+      assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect: ' + k);
+    }
+    // With the repository turning redirects on for the URL: a transport prefix (git drops it before matching P9's key)
+    // is not pushed; an '=' in the URL (where -c would split) is pushed, and the redirect still not followed.
+    for (const [v, want] of [[`http::${u}`, 'odd-url'], [u.replace('/r.git', '/r=1.git'), 'step-failed']]) {
+      g(repo, 'config', `http.${v.replace('http::', '')}.followRedirects`, 'true');
+      g(repo, 'remote', 'set-url', 'origin', v); r = await push(st); if (r.error === 'confirm-push') r = await push(st, { confirm: r.token });
+      assert.equal(r.error, want, JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect: ' + v);
+      g(repo, 'config', '--unset', `http.${v.replace('http::', '')}.followRedirects`);
+    }
+  } finally { await Promise.all([to, from].map(v => new Promise(ok => v.close(ok)))); }
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // Somewhere other than where the branch pulls from (a separate push URL, one a pushInsteadOf rule makes, a pushRemote
+  // or pushDefault naming another remote): refused, nothing pushed to either place.
+  g(repo, 'remote', 'add', 'fork', other);
+  for (const [set, unset] of [[['remote', 'set-url', '--push', 'origin', other], ['config', '--unset-all', 'remote.origin.pushurl']],
+    [['config', `url.${other}.pushInsteadOf`, 'https://github.com/example/'], ['config', '--unset', `url.${other}.pushInsteadOf`]],
+    [['config', 'branch.feat.pushRemote', 'fork'], ['config', '--unset', 'branch.feat.pushRemote']],
+    [['config', 'remote.pushDefault', 'fork'], ['config', '--unset', 'remote.pushDefault']],
+    [['config', 'branch.feat.pushRemote', 'https://u:secret9@example.invalid/r.git'], ['config', '--unset', 'branch.feat.pushRemote']]]) {
+    g(repo, ...set); r = await push(st, { confirm: asked }); const now = await git.status(id);
+    assert.equal(r.error, 'push-elsewhere', set.join(' ')); assert.doesNotMatch(JSON.stringify([r, now]), /secret9/);
+    // The card says so before any click: Push is off, with the reason.
+    // Behind as well: the card still says why Push is off, not "pull first" (a pull would not turn it on).
+    assert.equal(quickAction({ ...now, behind: 2 }).why, GIT_WHY['push-elsewhere']);
+    assert.equal(now.pushBlock, 'push-elsewhere'); assert.deepEqual([quickAction(now).label, quickAction(now).disabled, quickAction(now).why], ['Push', true, GIT_WHY['push-elsewhere']]); assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+    g(repo, ...unset);
+  }
+  assert.match(GIT_WHY['push-elsewhere'], /terminal/);
+  g(repo, 'config', 'branch.feat.pushRemote', 'origin'); r = await push(st); assert.equal(r.error, 'confirm-push', 'a pushRemote naming the same remote is fine');
+  g(repo, 'config', '--unset', 'branch.feat.pushRemote');
+  // A branch set to another remote with no upstream yet: Push offers that remote, not origin; a branch remote that is
+  // no remote ('.') is refused, not sent to origin.
+  g(repo, 'switch', '-q', '-c', 'nb'); g(repo, 'config', 'branch.nb.remote', 'fork');
+  let nb = await git.status(id); assert.deepEqual([nb.upstream, nb.remote, nb.pushBlock], [null, 'fork', null]);
+  r = await push(nb); assert.deepEqual([r.error, r.remote, r.label], ['confirm-push', 'fork', other]);
+  g(repo, 'config', 'branch.nb.remote', '.'); nb = await git.status(id); assert.equal(nb.pushBlock, 'push-elsewhere');
+  assert.equal((await push(nb)).error, 'push-elsewhere');
+  g(repo, 'switch', '-q', 'feat'); g(repo, 'branch', '-q', '-D', 'nb'); g(repo, 'remote', 'remove', 'fork');
+  // A remote with two URLs: refused, nothing pushed to either.
+  g(repo, 'remote', 'set-url', '--add', 'origin', other);
+  r = await push(st); assert.equal(r.error, 'many-urls'); assert.notEqual(remoteHead('feat'), st.head); assert.equal((await git.status(id)).pushBlock, 'many-urls');
+  // No user name, password, query or fragment from the URL reaches the card: not in the confirmation, nor in git's message
+  // when the push fails; an @ in a pathless URL's query or fragment is not taken for user info.
+  for (const [url, label] of [['https://u:secret@example.invalid/r.git', 'https://example.invalid/r.git'],
+    ["https://example.invalid/r.git?a='b&token=secret#x", 'https://example.invalid/r.git'],
+    ['https://example.invalid?t=secret@x', 'https://example.invalid'], ['https://u:secret@example.invalid#f@x', 'https://example.invalid']]) {
+    g(repo, 'config', '--unset-all', 'remote.origin.url'); g(repo, 'config', 'remote.origin.url', url);
+    r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, label); assert.doesNotMatch(JSON.stringify(r), /secret/);
+    r = await push(st, { confirm: r.token }); assert.equal(r.error, 'step-failed'); assert.match(r.output, /example\.invalid/); assert.doesNotMatch(JSON.stringify(r), /secret/);
+  }
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  // An upstream branch deleted on the remote: the card offers Push, and the push makes it again.
+  g(bare, 'branch', '-D', 'feat'); g(repo, 'fetch', '-q', '--prune', 'origin');
+  st = await git.status(id); assert.equal(st.gone, true); assert.ok(st.ahead > 0); assert.equal(quickAction(st).action, 'push');
+  r = await yes(st); assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(remoteHead('feat'), st.head); assert.equal(r.git.gone, false);
+  // A branch tracking a local branch is not published to the fallback remote, and its upstream stays.
+  g(repo, 'switch', '-q', '-c', 'lt', '--track', 'main'); await writeFile(path.join(repo, 'lt.txt'), 'lt\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'lt');
+  st = await git.status(id); assert.equal(st.upLocal, true); assert.equal(quickAction(st).disabled, true); assert.match(quickAction(st).why, /local branch/);
+  assert.equal((await push(st)).error, 'local-upstream'); assert.equal(remoteHead('lt'), null); assert.equal(g(repo, 'config', 'branch.lt.remote').trim(), '.');
+  // No remote: refused before anything runs.
+  g(repo, 'switch', '-q', '-c', 'lone'); g(repo, 'remote', 'remove', 'origin');
+  st = await git.status(id); assert.equal(st.remote, null); assert.equal((await push(st)).error, 'no-remote');
+  // A remote the repository's config names like an option is never handed to git.
+  g(repo, 'config', 'remote.--receive-pack=touch pwned.url', bare);
+  st = await git.status(id); assert.equal(st.remote, '--receive-pack=touch pwned'); assert.equal((await push(st)).error, 'bad-remote');
+  // Each push's hook folder is gone afterwards (it held the URL).
+  assert.equal(await tmps(), tmpsBefore);
+});
+
 // A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
   const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
@@ -446,11 +610,11 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-changes="2"]').waitFor({ timeout: 15000 });
   assert.match(await git.locator('.pc-gitrow b').innerText(), /^feat$/);
   await shot(page, app, 'git-card');
-  // The button is Commit; the menu holds Commit….
+  // The button is Commit; the menu holds Commit… and Push (off: no remote).
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.dataset.gitItem)), ['commit']);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true]]);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -513,5 +677,19 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await writeFile(path.join(repo, 'e.txt'), 'e\n'); await page.waitForTimeout(10500);
   await page.locator(`#navList [data-chat="${chat}"]`).click();
   await git.locator('[data-git-changes="6"]').waitFor({ timeout: 15000 });
+  // Push: a remote with no HEAD, so P9 cannot tell the default branch; it asks first, naming the branch and the URL.
+  await rm(path.join(repo, '.git/hooks/pre-commit'));
+  const bare = path.join(instance.workspace, 'remote.git'); execFileSync('git', ['init', '-q', '--bare', bare]); g('remote', 'add', 'origin', bare);
+  g('add', '-A'); g('commit', '-qm', 'rest');
+  await git.locator('[data-git-menu]').click(); await git.locator('[data-git-changes="0"]').waitFor({ timeout: 15000 }); await page.keyboard.press('Escape');
+  assert.equal(await git.locator('[data-git-go]').innerText(), 'Push');
+  await git.locator('[data-git-go]').click();
+  await dlg.locator('h2', { hasText: 'Push to feat?' }).waitFor({ timeout: 15000 });
+  assert.equal(await dlg.locator('code').innerText(), bare); assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Push to feat');
+  await shot(page, app, 'git-push-confirm');
+  await dlg.locator('[data-git-ok]').click();
+  await page.locator('#toasts', { hasText: 'Pushed to feat on origin' }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(execFileSync('git', ['rev-parse', 'refs/heads/feat'], { cwd: bare, encoding: 'utf8' }).trim(), g('rev-parse', 'HEAD').trim());
+  await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });
