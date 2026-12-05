@@ -4,7 +4,8 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed, modes, LOOSE, MACRO_WHY } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE } from '../helpers.mjs';
+import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
 import { fillAgents, sentMode, startMode } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
