@@ -182,7 +182,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived,
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
-    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
@@ -197,7 +197,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const answerOnce = (chatId, e, answer) => {
     const key = chatId + ':' + e.request;
     if (answered.has(key)) return false;
-    answered.add(key);
+    answered.add(key); emit();
     call('answer', { id: chatId, request: e.request, answer }).then(r => {
       // A retry that went through clears the failed try's words: only that request's (a send's refusal or another card's stays).
       if (r?.status < 400) { if (failedAnswer.get(chatId) === key && refused.has(chatId)) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }

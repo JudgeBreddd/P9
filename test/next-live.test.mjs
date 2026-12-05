@@ -590,6 +590,7 @@ test('live store: a question is drawn as its form and answered once, by its valu
   assert.deepEqual([one.ask.question, one.ask.fields.map(f => [f.key, f.kind]), one.ask.unsupported, 'options' in one.ask], ['Deploy where?', [['env', 'radio'], ['note', 'text']], false, false]);
   assert.equal(store.answerApproval(A, one.id, 'Production'), false, 'a question is no approval');
   assert.equal(store.answerQuestion(A, one.id, { f0: 'dev', f1: '' }, new Set(['f0'])), true);
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.find(m => m.id === one.id).ask.sending, true, 'its card shows the answer on its way');
   assert.equal(store.answerQuestion(A, one.id, null), false, 'a second answer sends nothing');
   assert.equal(odd.ask.unsupported, true);
   assert.equal(store.answerQuestion(A, odd.id, {}, new Set()), false, 'a form P9 cannot show is not answered with values');
@@ -837,6 +838,8 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
 });
 
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
+  // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
+  // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other.
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -849,7 +852,8 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] },
     { key: 'tags', label: 'Tags', kind: 'multi', required: false, options: [['a', 'Alpha'], ['b', 'Beta']] },
-    { key: 'note', label: 'Note', kind: 'text', required: false, hint: 'Anything to add' }] };
+    { key: 'note', label: 'Note', kind: 'text', required: false, hint: 'Anything to add' },
+    { key: 'count', label: 'How many', kind: 'integer', required: true, min: 2, max: 4 }] };
   const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'question', { request: 'q1', message: 'Deploy where?', form })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.answers = [];
@@ -858,7 +862,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'answer') { window.answers.push(body); return { status: 200, body: {} }; }
+      if (action === 'answer') { window.answers.push(body); return new Promise(r => { window.release = () => r({ status: 200, body: {} }); }); }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -869,10 +873,27 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await card.getByRole('button', { name: 'Dev' }).click();
   await card.getByRole('button', { name: 'Beta' }).click();
   await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
+  assert.match(await card.innerText(), /To answer in a message instead, decline first, then send it\./);
+  await page.getByText('Old chat', { exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  await page.getByText('Deploy check', { exact: true }).first().click();
+  await card.waitFor();
+  assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'typed text kept across a chat switch');
+  assert.equal(await card.getByRole('button', { name: 'Dev' }).getAttribute('aria-pressed'), 'true', 'a pick kept across a chat switch');
+  assert.equal(await card.getByText('A whole number, 2 to 4.').count(), 1, 'the rule is shown');
+  await card.getByRole('textbox', { name: 'How many' }).fill('5');
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await card.getByText('A whole number, 2 to 4.').nth(1).waitFor();
+  assert.equal(await page.evaluate(() => window.answers.length), 0, 'a number out of range is not sent');
+  await card.getByRole('textbox', { name: 'How many' }).fill('3');
   await card.getByRole('button', { name: 'Submit answer' }).click();
   await page.waitForFunction(() => window.answers.length === 1);
+  await page.getByText('Sending your answer…').waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Submit answer' }).isDisabled(), true, 'no second answer while it goes');
+  assert.equal(await card.getByRole('textbox', { name: 'Note' }).isDisabled(), true);
+  await page.evaluate(() => window.release());
   const [{ op, ...sent }] = await page.evaluate(() => window.answers);
-  assert.deepEqual(sent, { id: A, request: 'q1', answer: { action: 'accept', content: { env: 'dev', tags: ['b'], note: 'after lunch' } } });
+  assert.deepEqual(sent, { id: A, request: 'q1', answer: { action: 'accept', content: { env: 'dev', tags: ['b'], note: 'after lunch', count: 3 } } });
   assert.deepEqual(errors, []);
 });
 

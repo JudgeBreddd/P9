@@ -102,6 +102,7 @@ type ChatMessage = {
     options?: string[]
     fields?: QuestionField[] // a question asked as a form (live chats), answered with store.answerQuestion
     unsupported?: boolean
+    sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
   }
 }
@@ -1191,9 +1192,11 @@ export default function NextApp() {
                           </Tag>
                         ) : (
                           msg.ask.fields ? (
-                            <AskCard eyebrow="Needs your answer" question={msg.ask.question}>
+                            <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your answer"} question={msg.ask.question}>
                               <QuestionForm
                                 key={msg.id}
+                                draft={msg.id}
+                                sending={msg.ask.sending}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
@@ -1203,11 +1206,13 @@ export default function NextApp() {
                             </AskCard>
                           ) : (
                             <AskCard
-                              eyebrow="Needs your decision"
+                              eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your decision"}
                               question={msg.ask.question}
                               options={msg.ask.options}
-                              onAnswer={(choice: string) =>
-                                activeChat && store.answerApproval(activeChat.id, msg.id, choice)
+                              onAnswer={
+                                msg.ask.sending
+                                  ? undefined
+                                  : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             />
                           )
