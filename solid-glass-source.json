@@ -171,7 +171,7 @@
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",
       "source": "p9/composed/workspace-panel",
-      "sha256": "b144429cc65f2e7ec2e3ddc5f3964b589fd9aed4c29146a480bbee3cf2f581fc"
+      "sha256": "14852e6db8bf64ab91a0219733b8962deec4e459a69f2604a8d66600989175bf"
     },
     {
       "path": "apps/web/src/components/ui/context-menu.tsx",

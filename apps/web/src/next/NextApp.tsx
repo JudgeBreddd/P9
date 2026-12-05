@@ -201,7 +201,7 @@ const CARD_SECTIONS = [
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
-const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
+const CARD_SOON: CardSection[] = ["tasks", "scripts", "session", "git"]
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -797,7 +797,7 @@ export default function NextApp() {
   const renderRightStack = (floating = false) => {
     const workspaceProjectId: string =
       activeChat?.projectId ?? (snap.selectedProjectId !== "all" ? snap.selectedProjectId : "proj-p9")
-    // A live chat's own folder and git status (live-card.mjs); the preview's seeded project otherwise.
+    // A live chat's own folder (live-card.mjs); the preview's seeded project otherwise.
     const workspaceInfo: WorkspaceInfo =
       (snap as { workspace?: WorkspaceInfo }).workspace ?? (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
         folder: "~/workspace",

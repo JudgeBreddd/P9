@@ -305,7 +305,7 @@ export function WorkspacePanel({
             </div>
           ) : (
             <div data-slot="workspace-git-empty" className="flex items-center justify-between gap-2 px-0.5">
-              <span className="text-[11.5px] text-muted-foreground">{workspace.status || "No git repository"}</span>
+              <span className="text-[11.5px] text-muted-foreground">No git repository</span>
               {onInitGit && (
               <Button
                 type="button"
