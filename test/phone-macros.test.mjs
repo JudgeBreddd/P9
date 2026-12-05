@@ -40,7 +40,7 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   // The runs: answered here. The list is the daemon's as read above; another project's is empty.
   // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
   const sent = [], started = Date.now();
-  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, runState = 'running';
+  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, gateway = 0, runState = 'running';
   const opsSent = [];
   let list = () => listed;
   const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
@@ -55,6 +55,7 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     const run = { id: 'run-' + ++n, macro: mid, state: runState, trigger: 'phone', started: started + n, ...(runState === 'exited' && { code: 0, ended: started + n }) };
     runs = [...runs.filter((r) => r.macro !== mid), run];
     if (dropAfter > 0) { dropAfter--; return route.abort(); } // it ran, and the answer was lost
+    if (gateway > 0) { gateway--; return route.fulfill({ status: 504, contentType: 'text/html', body: '<h1>Gateway Timeout</h1>' }); } // it ran; a gateway answered
     return json(route, 201, { run }); });
   await page.route('**/chat/*/macros/*/stop', (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['stop', mid, route.request().postDataJSON()]);
     const run = { ...runs.find((r) => r.macro === mid), state: 'stopped', ended: Date.now() }; runs = runs.map((r) => (r.macro === mid ? run : r)); return json(route, 200, { run }); });
@@ -247,6 +248,33 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     assert.equal(n, before + 1, 'the second Run ran'); assert.equal(opsSent.length, 2); assert.notEqual(opsSent[1], opsSent[0], 'under a new operation ID');
     assert.deepEqual(looked, [], 'no operation is looked up or kept');
     runState = 'running';
+  });
+  await t.test('#806 cut r1 1: after a lost answer, Run stays off until a list read after the press lands', async () => {
+    await fresh(); runState = 'exited'; dropAfter = 1; const h = hold(); holdRuns = h; const before = n;
+    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
+    await h.at; // the read after the press is out
+    await page.waitForSelector('#sheetBody .macro-said');
+    assert.equal((await rows())[1][4], true, 'Run is off while the list that shows the lost press is still out');
+    h.free();
+    await page.waitForSelector(`#sheetBody [data-macro-run="${lint}"]:not([disabled])`, { timeout: 10000 });
+    assert.match((await rows())[1][2], /^Finished · /); assert.equal(n, before + 1, 'one run');
+    runState = 'running';
+  });
+  await t.test('#806 cut r1 2: a gateway error after P9 ran it says no answer, never "Not run", and shows the run', async () => {
+    await fresh(); gateway = 1;
+    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${lint}"]:not([disabled])`, { timeout: 10000 });
+    assert.equal(await said(), 'No answer from P9; the list below is read again to show whether it started.'); assert.equal(gateway, 0);
+  });
+  await t.test('#806 cut r1 3: a list that cannot be read again says it may be out of date, its controls wait, Read again recovers', { timeout: 40000 }, async () => {
+    await fresh(); failRuns = 6; // the read after the press and its 5 tries
+    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
+    await page.waitForSelector('#sheetBody .macro-stale', { timeout: 25000 });
+    assert.equal(failRuns, 0); assert.deepEqual((await rows()).map((row) => row[4]), [true, true], 'nothing offered from an old list');
+    await shot(page, 'u11-phone-macros-stale-dark');
+    await page.click('#sheetBody [data-macro-reread]');
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${lint}"]:not([disabled])`, { timeout: 10000 });
+    assert.equal(await page.locator('#sheetBody .macro-stale').count(), 0);
   });
   await t.test('#806 r1 4: a list cut off mid-body is a failed read, tried again, never "no command macros"', async () => {
     if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
