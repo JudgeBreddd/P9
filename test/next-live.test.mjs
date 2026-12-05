@@ -96,7 +96,7 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 });
 
 test('live store: the card shows the open chat\'s macros, plan windows, context, folder and artifacts, and runs its macros', async (t) => {
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n' }, messageId: 'm3' });
   let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
   // The window's focus (the store listens on globalThis, as in the page).
   const win = new EventTarget(), had = [globalThis.addEventListener, globalThis.removeEventListener];
@@ -119,7 +119,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: false, branch: 'main', status: '', scripts: [] }, 'the folder and its branch; git status is not on the live card yet');
-  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html']]);
+  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html']], 'a name the reply already used gets a number');
   const carrier = store.getState().chats.find(c => c.id === A).messages.find(m => m.text?.includes('artifact Demo page'));
   assert.equal(s.artifacts[0].msg, carrier.id, 'an artifact names the reply that carries it, for its chip');
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
@@ -2240,7 +2240,7 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     const into = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.textContent); return into.call(this, o); };
@@ -2250,7 +2250,8 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
-      if (action === 'prompt') return { status: 202, body: {} };
+      if (action === 'prompt' && !body.text.includes('refuse')) return { status: 202, body: {} };
+      if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY: [...HISTORY, art] });
@@ -2258,8 +2259,8 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const chips = () => page.locator('[data-slot="quote-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
   assert.equal(await page.getByText('plan.md · L14-19').count(), 0, 'a live chat starts with no sample chips');
-  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
-  const row = page.locator('[data-slot="artifacts-panel"]').getByText('Demo page', { exact: true });
+  await page.getByRole('button', { name: 'Artifacts (3)' }).click();
+  const rowOf = name => page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: name + ' HTML', exact: true }), row = rowOf('Demo page');
   await row.click();
   await row.click();
   await page.locator('[data-slot="quote-chip"]').first().waitFor();
@@ -2274,6 +2275,23 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['> HTML: Demo page\n\nlook at this']);
   assert.deepEqual(await chips(), [], 'the chip went with the message');
+  // Two untitled artifacts in one reply are two chips, each saying which one it is.
+  for (const n of ['HTML', 'HTML (2)', 'HTML', 'HTML (2)']) await rowOf(n).click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="quote-chip"]').length === 2);
+  const two = await chips();
+  assert.ok(two[0].includes('HTML: HTML') && !two[0].includes('(2)') && two[1].includes('HTML: HTML (2)'), two.join(' | '));
+  // A refused send's quotes come back once, even when the same artifact went in the box again while it was out.
+  await box.fill('refuse this');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__holds?.length);
+  await page.waitForFunction(() => !document.querySelector('[data-slot="quote-chip"]'));
+  await rowOf('HTML').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="quote-chip"]').length === 1);
+  await page.evaluate(() => window.__holds.shift()());
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value.includes('refuse this'));
+  const back = await chips();
+  assert.equal(back.length, 2, back.join(' | '));
+  assert.ok(back.some(c => c.includes('HTML: HTML (2)')) && back.some(c => c.includes('HTML: HTML') && !c.includes('(2)')), back.join(' | '));
   assert.deepEqual(errors, []);
 });
 
