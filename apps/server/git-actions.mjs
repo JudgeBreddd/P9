@@ -4,8 +4,8 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { devNull } from 'node:os';
+import { access, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
@@ -158,8 +158,31 @@ export function createGit({ link }) {
     // No upstream, or its branch is gone: what a push would send is the branch's commits beyond the default branch.
     if ((!st.upstream || st.gone) && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
     const isDefault = !!st.branch && st.branch === defaultBranch;
-    return { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
+    const out = { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
       upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, upLocal: !!upRemote && !remotes.includes(upRemote), defaultBranch, isDefault, aheadOfDefault };
+    // Why Push would refuse this branch's destination (push-elsewhere, many-urls...), so the card says it before a click.
+    out.pushBlock = out.branch && remote ? (await destination(root, out)).error ?? null : null;
+    return out;
+  }
+
+  // Where a push of the branch goes: the upstream's remote and branch, else the branch's remote and its own name; and
+  // only where the branch fetches from. Git's own push remote for it (pushRemote, then pushDefault, then the branch's
+  // remote) and the remote's push URLs must be its fetch ones, so the tracking ref and its counts describe the
+  // destination. A branch that pushes elsewhere (a fork, a separate push URL) is refused, not guessed.
+  async function destination(cwd, st) {
+    if (st.upLocal) return { error: 'local-upstream' }; // remote '.': the fallback to origin would drop that
+    const remote = st.upRemote && st.upBranch ? st.upRemote : st.remote, ref = st.upRemote && st.upBranch ? st.upBranch : st.branch;
+    if (!remote) return { error: 'no-remote' };
+    if (remote.startsWith('-')) return { error: 'bad-remote' }; // a name from the repository's config, never an option
+    const one = async (args) => { const r = await look(cwd, args); return r.code === 0 ? r.stdout.replace(/\n$/, '') : ''; };
+    const pushTo = (await one(['config', '--get', `branch.${st.branch}.pushRemote`])) || (await one(['config', '--get', 'remote.pushDefault']));
+    if (pushTo && pushTo !== remote) return { error: 'push-elsewhere', remote };
+    const pu = await look(cwd, ['remote', 'get-url', '--push', '--all', remote]), fu = await look(cwd, ['remote', 'get-url', '--all', remote]);
+    if (pu.code !== 0 || !pu.stdout) return { error: 'no-remote' };
+    if (pu.stdout !== fu.stdout) return { error: 'push-elsewhere', remote };
+    const urls = pu.stdout.replace(/\n$/, '').split('\n'); // records as git wrote them: nothing trimmed
+    if (urls.length !== 1) return { error: 'many-urls', remote };
+    return { remote, ref, url: urls[0] };
   }
 
   async function status(id) {
@@ -327,36 +350,34 @@ export function createGit({ link }) {
       if (st.branch === null) return refuse(409, 'detached');
       if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
-      // A branch tracking a local branch (remote '.') is not P9's to publish: the fallback to origin would drop that.
-      if (st.upLocal) return refuse(409, 'local-upstream');
-      const remote = st.upRemote && st.upBranch ? st.upRemote : st.remote, ref = st.upRemote && st.upBranch ? st.upBranch : st.branch;
-      if (!remote) return refuse(409, 'no-remote');
-      if (remote.startsWith('-')) return refuse(409, 'bad-remote'); // a name from the repository's config, never an option
-      // Git's own push remote for the branch (pushRemote, then pushDefault, then the branch's remote) and the remote's
-      // push URLs must be where it fetches from: then the tracking ref and its counts describe the destination, and the
-      // push needs nothing pinned. A branch that pushes elsewhere (a fork) is refused, not guessed.
-      const one = async (args) => { const r = await look(cwd, args); return r.code === 0 ? r.stdout.replace(/\n$/, '') : ''; };
-      const pushTo = (await one(['config', '--get', `branch.${st.branch}.pushRemote`])) || (await one(['config', '--get', 'remote.pushDefault']));
-      if (pushTo && pushTo !== remote) return refuse(409, 'push-elsewhere', { remote, pushRemote: pushTo });
-      const pu = await look(cwd, ['remote', 'get-url', '--push', '--all', remote]), fu = await look(cwd, ['remote', 'get-url', '--all', remote]);
-      if (pu.code !== 0 || !pu.stdout) return refuse(409, 'no-remote');
-      if (pu.stdout !== fu.stdout) return refuse(409, 'push-elsewhere', { remote });
-      const urls = pu.stdout.replace(/\n$/, '').split('\n'); // records as git wrote them: nothing trimmed
-      if (urls.length !== 1) return refuse(409, 'many-urls', { remote });
-      const url = urls[0];
+      const d = await destination(cwd, st);
+      if (d.error) return refuse(409, d.error, d.remote ? { remote: d.remote } : {});
+      const { remote, ref, url } = d;
       if (st.upstream && st.upRemote && !st.gone && !st.ahead) return refuse(409, 'up-to-date');
-      // The confirmation names the URL without user info, query or fragment; the token binds the yes to the remote, its
-      // URL, the branch and the commit. The default branch is the one the remote's HEAD names (as Commit reads it);
-      // unknown asks too.
+      // Every push asks first: the dialog names the remote, the URL without user info, query or fragment, and the
+      // branch, and says when it is the default (as this clone last saw the remote's HEAD; null: unknown). The token
+      // binds the yes to the remote, its URL, the branch and the commit.
       const token = createHash('sha256').update([remote, url, ref, b.head].join('\0')).digest('hex').slice(0, 32);
-      const isDefault = ref === st.defaultBranch;
-      if (b.confirm !== undefined && b.confirm !== token || (isDefault || !st.defaultBranch) && b.confirm !== token)
-        return refuse(409, 'confirm-push', { remote, label: urlLabel(url), ref, isDefault, token });
-      // By the remote's name, as a terminal push: hooks see the remote's name and URL, and git moves the tracking ref
-      // by the remote's own fetch refspecs.
-      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
-      const p = await run('git', ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
-      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
+      if (b.confirm !== token)
+        return refuse(409, 'confirm-push', { remote, label: urlLabel(url), ref, isDefault: st.defaultBranch ? ref === st.defaultBranch : null, token });
+      // By the remote's name, as a terminal push: hooks see the remote's name, and git moves the tracking ref by the
+      // remote's own fetch refspecs. Git reads the remote's URL again when it runs, so P9's own pre-push hook (in a
+      // folder of its own, for this push only) refuses any URL but the confirmed one, then runs the repository's
+      // pre-push hook as git would; its reference-transaction hook is passed through the same way.
+      const hp = await run('git', ['rev-parse', '--git-path', 'hooks'], { cwd });
+      if (hp.code !== 0) return refuse(409, 'status-failed');
+      const was = path.resolve(cwd, hp.stdout.replace(/\n$/, '')), q = (v) => `'${v.replaceAll("'", "'\\''")}'`;
+      const pass = (name) => `h=${q(path.join(was, name).split(path.sep).join('/'))}; [ -x "$h" ] && exec "$h" "$@"; exit 0\n`;
+      const hooks = await mkdtemp(path.join(tmpdir(), 'p9-push-'));
+      try {
+        await writeFile(path.join(hooks, 'pre-push'), `#!/bin/sh\n[ "$2" = ${q(url)} ] || { echo 'P9: git was about to push to a URL other than the one you confirmed; nothing was sent.' >&2; exit 1; }\n` + pass('pre-push'), { mode: 0o755 });
+        await writeFile(path.join(hooks, 'reference-transaction'), '#!/bin/sh\n' + pass('reference-transaction'), { mode: 0o755 });
+        // Git skips a hook it cannot run (a temp folder mounted noexec): then no push, not an unchecked one.
+        if (!(await access(path.join(hooks, 'pre-push'), constants.X_OK).then(() => true, () => false))) return refuse(409, 'hook-unavailable');
+        const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+        const p = await run('git', ['-c', 'core.hooksPath=' + hooks, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
+        if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
+      } finally { await rm(hooks, { recursive: true, force: true }); }
       // A first push makes the branch the upstream.
       let tracked = true;
       if (!st.upRemote) {

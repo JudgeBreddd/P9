@@ -100,12 +100,12 @@ export function installGit(outer, { renderChats }) {
       : b.step === 'push' ? 'The push failed: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
-  // A push P9 asks about first (the remote's default branch, or a destination whose default P9 cannot tell): the
-  // dialog names the remote, its push URL and the branch, and the daemon pushes only to exactly that.
+  // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
+  // this clone last saw it), and the daemon pushes only to exactly that.
   function pushConfirm(s, act, c) {
     const dlg = dialog();
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Push to ${esc(c.ref)}?</h2>
-      <p class="body2">${c.isDefault ? `<b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : `P9 cannot tell whether <b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.`} The push goes to <code class="git-root" title="${esc(c.label)}">${esc(c.label)}</code>.</p>
+      <p class="body2">${c.isDefault ? `<b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : c.isDefault === null ? `P9 cannot tell whether <b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : `This sends <b>${esc(c.ref)}</b> to <b>${esc(c.remote)}</b>.`} The push goes to <code class="git-root" title="${esc(c.label)}">${esc(c.label)}</code>.</p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc('Push to ' + c.ref)}</button></div></form>`;
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     dlg.querySelector('form').onsubmit = e => { e.preventDefault(); dlg.close(); send(s, { ...act, confirm: c.token }); };

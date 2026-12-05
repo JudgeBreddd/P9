@@ -1901,17 +1901,22 @@ folder.
   `branch.<b>.pushRemote` or `remote.pushDefault` naming another remote, or push URLs that differ from the fetch URLs
   (a `pushurl`, or a `pushInsteadOf` rule), are refused (409 `push-elsewhere`, "push it from a terminal"), and a remote
   with more than one URL is refused (409 `many-urls`); so the remote-tracking ref, its ahead count and the URL shown
-  all describe the place the push reaches. It runs `git push --porcelain --no-follow-tags --recurse-submodules=no --
+  all describe the place the push reaches. The status read runs the same checks, so the card shows Push off with the
+  reason before any click; no refusal carries a push remote's name or URL. It runs `git push --porcelain --no-follow-tags --recurse-submodules=no --
   <remote> <that commit>:refs/heads/<branch>`: the source is the commit, never whatever HEAD is by then, the destination
   is written out, so no `push.default` or push refspec moves it, and no tag or submodule goes along. It goes by the
   remote's name, as a terminal push does: git moves the remote-tracking ref by the remote's own fetch refspecs, and a
-  pre-push hook sees the remote's name. The URL is read again by git when it pushes, so a config edit in the moment
-  between P9's read and the push is followed, as in a terminal. No force: a remote that has moved refuses it, and git's
-  message is shown. The default branch is the one the remote's HEAD names locally (`refs/remotes/<remote>/HEAD`, as
-  Commit reads it). Before a push to it, or to any branch when that is unknown, the push answers 409 `confirm-push`
-  with the remote, the branch, the URL with any user name, password, query or fragment left out, and a token (a hash of
-  the remote, URL, branch and commit); only a request carrying that token pushes, and any other token is refused
-  whether or not the push needs asking, so a URL changed after the dialog asks again. The card never receives the raw
+  pre-push hook sees the remote's name. Git reads the remote's URL again when it pushes, so the push is bound to the
+  checked URL inside git: for each push P9 writes its own pre-push hook into a private temporary folder
+  (`-c core.hooksPath=<it>`, removed after) that refuses unless the URL git is about to send to (the hook's second
+  argument) is the confirmed one, then runs the repository's own pre-push hook as git would; the repository's
+  reference-transaction hook is passed through the same way. A config edit between P9's check and the push therefore
+  sends nothing, and a hook git could not run (a temporary folder mounted noexec) refuses before git runs (409
+  `hook-unavailable`). No force: a remote that has moved refuses it, and git's message is shown. Every push asks first:
+  409 `confirm-push` with the remote, the branch, the URL with any user name, password, query or fragment left out,
+  whether the branch is the default as this clone last saw the remote's HEAD (`refs/remotes/<remote>/HEAD`; yes, no or
+  unknown, a hint only, since that can be stale), and a token (a hash of the remote, URL, branch and commit); only a
+  request carrying that token pushes, so a URL changed after the dialog asks again. The card never receives the raw
   URL, and git's output (every call's, before it is cut to length) has any user name, password, query or fragment
   removed from the URLs in it (user info is looked for only inside the host part). A merge or rebase in progress, no
   remote, or nothing ahead of an upstream that still exists refuses (409 `in-progress`, `no-remote`, `up-to-date`); an

@@ -18,7 +18,7 @@ export function quickAction(st) {
   const p = pushWhy(st);
   if (!p) return ACT('Push', 'push');
   if (st.upstream && st.behind) return OFF('Pull', p);
-  if (st.upLocal) return OFF('Push', p);
+  if (st.upLocal || st.pushBlock) return OFF('Push', p);
   if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -33,6 +33,7 @@ export function pushWhy(st) {
   if (!st.remote) return 'This repository has no remote to push to.';
   if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
   if (st.upLocal) return GIT_WHY['local-upstream'];
+  if (st.pushBlock) return GIT_WHY[st.pushBlock] ?? 'P9 cannot push this branch. Push it from a terminal.';
   if (st.upstream && st.upRemote && !st.gone && !st.ahead) return 'Everything is pushed.';
   return '';
 }
@@ -67,7 +68,8 @@ export const GIT_WHY = {
   'not-a-repo': 'This folder is not a git repository.',
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
-  'many-urls': 'This remote pushes to more than one URL. Push from a terminal, or keep one push URL (git remote set-url --push).',
+  'many-urls': 'This remote has more than one URL. Push it from a terminal.',
+  'hook-unavailable': 'P9 could not run its push check (the temporary folder does not allow running files), so nothing was sent. Push it from a terminal.',
   'push-elsewhere': 'This branch pushes somewhere other than where it pulls from (a fork, or a separate push URL). Push it from a terminal.',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
   'bad-confirm': 'The confirmation did not come through. Push again.',
