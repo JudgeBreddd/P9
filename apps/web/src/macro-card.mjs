@@ -1,7 +1,7 @@
 // U11 macro card (#645): the card at the top right of a chat pane, its menu, Project Controls, run rows, Output and goal line,
 // and the sprint section it carries. Moved out of chat-view.mjs so the shell's startup JS stays inside its budget
 // (shell-bundle.test.mjs): chat-view loads this file with the first chat pane it draws, then draws the card from here.
-import { esc, svg, cardRows, cardLoader, NEED_TMUX, MACRO_WHY } from './helpers.mjs';
+import { esc, svg, cardRows, cardLoader, NEED_TMUX, MACRO_WHY, RUN_LABEL } from './helpers.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
@@ -47,7 +47,6 @@ const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
-const RUN_LABEL = { starting: 'Starting', running: 'Running', ending: 'Stopping', exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
 // The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {

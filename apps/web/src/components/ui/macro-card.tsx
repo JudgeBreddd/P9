@@ -10,6 +10,11 @@ export type MacroItem = {
   shortcut: string
   running?: boolean
   elapsed?: string
+  /** Replaces "Running" while it runs (Starting, Stopping). */
+  state?: string
+  /** A line under an idle row: the last run's end, or a warning when warn is set. */
+  note?: string
+  warn?: boolean
 }
 
 export function MacroCard({
@@ -86,7 +91,12 @@ export function MacroCard({
                 </span>
                 {macro.running && (
                   <span className="text-[11px] text-success tabular-nums">
-                    Running · {macro.elapsed ?? "0s"}
+                    {macro.state ?? "Running"} · {macro.elapsed ?? "0s"}
+                  </span>
+                )}
+                {!macro.running && macro.note && (
+                  <span className={cn("truncate text-[11px]", macro.warn ? "text-destructive" : "text-muted-foreground")}>
+                    {macro.note}
                   </span>
                 )}
               </span>

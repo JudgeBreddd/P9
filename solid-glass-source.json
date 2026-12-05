@@ -101,7 +101,7 @@
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
       "source": "p9/composed/macro-card",
-      "sha256": "69afcc07b8033ef0cb2fa32035d9a9023aef546d9188211f91637de02de896be"
+      "sha256": "080ef2abd7da7869898916d4c92e21a269197a39777854f1011fa176d94fa2a0"
     },
     {
       "path": "apps/web/src/components/ui/server-picker.tsx",

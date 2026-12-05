@@ -95,20 +95,25 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 
 test('live store: the card shows the open chat\'s macros, plan windows, context, folder, git and artifacts, and runs its macros', async (t) => {
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
-  let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } };
+  let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
+  // The window's focus (the store listens on globalThis, as in the page).
+  const win = new EventTarget(), had = [globalThis.addEventListener, globalThis.removeEventListener];
+  globalThis.addEventListener = win.addEventListener.bind(win); globalThis.removeEventListener = win.removeEventListener.bind(win);
+  t.after(() => { [globalThis.addEventListener, globalThis.removeEventListener] = had; });
   const b = bridge({ history: [...HISTORY, art], act: (action, body) => ({
-    macros: body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t', key: 'Ctrl+T' }, { id: 'm2', rev: 2, name: 'Summarize', kind: 'prompt', text: 'Sum it up' }] } },
+    macros: body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t', key: 'Ctrl+T' }, { id: 'm2', rev: 2, name: 'Summarize', kind: 'prompt', text: 'Sum it up' }, { id: 'm3', rev: 4, name: 'Deploy', kind: 'command', command: 'make ship', trusted: false }] } },
     macroRuns: { status: 200, body: { runs: [{ id: 'r0', macro: 'm1', state: 'exited', started: T0 }] } },
     chatFolder: { status: 200, body: { folder: '/w/p9', branch: 'main', cursor: 8 } },
     gitStatus: { status: 200, body: { branch: 'next/x', ahead: 2, behind: 0, files: [{ path: 'a', xy: ' M' }, { path: 'b', xy: '??' }] } },
-    runMacro: runAnswer, stopMacro: { status: 200, body: { run: { id: 'r1', macro: 'm1', state: 'ending', started: Date.now() } } }, prompt: { status: 202, body: {} },
+    runMacro: runAnswer, stopMacro: { status: 200, body: { run: { id: 'r1', macro: 'm1', state: 'ending', started: Date.now() } } }, prompt: promptAnswer,
   })[action] || null });
   const left = m => Date.now() + m * 60000;
   const usage = async () => ({ status: 200, body: { limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: left(150) }, sevenDay: { usedPercent: 10, resetsAt: left(5 * 1440) } } } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
-  let s = await until(store, s => s.macros.length === 2 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
-  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: 'Ctrl+T', running: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false }], 'the project\'s macros, none running');
+  let s = await until(store, s => s.macros.length === 3 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
+  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
+    { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, no key shown (not wired), the last run\'s end and a changed command');
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: true, branch: 'next/x', status: '2 changed · ↑2', scripts: [] });
@@ -119,6 +124,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.ok(store.toggleMacro('m1'));
   assert.equal(store.toggleMacro('m1'), false, 'a second click while the first is out sends nothing');
   s = await until(store, s => s.macros[0].running);
+  assert.equal(s.macros[0].state, 'Running');
   const noOp = ({ op, ...x }) => x; // liveCall's operation ID
   assert.deepEqual(noOp(b.calls.find(([a]) => a === 'runMacro')[1]), { id: A, macro: 'm1', rev: 1, trigger: 'click' }, 'a command macro starts a run of the entry as read');
   await waitFor(() => b.calls.filter(([a]) => a === 'macros').length >= 2, 'the list read again after a run');
@@ -129,12 +135,27 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   await waitFor(() => b.calls.some(([a, x]) => a === 'prompt' && x.macro), 'a prompt macro sent');
   const sent = b.calls.find(([a, x]) => a === 'prompt' && x.macro)[1];
   assert.deepEqual([sent.id, sent.text, sent.macro, sent.rev], [A, 'Sum it up', 'm2', 2], 'a prompt macro goes as a message carrying its entry');
-  runAnswer = { status: 409, body: { error: 'macros-need-tmux' } };
-  b.push(ev(11, A, 'macro', { run: { id: 'r1', macro: 'm1', state: 'stopped', started: Date.now(), ended: Date.now() } }));
-  await until(store, s => !s.macros[0].running);
-  assert.ok(store.toggleMacro('m1'));
+  promptAnswer = { status: 409, body: { error: 'odd-refusal' } };
+  assert.ok(store.toggleMacro('m2'));
   s = await until(store, s => s.chats.find(c => c.id === A).sendError);
+  assert.equal(s.chats.find(c => c.id === A).sendError, 'Not sent (odd-refusal).', 'a refused prompt macro does not say its text went back in the box');
+  runAnswer = { status: 409, body: { error: 'macros-need-tmux' } };
+  b.push(ev(11, A, 'macro', { run: { id: 'r1', macro: 'm1', state: 'failed', code: 1, started: Date.now(), ended: Date.now() } }));
+  s = await until(store, s => !s.macros[0].running);
+  assert.deepEqual([s.macros[0].note, s.macros[0].warn], ['Failed · exit 1', true], 'a failed run says so, with its exit code');
+  assert.ok(store.toggleMacro('m1'));
+  s = await until(store, s => /did not start/.test(s.chats.find(c => c.id === A).sendError));
   assert.match(s.chats.find(c => c.id === A).sendError, /^Run tests did not start: Command macros need P9's terminal service/);
+  const runs = () => b.calls.filter(([a, x]) => a === 'runMacro' && x.macro === 'm3').length;
+  assert.ok(store.toggleMacro('m3'));
+  s = await until(store, s => /It runs: make ship/.test(s.chats.find(c => c.id === A).sendError));
+  assert.equal(runs(), 0, 'a command changed outside P9 shows what it runs first, and does not run');
+  assert.ok(store.toggleMacro('m3'));
+  await waitFor(() => runs() === 1, 'the second click runs it');
+  assert.equal(b.calls.find(([a, x]) => a === 'runMacro' && x.macro === 'm3')[1].rev, 4);
+  const reads = a => b.calls.filter(([x]) => x === a).length, git = reads('gitStatus'), lists = reads('macros');
+  win.dispatchEvent(new Event('focus'));
+  await waitFor(() => reads('gitStatus') > git && reads('macros') > lists, 'the window\'s focus reads git and the macros again');
   assert.equal(store.toggleMacro('m-tests'), false, 'a macro not in the project does nothing');
 });
 

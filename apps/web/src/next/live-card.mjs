@@ -3,7 +3,7 @@
 // the old card's (macro-card.mjs, git-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
-import { folderTakes, paceOf, windowState, countdown } from '../helpers.mjs';
+import { folderTakes, paceOf, windowState, countdown, RUN_LABEL } from '../helpers.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
@@ -17,16 +17,21 @@ const RETRY = 15000, USAGE_EVERY = 60000;
 // emit: draw again; later: setTimeout.
 export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const lists = new Map(), git = new Map(), runsRead = new Set(), arts = new WeakMap();
-  const reading = new Set();
+  const reading = new Set(), timers = new Set();
+  // stale: chat ids whose git, and project ids whose macros, are read again at the next draw (the turn's end, the window's
+  // focus). One that goes stale while its read is out stays stale, so a read follows it.
+  const gitStale = new Set(), listStale = new Set();
   let plan = null, planAt = 0, planReading = false;
+  const wait = (fn, ms) => { const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
   // in its own map (lists, runsRead, folderAsked, git), so the draw does not ask again.
   const once = (key, go) => {
     if (reading.has(key)) return;
     reading.add(key);
-    go().catch(() => false).then(ok => { if (ok) reading.delete(key); else later(() => { reading.delete(key); emit(); }, RETRY); emit(); });
+    go().catch(() => false).then(ok => { if (ok) reading.delete(key); else wait(() => { reading.delete(key); emit(); }, RETRY); emit(); });
   };
   const readList = pid => once('macros:' + pid, async () => {
+    listStale.delete(pid);
     const r = await call('macros', { id: pid });
     if (r?.status === 200 && Array.isArray(r.body?.macros)) { lists.set(pid, { macros: r.body.macros, damaged: !!r.body.damaged }); return true; }
     return false;
@@ -47,6 +52,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // Only a real status shows the git rows (git-card.mjs): no folder, no repository or a failed read hides them. A daemon
   // that did not answer (503) is read again after RETRY; anything else waits for the turn's end.
   const readGit = id => once('git:' + id, async () => {
+    gitStale.delete(id);
     const r = await call('gitStatus', { id });
     if (!r?.status || r.status === 503) return false;
     git.set(id, { st: r.status === 200 && Array.isArray(r.body?.files) ? r.body : null, working: !!chat(id)?.working });
@@ -59,6 +65,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     planReading = false;
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule).
     if (r?.status === 200) plan = r.body?.limits ?? null;
+    // Draw again when the minute is up, so the bars move with no chat event (the draw reads them again).
+    wait(emit, USAGE_EVERY);
     emit();
   };
 
@@ -73,24 +81,32 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
   }).map((a, i) => ({ id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang }));
   const newest = (s, mid) => (s.mruns || []).find(r => r.macro === mid);
+  // An idle row's line: a command changed outside P9 says so and what it runs (it asks before running: live-store's
+  // toggleMacro), else how its last run ended.
+  const noteOf = (m, run) => m.kind === 'command' && m.trusted === false ? { note: 'Changed outside P9: ' + m.command, warn: true }
+    : !run ? {} : run.state === 'failed' ? { note: (run.why === 'launch' ? 'Could not start' : 'Failed') + (run.code != null ? ' · exit ' + run.code : ''), warn: true }
+    : { note: RUN_LABEL[run.state] ?? run.state, warn: run.state === 'lost' };
 
   return {
     // The card's rows for the open chat, starting any read it still needs.
     view(s) {
       if (!s?.loaded) return null;
       if (Date.now() - planAt > USAGE_EVERY) readPlan();
-      if (s.project && !lists.has(s.project)) readList(s.project);
+      if (s.project && (!lists.has(s.project) || listStale.has(s.project))) readList(s.project);
       if (!runsRead.has(s.id)) readRuns(s.id);
       if (!s.folderAsked) readFolder(s.id); // again when its project changes (applyEvent clears it)
       const g = git.get(s.id);
-      // The turn ended: the agent may have changed files.
-      if (!g || g.working && !s.working) readGit(s.id); else g.working = !!s.working;
+      // The turn ended: the agent may have changed files, or added a macro.
+      if (g?.working && !s.working) { gitStale.add(s.id); if (s.project) listStale.add(s.project); }
+      if (g) g.working = !!s.working;
+      if (!g || gitStale.has(s.id)) readGit(s.id);
       const st = g?.st, now = Date.now();
       const sync = st?.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
       return {
         macros: (lists.get(s.project)?.macros ?? []).map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);
-          return { id: m.id, title: m.name, shortcut: m.key ?? '', running: on, ...(on && run.started && { elapsed: countdown(now - run.started) }) };
+          // ponytail: no key is shown, as /next does not run macros by key yet (the shared binding is its own row).
+          return { id: m.id, title: m.name, shortcut: '', running: on, ...(on ? { state: RUN_LABEL[run.state], ...(run.started && { elapsed: countdown(now - run.started) }) } : noteOf(m, run)) };
         }),
         usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
@@ -106,6 +122,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The shown list stays until the new one lands, so the rows never blank.
     macroList(s) { if (s.project) readList(s.project); },
     usage() { planAt = 0; readPlan(); },
+    // The window came back: the branch, the files and the macros may have changed outside P9.
+    refresh() { for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; emit(); },
+    stop() { for (const t of timers) clearTimeout(t); timers.clear(); },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
   };
