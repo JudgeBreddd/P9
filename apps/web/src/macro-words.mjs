@@ -1,5 +1,5 @@
-// Macro words shared by the old macro card (macro-card.mjs) and /next's live card. Their own file, not helpers.mjs, so they
-// load with a card and never with the shell's startup JS.
+// Macro words shared by the old macro card (macro-card.mjs) and /next's live card. Their own file, not helpers.mjs, so the
+// old shell loads them with its macro card, not in its startup JS (/next imports them at its start through its live store).
 // Why a macro did not start or stop, by the daemon's error: the old card and /next's (next/live-card.mjs) say the same.
 export const NEED_TMUX = 'Command macros need P9\'s terminal service, which runs only on Linux and is not running here. Prompt macros still work.';
 // A macro run's state in words (macro-card.mjs's rows and /next's live card).
