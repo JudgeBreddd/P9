@@ -40,7 +40,7 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   // The runs: answered here. The list is the daemon's as read above; another project's is empty.
   // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
   const sent = [], started = Date.now();
-  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, gateway = 0, gatewayJson = false, runState = 'running';
+  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, gateway = null, stopAnswer = null, runState = 'running';
   const opsSent = [];
   let list = () => listed;
   const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
@@ -55,10 +55,12 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     const run = { id: 'run-' + ++n, macro: mid, state: runState, trigger: 'phone', started: started + n, ...(runState === 'exited' && { code: 0, ended: started + n }) };
     runs = [...runs.filter((r) => r.macro !== mid), run];
     if (dropAfter > 0) { dropAfter--; return route.abort(); } // it ran, and the answer was lost
-    if (gateway > 0) { gateway--; return route.fulfill(gatewayJson ? { status: 504, contentType: 'application/json', body: '{"error":"Gateway Timeout"}' } : { status: 504, contentType: 'text/html', body: '<h1>Gateway Timeout</h1>' }); } // it ran; a gateway answered
+    if (gateway) { const reply = gateway; gateway = null; return route.fulfill(reply); } // it ran; something other than P9's own answer came back
     return json(route, 201, { run }); });
   await page.route('**/chat/*/macros/*/stop', (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['stop', mid, route.request().postDataJSON()]);
-    const run = { ...runs.find((r) => r.macro === mid), state: 'stopped', ended: Date.now() }; runs = runs.map((r) => (r.macro === mid ? run : r)); return json(route, 200, { run }); });
+    const run = { ...runs.find((r) => r.macro === mid), state: 'stopped', ended: Date.now() }; runs = runs.map((r) => (r.macro === mid ? run : r));
+    if (stopAnswer) { const answer = stopAnswer; stopAnswer = null; return json(route, ...answer); } // the stop began; its cleanup's answer was an error
+    return json(route, 200, { run }); });
 
   const setTheme = async (pick) => {
     await page.goto(server.origin + '/phone/');
@@ -261,13 +263,33 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     runState = 'running';
   });
   await t.test('#806 cut r1 2: a gateway error after P9 ran it says no answer, never "Not run", and shows the run', async () => {
-    for (const json of [false, true]) { // a gateway's own page, then its JSON error string, which is not one of P9's codes
-      await fresh(); gateway = 1; gatewayJson = json;
+    // A gateway's own page; its JSON error; a gateway code shaped like P9's; P9's 201 cut off mid-body (read as {}).
+    for (const reply of [{ status: 504, contentType: 'text/html', body: '<h1>Gateway Timeout</h1>' }, { status: 504, contentType: 'application/json', body: '{"error":"Gateway Timeout"}' },
+      { status: 503, contentType: 'application/json', body: '{"error":"service-unavailable"}' }, { status: 201, contentType: 'application/json', body: '{"run":{"id":"run-' }]) {
+      await fresh(); gateway = reply;
       await page.click(`#sheetBody [data-macro-run="${lint}"]`);
       await page.waitForSelector(`#sheetBody [data-macro-stop="${lint}"]:not([disabled])`, { timeout: 10000 });
-      assert.equal(await said(), 'No answer from P9; the list below is read again to show whether it started.', 'json ' + json); assert.equal(gateway, 0);
+      assert.equal(await said(), 'No answer from P9; the list below is read again to show whether it started.', reply.body); assert.equal(gateway, null);
     }
-    gatewayJson = false;
+  });
+  await t.test('a Stop that began and whose cleanup answered an error says no answer, never "Not stopped", and shows it stopped', async () => {
+    await fresh();
+    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${lint}"]:not([disabled])`);
+    stopAnswer = [500, { error: 'cleanup-failed' }];
+    await page.click(`#sheetBody [data-macro-stop="${lint}"]`);
+    await page.waitForSelector(`#sheetBody [data-macro-run="${lint}"]`, { timeout: 10000 });
+    assert.equal(await said(), 'No answer from P9; the list below is read again to show whether it stopped.'); assert.equal(stopAnswer, null);
+    assert.match((await rows())[1][2], /^Stopped · /);
+  });
+  await t.test('Back from the chat closes its Macros sheet', async () => {
+    await fresh(); await page.keyboard.press('Escape');
+    await page.click('[data-back]'); await page.click(`#chatList [data-chat="${chat}"]`); // opened from Chats: a history entry to go back from
+    await page.click('#chips [data-macros]'); await page.waitForSelector(`#sheetBody [data-macro-run="${lint}"]`);
+    await page.goBack();
+    await page.waitForSelector('#chatList:not([hidden])');
+    await page.waitForFunction(() => !document.querySelector('#sheet').open, null, { timeout: 5000 });
+    await page.goto(server.origin + '/phone/#chat=' + chat); await page.waitForSelector('#chips [data-macros]', { timeout: 15000 });
   });
   await t.test('#806 cut r1 3: a list that cannot be read again says it may be out of date, its controls wait, Read again recovers', { timeout: 40000 }, async () => {
     await fresh(); failRuns = 6; // the read after the press and its 5 tries

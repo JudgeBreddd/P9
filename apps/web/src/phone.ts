@@ -766,7 +766,9 @@ function chatBar(id: string, run: string) {
 let pushed = false, stuck = true, windowSize = 60, hiddenBlocks = 0, seenItems = 0;
 const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
-  const changed = id !== openId, was = openId; openId = id;
+  const changed = id !== openId, was = openId;
+  if (changed && macroShown(macroSheet)) sheet.close(); // Back (or a link) left the chat its Macros sheet acts on
+  openId = id;
   if (was) markRead(was); if (id) markRead(id); // O66: what was on screen is read
   if (id) localStorage.setItem('p9-last-chat', id); // item 3: the next open reads this chat's events first
   if (id) pickOpen(one<HTMLSelectElement>('#conversation'));
@@ -1053,7 +1055,7 @@ const LIVE_RUN = ['starting', 'running', 'ending'];
 // events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
 type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean; pending: Record<string, number>; stale?: boolean };
 let macroSheet: MacroSheet | null = null;
-const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen;
+const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen && o.chat === openId;
 // A catch-up (jump) replaces the history, maybe without changing the count, so its era is part of what was seen.
 const macroCount = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
 const macroEvents = (chat: string) => folderEra + ':' + macroCount(chat);
@@ -1108,7 +1110,13 @@ function drawMacros(o: MacroSheet) {
 }
 // Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
 const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
-  running: 'It is already running.', starting: 'It is starting.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
+  running: 'It is already running.', starting: 'It is starting.', ending: 'It is stopping.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
+// What P9 itself answers when it did nothing: a 4xx, or 503, with one of these codes. Any other reply (a 500 after a stop
+// began, a gateway's own JSON error, a cut-off 201 read as {}) does not say what happened, so it is no answer.
+const MACRO_REFUSED = new Set(['request-refused', 'unknown-conversation', 'unknown-project', 'unknown-macro', 'unknown-run', 'no-project', 'prompt-macro',
+  'macro-changed', 'macros-file-invalid', 'untrusted', 'chat-changed', 'chat-moving', 'folder-unavailable', 'unsafe-folder', 'hook-fired', 'lifecycle-changed', 'running', 'ending',
+  'starting', 'not-running', 'too-many-runs', 'macros-need-tmux', 'shutting-down', 'projects-unavailable']);
+const macroRefusal = (r: { status: number; body: Json }) => (r.status < 500 || r.status === 503) && MACRO_REFUSED.has(String(r.body.error));
 async function macroPress(button: HTMLButtonElement) {
   const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!) + (run ? '/run' : '/stop');
   // As on the desktop card, every press is its own operation, never kept, so no old answer is
@@ -1122,8 +1130,8 @@ async function macroPress(button: HTMLButtonElement) {
   o.pending[key] = o.reads; // released by the next read that lands, which starts after this answer
   // A refusal is P9's own: a code of lowercase words joined by '-', never with 502 or 504, which only a gateway in front
   // answers. Anything else (a gateway's page or its own JSON error) may come after P9 acted, so it is no answer.
-  const code = result?.body.error;
-  if (result && result.status >= 400 && (typeof code !== 'string' || !/^[a-z]+(-[a-z]+)*$/.test(code) || code === 'outcome-unknown' || [502, 504].includes(result.status))) result = null;
+  if (result && !(result.status >= 400 ? macroRefusal(result) : run ? (result.status === 200 || result.status === 201) && typeof (result.body.run as Json | null)?.id === 'string'
+    : result.status === 200 && Object.hasOwn(result.body, 'run') && (result.body.run === null || typeof (result.body.run as Json).id === 'string'))) result = null;
   // Sent, then no answer: P9 may have acted, so the list is read again to show it.
   const said = result ? '' : error && ['offline', 'login-required'].includes(error) ? error : 'lost';
   const ran = result && result.status < 400 ? (result.body.run as Json | undefined) ?? null : null;
