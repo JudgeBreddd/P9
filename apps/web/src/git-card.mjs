@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -41,7 +41,8 @@ export function installGit(outer, { renderChats }) {
     // A daemon that did not answer (503) is read again in 15 s, so a short drop does not hide the rows for good.
     if (r.status === 503) outer.setTimeout(() => refresh(s), 15000);
     renderChats(); refillMenu(s);
-    if (ok && (g.prWanted || !prFor(g.st, g.pr) || g.pr.head !== g.st.head)) { g.prWanted = false; readPr(s); }
+    // Also once a minute at most on a later read (a turn's end): a PR the agent opened, and its checks, reach the side panel.
+    if (ok && (g.prWanted || !prFor(g.st, g.pr) || g.pr.head !== g.st.head || Date.now() - (g.prAt ?? 0) > 60000)) { g.prWanted = false; readPr(s); }
   }
 
   // The branch's open PR, read apart from the status (gh asks GitHub; the rows never wait on it): when the folder,
@@ -52,13 +53,13 @@ export function installGit(outer, { renderChats }) {
     const g = one(s.id), st = g.st; if (!st || st.error || !st.remote || !st.branch) return;
     if (g.prReading) { g.prAgain = true; refillMenu(s); return; }
     g.prReading = true; g.prAgain = false; refillMenu(s);
-    const r = await call('gitPr', { id: s.id }); g.prReading = false;
+    const r = await call('gitPr', { id: s.id }); g.prReading = false; g.prAt = Date.now();
     if (r.status === 200 && r.body?.root) g.pr = r.body;
     // The checkout moved while GitHub answered: no answer holds; the status is read again, and with it the PR.
     else if (r.status === 409 && r.body?.error === 'branch-moved') { g.pr = null; g.prMoved = true; if (!g.prAgain) refresh(s); }
     else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
     if (g.prAgain) return readPr(s);
-    refillMenu(s);
+    refillMenu(s); outer.renderTabs?.(); // the side panel's row shows the PR
     return g.pr;
   }
   const prShown = g => (g.prReading ? null : g.pr);
@@ -280,5 +281,7 @@ export function installGit(outer, { renderChats }) {
     outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: Pull', 'pull'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
   }
 
+  // The chat's PR for its side panel row (prMark), while it answers the chat's current status.
+  outer.gitPrOf = (id) => { const g = G.get(id); return g?.st ? prMark(prFor(g.st, g.pr)) : null; }; // kept while a re-read is out: no flicker
   return { section, wire, refresh, commands, state: id => G.get(id) };
 }

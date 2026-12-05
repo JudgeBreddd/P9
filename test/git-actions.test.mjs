@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr, pushWhy, newBranchText } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
@@ -394,21 +394,25 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
-  // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent.
+  // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent;
+  // graphql answers a found PR's state from the detail file.
   // The mv file names a branch the checkout switches to while GitHub answers; repoint, a URL origin is set to meanwhile.
   // GitHub's branch read is Open PR's alone (#805 r2 1): the PR read never asks it. Any such read goes to refs.log.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) echo "$*" >> "${f('refs.log')}"; exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) echo "$*" >> "${f('refs.log')}"; exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"graphql"*) cat "${f('detail')}" 2>/dev/null ;;\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { full_name: owner + '/repo', owner: { login: owner } } }, ...extra });
-  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo');
+  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo'); await writeFile(f('detail'), 'OPEN MERGEABLE APPROVED SUCCESS\n');
   // A fork's default branch can be a PR's source: on main, the parent's open PR from example:main is found.
   await writeFile(f('up'), JSON.stringify([item(2, 'example', 'main')]));
   let r = await git.pr(id);
   assert.equal(r.status, 200); assert.deepEqual([r.gh, r.branch, r.pr?.number], ['ok', 'main', 2], JSON.stringify(r));
+  // A found PR carries its state for the side panel's hover: one GraphQL call, its repository and number as variables.
+  assert.deepEqual(r.pr.detail, { state: 'OPEN', mergeable: 'MERGEABLE', review: 'APPROVED', checks: 'SUCCESS' });
   // Every call names github.com (never gh's default host), and GitHub filters by head owner:branch before its page
   // limit, so 30 other owners' PRs from a branch of the same name cannot hide this one. GitHub's own name is asked first.
-  let c = await calls(); assert.equal(c.length, 3, c.join('\n'));
+  let c = await calls(); assert.equal(c.length, 4, c.join('\n'));
+  assert.match(c[3], /^api --hostname github\.com graphql -f query=.* -f o=up -f n=repo -F k=2 --jq /);
   for (const x of c) assert.match(x, /^api --hostname github\.com /);
   assert.match(c[0], /^api --hostname github\.com repos\/example\/repo --jq /);
   assert.match(c[1], /--method GET repos\/example\/repo\/pulls -f state=open -f head=example:main -f per_page=30$/);
@@ -420,12 +424,14 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   r = await git.pr(id);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.root, r.remote, r.branch, r.repo, r.gh], [s.root, 'origin', 'feat', 'example/repo', 'ok']);
   assert.deepEqual([r.pr.number, r.pr.repo, r.pr.url], [9, 'up/repo', 'https://github.com/UP/repo/pull/9']);
-  c = await calls(); assert.equal(c.length, 3, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
+  c = await calls(); assert.equal(c.length, 4, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
   // #805 r1 1, r2 1: View PR's answer, the parent's PR too, never waits on GitHub's branch read: it is never asked.
   assert.ok(!existsSync(f('refs.log')), 'the PR read asks nothing of the branch'); assert.equal(r.pushed, undefined);
   // The repository's own open PR wins; the parent is not asked.
   await writeFile(f('own'), JSON.stringify([item(5, 'example', 'feat', { html_url: 'https://github.com/example/repo/pull/5' })])); await rm(log);
-  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 2);
+  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 3);
+  // A failed or odd state read leaves the detail out; the PR still shows.
+  await writeFile(f('detail'), 'not json\n'); r = await git.pr(id); assert.deepEqual([r.pr.number, r.pr.detail], [5, undefined]); await rm(f('detail'));
   // A fork workflow: topic tracks origin/main and pushes to fork/topic. The source is fork/topic; the answer still
   // names the status it answers (origin, main).
   g(repo, 'remote', 'add', 'fork', 'https://github.com/me/repo.git'); g(repo, 'switch', '-q', '-c', 'topic', '--track', 'origin/main');
@@ -632,6 +638,13 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   // The default branch can be a PR's source (a fork's main): looked for like any other.
   assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
   assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'pull', 'view-pr', 'open-pr']);
+  // The side panel's mark: the number, and the hover's lines from the state read; none without an open PR read.
+  assert.equal(prMark(null), null); assert.equal(prMark({ ...read, pr: null }), null); assert.equal(prMark({ ...read, gh: 'error', pr: null }), null);
+  const pr7 = { ...read.pr, repo: 'a/b' };
+  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, title: '#7 T\nOpen · a/b' });
+  const m = prMark({ ...read, pr: { ...pr7, isDraft: true, detail: { state: 'OPEN', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', checks: 'FAILURE' } } });
+  assert.deepEqual([m.draft, m.checks, m.title], [true, 'FAILURE', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
+  assert.equal(prMark({ ...read, pr: { ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } } }).title, '#7 T\nOpen · a/b\nNo checks\nNo conflicts');
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
@@ -1076,7 +1089,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }];
   // gh: no open PR until one is made; no parent, so the PR goes into this repository's default branch.
   const posted = path.join(bin, 'posted'), postFails = path.join(bin, 'post-fails'), ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"graphql"*) echo 'OPEN MERGEABLE  FAILURE' ;;\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
   // Open PR: the menu's step asks first; the dialog names where it goes and starts from the commit.
   await git.locator('[data-git-menu]').click();
   const openItem = page.locator('.git-menu [data-git-item="open-pr"]');
@@ -1127,6 +1140,11 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await view.click();
   for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);
   assert.equal((await readFile(path.join(bin, 'opened'), 'utf8')).trim(), pr.url);
+  // The side panel's row for this chat shows the PR's number, its state on hover.
+  const mark = page.locator('.lpanel .row [data-pr-mark="12"]');
+  await mark.waitFor({ timeout: 15000 }); assert.equal(await mark.innerText(), '#12'); assert.equal(await mark.getAttribute('data-checks'), 'FAILURE');
+  assert.equal(await mark.getAttribute('title'), '#12 Feat\nOpen · example/repo\nChecks failing\nNo conflicts');
+  await mark.hover(); await shot(page, app, 'git-sidebar-pr');
   // GitHub answers with another PR than the one clicked (#12 closed, #13 opened from the branch): nothing opens.
   await rm(path.join(bin, 'opened'));
   await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });

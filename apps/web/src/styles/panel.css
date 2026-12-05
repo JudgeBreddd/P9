@@ -79,6 +79,7 @@
 /* The tail: the state mark in the time's place; the time on hover and focus (Builder's build fix 1). One width, so titles line up. */
 .lpanel .row .tail{flex:none;width:40px;display:flex;justify-content:flex-end;align-items:center}
 :is(.lpanel .row,.ppage .crow) .pin{flex:none;display:inline-flex;color:var(--muted-foreground)}:is(.lpanel .row,.ppage .crow) .pin svg{width:12px;height:12px}
+.lpanel .row .prm{flex:none;font-size:11px;line-height:16px;padding:0 5px;border-radius:999px;border:1px solid var(--border);color:var(--muted-foreground);font-variant-numeric:tabular-nums}.lpanel .row .prm[data-checks=SUCCESS]{color:var(--ok);border-color:currentColor}.lpanel .row .prm:is([data-checks=FAILURE],[data-checks=ERROR]){color:var(--destructive);border-color:currentColor}.lpanel .row .prm[data-draft]{border-style:dashed}
 .lpanel .row .when{white-space:nowrap;font-size:11px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 .lpanel .tail[data-mark] .when{display:none}
 .lpanel .rowwrap:is(:hover,:focus-within) .tail[data-mark] .mk{display:none}

@@ -504,6 +504,15 @@ export function createGit({ link }) {
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
     const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
+    // A found PR's state for the sidebar's hover, in one GraphQL call by variables: open/closed/merged, the head's checks,
+    // the review decision and whether it merges cleanly. A failed call leaves it out (the PR still shows).
+    if (r.pr) {
+      const [o, n] = r.pr.repo.split('/');
+      const det = await r.api(['graphql', '-f', 'query=query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){pullRequest(number:$k){state mergeable reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}',
+        '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`, '--jq', '.data.repository.pullRequest | [.state, .mergeable, (.reviewDecision // ""), (.commits.nodes[0].commit.statusCheckRollup.state // "")] | join(" ")']);
+      const [state, mergeable, review, checks] = det.code === 0 ? det.stdout.trim().split(' ') : [];
+      if (/^(OPEN|CLOSED|MERGED)$/.test(state ?? '')) r.pr.detail = { state, mergeable: mergeable || null, review: review || null, checks: checks || null };
+    }
     // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).

@@ -1979,7 +1979,10 @@ folder.
   meanwhile (a switch, a remote repointed, another folder) gets no answer (409 `branch-moved`).
   The answer names the folder, remote, tracked branch and checked-out branch it answers; the menu shows it only while
   its status still names the same four and no newer read is out, and View PR asks again on the click and opens that
-  answer's page only when it is the PR clicked and the checkout is still the folder, remote and branch on screen, through the desktop's link opener, which takes `http(s)` URLs only.
+  answer's page only when it is the PR clicked and the checkout is still the folder, remote and branch on screen, through the desktop's link opener, which takes `http(s)` URLs only. A found PR's state (open, closed or merged, its checks, the review
+  decision, whether it merges cleanly) is one more `gh api --hostname github.com graphql` call with the repository and
+  number as variables, never pasted into the query; a failed or odd answer leaves it out. The side panel shows the
+  number on that chat's row with those words on hover, and never opens anything.
 - **Open PR writes to GitHub only after the person confirms the target.** `POST /chat/:id/git` with `open-pr` carries
   the folder, branch and commit the card showed; a moved checkout, a detached HEAD or another action running in the
   repository is refused first. It finds the source and the open PR exactly as View PR does (same host, filter and

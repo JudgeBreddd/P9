@@ -89,6 +89,22 @@ export function menuItems(st, pr) {
     { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
 }
 
+// A chat's PR as its row in the side panel shows it: the number, and the hover's lines (title, state, checks, review,
+// merge). p: the card's PR read for that chat's status (prFor), or null.
+const WORDS = {
+  state: { OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' },
+  checks: { SUCCESS: 'Checks passed', FAILURE: 'Checks failing', ERROR: 'Checks failing', PENDING: 'Checks running', EXPECTED: 'Checks waiting' },
+  review: { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review required' },
+  mergeable: { MERGEABLE: 'No conflicts', CONFLICTING: 'Has conflicts', UNKNOWN: 'GitHub is still checking for conflicts' },
+};
+export function prMark(p) {
+  const x = p?.gh === 'ok' ? p.pr : null; if (!x) return null;
+  const d = x.detail ?? {}, w = (k) => WORDS[k][d[k]] ?? null;
+  const state = (w('state') ?? 'Open') + (x.isDraft && d.state !== 'MERGED' && d.state !== 'CLOSED' ? ', draft' : '');
+  const lines = [`#${x.number} ${x.title}`, `${state} · ${x.repo}`, w('checks') ?? (x.detail ? 'No checks' : null), w('review'), w('mergeable')].filter(Boolean);
+  return { number: x.number, url: x.url, state: d.state ?? 'OPEN', draft: !!x.isDraft, checks: d.checks ?? null, title: lines.join('\n') };
+}
+
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
