@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, GIT_WHY } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -45,14 +45,20 @@ export function installGit(outer, { renderChats }) {
 
   // The branch's open PR, read apart from the status (gh asks GitHub; the rows never wait on it): when the folder,
   // remote or tracked branch differs from the last PR read's, and when the menu opens. The answer names what it
-  // answers, and prFor shows it only while the status still matches, so a PR of another repository or branch never shows.
+  // answers, and prFor shows it only while the status still matches; while a read is out none shows (the remote's URL
+  // may have changed under the same name). Asked while one is out: read again when it ends, for the status then.
   async function readPr(s) {
-    const g = one(s.id), st = g.st; if (!st || st.error || !st.remote || !st.branch || st.isDefault || g.prReading) return;
-    g.prReading = true; const r = await call('gitPr', { id: s.id }); g.prReading = false;
+    const g = one(s.id), st = g.st; if (!st || st.error || !st.remote || !st.branch) return;
+    if (g.prReading) { g.prAgain = true; refillMenu(s); return; }
+    g.prReading = true; g.prAgain = false; refillMenu(s);
+    const r = await call('gitPr', { id: s.id }); g.prReading = false;
     if (r.status === 200 && r.body?.root) g.pr = r.body;
     else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, gh: 'error', pr: null };
+    if (g.prAgain) return readPr(s);
     refillMenu(s);
+    return g.pr;
   }
+  const prShown = g => (g.prReading ? null : g.pr);
 
   function section(s) {
     look(); const g = one(s.id), working = s.state === 'running';
@@ -78,7 +84,15 @@ export function installGit(outer, { renderChats }) {
     const g = one(s.id), st = g.st; if (!st || g.run) return;
     if (action === 'commit') return commitDialog(s);
     if (action === 'push') return send(s, { action: 'push', root: st.root, branch: st.branch, head: st.head });
-    if (action === 'view-pr') { const p = prFor(st, g.pr)?.pr; if (p) window.p9?.openLink?.(p.url).catch(() => outer.toast({ kind: 'git', txt: 'The pull request did not open.', level: 'warn' }, true)); }
+    if (action === 'view-pr') return viewPull(s);
+  }
+  // View PR asks GitHub again and opens only that answer's PR, so a remote repointed since the menu drew never opens
+  // the old repository's PR.
+  async function viewPull(s) {
+    const g = one(s.id); await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
+    const v = viewPr(g.st, g.pr);
+    if (v.disabled) return outer.toast({ kind: 'git', txt: v.why, level: 'warn' });
+    window.p9?.openLink?.(v.url).catch(() => outer.toast({ kind: 'git', txt: 'The pull request did not open.', level: 'warn' }, true));
   }
 
   async function send(s, act) {
@@ -159,9 +173,8 @@ export function installGit(outer, { renderChats }) {
 
   let menuChat = null;
   function fillMenu(menu, s) {
-    const st = one(s.id).st, items = menuItems(st, one(s.id).pr), had = menu.contains(document.activeElement) ? document.activeElement.dataset.gitItem : null;
-    menu.innerHTML = `<div class="lbl">Git</div>` + items.map(i => `<button role="menuitem" data-git-item="${i.action}"${i.disabled ? ` disabled title="${esc(i.why)}"` : ''}>${ICON[i.action]}<span>${esc(i.label)}</span></button>`).join('')
-      + (items.some(i => i.disabled && i.why) ? `<div class="note">${esc(items.find(i => i.disabled && i.why).why)}</div>` : '');
+    const st = one(s.id).st, items = menuItems(st, prShown(one(s.id))), had = menu.contains(document.activeElement) ? document.activeElement.dataset.gitItem : null;
+    menu.innerHTML = `<div class="lbl">Git</div>` + items.map(i => `<button role="menuitem" data-git-item="${i.action}"${i.disabled ? ' disabled' : ''}>${ICON[i.action]}<span class="pc-mi"><span>${esc(i.label)}</span>${i.disabled && i.why ? `<small class="pc-why" data-git-why>${esc(i.why)}</small>` : ''}</span></button>`).join('');
     menu.querySelectorAll('[data-git-item]').forEach(b => b.onclick = () => { outer.closeMenu(true); go(s, b.dataset.gitItem); });
     // A refill (the status read the menu started) keeps the keyboard where it was.
     if (had) (menu.querySelector(`[data-git-item="${had}"]:not(:disabled)`) ?? menu.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
@@ -185,7 +198,7 @@ export function installGit(outer, { renderChats }) {
   // The command registry: each step as a palette row for the focused chat's folder, off when the menu has it off.
   function commands(chatAt) {
     const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
-      return !menuItems(st, one(s.id).pr).find(i => i.action === action)?.disabled; } }];
+      return !menuItems(st, prShown(one(s.id))).find(i => i.action === action)?.disabled; } }];
     outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: View pull request', 'view-pr')]);
   }
 

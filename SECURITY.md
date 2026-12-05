@@ -1935,16 +1935,20 @@ folder.
   repository's pre-push hook runs (a failing one stops the push, step `push`, with its output), so a repository the
   person does not trust can run code on Push. It shares Commit's one-action-per-repository rule and 8 minute limit.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` (desktop only, like the rest) reads
-  the folder's status again, then asks `gh pr list --repo <owner/name> --head <branch> --state open` for the branch's
-  open PRs: in the repository the remote's URL names (as git uses it, else as written), and, when none is there, in that
-  repository's parent (`gh repo view --json parent`), where a fork's PR lives. Only a PR whose head repository's owner is
-  the remote's owner and whose URL is `https://` counts, so another person's branch of the same name never shows. The
-  repository name comes from a GitHub URL P9 parses (`owner/name`, never starting with `-`), and every value goes to
-  `gh` as its own argument. The calls share one 30 second budget, inside the desktop's 60 second wait. `gh` runs with
-  the same allow-listed environment (its login is the person's, from their home folder); not installed, signed out, or
-  another host is said as such and changes nothing. The answer names the folder, remote and tracked branch it answers,
-  and the card shows it only while its status still names the same three. The card opens the PR's page through the
-  desktop's link opener, which takes `http(s)` URLs only.
+  the folder's status again. The PR's source is where git pushes the branch (its push ref, or the same name on its
+  push remote when that is another remote than its upstream's), else its upstream, else its own name. P9 then asks
+  `gh api --hostname github.com repos/<owner/name>/pulls` for open PRs with head `<owner>:<branch>` (GitHub filters
+  them before its page limit): in the repository the source remote's URL names (as git uses it, else as written), and,
+  when none is there, in that repository's parent (`repos/<owner/name>`'s `parent`), where a fork's PR lives. Every
+  call names github.com, never `gh`'s default host. Only a PR whose head owner and branch are the source's and whose
+  page is `https://github.com/<that repository>/pull/` counts, so another person's branch of the same name, or a page on
+  another host, never shows. The repository name comes from a GitHub URL P9 parses (`owner/name`, never starting with
+  `-`), and every value goes to `gh` as its own argument. Everything after the request arrives shares one 30 second
+  budget, inside the desktop's 60 second wait. `gh` runs with the same allow-listed environment (its login is the
+  person's, from their home folder); not installed, signed out, or another host is said as such and changes nothing.
+  The answer names the folder, remote and tracked branch it answers; the menu shows it only while its status still
+  names the same three and no newer read is out, and View PR asks again on the click and opens only that answer's
+  page, through the desktop's link opener, which takes `http(s)` URLs only.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
-// prMs: the PR read, every gh call in it together, inside the desktop's 60 s wait.
+// prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
 export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -417,34 +417,45 @@ export function createGit({ link }) {
   }
 
   // The branch's open PR -> { root, remote, branch, repo, gh, pr }. root/remote/branch say which status it answers, so
-  // the card shows it only while those still hold. Open PRs only, with this repository's owner as head: in the
-  // repository the remote names, then in its parent (a fork's PR lives there). gh: 'ok', 'missing' (not installed),
-  // 'signed-out', 'error', 'not-github'. Every gh call shares one LIMITS.prMs budget.
+  // the card shows it only while those still hold. The PR's source is where git pushes this branch (its push ref: a
+  // fork workflow tracks upstream/main and pushes to fork/topic), else its upstream, else the same name on the remote.
+  // Open PRs only, asked of github.com by name (never gh's default host), filtered at GitHub by head owner:branch: in
+  // the source repository, then in its parent (a fork's PR lives there). gh: 'ok', 'missing' (not installed),
+  // 'signed-out', 'error', 'not-github'. Everything after the request arrives shares one LIMITS.prMs budget.
   async function pr(id) {
+    const end = Date.now() + LIMITS.prMs, left = () => Math.max(1, end - Date.now());
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
-    // The branch's name on the remote: its upstream's, unless that upstream is a local branch.
-    const branch = (!st.upLocal && st.upBranch) || st.branch, key = { root: st.root, remote: st.remote, branch };
-    if (!st.remote || !st.branch || st.isDefault) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
+    // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
+    const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch };
+    if (!st.remote || !st.branch) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
+    let src = st.remote, branch = key.branch;
+    const p = await look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push)', 'refs/heads/' + st.branch]);
+    const [pushRemote, pushRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
+    if (pushRemote && pushRef?.startsWith(`refs/remotes/${pushRemote}/`)) { src = pushRemote; branch = pushRef.slice(`refs/remotes/${pushRemote}/`.length); }
+    // push.default simple pushing to another remote than the upstream's: git pushes the same name but leaves %(push)
+    // empty (it resolves simple as if the remotes were one).
+    else if (pushRemote && !pushRef && pushRemote !== st.upRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0) { src = pushRemote; branch = st.branch; }
     // The URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub repository).
-    const [u, w] = await Promise.all([look(st.root, ['remote', 'get-url', st.remote]), look(st.root, ['config', '--get', `remote.${st.remote}.url`])]);
+    const [u, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', src]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
     const repo = (u.code === 0 && githubRepo(u.stdout)) || (w.code === 0 && githubRepo(w.stdout)) || null;
     if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
-    const end = Date.now() + LIMITS.prMs, left = () => Math.max(1, end - Date.now()), owner = repo.split('/')[0].toLowerCase();
-    const gh = (args) => run('gh', args, { cwd: st.root, timeout: left() });
+    const owner = repo.split('/')[0], lc = (x) => String(x ?? '').toLowerCase();
+    const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });
     const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
-    const open = async (where) => {
-      const r = await gh(['pr', 'list', '--repo', where, '--head', branch, '--state', 'open', '--limit', '30', '--json', 'number,title,url,isDraft,headRefOid,headRepositoryOwner']);
+    const open = async (base) => {
+      const r = await api(['--method', 'GET', `repos/${base}/pulls`, '-f', 'state=open', '-f', `head=${owner}:${branch}`, '-f', 'per_page=30']);
       if (r.code !== 0) return { gh: why(r) };
       try {
-        const p = JSON.parse(r.stdout).find(x => String(x.headRepositoryOwner?.login ?? '').toLowerCase() === owner && /^https:\/\//.test(x.url));
-        return { gh: 'ok', pr: p ? { number: p.number, title: String(p.title ?? ''), url: p.url, isDraft: !!p.isDraft, head: p.headRefOid ?? null, repo: where } : null };
+        const x = JSON.parse(r.stdout).find(x => lc(x.head?.repo?.owner?.login) === lc(owner) && x.head?.ref === branch
+          && lc(x.html_url).startsWith(lc(`https://github.com/${base}/pull/`)));
+        return { gh: 'ok', pr: x ? { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, head: x.head?.sha ?? null, repo: base } : null };
       } catch { return { gh: 'error' }; }
     };
     let found = await open(repo);
     if (found.gh === 'ok' && !found.pr) {
-      const v = await gh(['repo', 'view', repo, '--json', 'parent', '--jq', '.parent | select(.) | .owner.login + "/" + .name']);
+      const v = await api([`repos/${repo}`, '--jq', '.parent.full_name // ""']);
       const parent = v.code === 0 ? githubRepo('https://github.com/' + v.stdout.trim()) : null;
       if (v.code !== 0) found = { gh: why(v) }; else if (parent) found = await open(parent);
     }

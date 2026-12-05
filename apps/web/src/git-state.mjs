@@ -50,7 +50,7 @@ const PR_WHY = {
 export function viewPr(st, p) {
   const pr = prFor(st, p), on = pr?.gh === 'ok' && pr.pr;
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
-    : st.isDefault ? 'This is the default branch; pull requests come from other branches.' : !st.remote ? 'This repository has no remote.'
+    : !st.remote ? 'This repository has no remote.'
     : !pr ? 'Looking for a pull request…' : pr.gh !== 'ok' ? PR_WHY[pr.gh] ?? PR_WHY.error : !pr.pr ? 'This branch has no open pull request.' : '';
   return { action: 'view-pr', label: on ? `View PR #${pr.pr.number}` : 'View PR', disabled: !!why, why, ...(on ? { url: pr.pr.url, title: pr.pr.title } : {}) };
 }
