@@ -31,7 +31,7 @@
     {
       "path": "apps/web/src/components/ui/diff-view.tsx",
       "source": "deeplethe/solid-glass/diff-view",
-      "sha256": "66872a80f89d8f74a9e228379eb2e2b9b18c48ed2831a46e8b4d2b56b710f27a"
+      "sha256": "b2c955b8fac7b027fce5316cd6d3e6f724f7c6b2307400df27ec03598971d371"
     },
     {
       "path": "apps/web/src/components/ui/panel.tsx",

@@ -52,7 +52,7 @@ const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
-// among the steps, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
+// on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
 // titleOf(id): a chat's title now, for a sender that left no title.
 // A message's id is its event's, given once (the old screen's quote keeps the event itself): Show earlier puts a page in
 // front and keeps the events it has, so an id there, a quote's link to its reply, does not move.
@@ -71,8 +71,9 @@ export function toMessages(s, titleOf = () => null) {
     }
     if (e.t === 'thought') {
       if (!e.text?.trim()) return;
-      const step = { id, label: 'Thinking', status: 'done', detail: e.text, detailLabel: 'Thought' };
-      if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
+      // On its own row: a tool call after it starts its own group, so a thought being read is not folded away.
+      out.push({ id, role: 'steps', steps: [{ id, label: 'Thinking', status: 'done', detail: e.text, detailLabel: 'Thought' }] });
+      steps = null;
       return;
     }
     if (e.t === 'plan') return;

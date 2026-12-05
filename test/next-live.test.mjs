@@ -729,7 +729,7 @@ test('toMessages: a message held by a paused sprint waits for the sprint', () =>
   assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
 });
 
-test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn: a diff step, a closed Thinking row, the plan on the goal bar', async (t) => {
+test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn: a diff step, a closed Thinking row on its own, the plan on the goal bar', async (t) => {
   const up = (cursor, d) => ev(cursor, A, 'update', d);
   const history = [
     ev(1, A, 'user', { text: 'Fix the typo' }),
@@ -743,8 +743,9 @@ test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn:
   ];
   const b = bridge({ history }), store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
-  const a = store.getState().chats.find(c => c.id === A), steps = a.messages.find(m => m.role === 'steps').steps;
-  assert.deepEqual(steps.map(x => [x.label, x.status]), [['Thinking', 'done'], ['Edit a.ts', 'done']], 'the thought sits with the steps; a blank one is left out');
+  const a = store.getState().chats.find(c => c.id === A), groups = a.messages.filter(m => m.role === 'steps'), steps = groups.flatMap(m => m.steps);
+  // A thought is a row on its own: a tool call after it starts its own group, so it never folds an opened thought away.
+  assert.deepEqual(groups.map(m => m.steps.map(x => [x.label, x.status])), [[['Thinking', 'done']], [['Edit a.ts', 'done']]], 'the thought on its own row; a blank one is left out');
   assert.equal(steps[0].detail, 'The typo is in a.ts.', 'the whole thought, inside the closed row');
   assert.ok(steps[1].patch.startsWith('@@'), 'the edit is a patch');
   assert.deepEqual(steps[1].patch.split('\n').filter(l => /^[+-]/.test(l)), ['-teh', '+the'], 'its removed and added lines');
@@ -800,7 +801,7 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Done.', { exact: true }).waitFor({ timeout: 15000 });
   // The folded group holding the cut diff says its count is partial; opened, the cut step does too, the whole edit does not.
-  const partial = page.getByTitle('More lines changed than shown');
+  const partial = page.getByTitle('Counted up to a limit; more may have changed');
   assert.equal(await partial.count(), 1, 'the closed group marks its count partial');
   await page.getByText('Ran 2 steps', { exact: true }).click();
   await page.getByText('Write big.txt', { exact: true }).waitFor();

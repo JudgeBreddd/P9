@@ -57,7 +57,7 @@ function DiffStats({
       <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>{" "}
       <span className="text-rose-600 dark:text-rose-400">−{removed}</span>
       {partial && (
-        <span title="More lines changed than shown" className="text-muted-foreground">
+        <span title="Counted up to a limit; more may have changed" className="text-muted-foreground">
           {" "}
           …
         </span>
