@@ -395,7 +395,7 @@ export default function NextApp() {
   const quoteNo = React.useRef(0)
   // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
   // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go. A quote
-  // the box holds again since (the same artifact re-added while the send was out) comes back once.
+  // added again while the send was out (the same artifact re-added) gives way to the one coming back, which keeps its place.
   React.useEffect(() => store.onPutBack?.((id: string, sentText: string, back_files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) => {
     const text = kept ? kept.typed : sentText
     setDrafts((all) => {
@@ -403,8 +403,9 @@ export default function NextApp() {
       const broke = !!was.back && !keep
       const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
       const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
-      const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
-      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).filter((q) => !qs.some((o) => o.msg === q.msg && o.text === q.text && o.comment === q.comment)).map((q): Quote => ({ ...q, back: true }))
+      const same = (a: Quote, b: Quote) => a.msg === b.msg && a.text === b.text && a.comment === b.comment
+      const qs = (broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? []).filter((o) => o.back || !kept?.quotes.some((q) => same(o, q))), m = qs.findIndex((q) => !q.back)
+      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
       const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
       if (!text) return { ...all, [id]: d }
       // A line of the block the user went on typing stays whole: the next comes after the end of that line.

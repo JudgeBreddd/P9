@@ -96,7 +96,7 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 });
 
 test('live store: the card shows the open chat\'s macros, plan windows, context, folder and artifacts, and runs its macros', async (t) => {
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n\n```html artifact HTML (2)\n<p>c</p>\n```\n' }, messageId: 'm3' });
   let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
   // The window's focus (the store listens on globalThis, as in the page).
   const win = new EventTarget(), had = [globalThis.addEventListener, globalThis.removeEventListener];
@@ -119,7 +119,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: false, branch: 'main', status: '', scripts: [] }, 'the folder and its branch; git status is not on the live card yet');
-  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html']], 'a name the reply already used gets a number');
+  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (3)', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html']], 'a name the reply already used gets a number no other title in it has');
   const carrier = store.getState().chats.find(c => c.id === A).messages.find(m => m.text?.includes('artifact Demo page'));
   assert.equal(s.artifacts[0].msg, carrier.id, 'an artifact names the reply that carries it, for its chip');
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
@@ -2291,7 +2291,11 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value.includes('refuse this'));
   const back = await chips();
   assert.equal(back.length, 2, back.join(' | '));
-  assert.ok(back.some(c => c.includes('HTML: HTML (2)')) && back.some(c => c.includes('HTML: HTML') && !c.includes('(2)')), back.join(' | '));
+  assert.ok(back[0].includes('HTML: HTML') && !back[0].includes('(2)') && back[1].includes('HTML: HTML (2)'), 'they come back in the order sent: ' + back.join(' | '));
+  await box.fill('go');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 3);
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').at(-1)[1].text), '> HTML: HTML\n\n> HTML: HTML (2)\n\ngo', 'the retry says what the first send said');
   assert.deepEqual(errors, []);
 });
 
