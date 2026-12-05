@@ -895,8 +895,8 @@ export default function NextApp() {
                   <MacroCard
                     className="border-t border-border pt-3"
                     macros={on("macros") ? snap.macros : undefined}
-                    onRun={(id) => store.toggleMacro(id)}
-                    onStop={(id) => store.toggleMacro(id)}
+                    onRun={(id) => store.toggleMacro(id, "run")}
+                    onStop={(id) => store.toggleMacro(id, "stop")}
                     onNew={live ? undefined : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,

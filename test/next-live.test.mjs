@@ -183,6 +183,10 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   answer = true;
   assert.ok(store.toggleMacro('m3'));
   await waitFor(() => runs() === 1, 'confirmed, it runs');
+  await until(store, s => s.macros[0].running);
+  assert.ok(store.toggleMacro('m3', 'run'));
+  await new Promise(r => setTimeout(r, 50));
+  assert.ok(!b.calls.some(([a]) => a === 'stopMacro'), 'the row clicked again once its run started does not stop it (only Stop does)');
   assert.equal(b.calls.find(([a]) => a === 'runMacro')[1].rev, 4);
   // A double click on a prompt macro whose first send was answered between the clicks queues it once.
   const sends = () => b.calls.filter(([a]) => a === 'prompt').length;
@@ -244,6 +248,34 @@ test('live card: a failed re-read stays due until one lands, a turn\'s end re-re
   const left = timers.length; card.stop(); answer(); await tick();
   assert.equal(timers.length, left, 'a read that ends after stop schedules nothing');
   unwatch();
+});
+
+test('live card: a folder lost by an event is asked again on focus, git says loading, failed or not a repository apart, a read out when a turn ends is read again, a removed macro\'s run keeps its row', async () => {
+  const calls = [], held = new Map(), tick = () => new Promise(r => setTimeout(r, 0));
+  const GIT = { e: { status: 409, body: { error: 'not-a-repo' } }, f: { status: 409, body: { error: 'status-failed' } } };
+  const call = (action, { id }) => {
+    calls.push([action, id]);
+    if (action === 'gitStatus' && id === 'd' && !held.has(id)) return new Promise(r => held.set(id, () => r({ status: 200, body: { branch: 'main', files: [] } })));
+    return Promise.resolve({ gitStatus: GIT[id] ?? { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [{ id: 'm1', name: 'Tests', kind: 'command' }] } },
+      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action]);
+  };
+  const chats = Object.fromEntries(['a', 'd', 'e', 'f'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
+  const card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: () => 0 });
+  const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
+  for (const id of ['a', 'e', 'f']) card.view(chats[id]);
+  await tick();
+  chats.a.cwd = 'Folder unavailable'; // the daemon's folder event (chat-events.mjs), not a read
+  card.refresh(); card.view(chats.a); await tick();
+  assert.equal(n('chatFolder', 'a'), 2, 'the window\'s focus asks again for a folder an event said was gone');
+  assert.equal(card.view(chats.d).workspace.status, 'Reading git…', 'a git read not back yet says so');
+  assert.equal(card.view(chats.e).workspace.status, 'No git repository');
+  assert.equal(card.view(chats.f).workspace.status, 'Git status unavailable', 'a failed read is not "no repository"');
+  await tick(); card.turnEnded(chats.a); held.get('d')(); await tick(); card.view(chats.d); await tick();
+  assert.equal(n('gitStatus', 'd'), 2, 'a turn that ended while d\'s first read was out: d reads again');
+  chats.a.mruns = [{ id: 'r7', macro: 'gone', name: 'Old deploy', state: 'running', started: Date.now() }];
+  const rows = card.view(chats.a).macros;
+  assert.deepEqual(rows.map(m => [m.id, m.title, m.running]), [['m1', 'Tests', false], ['gone', 'Old deploy', true]], 'a run whose macro was removed keeps its row');
+  assert.equal(card.run(chats.a, 'gone')?.id, 'r7', 'and its Stop finds the run');
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {

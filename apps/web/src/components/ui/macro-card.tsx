@@ -77,7 +77,7 @@ export function MacroCard({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => (macro.running ? onStop(macro.id) : onRun(macro.id))}
+              onClick={() => { if (!macro.running) onRun(macro.id) }}
               className="h-auto min-w-0 flex-1 justify-start gap-2 px-0 py-0 text-left hover:bg-transparent"
             >
               {macro.running ? (

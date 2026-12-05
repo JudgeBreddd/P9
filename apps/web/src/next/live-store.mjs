@@ -509,9 +509,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // request per macro at a time (the old card disabled its button), so a double click never starts or stops twice.
     // The card shows the plan windows (NextApp, while its usage section is on screen); the returned function stops it.
     watchUsage() { return card.watch(); },
-    toggleMacro(macroId) {
-      const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId; if (!m || macroBusy.has(key)) return false;
-      const run = card.run(s, macroId);
+    // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
+    // macro was removed can still be stopped.
+    toggleMacro(macroId, want) {
+      const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId;
+      const run = s?.loaded ? card.run(s, macroId) : null;
+      if (!m && !run || macroBusy.has(key)) return false;
+      if (want && (want === 'stop') !== !!run) return true;
       // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
       // cannot pass it; no confirm, no run).
       if (!run && m.kind === 'command' && m.trusted === false && !globalThis.confirm?.(`${m.name} was changed outside P9. It runs:\n\n${m.command}\n\nRun it?`)) return true;
