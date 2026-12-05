@@ -729,6 +729,41 @@ test('toMessages: a message held by a paused sprint waits for the sprint', () =>
   assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
 });
 
+test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn: a diff step, a closed Thinking row, the plan on the goal bar', async (t) => {
+  const up = (cursor, d) => ev(cursor, A, 'update', d);
+  const history = [
+    ev(1, A, 'user', { text: 'Fix the typo' }),
+    up(2, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'The typo is ' } }),
+    up(3, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'in a.ts.' } }),
+    up(4, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find it' }, { status: 'pending', content: 'Fix it' }] }),
+    up(5, { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a.ts', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: '/w/a.ts', oldText: 'keep\nteh', newText: 'keep\nthe' }] }),
+    up(6, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '  ' } }),
+    up(7, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixed.' }, messageId: 'm9' }),
+    ev(8, A, 'turn-end', { stopReason: 'end_turn' }),
+  ];
+  const b = bridge({ history }), store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const a = store.getState().chats.find(c => c.id === A), steps = a.messages.find(m => m.role === 'steps').steps;
+  assert.deepEqual(steps.map(x => [x.label, x.status]), [['Thinking', 'done'], ['Edit a.ts', 'done']], 'the thought sits with the steps; a blank one is left out');
+  assert.equal(steps[0].detail, 'The typo is in a.ts.', 'the whole thought, inside the closed row');
+  assert.ok(steps[1].patch.startsWith('@@'), 'the edit is a patch');
+  assert.deepEqual(steps[1].patch.split('\n').filter(l => /^[+-]/.test(l)), ['-teh', '+the'], 'its removed and added lines');
+  assert.deepEqual(a.goal, { title: 'Plan', steps: [{ id: `${A}:plan:0`, label: 'Find it', done: true }, { id: `${A}:plan:1`, label: 'Fix it', done: false }] }, 'with no goal the plan is the bar');
+  b.push(up(9, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find it' }, { status: 'completed', content: 'Fix it' }] }));
+  const g = (await until(store, s => s.chats.find(c => c.id === A).goal?.steps.every(x => x.done))).chats.find(c => c.id === A).goal;
+  assert.equal(g.steps.length, 2, 'a plan update replaces the steps');
+  b.push(up(10, { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { goal: { objective: 'Ship the fix', status: 'active' } } } } }));
+  const both = (await until(store, s => s.chats.find(c => c.id === A).goal?.title === 'Ship the fix')).chats.find(c => c.id === A).goal;
+  assert.deepEqual(both.steps.map(x => x.label), ['Find it', 'Fix it'], 'with a goal the plan is its steps');
+});
+
+test('toMessages: a diff names its file and marks as hunk lines, and rows with no hunk start one', () => {
+  const step = rows => toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Edit', status: 'completed', diff: rows }] })[0].steps[0].patch;
+  assert.equal(step([['file', 'a.ts'], ['hunk', 'Deleted'], ['hunk', '@@ -1 +1 @@'], ['del', 'x'], ['add', 'y'], ['ctx', 'z']]), '@@ a.ts\n@@ Deleted\n@@ -1 +1 @@\n-x\n+y\n z');
+  assert.equal(step([['del', 'x'], ['add', 'y']]), '@@\n-x\n+y');
+  assert.equal(toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Read', status: 'completed', diff: null }] })[0].steps[0].patch, undefined, 'no diff, no patch');
+});
+
 test('live store: a suffix never takes a label already in use', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }, { optionId: 'b', name: 'Allow', kind: 'allow_once' }, { optionId: 'c', name: 'Allow (2)', kind: 'allow_always' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
@@ -820,9 +855,9 @@ test('toMessages: asks, attachments and ages', () => {
   assert.deepEqual(m[0].attached, ['a.txt', 'picture 1']);
   const sent = toMessages({ id: 'x', agent: 'codex', events: [{ t: 'user', text: 'pic', images: [{ hash: 'a'.repeat(64), mimeType: 'image/png' }] }] });
   assert.deepEqual([sent[0].images, sent[0].attached], [['a'.repeat(64)], undefined], 'a kept picture is drawn by its hash, not named');
-  assert.equal(m.length, 2, 'a thought is not drawn yet');
-  assert.deepEqual(m[1].ask, { question: 'Edit server.ts', options: ['Allow', 'Reject'] });
-  assert.equal(m[1].author, 'Codex');
+  assert.deepEqual(m.map(x => x.role === 'steps' ? x.steps.map(y => y.label) : x.ask?.question ?? x.text), ['see', ['Thinking'], 'Edit server.ts'], 'a thought is a Thinking row between the message and the ask');
+  assert.deepEqual(m[2].ask, { question: 'Edit server.ts', options: ['Allow', 'Reject'] });
+  assert.equal(m[2].author, 'Codex');
   const now = T0;
   assert.deepEqual([ago(now, now), ago(now - 5 * 60000, now), ago(now - 3 * 3600000, now), ago(now - 2 * 86400000, now)], ['now', '5m', '3h', '2d']);
 });
