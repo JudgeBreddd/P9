@@ -67,7 +67,6 @@ export const GIT_WHY = {
   'not-a-repo': 'This folder is not a git repository.',
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
-  'rewritten-url': 'Git would rewrite this remote\'s push URL (an insteadOf rule). Push from a terminal.',
   'many-urls': 'This remote pushes to more than one URL. Push from a terminal, or keep one push URL (git remote set-url --push).',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
   'bad-confirm': 'The confirmation did not come through. Push again.',

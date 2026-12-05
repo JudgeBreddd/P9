@@ -3,7 +3,7 @@
 // reads elsewhere turn hooks off; these must not), with the person's git config. The folder
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
@@ -22,11 +22,13 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
   const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: x.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: x.GIT_NO_LAZY_FETCH,
     GIT_ALLOW_PROTOCOL: x.GIT_ALLOW_PROTOCOL, GIT_DIR: x.GIT_DIR, GIT_COMMON_DIR: x.GIT_COMMON_DIR, GIT_WORK_TREE: x.GIT_WORK_TREE,
     GIT_CONFIG_GLOBAL: x.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: x.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: x.GIT_INDEX_FILE,
-    GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK };
+    GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
+    GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0,
+    GIT_CONFIG_KEY_1: x.GIT_CONFIG_KEY_1, GIT_CONFIG_VALUE_1: x.GIT_CONFIG_VALUE_1 };
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
-      const out = (String(stdout) + String(stderr)).slice(-LIMITS.output);
+      const out = redact(String(stdout) + String(stderr)).slice(-LIMITS.output); // whole URLs redacted before the cut
       resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
     });
     if (input !== undefined) child.stdin.end(input); else child.stdin?.end();
@@ -39,7 +41,7 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
 export const urlLabel = (url) => url.replace(/^([a-z][\w+.-]*:\/\/)[^@/]*@/i, '$1').replace(/^([a-z][\w+.-]*:\/\/[^?#]*)[?#].*$/is, '$1');
-const redact = (text) => text.replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, '$1');
+function redact(text) { return text.replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, '$1'); }
 
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
@@ -337,21 +339,21 @@ export function createGit({ link }) {
       if (urls.length !== 1) return refuse(409, urls.length ? 'many-urls' : 'no-remote', { remote });
       const url = urls[0];
       if (url.startsWith('-')) return refuse(409, 'bad-remote');
-      // Git rewrites a URL given to it by any insteadOf or pushInsteadOf rule it matches; the URL read is the URL used, or
-      // the check, the confirmation and the push could each reach a different place.
-      const rw = await look(cwd, ['config', '-z', '--get-regexp', '^url\\..*\\.(push)?insteadof$']);
-      if (rw.stdout.split('\0').some(e => { const v = e.slice(e.indexOf('\n') + 1); return e.includes('\n') && v && url.startsWith(v); }))
-        return refuse(409, 'rewritten-url', { remote });
-      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, end = Date.now() + LIMITS.actionMs;
+      // Git rewrites a URL handed to it by the longest insteadOf or pushInsteadOf prefix it matches, read when it runs. So
+      // both calls name a one-time alias only P9's own rule (given in the environment) turns into the URL read: no rule in
+      // any config, then or later, matches the whole alias, so the URL checked, named and pushed to is one place.
+      const alias = 'p9-' + randomBytes(12).toString('hex') + ':';
+      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,
+        GIT_CONFIG_VALUE_0: alias, GIT_CONFIG_KEY_1: `url.${url}.pushInsteadOf`, GIT_CONFIG_VALUE_1: alias }, end = Date.now() + LIMITS.actionMs;
       // The destination's own default branch, asked of it (a local origin/HEAD can be stale); unknown asks too.
-      const h = await run('git', ['ls-remote', '--symref', '--', url, 'HEAD'], { cwd, timeout: LIMITS.statusMs * 3, env });
+      const h = await run('git', ['ls-remote', '--symref', '--', alias, 'HEAD'], { cwd, timeout: LIMITS.statusMs * 3, env });
       const def = h.code === 0 ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(h.stdout)?.[1] ?? null : null;
       // The confirmation names the URL without any password in it; the token binds the yes to the exact URL, branch and commit.
       const token = createHash('sha256').update([url, ref, b.head].join('\0')).digest('hex').slice(0, 32);
       if (b.confirm !== undefined && b.confirm !== token || (ref === def || !def) && b.confirm !== token)
         return refuse(409, 'confirm-push', { remote, label: urlLabel(url), ref, isDefault: ref === def, token });
-      const p = await run('git', ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', url, `${b.head}:refs/heads/${ref}`], { cwd, timeout: Math.max(1, end - Date.now()), env });
-      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: redact(p.out), done: [] } };
+      const p = await run('git', ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', alias, `${b.head}:refs/heads/${ref}`], { cwd, timeout: Math.max(1, end - Date.now()), env });
+      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
       // Pushed to the URL, so git updated no remote-tracking ref: set it when that ref follows the same URL (the remote
       // fetches from where it pushed, with the usual mapping), so it never claims a commit the fetch side lacks.
       // A first push makes the branch the upstream either way.

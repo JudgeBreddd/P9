@@ -1898,9 +1898,11 @@ folder.
   the upstream's, else a branch of the same name on the branch's remote (which then becomes its upstream); a branch that
   tracks a local branch (remote `.`) is refused (409 `local-upstream`), not published to that fallback. P9 reads every
   push URL of that remote (`git remote get-url --push --all`); more than one is refused (409 `many-urls`), as is a
-  remote or URL starting with `-` (409 `bad-remote`), and a URL an `insteadOf` or `pushInsteadOf` rule would rewrite
-  again when handed to git (409 `rewritten-url`), so the URL checked, named and pushed to is one place. It then runs `git push --porcelain --no-follow-tags
-  --recurse-submodules=no -- <that URL> <that commit>:refs/heads/<branch>`: the source is the commit, never whatever
+  remote or URL starting with `-` (409 `bad-remote`). The default-branch lookup and the push each hand git a one-time
+  alias (`p9-<random>:`) that only P9's own `insteadOf`/`pushInsteadOf` rule, given in the environment, turns into the
+  URL read: git takes the longest matching prefix when it runs, and no rule in any config, then or later, matches the
+  whole alias, so the URL checked, named and pushed to is one place. It then runs `git push --porcelain --no-follow-tags
+  --recurse-submodules=no -- <the alias> <that commit>:refs/heads/<branch>`: the source is the commit, never whatever
   HEAD is by then, and the destination is the URL it read, so no second push URL, `push.default`, `pushRemote`, push
   refspec, config change after the read or tag or submodule setting sends anything elsewhere. It then sets the
   remote-tracking ref itself, only when the remote fetches from that same URL with the usual mapping, so the ref never
@@ -1910,7 +1912,8 @@ folder.
   `confirm-push` with the remote, the branch, the URL with any user name, password, query or fragment left out, and a token (a hash of
   the URL, branch and commit); only a request carrying that token pushes, and any other token is refused whether or not
   the push needs asking, so a URL changed after the dialog asks again. The card never receives the raw URL, and git's
-  output on a failed push has any user name, password, query or fragment removed from the URLs in it. A merge or rebase in progress, no remote, or nothing
+  output (every call's, before it is cut to length) has any user name, password, query or fragment removed from the URLs
+  in it. A merge or rebase in progress, no remote, or nothing
   ahead of an upstream that still exists refuses (409 `in-progress`, `no-remote`, `up-to-date`); an upstream branch
   deleted on the remote can be pushed again. Push runs as `git push` would in a terminal: the repository's pre-push hook
   runs (a failing one stops the push, step `push`, with its output), so a repository the person does not trust can run
