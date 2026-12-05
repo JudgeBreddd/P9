@@ -428,20 +428,21 @@ export function createGit({ link }) {
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
-    const r = await prAt(st, Date.now() + LIMITS.prMs);
-    // The answer holds only for the checkout it was asked for: read again once GitHub has answered, and a folder, remote
-    // or branch switched meanwhile is refused (the card reads its status again and asks anew).
-    const now = await read(f.cwd), same = (x) => [x.root, x.remote, x.branch, x.upRemote, x.upBranch, !!x.upLocal].join('\0');
-    if (now.error || same(now) !== same(st)) return refuse(409, 'branch-moved', { now: now.branch ?? null });
+    const d = await dest(st), r = await prAt(st, d, Date.now() + LIMITS.prMs);
+    // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
+    // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
+    // the chat's folder) is refused (the card reads its status again and asks anew).
+    const f2 = await folderOf(id), now = f2.cwd ? await read(f2.cwd) : { error: 'moved' };
+    if (f2.cwd !== f.cwd || now.error || JSON.stringify(await dest(now)) !== JSON.stringify(d)) return refuse(409, 'branch-moved', { now: now.branch ?? null });
     return r;
   }
 
-  async function prAt(st, end) {
-    const left = () => Math.max(1, end - Date.now());
+  // Where the status's branch pushes: { key, src, branch, urls, repo, gh } (gh set when no one GitHub repository answers).
+  async function dest(st) {
     // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
     // local: the branch checked out, so two branches tracking the same upstream never share an answer.
     const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch };
-    if (!st.remote || !st.branch) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
+    if (!st.remote || !st.branch) return { key, repo: null, gh: 'ok' };
     // The source: the remote git pushes the branch to, and the branch's name there, by git's own rule: a push refspec's
     // remote ref; else push.default upstream to the upstream's own remote pushes to the upstream's branch; else (current,
     // matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream refuses one to
@@ -451,14 +452,22 @@ export function createGit({ link }) {
     const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
     const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking') && src === st.upRemote;
     const branch = remoteRef?.startsWith('refs/heads/') ? remoteRef.slice(11) : toUp ? st.upBranch : st.branch;
-    // The push URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub
-    // repository): the remote's pushurl when it has one (never its fetch url then: that can be another repository), else its url.
-    // A remote with several push URLs pushes to each: no one repository answers for the branch, so none is asked.
-    const [u, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', '--all', src]), look(st.root, ['config', '--get-all', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
-    const urls = u.code === 0 ? u.stdout.split('\n').filter(x => x.trim()) : [], wrote = pu.code === 0 ? pu.stdout.split('\n').filter(x => x.trim()) : [];
-    if (urls.length > 1 || wrote.length > 1) return { status: 200, body: { ...key, repo: null, gh: 'several', pr: null } };
-    const repo = (urls.length && githubRepo(urls[0])) || githubRepo(wrote[0] ?? (w.code === 0 ? w.stdout : '')) || null;
-    if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
+    // The push URL as git uses it (insteadOf, pushInsteadOf applied). Only when fetch and push resolve to the same place
+    // (one rewrite to a mirror for both) does the URL as written name the GitHub repository; a push sent elsewhere than
+    // the fetch (a pushurl, a pushInsteadOf rule) is that elsewhere. A remote with several push URLs pushes to each: no one
+    // repository answers for the branch, so none is asked.
+    const [u, fu, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', '--all', src]), look(st.root, ['remote', 'get-url', src]), look(st.root, ['config', '--get-all', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
+    const lines = (x) => x.code === 0 ? x.stdout.split('\n').filter(y => y.trim()) : [], urls = lines(u), wrote = lines(pu);
+    const out = { key, src, branch, urls };
+    if (urls.length > 1 || wrote.length > 1) return { ...out, repo: null, gh: 'several' };
+    const asWritten = urls.length && fu.code === 0 && fu.stdout.trim() === urls[0].trim() ? githubRepo(wrote[0] ?? (w.code === 0 ? w.stdout : '')) : null;
+    const repo = (urls.length && githubRepo(urls[0])) || asWritten || null;
+    return repo ? { ...out, repo } : { ...out, repo: null, gh: 'not-github' };
+  }
+
+  async function prAt(st, d, end) {
+    const left = () => Math.max(1, end - Date.now()), { key, branch, repo } = d;
+    if (d.gh) return { status: 200, body: { ...key, repo: null, gh: d.gh, pr: null } };
     const lc = (x) => String(x ?? '').toLowerCase();
     const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });
     const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';

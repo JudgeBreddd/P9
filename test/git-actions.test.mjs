@@ -328,8 +328,8 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
   // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent.
-  // The mv file names a branch the checkout switches to while GitHub answers.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  // The mv file names a branch the checkout switches to while GitHub answers; repoint, a URL origin is set to meanwhile.
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { owner: { login: owner } } }, ...extra });
@@ -395,6 +395,14 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   // The checkout switches while GitHub answers: no answer for the old branch comes back, the move is said.
   await writeFile(f('mv'), 'main');
   r = await git.pr(id); assert.deepEqual([r.status, r.error, r.now, r.pr], [409, 'branch-moved', 'main', undefined], JSON.stringify(r)); assert.ok((await calls()).length > 0);
+  // The remote is repointed while GitHub answers, the branch untouched: the answer was for the old repository.
+  await writeFile(f('repoint'), 'https://github.com/me/repo.git');
+  r = await git.pr(id); assert.deepEqual([r.status, r.error, r.pr], [409, 'branch-moved', undefined], JSON.stringify(r));
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // A pushInsteadOf rule sends pushes to another host while fetches stay on GitHub: the branch is not on GitHub.
+  g(repo, 'config', 'url.https://git.example.com/.pushInsteadOf', 'https://github.com/example/'); await rm(log, { force: true });
+  r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['not-github', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
+  g(repo, 'config', '--unset', 'url.https://git.example.com/.pushInsteadOf');
   g(repo, 'switch', '-q', 'feat');
   // No open PR anywhere: none, not an error.
   await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]');
@@ -843,6 +851,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // The switch lands while GitHub answers (the click's first gh call is logged, then sleeps). No refresh of the card:
   // its status still names the old branch when GitHub answers, so only the daemon's read after the answer can see it.
   for (let i = 0; i < 100 && await asked() === before; i++) await page.waitForTimeout(50);
+  assert.ok(await asked() > before, 'the click asked GitHub before the switch');
   g('switch', '-q', '-c', 'other'); await rm(ghSlow); // the click's read is still out
   let said = '';
   for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }

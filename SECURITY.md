@@ -1946,11 +1946,14 @@ folder.
   call names github.com, never `gh`'s default host. Only a PR whose head owner and branch are the source's and whose
   page is `https://github.com/<that repository>/pull/` counts, so another person's branch of the same name, or a page on
   another host, never shows. The repository name comes from a GitHub URL P9 parses (`owner/name`, never starting with
-  `-`), and every value goes to `gh` as its own argument. The GitHub calls share one 30 second budget from the request's
-  arrival; the local git reads before them run on their own status limit each; all inside the desktop's 60 second wait. `gh` runs with the same allow-listed environment (its login is the
+  `-`), and every value goes to `gh` as its own argument. The GitHub calls share one 30 second budget that starts
+  once the first local reads are done; the local git reads before and after them run on their own status limit each; the
+  desktop waits at most 60 seconds for the whole answer. `gh` runs with the same allow-listed environment (its login is the
   person's, from their home folder); not installed, signed out, or another host is said as such and changes nothing; a
-  remote with more than one push URL (git pushes to each) asks GitHub nothing and says so. Once GitHub has answered the
-  status is read again: a folder, remote or branch switched meanwhile gets no answer (409 `branch-moved`).
+  remote with more than one push URL (git pushes to each) asks GitHub nothing and says so. The source is git's own push URL
+  (insteadOf and pushInsteadOf applied); the URL as written stands in only when fetch and push resolve to the same place.
+  Once GitHub has answered, the chat's folder, its status and the push destination are resolved again: anything changed
+  meanwhile (a switch, a remote repointed, another folder) gets no answer (409 `branch-moved`).
   The answer names the folder, remote, tracked branch and checked-out branch it answers; the menu shows it only while
   its status still names the same four and no newer read is out, and View PR asks again on the click and opens that
   answer's page only when it is the PR clicked and the checkout is still the folder, remote and branch on screen, through the desktop's link opener, which takes `http(s)` URLs only.
