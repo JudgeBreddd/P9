@@ -575,7 +575,7 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
 // Open Folder (threat model row 41): inside the workspace opens at once; outside asks once, then saves go to that folder through
 // the daemon's guarded save; a folder that holds the workspace is refused; p9 edit goes back to the workspace.
 test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout: 180000 }, async t => {
-  const instance = await daemon(t);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-')), outside = path.join(instance.directory, 'outside');
   await mkdir(outside);
   await mkdir(path.join(instance.workspace, 'src'));
@@ -650,7 +650,25 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   config = await dev.evaluate(() => window.p9dev.config());
   assert.deepEqual([config.workspace, config.folder], [instance.workspace, null]);
   await dev.waitForFunction(() => window.devFocus.v.window.activeTextEditor?.document.uri.path.endsWith('/note.txt'), null, { timeout: 30000 });
-  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace');
+
+  // The project menu's Open in Dev Focus: the chat's folder opens through the same checks, with no picker; asked again for the
+  // folder already open, nothing opens again. A chat P9 does not know is refused with its reason; a bad id is not asked at all.
+  const made = await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', folder: 'src' }) });
+  assert.equal(made.status, 201, made.text);
+  const chat = JSON.parse(made.text).conversation, picksBefore = await app.evaluate(() => globalThis.picks.length);
+  page = nextPage();
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
+  dev = await ready(await page);
+  config = await dev.evaluate(() => window.p9dev.config());
+  assert.deepEqual([config.workspace, config.folder], [instance.workspace, path.join(instance.workspace, 'src')]);
+  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'inside: no question');
+  assert.equal(await app.evaluate(() => globalThis.picks.length), picksBefore, 'no picker');
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
+  assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
+  assert.deepEqual(await shell.evaluate(() => window.p9.devOpenChat('00000000-0000-4000-8000-000000000000')), { error: 'unknown-conversation', server: false });
+  assert.match(await shell.evaluate(() => window.p9.devOpenChat('../x').then(() => 'answered', error => error.message)), /ipc-sender-refused/);
+  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace, a chat\'s folder from the project menu');
 });
 
 // ---- Chunk 5: D11 (save only on Ctrl+S / Save, white dot while unsaved) ----
