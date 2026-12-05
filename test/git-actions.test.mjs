@@ -433,7 +433,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   const { git, id, repo, root, g, head } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
   // gh: the create's JSON (stdin) goes to the posted file; 'late' is a PR another window made during the create, which
   // then fails; 'down' fails every call after the create; 'mv' switches the checkout during the open-PR lookup.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-noread')}" ] && { echo 'HTTP 401: Bad credentials' >&2; exit 1; }; cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) if [ -f "${f('mv-ref-skip')}" ]; then rm "${f('mv-ref-skip')}"; elif [ -f "${f('mv-ref')}" ]; then git -C "${repo}" switch -q "$(cat "${f('mv-ref')}")"; rm "${f('mv-ref')}"; elif [ -f "${f('ref-late')}" ]; then cat "${f('ref-late')}"; exit 0; fi; [ -f "${f('ref-denied')}" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }; [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-noread')}" ] && { echo 'HTTP 401: Bad credentials' >&2; exit 1; }; cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-gw')}" ] && { echo 'HTTP 504: Gateway Timeout' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) if [ -f "${f('mv-ref-skip')}" ]; then rm "${f('mv-ref-skip')}"; elif [ -f "${f('mv-ref')}" ]; then git -C "${repo}" switch -q "$(cat "${f('mv-ref')}")"; rm "${f('mv-ref')}"; elif [ -f "${f('ref-late')}" ]; then cat "${f('ref-late')}"; exit 0; fi; [ -f "${f('ref-denied')}" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }; [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]'); await writeFile(f('parent'), 'up/repo\n');
@@ -475,7 +475,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   // character goes whole.
   const long = '漢'.repeat(45000);
   r = await open({ ...pr, body: long, confirm: token });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.pr.number, r.pr.repo, r.pr.isDraft, r.reused], [21, 'up/repo', true, undefined]);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.pr.number, r.pr.repo, r.pr.isDraft, r.reused], [21, 'up/repo', true, undefined]); assert.deepEqual([r.source, r.branch], ['example/repo', 'feat']);
   const post = (await calls()).find(c => c.includes('POST'));
   assert.equal(post, 'api --hostname github.com --method POST repos/up/repo/pulls --input -');
   assert.deepEqual(JSON.parse(await readFile(f('posted'), 'utf8')), { title: 'Add feat', body: long, head: 'example:feat', base: 'main', draft: true });
@@ -483,7 +483,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   await writeFile(f('up'), JSON.stringify([{ number: 21, title: 'Add feat', html_url: 'https://github.com/up/repo/pull/21', draft: true, head: { ref: 'feat', sha: head(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }]));
   // #805 r2 1: answered without GitHub's branch read, so a branch read GitHub refuses does not hold or refuse it.
   await writeFile(f('ref-denied'), ''); await rm(log); r = await open(); await rm(f('ref-denied'));
-  assert.deepEqual([r.status, r.reused, r.pr.number], [200, true, 21]); assert.ok(!(await calls()).some(c => c.includes('POST') || c.includes('/git/ref/')));
+  assert.deepEqual([r.status, r.reused, r.pr.number, r.source, r.branch], [200, true, 21, 'example/repo', 'feat']); assert.ok(!(await calls()).some(c => c.includes('POST') || c.includes('/git/ref/')));
   // An open PR found while the checkout moved (switched during GitHub's answer): the PR is not this branch's to name.
   await writeFile(f('mv'), 'main'); r = await open();
   assert.equal(r.error, 'branch-moved', JSON.stringify(r)); g(repo, 'switch', '-q', 'feat');
@@ -511,6 +511,10 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   await writeFile(f('post-down'), ''); r = await open({ ...pr, confirm: t2 });
   assert.deepEqual([r.status, r.error], [502, 'pr-unknown'], JSON.stringify(r));
   await rm(f('post-down')); await rm(f('down'));
+  // #805 redesign 2 r1 3: a gateway timeout and an empty lookup after it: the create may still land, so P9 cannot say.
+  await writeFile(f('post-gw'), ''); r = await open({ ...pr, confirm: t2 });
+  assert.deepEqual([r.status, r.error], [502, 'pr-unknown'], JSON.stringify(r)); assert.match(r.output, /Gateway Timeout/);
+  await rm(f('post-gw'));
   // A fork and its parent under one owner: GitHub needs the source repository named (head_repo, its name).
   await writeFile(f('parent'), 'example/base\n'); r = await open();
   assert.deepEqual([r.base, r.source], ['example/base', 'example/repo'], JSON.stringify(r));
@@ -953,6 +957,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
   assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat into example\/repo main/);
   assert.equal(await dlg.locator('[name=title]').inputValue(), 'rest'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
+  // #805 redesign 2 r1 2: a commit subject over the title's limit is said in the dialog, which stays open.
+  await dlg.locator('[name=title]').evaluate(i => { i.value = 'x'.repeat(257); }); await dlg.locator('[data-git-ok]').click();
+  assert.equal(await dlg.locator('.git-err').innerText(), 'The title is 257 characters; shorten it to 256.'); assert.equal(await dlg.evaluate(d => d.open), true);
   // GitHub refuses the first try: what was written comes back when Open PR is chosen again.
   await dlg.locator('[name=title]').fill('Feat'); await dlg.locator('[name=body]').fill('Adds feat.'); await dlg.locator('[name=draft]').uncheck();
   await writeFile(postFails, ''); await dlg.locator('[data-git-ok]').click();

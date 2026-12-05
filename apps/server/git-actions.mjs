@@ -542,7 +542,7 @@ export function createGit({ link }) {
       // GitHub's answers hold only for the checkout they were asked for: every answer is read against it again.
       const d = await dest(st), moved = () => movedFrom(id, f.cwd, d, st.head);
       // The GitHub budget starts after the local reads; the read after a failed create gets one of its own.
-      const reuse = async (r) => { const m = await moved(); return m ? refuse(409, 'branch-moved', m) : { status: 200, body: { reused: true, pr: r.pr } }; };
+      const reuse = async (r) => { const m = await moved(); return m ? refuse(409, 'branch-moved', m) : { status: 200, body: { reused: true, pr: r.pr, source: r.repo, branch: r.branch } }; };
       const r = await prRead(st, d, Date.now() + LIMITS.prMs);
       if (r.gh !== 'ok') return refuse(409, 'gh-' + r.gh);
       if (r.pr) return reuse(r);
@@ -574,13 +574,14 @@ export function createGit({ link }) {
       if (c.code !== 0) {
         const again = await prRead(st, d, Date.now() + LIMITS.prMs); // made meanwhile (another window, a terminal): that one
         if (again.pr) return reuse(again);
-        // A create cut off by the time limit, or a read after it that GitHub did not answer: P9 cannot say.
-        if (c.code === 'killed' || again.gh !== 'ok') return refuse(502, 'pr-unknown', { output: c.out });
+        // A create cut off by the time limit, one GitHub did not refuse outright (a 5xx, a gateway that timed out: it may
+        // still land, #805 redesign 2 r1 3), or a read after it that GitHub did not answer: P9 cannot say.
+        if (c.code === 'killed' || again.gh !== 'ok' || !/HTTP 4\d\d/.test(c.out)) return refuse(502, 'pr-unknown', { output: c.out });
         return refuse(502, 'step-failed', { step: 'pr', output: c.out });
       }
       try {
         const x = JSON.parse(c.stdout);
-        return { status: 200, body: { pr: { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, repo: base } } };
+        return { status: 200, body: { pr: { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, repo: base }, source: r.repo, branch: r.branch } };
       } catch { return refuse(502, 'pr-unknown', { output: '' }); }
     } finally { busy.delete(cwd); }
   }

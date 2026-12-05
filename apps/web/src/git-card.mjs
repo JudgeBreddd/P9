@@ -113,8 +113,9 @@ export function installGit(outer, { renderChats }) {
       if (r.status === 200) {
         const p = r.body.pr;
         outer.toast({ kind: 'git', txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? ' as a draft' : ''}. View PR opens it.`, level: 'ok' }, true);
-        // This branch's kept fields only (from any source: a reused PR's answer names none); other branches keep theirs.
-        for (const k of prDrafts.keys()) if (k.startsWith(s.id + '\0') && k.endsWith('\0' + act.branch)) prDrafts.delete(k);
+        // This branch's kept fields only, by the key the dialog kept them under (the daemon names the pushed source and
+        // branch, which a local branch name need not match); other branches keep theirs.
+        prDrafts.delete(draftKey(s, r.body));
         g.pr = null; // the menu reads it again
       } else if (r.body?.error === 'confirm-pr') { renderChats(); prDialog(s, act, r.body); return r; }
       else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
@@ -181,7 +182,10 @@ export function installGit(outer, { renderChats }) {
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     f.onsubmit = e => {
       e.preventDefault();
-      if (!f.title.value.trim()) { err.hidden = false; err.textContent = 'Write a title.'; return; }
+      // #805 redesign 2 r1 2: a commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
+      const no = !f.title.value.trim() ? 'Write a title.' : f.title.value.length > 256 ? `The title is ${f.title.value.length} characters; shorten it to 256.`
+        : f.body.value.length > 60000 ? `The description is ${f.body.value.length} characters; shorten it to 60,000.` : '';
+      if (no) { err.hidden = false; err.textContent = no; return; }
       const pr = { title: f.title.value, body: f.body.value, draft: f.draft.checked };
       prDrafts.set(draftKey(s, c), pr); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
     };
