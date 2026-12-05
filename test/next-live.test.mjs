@@ -252,6 +252,8 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   const shown = () => [a().messages.length, a().messages[0]?.text, a().messages.at(-1)?.text, a().more];
   await until(store, () => a()?.messages.length);
   assert.deepEqual(shown(), [200, 'm251', 'm450', true]);
+  // A message keeps its id when a page goes in front (a quote chip finds its reply by it).
+  const idOf = text => a().messages.find(m => m.text === text)?.id, ids = [idOf('m251'), idOf('m450')];
   slow = new Promise(r => { release = r; });
   store.showEarlier(A);
   await waitFor(() => b.calls.some(([act, body]) => act === 'events' && body.until === 250), 'the older page');
@@ -261,14 +263,19 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   await until(store, () => a().messages.length === 399);
   assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'the page goes in front, nothing twice, without its answered approval');
   assert.ok(!a().messages.some(m => m.ask) && a().state !== 'needs-review', 'an approval answered below the page does not come back');
+  assert.deepEqual([idOf('m251'), idOf('m450')], ids, 'ids stay through Show earlier');
+  assert.equal(new Set(a().messages.map(m => m.id)).size, a().messages.length, 'every id is its own');
   b.fail.add('history');
   store.showEarlier(A);
   await until(store, () => a().earlierError);
   assert.equal(a().earlierError, 'Cannot load chats (daemon-unavailable). Press Show earlier to try again.');
   assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
   // Review #707 (split) r1 #4: a send is what the line under the box is about now; the old failure goes.
-  const refusal = await store.sendMessage(A, 'now this');
+  const back = [], keep = { what: 'the screen\'s own' };
+  store.onPutBack((...x) => back.push(x));
+  const refusal = await store.sendMessage(A, 'now this', 'user', { keep });
   assert.deepEqual([a().earlierError, a().sendError], [null, refusal]);
+  assert.ok(back.some(x => x[1] === 'now this' && x[3] === keep), 'a refused send hands back the keep given with it');
   b.fail.delete('history');
   store.showEarlier(A);
   await until(store, () => a().messages.length === 449);
@@ -381,13 +388,15 @@ test('live store: a held send\'s files come back with its text in one piece, aft
     return { status: 202, body: { held: body.text === 'late' ? 'h2' : 'h1' } };
   } });
   const store = await opened(b), back = [];
-  store.onPutBack((id, text, files) => back.push([id, text, files.map(f => f.name)]));
+  const kept = [], k1 = { quotes: 1 };
+  store.onPutBack((id, text, files, keep) => { back.push([id, text, files.map(f => f.name)]); kept.push(keep); });
   t.after(() => { store.stop(); b.push(); });
   const doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' }, pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' };
-  await store.sendMessage(A, 'first', 'user', { files: [doc] });
+  await store.sendMessage(A, 'first', 'user', { files: [doc], keep: k1 });
   b.push(ev(30, A, 'held', { id: 'h1', text: 'first', when: 'queue' }), ev(31, A, 'unheld', { id: 'h1', text: 'first', why: 'cancelled' }));
   await b.polled(31);
   assert.deepEqual(back, [[A, 'first', ['notes.txt']]], 'text and file back once');
+  assert.equal(kept[0], k1, 'with the keep its send gave');
   const late = store.sendMessage(A, 'late', 'user', { files: [pic] });
   await waitFor(() => gate, 'the second send asked');
   // Handed back before its 202: nothing comes back until the 202 names it, then text and file in one piece, so the text
@@ -1659,6 +1668,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'prompt' && body.text.includes('hold')) return (window.__gate ||= new Promise(r => { window.__open = r; })).then(() => ({ status: 409, body: { error: 'turn-running' } }));
       if (action === 'prompt') return body.text.includes('refuse') ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} };
       return new Promise(() => {});
     } };
@@ -1703,8 +1713,6 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await boxIn.press('Enter');
   await gone();
   await page.waitForFunction(() => document.querySelector('[data-slot="quote-chip"]')?.innerText.includes('why now?'));
-  // Show earlier renumbers the replies: the jump still finds the quoted one by its text.
-  await page.evaluate(() => { const [a, b] = document.querySelectorAll('[data-reply]'), x = a.dataset.reply; a.dataset.reply = b.dataset.reply; b.dataset.reply = x; });
   await page.getByTitle('Show the quoted reply').first().click();
   assert.deepEqual(await page.evaluate(() => window.__jumps || []), ['Reading it now.'], 'the chip scrolls to its reply');
   await page.getByRole('button', { name: 'Remove quote' }).nth(1).click();
@@ -1752,6 +1760,25 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 3);
   assert.equal((await prompts())[2], '> Reading it now.\n\nwhy now?\n\ngo on');
   assert.deepEqual(await chips(), [], 'the chips went with the message');
+  // Two quoted sends refused late, while a newer chip of the same reply is being edited: the words come back in order,
+  // the chips in send order ahead of the newer one, and the open pencil still saves the chip it was opened on.
+  const quote = async (n, c) => { await page.getByRole('button', { name: 'Quote this reply' }).nth(n).click(); await boxIn.fill(c); await boxIn.press('Enter'); await gone(); };
+  await quote(0, 'a');
+  await box.fill('hold one');
+  await box.press('Enter');
+  await quote(1, 'b');
+  await box.fill('hold two');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__open);
+  await quote(0, 'c');
+  await page.getByRole('button', { name: 'Edit the comment' }).first().click();
+  await boxIn.fill('c2');
+  await page.evaluate(() => window.__open());
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'hold one\nhold two');
+  assert.deepEqual(await chips(), ['“Reading it now.” · a', '“Live commit is 4b33af2a.” · b', '“Reading it now.” · c']);
+  await boxIn.press('Enter');
+  await gone();
+  assert.deepEqual(await chips(), ['“Reading it now.” · a', '“Live commit is 4b33af2a.” · b', '“Reading it now.” · c2'], 'the edit lands on its own chip');
   assert.deepEqual(errors, []);
 });
 

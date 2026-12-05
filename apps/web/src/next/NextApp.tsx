@@ -87,7 +87,8 @@ type ChatMessage = {
 // files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
 // a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
-type Quote = { msg: string; text: string; comment: string }
+// key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
+type Quote = { key: number; msg: string; text: string; comment: string; back?: true }
 type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[] }
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
@@ -328,17 +329,19 @@ export default function NextApp() {
     setDrafts(move)
     movedRef.current.set(old, id)
   }), [store])
-  const quotedSends = React.useRef(new Map<string, { body: string; typed: string; quotes: Quote[] }[]>())
-  React.useEffect(() => store.onPutBack?.((id: string, sentText: string, back_files: Att[] = []) => {
-    const list = quotedSends.current.get(id) ?? [], k = list.findIndex((x) => x.body === sentText), q = list[k]
-    if (q) quotedSends.current.set(id, list.filter((_, j) => j !== k))
-    const text = q ? q.typed : sentText
+  const quoteNo = React.useRef(0)
+  // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
+  // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
+  React.useEffect(() => store.onPutBack?.((id: string, sentText: string, back_files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) => {
+    const text = kept ? kept.typed : sentText
     setDrafts((all) => {
-      const was0 = all[id] ?? { text: "", chips: [] }, was = q ? { ...was0, quotes: [...q.quotes, ...(was0.quotes ?? [])] } : was0, keep = !!was.back && was.text.startsWith(was.back)
+      const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
       const broke = !!was.back && !keep
       const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
       const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
-      const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], ...(broke ? { back: undefined } : {}) }
+      const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
+      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
+      const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
       if (!text) return { ...all, [id]: d }
       // A line of the block the user went on typing stays whole: the next comes after the end of that line.
       const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
@@ -352,32 +355,33 @@ export default function NextApp() {
   // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
   const addQuote = (msg: string, raw: string, comment: string) => {
     const text = raw.length > 8000 ? `${raw.slice(0, 8000)}…` : raw
-    if (overCap([...quotes, { text, comment }], draft.trim())) {
+    if (overCap([...quotes, { msg, text, comment }], draft.trim())) {
       setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
       return false
     }
-    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { msg, text, comment }] }))
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment }] }))
     setAttachSay(null)
     window.getSelection()?.removeAllRanges()
     return true
   }
-  const editQuote = (k: number, comment: string) => {
-    const next = quotes.map((q, j) => (j === k ? { ...q, comment } : q))
+  const editQuote = (key: number, comment: string) => {
+    const next = quotes.map((q) => (q.key === key ? { ...q, comment } : q))
     if (overCap(next, draft.trim())) {
       setAttachSay(`Not saved: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
       return false
     }
-    patchDraft((d) => ({ ...d, quotes: next }))
+    patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).map((q) => (q.key === key ? { ...q, comment } : q)) }))
     setAttachSay(null)
     return true
   }
-  // A reply's id is its place in the loaded history, which Show earlier moves: the jump checks the reply there still
-  // holds the quoted text, else takes the newest reply that does.
+  // A reply keeps its id through Show earlier (live-store.mjs toMessages); one not drawn now (above what is loaded, or the
+  // chat read again) says so instead.
   const jumpTo = (q: Quote) => {
-    const has = (el: Element | null) => !!el?.textContent?.includes(q.text.replace(/…$/, "").slice(0, 200))
     const at = document.querySelector(`[data-reply="${CSS.escape(q.msg)}"]`)
-    ;(has(at) ? at : [...document.querySelectorAll("[data-reply]")].reverse().find(has))?.scrollIntoView({ block: "center", behavior: "smooth" })
+    if (at) at.scrollIntoView({ block: "center", behavior: "smooth" })
+    else setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
   }
+
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
   // button is pressed, so Copy still works; it goes when the selection does, or the history scrolls.
   const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number } | null>(null)
@@ -600,11 +604,8 @@ export default function NextApp() {
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still attaching a file. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }) })
     if (!sent) return
-    // A refused live send comes back through onPutBack as the text sent: its quotes come back as chips, its words as typed.
-    // ponytail: the last 20 quoted sends of a chat are kept for that; an older refusal comes back as '> ' lines.
-    if (isLive && going.length) quotedSends.current.set(activeChat.id, [...(quotedSends.current.get(activeChat.id) ?? []).slice(-19), { body, typed: trimmed, quotes: going }])
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     // ponytail: a live chat's text chips (plan.md · L14-19) are not sent yet; they stay in the box rather than vanish unsent.
     setAttachSay(null)
@@ -1189,13 +1190,13 @@ export default function NextApp() {
                           {f.name}
                         </Tag>
                       ))}
-                      {quotes.map((q, k) => (
+                      {quotes.map((q) => (
                         <Tag
-                          key={`q${k}:${q.msg}`}
+                          key={q.key}
                           data-slot="quote-chip"
                           icon={<QuoteIcon />}
                           removeLabel="Remove quote"
-                          onRemove={() => patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).filter((_, j) => j !== k) }))}
+                          onRemove={() => patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).filter((x) => x.key !== q.key) }))}
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
                           <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="h-auto max-w-56 truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
@@ -1203,7 +1204,7 @@ export default function NextApp() {
                           </Button>
                           <QuoteBox
                             start={q.comment}
-                            onAdd={(c) => editQuote(k, c)}
+                            onAdd={(c) => editQuote(q.key, c)}
                             trigger={
                               <Button type="button" variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 text-muted-foreground hover:text-foreground">
                                 <PencilIcon className="size-3" />
