@@ -1721,6 +1721,13 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   Without tmux, with no user bus (where the terminals fork their tmux server from the daemon) or when the unit query
   fails, a run is refused 503 `macros-need-tmux`, no session is made, and the store still works. 8 live runs per daemon, one per
   chat and macro.
+- **Command runs off Linux.** P9's tmux unit is Linux's, so elsewhere each run is the daemon's own child process
+  (`apps/server/macro-process.mjs`): on Windows `powershell.exe -NoProfile -NonInteractive -Command <command>`, on macOS
+  `$SHELL -c <command>` in its own process group, with the chat's folder as its working folder and the same two variables. The same admission, refusals, limits and ledger apply. Stop ends the
+  whole process tree (`taskkill /T /F` on Windows, the group's SIGTERM, then SIGKILL, elsewhere); a run still alive 5 s on stays ending for the next Stop or poll. Its output is
+  kept in memory (the last 16000 characters) and saved as the run's tail when it ends or is stopped; there is no live
+  terminal. A run does not outlive the daemon: after a restart its row is lost, and a process it started that the daemon
+  did not end (the daemon killed outright) is not P9's to stop any more.
 - **What a run runs (S3).** A run names the `rev` it was shown; a macro whose entry changed since is refused 409
   `macro-changed`, so a run never runs text the user did not see. Each project has one read/write lock. Every
   read-then-save of its record holds it alone (Locate, from its read to the chats' move; Settings and the sprint set,

@@ -28,6 +28,7 @@ import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createMacros, attachLine } from './macros.mjs';
+import { createProcessRunner } from './macro-process.mjs';
 import { createGit } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { readSprint, SPRINT_TMUX } from './sprint.mjs';
@@ -181,7 +182,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const terminals = createTerminals({ ledger, workspace, lifecycle, socket: tmuxSocket, platform: terminalPlatform, greeting });
   // U11 Macros (SECURITY.md § Macros): runs in the terminals' tmux server (tmux only), so Stop All ends both.
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
-    link: chat.macroLink, lifecycle, tmux: terminals.tmux, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
+    link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
   const git = createGit({ link: chat.macroLink }); // Git actions (SECURITY.md § Git actions)
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
@@ -1081,7 +1082,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   server.maxConnections = 32;
   // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
   server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
-  Object.assign(server, { chat, mission, terminals, lifecycle, auth });
+  Object.assign(server, { chat, mission, terminals, lifecycle, auth, macros });
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });

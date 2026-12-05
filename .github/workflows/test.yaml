@@ -297,6 +297,10 @@ jobs:
       - name: Windows terminal test
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/windows-terminal.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+      - name: Windows command macros test
+        if: ${{ !cancelled() && !inputs.files }}
+        # U11: command macros run as PowerShell processes where there is no tmux; Stop ends the process tree.
+        run: node scripts/retry-once.mjs node --test test/macro-process.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows notes test
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/mission-notes.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
