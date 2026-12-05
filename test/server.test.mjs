@@ -7,6 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import path from 'node:path';
 import net from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
+import { daemonRequest } from '../scripts/teh.mjs';
 import { createListener } from '../apps/server/server.mjs';
 import { agentDirs, planLimits } from '../apps/server/limits.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -81,15 +83,51 @@ test('O248: a connection over the daemon\'s cap of 32 is logged, not cut unseen'
   const socketPath = path.join(instance.state, 'daemon.sock');
   let log = '';
   instance.child.stderr.on('data', (chunk) => { log += chunk; });
-  const held = await Promise.all(Array.from({ length: 33 }, () => new Promise((resolve, reject) => {
-    const socket = net.connect(socketPath, () => resolve(socket));
+  const held = [];
+  t.after(() => held.forEach((socket) => socket.destroy()));
+  await Promise.all(Array.from({ length: 33 }, () => new Promise((resolve, reject) => {
+    const socket = net.connect(socketPath, () => resolve());
+    held.push(socket);
     socket.on('error', () => {}); // the one over the cap is cut: that is the point
     socket.once('error', reject);
   })));
-  t.after(() => held.forEach((socket) => socket.destroy()));
-  while (!log.includes('P9_CONNECTION_DROPPED')) await once(instance.child.stderr, 'data');
-  const line = log.split('\n').find((text) => text.includes('P9_CONNECTION_DROPPED'));
-  assert.deepEqual(JSON.parse(line), { event: 'P9_CONNECTION_DROPPED', server: 'local', max: 32 });
+  const line = () => log.split('\n').slice(0, -1).find((text) => text.includes('P9_CONNECTION_DROPPED'));
+  while (!line()) await once(instance.child.stderr, 'data'); // a whole line: the chunk may end mid-line
+  assert.deepEqual(JSON.parse(line()), { event: 'P9_CONNECTION_DROPPED', server: 'local', max: 32 });
+});
+
+// O248: daemonRequest against a stand-in daemon on a Unix socket. /hold answers only when released; /trickle sends its
+// answer in pieces, 100 ms apart, for 1.2 s.
+async function standIn(t) {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-pool-')), socketPath = path.join(state, 'daemon.sock'), held = [];
+  const server = createHttpServer((req, res) => {
+    if (req.url === '/hold') return held.push(res);
+    let n = 0;
+    res.write('[0');
+    const tick = setInterval(() => { if (++n < 12) return res.write(',0'); clearInterval(tick); res.end(']'); }, 100);
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  await writeFile(path.join(state, 'desktop.json'), JSON.stringify({ socketPath, cookie: 'c', csrf: 'x' }));
+  t.after(async () => { held.forEach((res) => res.end('{}')); server.closeAllConnections(); server.close(); await rm(state, { recursive: true, force: true }); });
+  return { state, held };
+}
+
+test('O248: reads share at most 8 sockets, and a read waiting for one keeps its time limit', async (t) => {
+  const { state, held } = await standIn(t);
+  const slow = Array.from({ length: 8 }, () => daemonRequest(state, 'GET', '/hold', undefined, undefined, 4000));
+  while (held.length < 8) await new Promise((resolve) => setTimeout(resolve, 20));
+  const sent = Date.now();
+  await assert.rejects(daemonRequest(state, 'GET', '/hold', undefined, undefined, 300), { message: 'timeout' });
+  assert.ok(Date.now() - sent < 2000, 'the 9th read gave up at its own limit, not when a socket freed');
+  assert.equal(held.length, 8, 'the 9th read never reached the daemon');
+  held.forEach((res) => res.end('{}'));
+  assert.deepEqual((await Promise.all(slow)).map((r) => r.status), Array(8).fill(200));
+});
+
+test('O248: a read whose answer keeps arriving is not cut at its time limit', async (t) => {
+  const { state } = await standIn(t);
+  const reply = await daemonRequest(state, 'GET', '/trickle', undefined, undefined, 400);
+  assert.equal(reply.body.length, 12, '1.2 s of answer under a 400 ms limit: the limit counts time with no data');
 });
 
 test('isolated dormant remote transport rejects cookie and forged proxy identity', async (t) => {

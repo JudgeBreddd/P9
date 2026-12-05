@@ -53,9 +53,10 @@ const reads = new Agent({ keepAlive: true, scheduling: 'lifo', timeout: 5000, ma
 // One authenticated request to the daemon over its Unix socket; resolves { status, body }.
 // A 401 is not a result: the request was refused before it did anything, so it is sent again with desktop.json read again.
 export async function daemonRequest(state, method, route, body, op = randomUUID(), timeout = 10000) {
-  const data = body === undefined ? undefined : JSON.stringify(body), end = Date.now() + timeout;
+  const data = body === undefined ? undefined : JSON.stringify(body);
   return withCredentials(state, (credentials) => { const send = (first) => new Promise((resolve, reject) => {
-    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: route, method, timeout, agent: first && method === 'GET' ? reads : false,
+    const pooled = first && method === 'GET';
+    const req = request({ socketPath: credentials.socketPath ?? path.join(state, 'daemon.sock'), path: route, method, timeout, agent: pooled ? reads : false,
       headers: { host: 'p9.local', origin: ORIGIN, cookie: `p9=${credentials.cookie}`, 'x-p9-csrf': credentials.csrf,
         ...(method === 'GET' ? {} : { 'x-p9-op': op }), ...(data ? { 'content-type': 'application/json' } : {}) } }, (res) => {
       let text = '';
@@ -75,10 +76,13 @@ export async function daemonRequest(state, method, route, body, op = randomUUID(
     // "never reached", and sent again it could answer outcome-unknown while the first still runs.
     req.on('error', (error) => first && req.reusedSocket && error.code === 'ECONNRESET' ? send(false).then(resolve, reject) : reject(error));
     req.on('timeout', () => req.destroy(new Error('timeout')));
-    // The limit counts a read's wait for a pooled socket too: Node's timeout starts only once a socket is assigned. A read
-    // sent again keeps the first one's limit.
-    const limit = setTimeout(() => req.destroy(new Error('timeout')), Math.max(0, end - Date.now()));
-    req.on('close', () => clearTimeout(limit));
+    // A pooled read can wait for a socket, and Node's timeout starts only once it has one (then it counts time with no
+    // data, so a long answer still arriving is not cut). The same limit bounds that wait.
+    if (pooled) {
+      const wait = setTimeout(() => req.destroy(new Error('timeout')), timeout);
+      req.once('socket', () => clearTimeout(wait));
+      req.once('close', () => clearTimeout(wait));
+    }
     req.end(data);
   }); return send(true); }).catch((error) => {
     // Still refused with desktop.json just read: the 401 as it was before the cache, a reply and not an error.
