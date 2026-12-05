@@ -108,6 +108,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const parked = new Map(), filing = new Map();
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
+  // newSay: why the last New chat was not made (shown where the daemon's word goes, until a chat is opened or New chat is pressed again); newBusy: one out.
+  let newSay = null, newBusy = false;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
@@ -119,7 +121,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the newest chat not archived, else the newest.
   const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
-  const show = id => { active = id; emit(); if (id) load(chats.get(id)); };
+  const show = id => { active = id; newSay = null; emit(); if (id) load(chats.get(id)); };
   // Live events only (a history replay never deletes the chat it is reading).
   // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
   // an agent lists only once it has run show without a reload.
@@ -156,7 +158,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
   const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] } };
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? NO_CARD), chats: order().map(thread), activeChatId: active, projects, live: { error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? NO_CARD), chats: order().map(thread), activeChatId: active, projects, live: { error: error ?? newSay }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -451,6 +453,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const send = (id, text, files = [], keep, macro) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
+    store('p9-agent-last', s.agent); // the old screen's usedAgent: New chat starts on the agent last sent to
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
     // Codex's collaboration value as the menu shows it (Plan or not), so Plan picked again before the chat reports leaving it
@@ -492,6 +495,25 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     selectChat(chatId) { if (!chats.has(chatId)) return false; show(chatId); return true; },
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
+    listProjects: () => projects.map(p => ({ ...p })),
+    // New chat (the old screen's New button): on the agent last sent to on this device (p9-agent-last, the old screen's key),
+    // else the first agent; in the project picked in the list, none for All projects. Shown once the daemon made it; a
+    // refusal says the old screen's words. One at a time: a second click while one is out makes nothing.
+    addChat({ projectId = null } = {}) {
+      const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
+      const agent = ids.includes(last) ? last : ids[0], project = projects.some(p => p.id === projectId) ? projectId : null;
+      if (!agent || newBusy) return Promise.resolve(null);
+      newBusy = true; newSay = null; emit();
+      return call('create', { provider: agent, ...(project && { project }) }).then(r => {
+        newBusy = false;
+        const id = r?.status === 201 && r.body?.conversation;
+        if (stopped) return null;
+        if (!id) { newSay = chatFailed('create', r?.body, 0) ?? 'The new chat could not be made.'; emit(); return null; }
+        store('p9-agent-last', agent);
+        if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
+        show(id); return id;
+      });
+    },
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
     sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep) : null; },

@@ -11,6 +11,7 @@ import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-stor
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
+import { storeContract } from './next-store-contract.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
 const T0 = Date.UTC(2026, 11, 3, 15, 0);
@@ -2084,4 +2085,47 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
+});
+
+// The daemon's answers for the contract: its agents, a create (201, then its 'created' event), and a prompt (taken, then its
+// 'user' event). Also New chat's own rules: the agent last sent to, no project for All projects, a refusal in the old words.
+test('store contract: a live store keeps what every /next store promises the page; New chat makes a daemon chat', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  let next = 20, made = [D, E], refuse = false;
+  // The agent last sent to is kept where the browser keeps it (node has no localStorage): a Map in its place for this test.
+  const kept = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) } });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
+  const b = bridge({ act: (action, body) => {
+    if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+    if (action === 'create') {
+      if (refuse) return { status: 409, body: { error: 'project-archived' } };
+      const id = made.shift(); b.push(ev(next++, id, 'created', { provider: body.provider, ...(body.project && { project: body.project }), folder: '/w' }));
+      return { status: 201, body: { conversation: id } };
+    }
+    if (action === 'prompt') { b.push(ev(next++, body.id, 'user', { text: body.text })); return { status: 200, body: {} }; }
+    return null;
+  } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await storeContract(store, { until: fn => until(store, fn) });
+  const created = b.calls.filter(([a]) => a === 'create').map(([, x]) => x);
+  assert.deepEqual(created.map(x => [x.provider, x.project]), [['claude', 'p1']], 'the first New chat: the first agent, in the project asked for');
+  // The send to D was on claude; a send to B (codex) makes codex the agent last sent to.
+  store.selectChat(B); await until(store, s => s.activeChatId === B && !s.chats.find(c => c.id === B).loading);
+  await store.sendMessage(B, 'to codex');
+  await until(store, s => s.chats.find(c => c.id === B)?.messages.some(m => m.text === 'to codex'));
+  await store.addChat({ projectId: null });
+  const s = await until(store, s => s.activeChatId === E);
+  assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.project]).at(-1), ['codex', undefined], 'All projects: no project, the agent last sent to');
+  assert.equal(s.chats.find(c => c.id === E).projectId, null);
+  assert.equal(kept.get('p9-agent-last'), 'codex', 'kept under the old screen\'s key');
+  // Two clicks while one is out make one chat; a refusal says why where the daemon's word goes, until a chat is opened.
+  refuse = true; const n = b.calls.filter(([a]) => a === 'create').length;
+  const one = store.addChat({ projectId: 'p1' }), two = store.addChat({ projectId: 'p1' });
+  assert.equal(await two, null); await one;
+  assert.equal(b.calls.filter(([a]) => a === 'create').length, n + 1, 'a second click while one is out makes nothing');
+  assert.equal((await until(store, s => s.live.error)).live.error, 'This project is archived. Unarchive it before starting a chat.', 'a refused New chat says why, in the old screen\'s words');
+  store.selectChat(A);
+  await until(store, s => s.activeChatId === A && !s.live.error);
 });
