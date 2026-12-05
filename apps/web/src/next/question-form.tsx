@@ -13,7 +13,7 @@ import { answerContent } from "../chat-events.mjs"
 // only be declined or answered in a message. draft: the card's ID with its question and field keys (an agent restarted
 // may number a new question's request as an old one's); what was picked and typed is kept under it, so a chat switch and
 // back finds it as left, also after a send that failed. sending: its answer is on its way, so nothing in it can change or be sent again.
-// ponytail: drafts are kept while the page is open (a few strings a question), not across a reload.
+// ponytail: drafts are kept while the page stays loaded, a few strings a question, not across a reload.
 export type QuestionField = {
   kind: "radio" | "multi" | "text"
   key: string
