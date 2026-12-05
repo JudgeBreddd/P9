@@ -87,8 +87,9 @@ export function liveCard({ call, usage, idOf, chat, emit, later = setTimeout }) 
   });
   // Every artifact the chat's replies carry, newest last; a reply is parsed again only when its text grew. msg: the
   // message id of the reply that carries it (live-store.mjs toMessages), so its chip in the box leads back to that reply.
+  // Only finished lines are read: a fence line still streaming would show, and let a chip keep, half a title.
   const artifactsOf = s => s.events.filter(e => e.t === 'agent').flatMap(e => {
-    const c = arts.get(e), list = c?.n === e.text?.length ? c.list : artifactsIn(e.text);
+    const c = arts.get(e), list = c?.n === e.text?.length ? c.list : artifactsIn(String(e.text ?? '').replace(/[^\n]*$/, ''));
     if (c?.list !== list) arts.set(e, { n: e.text?.length, list });
     // A name an earlier artifact of the reply has gets the first free number, so its row and quote say which one it is.
     // Only earlier ones count: a reply only grows, so a name once given never changes under a chip already in the box.

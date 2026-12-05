@@ -96,7 +96,7 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 });
 
 test('live store: the card shows the open chat\'s macros, plan windows, context, folder and artifacts, and runs its macros', async (t) => {
-  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n\n```html artifact HTML (2)\n<p>c</p>\n```\n' }, messageId: 'm3' });
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n\n```html artifact\n<p>a</p>\n```\n\n```html artifact\n<p>b</p>\n```\n\n```html artifact HTML (2)\n<p>c</p>\n```\n\n```svg artifact Half a ti' }, messageId: 'm3' });
   let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
   // The window's focus (the store listens on globalThis, as in the page).
   const win = new EventTarget(), had = [globalThis.addEventListener, globalThis.removeEventListener];
@@ -119,7 +119,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: false, branch: 'main', status: '', scripts: [] }, 'the folder and its branch; git status is not on the live card yet');
-  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html'], ['HTML (2) (2)', 'HTML', 'html']], 'a name an earlier artifact has gets a number; a later block never moves an earlier name');
+  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html'], ['HTML (2) (2)', 'HTML', 'html']], 'a name an earlier artifact has gets a number; a later block never moves an earlier name; a fence line still streaming is not one yet');
   const carrier = store.getState().chats.find(c => c.id === A).messages.find(m => m.text?.includes('artifact Demo page'));
   assert.equal(s.artifacts[0].msg, carrier.id, 'an artifact names the reply that carries it, for its chip');
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
