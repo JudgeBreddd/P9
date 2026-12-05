@@ -4,7 +4,8 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { access, appendFile, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -225,9 +226,17 @@ export function createGit({ link }) {
     if (!str(b.stamp, 64)) return refuse(400, 'bad-stamp');
     if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
     if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
+    // Commit on a new branch: the commit goes on a branch made from the seen commit, and the checkout moves onto it.
+    if (b.newBranch !== undefined && !(str(b.newBranch, 255) && b.newBranch && !b.newBranch.startsWith('-'))) return refuse(400, 'bad-new-branch');
+    const nb = b.newBranch ?? null;
     const f = await folderOf(id); if (!f.cwd) return f;
     const first = await read(f.cwd);
     if (first.error) return refuse(409, first.error);
+    if (nb) {
+      const cf = await look(first.root, ['check-ref-format', '--branch', nb]);
+      if (cf.code !== 0 || cf.stdout.trim() !== nb) return refuse(400, 'bad-new-branch');
+      if ((await look(first.root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + nb])).code === 0) return refuse(409, 'branch-exists');
+    }
     // One action at a time per repository (its top folder), whichever chat or package folder it came from.
     const cwd = first.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
@@ -263,7 +272,7 @@ export function createGit({ link }) {
       const picked = [...new Set(b.files.map(p => listed.get(p).path))];
       const gone = [...new Set(b.files.map(p => listed.get(p).from).filter(f => f && !picked.includes(f)))];
       const paths = [...picked, ...gone];
-      if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
+      if (!nb && (st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
       // The commit is built apart and the branch moves last, only from the commit the person saw:
       // 1. a private index: the person's index, read back to that commit's tree (read-tree, which leaves the
       //    repository's merge and ORIG_HEAD state alone; --reset, so a staged change does not stop it), plus the picked files as they are on disk (a picked name is
@@ -308,8 +317,12 @@ export function createGit({ link }) {
       // The checkout must still be on the branch the person saw; update-ref checks that branch still has the seen commit.
       const on = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (on.stdout.trim() !== 'refs/heads/' + b.branch) return refuse(409, 'branch-moved', { now: on.stdout.trim().replace(/^refs\/heads\//, '') || null });
-      const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
-      if (ur.code !== 0) return /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
+      // A new branch: one transaction checks the seen branch still has the seen commit and creates the new one, which
+      // must not exist yet; the seen branch itself does not move.
+      const ur = nb
+        ? await git(['update-ref', '-m', 'branch: commit on a new branch: ' + text.split('\n')[0], '--stdin'], { input: `verify refs/heads/${b.branch}${b.head ? ' ' + b.head : ''}\ncreate refs/heads/${nb} ${commit}\n` })
+        : await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
+      if (ur.code !== 0) return nb && /reference already exists/i.test(ur.out) ? refuse(409, 'branch-exists') : /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
       done.push('commit');
       // The person's staging, under the lock still held: a copy with the picked paths read from the new commit, written
       // into the lock and renamed over the index, as git writes one; every other entry stays as it was. A switch the
@@ -323,7 +336,7 @@ export function createGit({ link }) {
       const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (!headLock || still.stdout.trim() !== 'refs/heads/' + b.branch) {
         const now = await read(cwd);
-        return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
+        return { status: 200, body: { done, commit, ...(nb ? { branch: nb } : {}), moved: true, git: now.error ? null : now } };
       }
       const next = index + '.next';
       try {
@@ -343,12 +356,21 @@ export function createGit({ link }) {
         // switch let in by a free index lock never finds HEAD still locked after writing its files. Both go before
         // post-commit, which may switch.
         await rename(next, theirs);
-        await headHeld.close(); headHeld = null; await rm(headLock); headLock = null;
+        // A new branch: HEAD moves onto it through the lock held, as git switch writes it, and HEAD's log says so,
+        // so git switch - comes back. The staging just written is the new branch's: its tip is the commit.
+        if (nb) {
+          await headHeld.write(`ref: refs/heads/${nb}\n`); await headHeld.close(); headHeld = null; await rename(headLock, headFile); headLock = null;
+          done.push('switch');
+          const logs = path.join(path.dirname(headFile), 'logs', 'HEAD'), who = await look(cwd, ['var', 'GIT_COMMITTER_IDENT']);
+          // ponytail: only where HEAD already has a log (git's default in a working tree); none is started.
+          if (who.code === 0 && existsSync(logs)) await appendFile(logs, `${b.head ?? '0'.repeat(commit.length)} ${commit} ${who.stdout.trim()}\tcheckout: moving from ${b.branch} to ${nb}\n`).catch(() => {});
+        }
+        else { await headHeld.close(); headHeld = null; await rm(headLock); headLock = null; }
         await held.close(); held = null; await rm(lock); lock = null;
       } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
-      return { status: 200, body: { done, commit, git: now.error ? null : now } };
+      return { status: 200, body: { done, commit, ...(nb ? { branch: nb } : {}), git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
       if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above

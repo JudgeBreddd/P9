@@ -108,9 +108,8 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit']);
   assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'HEAD').trim(), 'add a\n\na.txt');
   assert.match(g(repo, 'status', '--porcelain'), /^A {2}c\.txt$/m); assert.match(g(repo, 'status', '--porcelain'), /^\?\? b\.txt$/m);
-  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'other' });
-  assert.equal(r.status, 200, 'an extra field is ignored: no branch is made'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
-  assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/other'));
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
   await writeFile(path.join(repo, 'b.txt'), 'b1\n');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: '  ', files: ['b.txt'] });
   assert.equal(r.error, 'bad-message');
@@ -120,6 +119,41 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   assert.equal(r.error, 'detached');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'rebase', branch: 'feat' });
   assert.equal(r.error, 'bad-action');
+});
+
+test('Git actions: Commit on a new branch makes it from the seen commit, moves the checkout there and leaves the old branch', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s;
+  await writeFile(path.join(repo, 'a.txt'), 'a\n'); await writeFile(path.join(repo, 'b.txt'), 'b\n'); g(repo, 'add', 'b.txt');
+  const main0 = s.head(), go = async (o) => git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add a', files: ['a.txt'], ...o });
+  // A name git refuses, one starting with -, and one already there: nothing changes.
+  for (const n of ['a..b', '-x', 'has space', 'HEAD~1', '']) { const r = await go({ newBranch: n }); assert.equal(r.error, 'bad-new-branch', n); }
+  g(repo, 'branch', 'taken'); assert.equal((await go({ newBranch: 'taken' })).error, 'branch-exists'); g(repo, 'branch', '-D', 'taken');
+  // The card saw another commit: refused before anything is made.
+  let r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: 'f'.repeat(40), branch: 'main', message: 'x', files: ['a.txt'], newBranch: 'topic' });
+  assert.equal(r.error, 'branch-moved'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/topic'));
+  assert.equal(s.head(), main0); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
+  // On the default branch with no confirm: the commit goes on topic, made from main's commit; main stays; HEAD is on topic.
+  r = await go({ newBranch: 'topic' });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'switch']); assert.equal(r.branch, 'topic');
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.equal(g(repo, 'rev-parse', 'main').trim(), main0);
+  assert.equal(g(repo, 'rev-parse', 'topic^').trim(), main0); assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'topic').trim(), 'add a\n\na.txt');
+  assert.equal(r.git.branch, 'topic'); assert.equal(r.git.files.find(f => f.path === 'a.txt'), undefined);
+  // The staging: a.txt matches the new commit, the staged b.txt stays staged; the working tree is untouched.
+  assert.match(g(repo, 'status', '--porcelain'), /^A {2}b\.txt$/m); assert.doesNotMatch(g(repo, 'status', '--porcelain'), /a\.txt/);
+  // HEAD's log says where it moved, so switch - goes back; the branch's own log has its start.
+  assert.match(g(repo, 'reflog', '-1', '--format=%gs', 'HEAD'), /^checkout: moving from main to topic$/m);
+  assert.match(g(repo, 'reflog', '-1', '--format=%gs', 'topic'), /commit on a new branch: add a/);
+  assert.equal(existsSync(path.join(repo, '.git', 'HEAD.lock')), false); assert.equal(existsSync(path.join(repo, '.git', 'index.lock')), false);
+  g(repo, 'switch', '-q', '-'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
+  // Another git command holding HEAD's lock (a switch under way): no branch is made, the checkout stays, git says why.
+  g(repo, 'switch', '-q', 'topic'); await writeFile(path.join(repo, 'c.txt'), 'c\n');
+  await writeFile(path.join(repo, '.git', 'HEAD.lock'), '');
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'topic', message: 'add c', files: ['c.txt'], newBranch: 'next' });
+  await rm(path.join(repo, '.git', 'HEAD.lock'));
+  assert.deepEqual([r.error, r.step, r.done], ['step-failed', 'commit', []], JSON.stringify(r)); assert.match(r.output, /HEAD\.lock/);
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/next'));
 });
 
 test('Git actions: a failing hook stops the commit and its output comes back', async (t) => {
@@ -928,8 +962,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // An empty message is refused in the dialog; nothing is sent.
   await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'Write a commit message.');
-  // No remote, so P9 cannot tell the default branch: the button names the branch, and there is no new-branch button.
-  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat'); assert.equal(await dlg.locator('[data-git-nb]').count(), 0);
+  // No remote, so P9 cannot tell the default branch: the button names the branch; a new branch's name renames it.
+  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat');
+  await dlg.locator('input[name=nb]').fill('x'); assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit on x');
+  await dlg.locator('input[name=nb]').fill(''); assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat');
   await dlg.locator('textarea[name=msg]').fill('add a');
   await dlg.locator('[data-git-ok]').click();
   await git.locator('[data-git-changes="1"]').waitFor({ timeout: 15000 });
@@ -1082,5 +1118,19 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }
   assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}; errors: ${errors.join(' | ')}; gh: ${(await readFile(path.join(bin, 'gh.log'), 'utf8').catch(() => '')).split('\n').slice(-8).join(' / ')}`);
   await page.waitForTimeout(500); assert.equal(existsSync(path.join(bin, 'opened')), false);
+  // Commit on a new branch: the dialog's name field; the commit lands there, the folder moves to it, other stays.
+  const other0 = g('rev-parse', 'other').trim();
+  await writeFile(path.join(repo, 'n.txt'), 'n\n');
+  await git.locator('[data-git-menu]').click(); await git.locator('[data-git-changes="1"]').waitFor({ timeout: 15000 }); await page.keyboard.press('Escape');
+  await git.locator('[data-git-go]', { hasText: 'Commit' }).waitFor({ timeout: 15000 }); await git.locator('[data-git-go]').click();
+  for (const l of await dlg.locator('.git-files label').all()) if (!(await l.innerText()).includes('n.txt')) await l.locator('input').uncheck();
+  await dlg.locator('textarea[name=msg]').fill('add n'); await dlg.locator('input[name=nb]').fill('topic');
+  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit on topic');
+  await shot(page, app, 'git-dialog-new-branch');
+  await dlg.locator('[data-git-ok]').click();
+  await page.locator('#toasts', { hasText: 'Committed on the new branch topic, now checked out.' }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(g('branch', '--show-current').trim(), 'topic'); assert.equal(g('rev-parse', 'other').trim(), other0);
+  assert.equal(g('show', '--name-only', '--format=%s', 'topic').trim(), 'add n\n\nn.txt');
+  await git.locator('.pc-gitrow b', { hasText: /^topic$/ }).waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });

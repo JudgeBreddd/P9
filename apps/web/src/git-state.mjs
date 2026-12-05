@@ -105,6 +105,8 @@ export const GIT_WHY = {
   'no-upstream': 'This branch does not track a remote branch yet: push it first.',
   diverged: 'This branch and its upstream both have new commits. P9 pulls only by fast-forward; merge or rebase in a terminal. Nothing was changed.',
   'pull-dirty': 'Your uncommitted changes touch files the new commits change. Commit or stash them first. Nothing was changed.',
+  'bad-new-branch': 'That is not a branch name git accepts. Nothing was committed.',
+  'branch-exists': 'A branch of that name already exists. Nothing was committed; pick another name.',
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
