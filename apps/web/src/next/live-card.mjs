@@ -20,7 +20,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const reading = new Set(), timers = new Set();
   // stale: chat ids whose git, and project ids whose macros, are read again at the next draw (the turn's end, the window's
   // focus). One that goes stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
-  const gitStale = new Set(), listStale = new Set();
+  const gitStale = new Set(), listStale = new Set(), folderGone = new Set(); // folderGone: chats told Folder unavailable
   let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
@@ -51,6 +51,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const ok = r.status === 200;
     if (s && folderTakes(ok ? r.body?.cursor : undefined, s.folderAt)) { if (ok) s.folderAt = r.body.cursor; s.cwd = ok && r.body?.folder || 'Folder unavailable'; s.branch = ok && r.body?.branch || null; }
     if (s) s.folderAsked = true;
+    if (ok && r.body?.folder) folderGone.delete(id); else folderGone.add(id);
     return true;
   });
   // Only a real status shows the git rows (git-card.mjs): no folder, no repository or a failed read hides them. A daemon
@@ -71,13 +72,17 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     planReading = true; planAgain = false; planAt = Date.now();
     const r = await usage().catch(() => null);
     planReading = false;
-    if (planAgain && !off) return readPlan();
-    // A failed read keeps the last limits: they carry their own reset times (the old screen's rule).
+    // A failed read keeps the last limits: they carry their own reset times (the old screen's rule). Kept before any
+    // follow-up read, so a failed follow-up cannot lose it.
     if (r?.status === 200) plan = r.body?.limits ?? null;
-    // One minute timer: a read for any other reason (watch, a turn's end, focus) replaces it.
-    if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); }
-    planTimer = wait(() => { planTimer = null; readPlan(); }, USAGE_EVERY);
     emit();
+    if (planAgain) return readPlan();
+    planNext(USAGE_EVERY);
+  };
+  // The plan windows' one schedule: the next read in ms (a read for any other reason replaces it).
+  const planNext = ms => {
+    if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); }
+    planTimer = wait(() => { planTimer = null; readPlan(); }, ms);
   };
 
   const windows = agent => WINDOWS.flatMap(([key, label, mins]) => {
@@ -133,11 +138,16 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     turnEnded(s) { for (const id of git.keys()) gitStale.add(id); gitStale.add(s.id); if (s.project) listStale.add(s.project); },
     // The card shows the plan windows: read them now if older than a minute, then each minute, until unwatched.
     watch() {
-      watching++; if (Date.now() - planAt >= USAGE_EVERY) readPlan(); let on = true;
+      // The first watcher reads now if the last read is a minute old, else waits out the rest of the minute.
+      if (watching++ === 0 && !planReading) { const age = Date.now() - planAt; if (age >= USAGE_EVERY) readPlan(); else planNext(USAGE_EVERY - age); }
+      let on = true;
       return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
     },
     // The window came back: the branch, the files and the macros may have changed outside P9.
-    refresh() { for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit(); },
+    refresh() {
+      for (const id of folderGone) { const s = chat(id); if (s) s.folderAsked = false; }
+      for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
+    },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },

@@ -213,8 +213,9 @@ test('live card: a failed re-read stays due until one lands, a turn\'s end re-re
     return { gitStatus: { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
       chatFolder: id === 'c' ? { status: 404, body: { error: 'no-folder' } } : { status: 200, body: { folder: '/w', cursor: 1 } } }[action];
   };
-  let reads = 0, answer = null; const usage = () => { reads++; return new Promise(r => { answer = () => r({ status: 200, body: { limits: {} } }); }); };
-  const chats = Object.fromEntries(['a', 'b', 'c'].map(id => [id, { id, loaded: true, project: 'p', folder: '/saved/' + id, events: [] }]));
+  let reads = 0, answer = null;
+  const usage = () => { reads++; return new Promise(r => { answer = (ok = true) => r(ok ? { status: 200, body: { limits: { x: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 3600e3 } } } } } : { status: 503 }); }); };
+  const chats = Object.fromEntries(['a', 'b', 'c'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', folder: '/saved/' + id, events: [] }]));
   const card = liveCard({ call, usage, chat: id => chats[id], emit() {}, later });
   const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
   for (const id of ['a', 'b', 'c']) card.view(chats[id]);
@@ -225,12 +226,21 @@ test('live card: a failed re-read stays due until one lands, a turn\'s end re-re
   const [g, l] = [n('gitStatus', 'a'), n('macros', 'p')];
   up = true; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
   assert.ok(n('gitStatus', 'a') > g && n('macros', 'p') > l, 'the daemon back after a failed re-read: git and the macros are read again');
-  card.view(chats.c); card.view(chats.c); await tick(); timers.splice(0).forEach(f => f()); card.view(chats.c); await tick();
-  assert.equal(n('chatFolder', 'c'), 1, 'a missing folder is an answer, not a failure to retry');
+  card.view(chats.c); await tick(); const f0 = n('chatFolder', 'c');
+  card.view(chats.c); timers.splice(0).forEach(f => f()); card.view(chats.c); await tick();
+  assert.equal(n('chatFolder', 'c'), f0, 'a missing folder is an answer, not a failure to retry');
   assert.equal(card.view(chats.c).workspace.folder, 'Folder unavailable', 'and the card says so, not the saved path');
+  card.refresh(); card.view(chats.c); await tick();
+  assert.equal(n('chatFolder', 'c'), f0 + 1, 'the window\'s focus asks again for a folder that was unavailable');
+  timers.length = 0;
   const unwatch = card.watch(); assert.equal(reads, 1);
   card.usage(); answer(); await tick();
   assert.equal(reads, 2, 'new limits reported during a read: one more read when it ends');
+  answer(false); await tick();
+  assert.equal(card.view(chats.a).usage.windows.length, 1, 'a failed follow-up keeps what the read before it brought');
+  unwatch(); card.watch(); timers.splice(0).forEach(f => f()); await tick();
+  assert.equal(reads, 3, 'closed and opened again within the minute: the minute still comes round');
+  answer();
   const left = timers.length; card.stop(); answer(); await tick();
   assert.equal(timers.length, left, 'a read that ends after stop schedules nothing');
   unwatch();
