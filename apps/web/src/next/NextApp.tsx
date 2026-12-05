@@ -1195,7 +1195,7 @@ export default function NextApp() {
                             <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your answer"} question={msg.ask.question}>
                               <QuestionForm
                                 key={msg.id}
-                                draft={msg.id}
+                                draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}

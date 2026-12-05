@@ -8,8 +8,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 // its AskCard. Values are named as the old screen's form names them (f<i>; a multi's boxes f<i>~<j>, there when ticked),
 // so one function (chat-events.mjs answerContent) shapes the reply for both. touched: the fields the user changed (an
 // untouched optional field is left out). onAnswer(null) declines. A form P9 cannot show faithfully (unsupported) can
-// only be declined or answered in a message. draft: the card's ID; what was picked and typed is kept under it, so a chat
-// switch and back finds it as left. sending: its answer is on its way, so nothing in it can change or be sent again.
+// only be declined or answered in a message. draft: the card's ID with its question and field keys (an agent restarted
+// may number a new question's request as an old one's); what was picked and typed is kept under it, so a chat switch and
+// back finds it as left, until it is sent or declined. sending: its answer is on its way, so nothing in it can change or be sent again.
 // ponytail: drafts are kept while the page is open (a few strings a question), not across a reload.
 export type QuestionField = {
   kind: "radio" | "multi" | "text"
@@ -101,7 +102,9 @@ function QuestionForm({
         e.preventDefault()
         if (sending) return
         setChecked(true)
-        if (!fields.some((f, i) => wrong(f, i, vals, touched))) onAnswer(vals, touched)
+        if (fields.some((f, i) => wrong(f, i, vals, touched))) return
+        drafts.delete(draft)
+        onAnswer(vals, touched)
       }}
     >
       {unsupported && (
@@ -168,7 +171,7 @@ function QuestionForm({
             Submit answer
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => onAnswer(null)}>
+        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => (drafts.delete(draft), onAnswer(null))}>
           Decline
         </Button>
       </div>
