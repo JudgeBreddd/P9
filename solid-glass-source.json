@@ -101,7 +101,7 @@
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
       "source": "p9/composed/macro-card",
-      "sha256": "79ad52e1c45cf12ff7399d1cbb21573b9efa8b7dd1e6fe8e2967ba311e398488"
+      "sha256": "69afcc07b8033ef0cb2fa32035d9a9023aef546d9188211f91637de02de896be"
     },
     {
       "path": "apps/web/src/components/ui/server-picker.tsx",
@@ -116,7 +116,7 @@
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
       "source": "p9/composed/usage-pace",
-      "sha256": "fc9d0f611524339033e8eb12e9427c2de3970fab08dea8f45707d9e8336a7b96"
+      "sha256": "ecc0fd3e638b4c9ea3d4d074380676e00bca8f5d7b4f24248b515d127838b2f1"
     },
     {
       "path": "apps/web/src/components/ui/collapsible.tsx",
@@ -171,7 +171,12 @@
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",
       "source": "p9/composed/workspace-panel",
-      "sha256": "245729b3f6a0818cde21684dcd452d470575e6f84d587d44f42b12933bf13c45"
+      "sha256": "f63f5436afda38577a53c8eff3d6cfc5302986ed634893f43d0ae26b0bfc8e8b"
+    },
+    {
+      "path": "apps/web/src/components/ui/context-menu.tsx",
+      "source": "shadcn/base-nova/context-menu",
+      "sha256": "4569d29bc499ad7b1192a2cc3972e43e295c39aefead235c4ef0b9b2cdc30511"
     }
   ]
 }

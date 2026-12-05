@@ -13,7 +13,8 @@ export function UsagePace({
   windows,
   className,
 }: {
-  contextPercent: number
+  /** Left out when the card hides its Context section. */
+  contextPercent?: number
   windows: PaceWindow[]
   className?: string
 }) {
@@ -21,7 +22,7 @@ export function UsagePace({
     <div data-slot="usage-pace" className={cn("flex flex-col gap-2.5", className)}>
       <div className="flex items-center justify-between text-[11px] tracking-[0.06em]">
         <span className="font-medium uppercase text-muted-foreground">Usage &amp; Pace</span>
-        <span className="font-medium text-ring tabular-nums">Context {contextPercent}%</span>
+        {contextPercent !== undefined && <span className="font-medium text-ring tabular-nums">Context {contextPercent}%</span>}
       </div>
       <div className="flex flex-col gap-2">
         {windows.map((w) => {

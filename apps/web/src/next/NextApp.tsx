@@ -46,7 +46,17 @@ import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
-import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
+import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, MAX_TEXT } from "../helpers.mjs"
@@ -165,6 +175,41 @@ function readSavedSidebarWidth(): number {
   return SIDEBAR_DEFAULT
 }
 
+// The Workspace card's sections, in the card's order. Right-clicking the card switches each on or off; the choice is kept.
+const CARD_SECTIONS = [
+  { id: "machine", label: "Machine and folder" },
+  { id: "dev", label: "Open in Dev" },
+  { id: "tasks", label: "Background tasks" },
+  { id: "scripts", label: "Project scripts" },
+  { id: "git", label: "Git" },
+  { id: "macros", label: "Macros" },
+  { id: "session", label: "Session" },
+  { id: "artifacts", label: "Artifacts" },
+  { id: "usage", label: "Usage (5h, 7d)" },
+  { id: "context", label: "Context" },
+] as const
+type CardSection = (typeof CARD_SECTIONS)[number]["id"]
+const CARD_STORAGE_KEY = "p9-next-workspace-card"
+// Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
+const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
+
+function readCardHidden(): CardSection[] {
+  if (typeof window === "undefined") return []
+  try {
+    const ids = JSON.parse(window.localStorage.getItem(CARD_STORAGE_KEY) ?? "[]")
+    return Array.isArray(ids) ? CARD_SECTIONS.map((c) => c.id).filter((id) => ids.includes(id)) : []
+  } catch {
+    return []
+  }
+}
+
+function writeCardHidden(ids: CardSection[]) {
+  try {
+    if (ids.length) window.localStorage.setItem(CARD_STORAGE_KEY, JSON.stringify(ids))
+    else window.localStorage.removeItem(CARD_STORAGE_KEY)
+  } catch {}
+}
+
 function writeSavedSidebarWidth(px: number) {
   if (typeof window === "undefined") return
   try {
@@ -263,7 +308,13 @@ export default function NextApp() {
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
-  const [showMacros, setShowMacros] = React.useState(true)
+  const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
+  const setCardSection = (id: CardSection, on: boolean) =>
+    setCardHidden((h) => {
+      const next = on ? h.filter((x) => x !== id) : [...h, id]
+      writeCardHidden(next)
+      return next
+    })
   const [showWorkspace, setShowWorkspace] = React.useState(true)
 
   // Composer state
@@ -288,15 +339,12 @@ export default function NextApp() {
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const anyCard = showMacros || showFiles || showArtifacts || showWorkspace
+  const anyCard = showFiles || showArtifacts || showWorkspace
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {
     setCardsPref(true)
-    if (!anyCard) {
-      setShowMacros(true)
-      setShowWorkspace(true)
-    }
+    if (!anyCard) setShowWorkspace(true)
   }
   const closeCards = () => setCardsPref(false)
   const activeId = activeChat?.id ?? ""
@@ -751,27 +799,39 @@ export default function NextApp() {
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
-    const macrosClass = floating
-      ? "rounded-[22px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
-      : "rounded-[22px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+    const live = "live" in snap
+    const soon = (id: CardSection) => live && CARD_SOON.includes(id)
+    const on = (id: CardSection) => !cardHidden.includes(id) && !soon(id)
+    const showUsage = on("usage") || on("context")
 
     return (
       <div data-slot="right-panel-stack" className="flex flex-col gap-3">
-        {showMacros && (
-          <div className={wrapClass}>
-            <Panel
-              title="Usage & Macros"
-              data-slot="macros-panel"
-              className={macrosClass}
-            >
-              <div className="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
-                <UsagePace
-                  contextPercent={snap.usage.contextPercent}
-                  windows={snap.usage.windows}
-                />
-                <div className="border-t border-border pt-3">
+        {showWorkspace && (
+          <ContextMenu>
+            <ContextMenuTrigger render={<div className={wrapClass} />}>
+              <WorkspacePanel
+                serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
+                serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
+                workspace={workspaceInfo}
+                hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
+                onOpenFolder={() => setShowFiles((v) => !v)}
+                tasks={snap.tasks}
+                onStopTask={(id) => store.stopTask(id)}
+                onOpenDev={() => store.setFocus("dev")}
+                onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
+                onAddScript={() =>
+                  store.addWorkspaceScript(workspaceProjectId, {
+                    name: `Script ${workspaceInfo.scripts.length + 1}`,
+                    command: "pnpm check",
+                  })
+                }
+                onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+                className={panelClass}
+              >
+                {(on("macros") || on("session") || on("artifacts")) && (
                   <MacroCard
-                    macros={snap.macros}
+                    className="border-t border-border pt-3"
+                    macros={on("macros") ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id)}
                     onStop={(id) => store.toggleMacro(id)}
                     onNew={() =>
@@ -780,38 +840,43 @@ export default function NextApp() {
                         shortcut: "",
                       })
                     }
-                    sessionLabel={`Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}`}
-                    artifactCount={snap.artifacts.length}
-                    onOpenSession={() => setShowWorkspace(true)}
+                    sessionLabel={on("session") ? `Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}` : undefined}
+                    artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                   />
-                </div>
-              </div>
-            </Panel>
-          </div>
-        )}
-
-        {showWorkspace && (
-          <div className={wrapClass}>
-            <WorkspacePanel
-              serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
-              serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
-              workspace={workspaceInfo}
-              onOpenFolder={() => setShowFiles((v) => !v)}
-              tasks={snap.tasks}
-              onStopTask={(id) => store.stopTask(id)}
-              onOpenDev={() => store.setFocus("dev")}
-              onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
-              onAddScript={() =>
-                store.addWorkspaceScript(workspaceProjectId, {
-                  name: `Script ${workspaceInfo.scripts.length + 1}`,
-                  command: "pnpm check",
-                })
-              }
-              onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
-              className={panelClass}
-            />
-          </div>
+                )}
+                {showUsage && (
+                  <UsagePace
+                    className="border-t border-border pt-3"
+                    contextPercent={on("context") ? snap.usage.contextPercent : undefined}
+                    windows={on("usage") ? snap.usage.windows : []}
+                  />
+                )}
+              </WorkspacePanel>
+            </ContextMenuTrigger>
+            <ContextMenuContent data-slot="card-sections-menu" className="w-56">
+              <ContextMenuGroup>
+              <ContextMenuLabel>Show in this card</ContextMenuLabel>
+              {CARD_SECTIONS.map((c) => (
+                <ContextMenuCheckboxItem
+                  key={c.id}
+                  checked={on(c.id)}
+                  disabled={soon(c.id)}
+                  closeOnClick={false}
+                  onCheckedChange={(v) => setCardSection(c.id, v)}
+                  className="text-[12.5px]"
+                >
+                  {c.label}
+                  {soon(c.id) && <Tag className="ml-auto text-[10px]">Coming soon</Tag>}
+                </ContextMenuCheckboxItem>
+              ))}
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => { writeCardHidden([]); setCardHidden([]) }} className="text-[12.5px]">
+                Reset to default
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         )}
 
         {showFiles && (
@@ -1300,7 +1365,7 @@ export default function NextApp() {
           />
         </div>
 
-        {/* Right side: one toggle for the side cards (Usage & Macros, Workspace) */}
+        {/* Right side: one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <Button
           type="button"
           variant="ghost"
