@@ -77,9 +77,10 @@ export async function daemonRequest(state, method, route, body, op = randomUUID(
     req.on('error', (error) => first && req.reusedSocket && error.code === 'ECONNRESET' ? send(false).then(resolve, reject) : reject(error));
     req.on('timeout', () => req.destroy(new Error('timeout')));
     // A pooled read can wait for a socket, and Node's timeout starts only once it has one (then it counts time with no
-    // data, so a long answer still arriving is not cut). The same limit bounds that wait.
+    // data, so a long answer still arriving is not cut). The same limit bounds that wait. It rejects itself: Node holds the
+    // error of a request destroyed in the queue until a socket frees, which is the wait this limit is for.
     if (pooled) {
-      const wait = setTimeout(() => req.destroy(new Error('timeout')), timeout);
+      const wait = setTimeout(() => { const error = new Error('timeout'); reject(error); req.destroy(error); }, timeout);
       req.once('socket', () => clearTimeout(wait));
       req.once('close', () => clearTimeout(wait));
     }
