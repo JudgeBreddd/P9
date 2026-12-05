@@ -18,6 +18,7 @@ export function quickAction(st) {
   const p = pushWhy(st);
   if (!p) return ACT('Push', 'push');
   if (st.upstream && st.behind) return OFF('Pull', p);
+  if (st.upLocal) return OFF('Push', p);
   if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -31,7 +32,8 @@ export function pushWhy(st) {
   if (!st.head) return 'This branch has no commit yet.';
   if (!st.remote) return 'This repository has no remote to push to.';
   if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
-  if (st.upstream && st.upRemote && !st.ahead) return 'Everything is pushed.';
+  if (st.upLocal) return GIT_WHY['local-upstream'];
+  if (st.upstream && st.upRemote && !st.gone && !st.ahead) return 'Everything is pushed.';
   return '';
 }
 
@@ -65,5 +67,8 @@ export const GIT_WHY = {
   'not-a-repo': 'This folder is not a git repository.',
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
+  'many-urls': 'This remote pushes to more than one URL. Push from a terminal, or keep one push URL (git remote set-url --push).',
+  'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
+  'bad-confirm': 'The confirmation did not come through. Push again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };

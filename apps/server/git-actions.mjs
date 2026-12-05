@@ -37,6 +37,10 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
+// A URL as the card may show it: any user name or password in it left out.
+export const urlLabel = (url) => url.replace(/^([a-z][\w+.-]*:\/\/)[^@/]*@/i, '$1');
+const redact = (text) => text.replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1');
+
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
 // no filter, fsmonitor, hook, remote URL or program setting is ever in what it reads, and an edit to the repository's
@@ -68,22 +72,25 @@ async function frozen(cwd) {
   } catch { await done(); return null; }
 }
 
-// git status --porcelain=v2 --branch -z -> { branch, head (the commit; null when unborn), upstream, ahead, behind, files: [{ path, xy, from? }] }.
+// git status --porcelain=v2 --branch -z -> { branch, head (the commit; null when unborn), upstream, gone (the upstream branch
+// no longer exists: git prints no counts), ahead, behind, files: [{ path, xy, from? }] }.
 export function parsePorcelain(text) {
-  const out = { branch: null, head: null, upstream: null, ahead: 0, behind: 0, files: [] };
+  const out = { branch: null, head: null, upstream: null, gone: false, ahead: 0, behind: 0, files: [] };
+  let counted = false;
   const recs = text.split('\0');
   for (let i = 0; i < recs.length; i++) {
     const r = recs[i]; if (!r) continue;
     if (r.startsWith('# branch.oid ')) { const o = r.slice(13); out.head = o === '(initial)' ? null : o; }
     else if (r.startsWith('# branch.head ')) { const b = r.slice(14); out.branch = b === '(detached)' ? null : b; }
     else if (r.startsWith('# branch.upstream ')) out.upstream = r.slice(18);
-    else if (r.startsWith('# branch.ab ')) { const [a, b] = r.slice(12).split(' '); out.ahead = Math.abs(+a) || 0; out.behind = Math.abs(+b) || 0; }
+    else if (r.startsWith('# branch.ab ')) { counted = true; const [a, b] = r.slice(12).split(' '); out.ahead = Math.abs(+a) || 0; out.behind = Math.abs(+b) || 0; }
     else if (r[0] === '1') { const f = r.split(' '); out.files.push({ path: f.slice(8).join(' '), xy: f[1] }); }
     // A copy (status.renames=copies) is a new file; its source stays as it is, so only a rename keeps its old name.
     else if (r[0] === '2') { const f = r.split(' '), from = recs[++i]; out.files.push({ path: f.slice(9).join(' '), xy: f[1], ...(f[8][0] === 'R' ? { from } : {}) }); }
     else if (r[0] === 'u') { const f = r.split(' '); out.files.push({ path: f.slice(10).join(' '), xy: f[1], unmerged: true }); }
     else if (r[0] === '?') out.files.push({ path: r.slice(2), xy: '??' });
   }
+  out.gone = !!out.upstream && !counted;
   return out;
 }
 
@@ -145,11 +152,11 @@ export function createGit({ link }) {
     const base = defaultBranch && `refs/remotes/${remote}/${defaultBranch}`;
     const n = base && st.branch ? await look(cwd, ['rev-list', '--count', `${base}..HEAD`]) : null;
     const aheadOfDefault = n?.code === 0 ? +n.stdout.trim() || 0 : 0;
-    // No upstream: what a push would send is the branch's commits beyond the default branch.
-    if (!st.upstream && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
+    // No upstream, or its branch is gone: what a push would send is the branch's commits beyond the default branch.
+    if ((!st.upstream || st.gone) && st.branch) st.ahead = st.branch === defaultBranch ? 0 : aheadOfDefault;
     const isDefault = !!st.branch && st.branch === defaultBranch;
     return { ...st, root, op, stamp, unmerged: st.files.some(x => x.unmerged), files: st.files.slice(0, LIMITS.files), more: Math.max(0, st.files.length - LIMITS.files), remote,
-      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, defaultBranch, isDefault, aheadOfDefault };
+      upRemote: remotes.includes(upRemote) ? upRemote : null, upBranch: upBranch || null, upLocal: !!upRemote && !remotes.includes(upRemote), defaultBranch, isDefault, aheadOfDefault };
   }
 
   async function status(id) {
@@ -296,14 +303,16 @@ export function createGit({ link }) {
     }
   }
 
-  // body: { action: 'push', root, branch, head (the folder, branch and commit the card showed), confirm? ({ remote, url,
-  // ref }: what the person confirmed, as a 'confirm-push' refusal named it) }. Pushes the commit the card showed, never
-  // whatever HEAD is by then, to one named destination: the branch's upstream, or a new branch of the same name on the
-  // remote (which then becomes its upstream). Named, so no push.default, pushRemote or push refspec sends it elsewhere.
+  // body: { action: 'push', root, branch, head (the folder, branch and commit the card showed), confirm? (the token of a
+  // 'confirm-push' refusal the person said yes to) }. Pushes the commit the card showed, never whatever HEAD is by then,
+  // to one URL: the remote's single push URL, resolved once, asked about, and pushed to as a URL, so no second pushurl,
+  // push.default, pushRemote, push refspec or config change in between sends it elsewhere. The branch is the upstream's,
+  // or a new branch of the same name (which then becomes the upstream).
   async function push(id, b) {
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
@@ -315,23 +324,31 @@ export function createGit({ link }) {
       if (st.branch === null) return refuse(409, 'detached');
       if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
       if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      // A branch tracking a local branch (remote '.') is not P9's to publish: the fallback to origin would drop that.
+      if (st.upLocal) return refuse(409, 'local-upstream');
       const remote = st.upRemote && st.upBranch ? st.upRemote : st.remote, ref = st.upRemote && st.upBranch ? st.upBranch : st.branch;
       if (!remote) return refuse(409, 'no-remote');
       if (remote.startsWith('-')) return refuse(409, 'bad-remote'); // a name from the repository's config, never an option
-      if (st.upstream && st.upRemote && !st.ahead) return refuse(409, 'up-to-date');
-      // The URL the push really goes to (a pushurl wins over url); the default branch P9 knows is the fetch URL's, so a
-      // different push URL counts as one P9 cannot tell, and asks.
-      const [pu, fu, h] = await Promise.all([look(cwd, ['remote', 'get-url', '--push', remote]), look(cwd, ['remote', 'get-url', remote]),
-        look(cwd, ['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`])]);
+      if (st.upstream && st.upRemote && !st.gone && !st.ahead) return refuse(409, 'up-to-date');
+      // Every URL the remote pushes to (pushurls win over url); git would push to each, the card names one.
+      const pu = await look(cwd, ['remote', 'get-url', '--push', '--all', remote]);
       if (pu.code !== 0) return refuse(409, 'no-remote');
-      const url = pu.stdout.trim(), at = `refs/remotes/${remote}/`, def = h.code === 0 && h.stdout.trim().startsWith(at) && url === fu.stdout.trim() ? h.stdout.trim().slice(at.length) : null;
-      if (ref === def || !def) {
-        const c = Object(b.confirm);
-        if (c.remote !== remote || c.url !== url || c.ref !== ref) return refuse(409, 'confirm-push', { remote, url, ref, isDefault: ref === def });
-      }
-      const p = await run('git', ['push', '--porcelain', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env: { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } });
-      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
-      // A first push makes that branch the upstream, as push -u does (which needs the branch, not the commit, as source).
+      const urls = pu.stdout.split('\n').map(x => x.trim()).filter(Boolean);
+      if (urls.length !== 1) return refuse(409, urls.length ? 'many-urls' : 'no-remote', { remote });
+      const url = urls[0];
+      if (url.startsWith('-')) return refuse(409, 'bad-remote');
+      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, end = Date.now() + LIMITS.actionMs;
+      // The destination's own default branch, asked of it (a local origin/HEAD can be stale); unknown asks too.
+      const h = await run('git', ['ls-remote', '--symref', '--', url, 'HEAD'], { cwd, timeout: LIMITS.statusMs * 3, env });
+      const def = h.code === 0 ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(h.stdout)?.[1] ?? null : null;
+      // The confirmation names the URL without any password in it; the token binds the yes to the exact URL, branch and commit.
+      const token = createHash('sha256').update([url, ref, b.head].join('\0')).digest('hex').slice(0, 32);
+      if (b.confirm !== undefined && b.confirm !== token || (ref === def || !def) && b.confirm !== token)
+        return refuse(409, 'confirm-push', { remote, label: urlLabel(url), ref, isDefault: ref === def, token });
+      const p = await run('git', ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', url, `${b.head}:refs/heads/${ref}`], { cwd, timeout: Math.max(1, end - Date.now()), env });
+      if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: redact(p.out), done: [] } };
+      // Pushed to the URL, so git updated no remote-tracking ref: set it, and a first push makes the branch the upstream.
+      await run('git', ['update-ref', `refs/remotes/${remote}/${ref}`, b.head], { cwd });
       let tracked = true;
       if (!st.upRemote) {
         const k = `branch.${st.branch}.`, cfg = (key, v) => run('git', ['config', k + key, v], { cwd });
