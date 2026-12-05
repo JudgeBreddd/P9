@@ -4,7 +4,7 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -285,17 +285,20 @@ export function createGit({ link }) {
         }
         const sync = await git(['reset', '-q', commit, '--', ...back], { env });
         if (sync.code !== 0) return fail('index', sync);
-        await held.writeFile(await readFile(next)); await held.close(); held = null;
-        const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
-        await rename(lock, theirs); lock = null;
-        await headHeld.close(); headHeld = null; await rm(headLock); headLock = null; // before post-commit, which may switch
+        // The new index goes in whole while both locks are still held; then HEAD's lock goes, then the index's, so a
+        // switch let in by a free index lock never finds HEAD still locked after writing its files. Both go before
+        // post-commit, which may switch.
+        await rename(next, theirs);
+        await headHeld.close(); headHeld = null; await rm(headLock); headLock = null;
+        await held.close(); held = null; await rm(lock); lock = null;
       } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
       return { status: 200, body: { done, commit, git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
-      await Promise.all([lock, headLock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true })));
+      if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above
+      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true }))).catch(() => {}); // busy is let go even so
       busy.delete(cwd);
     }
   }
