@@ -38,8 +38,9 @@ export function pushWhy(st) {
   return '';
 }
 
-// The PR read (GET /chat/:id/git/pr) if it answers this status: the same folder, remote and tracked branch, else null.
-export const prFor = (st, p) => (p && st && !st.error && p.root === st.root && p.remote === st.remote && p.branch === ((!st.upLocal && st.upBranch) || st.branch) ? p : null);
+// The PR read (GET /chat/:id/git/pr) if it answers this status: the same folder, remote, tracked branch and checked-out
+// branch, else null.
+export const prFor = (st, p) => (p && st && !st.error && p.root === st.root && p.remote === st.remote && p.local === st.branch && p.branch === ((!st.upLocal && st.upBranch) || st.branch) ? p : null);
 const PR_WHY = {
   missing: 'Install the GitHub CLI (gh) to see this branch\'s pull request.',
   'signed-out': 'Sign in to GitHub in a terminal (gh auth login) to see this branch\'s pull request.',

@@ -48,7 +48,8 @@ export const urlLabel = (url) => redact(url);
 
 // A GitHub remote URL -> 'owner/name', or null (another host, or not a URL P9 reads).
 export function githubRepo(url) {
-  const m = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url).trim());
+  // ssh.github.com:443 is GitHub's SSH over the HTTPS port, for networks that block port 22.
+  const m = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com(?::443)?\/|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url).trim());
   return m && !m[1].startsWith('-') ? m[1] + '/' + m[2] : null;
 }
 
@@ -421,27 +422,31 @@ export function createGit({ link }) {
   // fork workflow tracks upstream/main and pushes to fork/topic), else its upstream, else the same name on the remote.
   // Open PRs only, asked of github.com by name (never gh's default host), filtered at GitHub by head owner:branch: in
   // the source repository, then in its parent (a fork's PR lives there). gh: 'ok', 'missing' (not installed),
-  // 'signed-out', 'error', 'not-github'. Everything after the request arrives shares one LIMITS.prMs budget.
+  // 'signed-out', 'error', 'not-github'. The GitHub calls share one LIMITS.prMs budget from the request's arrival; the
+  // local git reads before them run on their own status limit (LIMITS.statusMs each), so the whole can take that much longer.
   async function pr(id) {
     const end = Date.now() + LIMITS.prMs, left = () => Math.max(1, end - Date.now());
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
     // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
-    const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch };
+    // local: the branch checked out, so two branches tracking the same upstream never share an answer.
+    const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch };
     if (!st.remote || !st.branch) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
     // The source: the remote git pushes the branch to, and the branch's name there, by git's own rule: a push refspec's
     // remote ref; else push.default upstream, or simple to the upstream's own remote, pushes to the upstream's branch;
-    // else (current, matching, simple to another remote) the same name. Never read off a tracking ref, whose prefix the
-    // fetch refspec chooses.
+    // else (current, matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream
+    // refuses one to another remote than the upstream's. Never read off a tracking ref, whose prefix the fetch refspec chooses.
     const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
     const [pushRemote, remoteRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
     const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
-    const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking' || (mode === 'simple' && src === st.upRemote));
+    const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking') && src === st.upRemote;
     const branch = remoteRef?.startsWith('refs/heads/') ? remoteRef.slice(11) : toUp ? st.upBranch : st.branch;
-    // The URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub repository).
-    const [u, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', src]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
-    const repo = (u.code === 0 && githubRepo(u.stdout)) || (w.code === 0 && githubRepo(w.stdout)) || null;
+    // The push URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub
+    // repository): the remote's pushurl when it has one (never its fetch url then: that can be another repository), else its url.
+    const [u, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', src]), look(st.root, ['config', '--get', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
+    const written = pu.code === 0 && pu.stdout.trim() ? pu : w;
+    const repo = (u.code === 0 && githubRepo(u.stdout)) || (written.code === 0 && githubRepo(written.stdout)) || null;
     if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
     const lc = (x) => String(x ?? '').toLowerCase();
     const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });

@@ -53,7 +53,7 @@ export function installGit(outer, { renderChats }) {
     g.prReading = true; g.prAgain = false; refillMenu(s);
     const r = await call('gitPr', { id: s.id }); g.prReading = false;
     if (r.status === 200 && r.body?.root) g.pr = r.body;
-    else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, gh: 'error', pr: null };
+    else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, gh: 'error', pr: null };
     if (g.prAgain) return readPr(s);
     refillMenu(s);
     return g.pr;
@@ -91,10 +91,12 @@ export function installGit(outer, { renderChats }) {
   const prKey = (st) => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
   // The click is bound to the folder, remote and branch on screen: a checkout switched while GitHub answers opens nothing.
   async function viewPull(s) {
-    const g = one(s.id), was = prKey(g.st); await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
+    const g = one(s.id), was = prKey(g.st), seen = viewPr(g.st, prShown(g)).url; await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
     if (prKey(g.st) !== was) return outer.toast({ kind: 'git', txt: 'The branch changed while GitHub answered. Nothing was opened; look again.', level: 'warn' });
     const v = viewPr(g.st, g.pr);
     if (v.disabled) return outer.toast({ kind: 'git', txt: v.why, level: 'warn' });
+    // GitHub's answer names another PR than the one clicked (closed and reopened, the push target changed): open nothing.
+    if (v.url !== seen) return outer.toast({ kind: 'git', txt: `The pull request changed while GitHub answered: it is now #${g.pr.pr.number}. Nothing was opened; look again.`, level: 'warn' });
     window.p9?.openLink?.(v.url).catch(() => outer.toast({ kind: 'git', txt: 'The pull request did not open.', level: 'warn' }, true));
   }
 
@@ -174,22 +176,28 @@ export function installGit(outer, { renderChats }) {
     dlg.showModal(); f.msg.focus();
   }
 
-  let menuChat = null;
+  // menuWant: the item the keyboard was last put on, kept while a refill has it off (the menu holds the focus meanwhile).
+  let menuChat = null, menuWant = null, filling = false;
   function fillMenu(menu, s) {
-    const st = one(s.id).st, items = menuItems(st, prShown(one(s.id))), had = menu.contains(document.activeElement) ? document.activeElement.dataset.gitItem : null;
+    const st = one(s.id).st, items = menuItems(st, prShown(one(s.id))), had = menu.contains(document.activeElement);
     menu.innerHTML = `<div class="lbl">Git</div>` + items.map(i => `<button role="menuitem" data-git-item="${i.action}"${i.disabled ? ' disabled' : ''}>${ICON[i.action]}<span class="pc-mi"><span>${esc(i.label)}</span>${i.disabled && i.why ? `<small class="pc-why" data-git-why>${esc(i.why)}</small>` : ''}</span></button>`).join('');
     menu.querySelectorAll('[data-git-item]').forEach(b => b.onclick = () => { outer.closeMenu(true); go(s, b.dataset.gitItem); });
     // A refill (the status read the menu started) keeps the keyboard where it was.
-    if (had) (menu.querySelector(`[data-git-item="${had}"]:not(:disabled)`) ?? menu.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+    if (!had) return;
+    filling = true; menu.tabIndex = -1;
+    (menu.querySelector(`[data-git-item="${menuWant}"]:not(:disabled)`) ?? menu.querySelector('button:not(:disabled)') ?? menu).focus({ preventScroll: true });
+    filling = false;
   }
   function refillMenu(s) { const m = document.querySelector('.lp-menu.git-menu'); if (m && menuChat === s.id) fillMenu(m, s); }
   function openMenu(s, b) {
     if (document.querySelector('.lp-menu.git-menu')) return outer.closeMenu(true);
     const r = b.getBoundingClientRect();
     outer.openMenu('', { x: r.right - 220, y: r.bottom + 4 }, b);
-    const menu = document.querySelector('.lp-menu'); menu.classList.add('git-menu', 'pc-menu'); menuChat = s.id; fillMenu(menu, s);
+    const menu = document.querySelector('.lp-menu'); menu.classList.add('git-menu', 'pc-menu'); menuChat = s.id; menuWant = null;
+    menu.onfocusin = (e) => { if (!filling && e.target.dataset?.gitItem) menuWant = e.target.dataset.gitItem; };
+    fillMenu(menu, s);
     const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
-    menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    menu.tabIndex = -1; (menu.querySelector('button:not(:disabled)') ?? menu).focus({ preventScroll: true }); // all off while it reads: the menu holds it
     one(s.id).prWanted = true; refresh(s);
   }
 
