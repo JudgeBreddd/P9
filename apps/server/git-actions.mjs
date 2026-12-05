@@ -10,7 +10,8 @@ import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000 };
+// prMs: the PR read, every gh call in it together, inside the desktop's 60 s wait.
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -44,6 +45,12 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
 function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
 export const urlLabel = (url) => redact(url);
+
+// A GitHub remote URL -> 'owner/name', or null (another host, or not a URL P9 reads).
+export function githubRepo(url) {
+  const m = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url).trim());
+  return m && !m[1].startsWith('-') ? m[1] + '/' + m[2] : null;
+}
 
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
@@ -409,7 +416,39 @@ export function createGit({ link }) {
     } finally { busy.delete(cwd); }
   }
 
+  // The branch's open PR -> { root, remote, branch, repo, gh, pr }. root/remote/branch say which status it answers, so
+  // the card shows it only while those still hold. Open PRs only, with this repository's owner as head: in the
+  // repository the remote names, then in its parent (a fork's PR lives there). gh: 'ok', 'missing' (not installed),
+  // 'signed-out', 'error', 'not-github'. Every gh call shares one LIMITS.prMs budget.
+  async function pr(id) {
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const branch = st.upBranch || st.branch, key = { root: st.root, remote: st.remote, branch };
+    if (!st.remote || !st.branch || st.isDefault) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
+    const u = await look(st.root, ['remote', 'get-url', st.remote]), repo = u.code === 0 ? githubRepo(u.stdout) : null;
+    if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
+    const end = Date.now() + LIMITS.prMs, left = () => Math.max(1, end - Date.now()), owner = repo.split('/')[0].toLowerCase();
+    const gh = (args) => run('gh', args, { cwd: st.root, timeout: left() });
+    const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+    const open = async (where) => {
+      const r = await gh(['pr', 'list', '--repo', where, '--head', branch, '--state', 'open', '--limit', '30', '--json', 'number,title,url,isDraft,headRefOid,headRepositoryOwner']);
+      if (r.code !== 0) return { gh: why(r) };
+      try {
+        const p = JSON.parse(r.stdout).find(x => String(x.headRepositoryOwner?.login ?? '').toLowerCase() === owner && /^https:\/\//.test(x.url));
+        return { gh: 'ok', pr: p ? { number: p.number, title: String(p.title ?? ''), url: p.url, isDraft: !!p.isDraft, head: p.headRefOid ?? null, repo: where } : null };
+      } catch { return { gh: 'error' }; }
+    };
+    let found = await open(repo);
+    if (found.gh === 'ok' && !found.pr) {
+      const v = await gh(['repo', 'view', repo, '--json', 'parent', '--jq', '.parent | select(.) | .owner.login + "/" + .name']);
+      const parent = v.code === 0 ? githubRepo('https://github.com/' + v.stdout.trim()) : null;
+      if (v.code !== 0) found = { gh: why(v) }; else if (parent) found = await open(parent);
+    }
+    return { status: 200, body: { ...key, repo, gh: found.gh, pr: found.pr ?? null } };
+  }
+
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { status: (id) => status(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

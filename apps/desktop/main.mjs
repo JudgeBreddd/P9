@@ -833,7 +833,7 @@ export async function createDesktop({ state, open } = {}) {
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
     // slow one is answered once instead of timing out here and being asked again.
-    try { return await daemonRequest(state, route[0], route[1], route[2], op, action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct'].includes(action) ? SPRINT_START_MS : action === 'gitStatus' ? 60_000 : undefined); }
+    try { return await daemonRequest(state, route[0], route[1], route[2], op, action === 'prompt' ? AGENT_START_MS : ['startSprint', 'runSprintScript', 'gitAct'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr'].includes(action) ? 60_000 : undefined); }
     catch (error) { const reply = failedReply(error); return { ...reply, body: { ...reply.body, ...where } }; }
   });
   // Terminal dock (a real shell in the dock; threat model row 13): one of P9's own tmux sessions, the same
