@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { createServer } from 'node:http';
 import { quickAction, menuItems, onDefault, GIT_WHY } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
@@ -376,7 +377,9 @@ test('Git actions: push asks every time and sends the commit the card saw only t
   assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
   g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
   // Git reads the URL again when it pushes: a push URL added between P9's check and git's read (a git wrapper adds it
-  // just before the push runs) is caught by P9's own pre-push hook, and nothing goes to either place.
+  // just before the push runs) is caught by P9's own pre-push hook, and nothing goes to either place; a repository
+  // setting that turns the pre-push event off (git versions with hook config) does not switch P9's hook off.
+  g(repo, 'config', 'hook.pre-push.enabled', 'false');
   const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), PATH = process.env.PATH;
   await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *" push --porcelain "*) '${realGit}' -C '${repo}' config remote.origin.pushurl '${other}' ;; esac\nexec '${realGit}' "$@"\n`);
   await chmod(path.join(s.bin, 'git'), 0o755); process.env.PATH = s.bin + path.delimiter + PATH;
@@ -384,7 +387,15 @@ test('Git actions: push asks every time and sends the commit the card saw only t
     r = await yes(st); assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.match(r.output, /other than the one you confirmed/);
     assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
   } finally { process.env.PATH = PATH; await rm(path.join(s.bin, 'git')); }
-  g(repo, 'config', '--unset-all', 'remote.origin.pushurl');
+  g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'config', '--unset', 'hook.pre-push.enabled');
+  // An HTTP remote that redirects: git does not follow it to a server the confirmation and the hook never saw.
+  let hits = 0; const to = createServer((q, a) => { hits++; a.writeHead(404); a.end(); }), from = createServer((q, a) => { a.writeHead(302, { location: `http://127.0.0.1:${to.address().port}${q.url}` }); a.end(); });
+  await Promise.all([to, from].map(v => new Promise(ok => v.listen(0, '127.0.0.1', ok))));
+  try {
+    g(repo, 'remote', 'set-url', 'origin', `http://127.0.0.1:${from.address().port}/r.git`);
+    r = await yes(st); assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect');
+  } finally { await Promise.all([to, from].map(v => new Promise(ok => v.close(ok)))); }
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
   // Somewhere other than where the branch pulls from (a separate push URL, one a pushInsteadOf rule makes, a pushRemote
   // or pushDefault naming another remote): refused, nothing pushed to either place.
   g(repo, 'remote', 'add', 'fork', other);
@@ -396,12 +407,22 @@ test('Git actions: push asks every time and sends the commit the card saw only t
     g(repo, ...set); r = await push(st, { confirm: asked }); const now = await git.status(id);
     assert.equal(r.error, 'push-elsewhere', set.join(' ')); assert.doesNotMatch(JSON.stringify([r, now]), /secret9/);
     // The card says so before any click: Push is off, with the reason.
+    // Behind as well: the card still says why Push is off, not "pull first" (a pull would not turn it on).
+    assert.equal(quickAction({ ...now, behind: 2 }).why, GIT_WHY['push-elsewhere']);
     assert.equal(now.pushBlock, 'push-elsewhere'); assert.deepEqual([quickAction(now).label, quickAction(now).disabled, quickAction(now).why], ['Push', true, GIT_WHY['push-elsewhere']]); assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
     g(repo, ...unset);
   }
   assert.match(GIT_WHY['push-elsewhere'], /terminal/);
   g(repo, 'config', 'branch.feat.pushRemote', 'origin'); r = await push(st); assert.equal(r.error, 'confirm-push', 'a pushRemote naming the same remote is fine');
-  g(repo, 'config', '--unset', 'branch.feat.pushRemote'); g(repo, 'remote', 'remove', 'fork');
+  g(repo, 'config', '--unset', 'branch.feat.pushRemote');
+  // A branch set to another remote with no upstream yet: Push offers that remote, not origin; a branch remote that is
+  // no remote ('.') is refused, not sent to origin.
+  g(repo, 'switch', '-q', '-c', 'nb'); g(repo, 'config', 'branch.nb.remote', 'fork');
+  let nb = await git.status(id); assert.deepEqual([nb.upstream, nb.remote, nb.pushBlock], [null, 'fork', null]);
+  r = await push(nb); assert.deepEqual([r.error, r.remote, r.label], ['confirm-push', 'fork', other]);
+  g(repo, 'config', 'branch.nb.remote', '.'); nb = await git.status(id); assert.equal(nb.pushBlock, 'push-elsewhere');
+  assert.equal((await push(nb)).error, 'push-elsewhere');
+  g(repo, 'switch', '-q', 'feat'); g(repo, 'branch', '-q', '-D', 'nb'); g(repo, 'remote', 'remove', 'fork');
   // A remote with two URLs: refused, nothing pushed to either.
   g(repo, 'remote', 'set-url', '--add', 'origin', other);
   r = await push(st); assert.equal(r.error, 'many-urls'); assert.notEqual(remoteHead('feat'), st.head); assert.equal((await git.status(id)).pushBlock, 'many-urls');

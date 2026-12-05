@@ -17,8 +17,8 @@ export function quickAction(st) {
   if (st.files.length) return ACT('Commit', 'commit', onDefault(st) ? { confirmDefault: true } : {});
   const p = pushWhy(st);
   if (!p) return ACT('Push', 'push');
-  if (st.upstream && st.behind) return OFF('Pull', p);
   if (st.upLocal || st.pushBlock) return OFF('Push', p);
+  if (st.upstream && st.behind) return OFF('Pull', p);
   if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -31,9 +31,9 @@ export function pushWhy(st) {
   if (st.op) return OP(st.op);
   if (!st.head) return 'This branch has no commit yet.';
   if (!st.remote) return 'This repository has no remote to push to.';
-  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
   if (st.upLocal) return GIT_WHY['local-upstream'];
   if (st.pushBlock) return GIT_WHY[st.pushBlock] ?? 'P9 cannot push this branch. Push it from a terminal.';
+  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
   if (st.upstream && st.upRemote && !st.gone && !st.ahead) return 'Everything is pushed.';
   return '';
 }
