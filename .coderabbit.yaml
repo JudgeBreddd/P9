@@ -1,0 +1,23 @@
+# CodeRabbit is the default PR reviewer. Its review bar is AGENTS.md section 7, which it reads as a code guideline.
+# Quiet on purpose: findings only, nothing written into the PR body (merge reads the body), no generated commits.
+language: en-US
+reviews:
+  profile: chill
+  high_level_summary: false
+  poem: false
+  sequence_diagrams: false
+  changed_files_summary: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  auto_review:
+    drafts: false
+    ignore_usernames: ["renovate[bot]"]
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    autofix:
+      enabled: false
