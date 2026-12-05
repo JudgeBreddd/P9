@@ -2290,10 +2290,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           if (session?.ready && (session.turn || !notes.has(body)) && !session.stopping && body.when === 'now') { const r = hold(id, session, body, images, 'queue', repicks, held ?? []); if (r.status === 202) await sendNow(id, session, r.held); return r; }
           if (session?.turn && !session.stopping && (body.when === 'queue' || session.solo || repicks || waitingReplace(session, body) || session.steering && session.tools.size && !session.pending.size)) {
             const r = hold(id, session, body, images, session.solo || repicks ? 'queue' : body.when ?? 'steer', repicks, held ?? []);
-            // #817 r1: one that would have steered, held only for a changed model, effort or mode (not a /goal line or a macro,
-            // which wait as on main), still declines the open ask as steer() does,
-            // or the turn would wait on it with the message behind it. Not in a turn answering another chat (solo), and only
-            // when nothing else waits: decline() puts this one first at a cancelled end, which must never pass an earlier one.
+            // One that would have steered, held only for a changed model, effort or mode, still declines the open ask as
+            // steer() does, or the turn would wait on it with the message behind it. A /goal line or a macro just waits. Not in
+            // a turn answering another chat (solo), and only when nothing else waits: decline() puts this one first at a
+            // cancelled end, which must never pass an earlier one.
             if (r.status === 202 && repicks && !goalLine && body.macro === undefined && !session.solo && body.when !== 'queue' && !notes.has(body) && !commands.has(body)
               && session.held.length + session.queued.length === 1) decline(id, session, body);
             return r;
