@@ -100,7 +100,9 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
     if (after >= from) await eventsAsleep;
     await route.continue().catch(() => {});
   });
-  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && (await r.text().catch(() => '')).includes('"type":"folder"'), { timeout: 30000 });
+  // plainChat's folder event only: another chat's unheld read publishes its own folder event (#777 r1).
+  const plainFolderEvent = (text) => { try { return (JSON.parse(text).events ?? []).some((e) => e.type === 'folder' && JSON.stringify(e).includes(plainChat)); } catch { return false; } };
+  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && plainFolderEvent(await r.text().catch(() => '')), { timeout: 30000 });
   const available = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(available.status, 200); holdFrom = available.cursor; known(holdFrom);
   await gotFolder;
@@ -129,7 +131,7 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
   // O293 batch 5: the retry read is held; until it answers, the line still says unavailable (the 5 s timer deleted the
   // answer, so the line showed the older folder event meanwhile and a slow runner's check could land there).
-  // Only original's reads: the phone's load may read another chat's folder first (same race as plainFolder, O339).
+  // Only original's reads, kept narrow like plainFolder so a chat added later cannot take the hold (O339).
   const originalFolder = (url) => url.pathname === '/chat/' + original + '/folder';
   let retried; await page.route(originalFolder, (route) => { retried = route; }, { times: 1 });
   await page.route(originalFolder, (route) => route.abort(), { times: 1 }); // the newer route answers first
