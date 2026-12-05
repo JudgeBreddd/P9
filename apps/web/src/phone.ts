@@ -763,6 +763,8 @@ function chatBar(id: string, run: string) {
 }
 // Where the reader is: the list ('') or a chat. Opening pushes a history entry (#chat=<id>, as "Continue on phone" links),
 // so the browser's own back, the iOS edge swipe included, returns to the list.
+const SETTLE_MS = 200; // the bottom lock's wait after the reader's last move (toBottom)
+let touching = false, movedAt = 0, wrote = -1, settleTimer = 0;
 let pushed = false, stuck = true, windowSize = 60, hiddenBlocks = 0, seenItems = 0;
 const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
@@ -860,7 +862,7 @@ function render() {
     const canPick = !!asked && !asked.unavailable && !!info && !info.unavailable && !item?.project && !item?.sent;
     events.insertAdjacentHTML('beforeend', `<div class="empty"><h2>What are we working on?</h2><p>Working directory · ${canPick ? `<button type="button" class="quiet" data-chat-folder title="Click to start this chat in another folder">${escape(folder)}</button>` : escape(folder)}</p></div>`);
   }
-  if (stuck) body.scrollTop = body.scrollHeight;
+  if (stuck) toBottom();
   else if (hold) { // older blocks inserted above, or one above that grew, keep the reader where they were
     const node = [...events.children as HTMLCollectionOf<HTMLElement>].find((item) => item.dataset.key === hold!.key);
     if (node) body.scrollTop += node.getBoundingClientRect().top - hold.top;
@@ -977,12 +979,27 @@ one('#earlier').addEventListener('click', async () => {
     if (openId === id) render();
   } catch { button.disabled = false; button.textContent = 'Not loaded · Tap to try again'; }
 });
+// The bottom lock never moves the chat under a finger, or while a fling still carries it: in iOS Safari a scrollTop
+// written during a touch scroll fights it, so a reader scrolling down into the last 80 px while the agent wrote saw
+// the chat jump back and forth. A move the reader makes holds the lock off until the finger is up and the chat has
+// been still for SETTLE_MS; then it goes to the bottom once. The page's own moves (written, not scrolled) do not count.
+function toBottom() {
+  clearTimeout(settleTimer);
+  const wait = touching ? SETTLE_MS : movedAt + SETTLE_MS - performance.now();
+  if (wait > 0) { settleTimer = window.setTimeout(() => { if (stuck) toBottom(); }, wait); return; }
+  const top = body.scrollHeight - body.clientHeight;
+  if (Math.abs(body.scrollTop - top) >= 1) { body.scrollTop = top; wrote = body.scrollTop; }
+}
+body.addEventListener('touchstart', () => { touching = true; movedAt = performance.now(); }, { passive: true });
+for (const end of ['touchend', 'touchcancel']) body.addEventListener(end, () => { touching = false; movedAt = performance.now(); }, { passive: true });
 body.addEventListener('scroll', () => {
+  if (body.scrollTop !== wrote) movedAt = performance.now();
+  wrote = -1;
   stuck = body.scrollHeight - body.scrollTop - body.clientHeight < 80; one<HTMLElement>('#jump').hidden = stuck;
   if (body.scrollTop < 60 && hiddenBlocks > 0) { windowSize += 60; render(); } // older history loads when the reader reaches the top
 }, { passive: true });
-new ResizeObserver(() => { if (stuck) body.scrollTop = body.scrollHeight; }).observe(body);
-new ResizeObserver(() => { if (stuck) body.scrollTop = body.scrollHeight; }).observe(one('#events'));
+new ResizeObserver(() => { if (stuck) toBottom(); }).observe(body);
+new ResizeObserver(() => { if (stuck) toBottom(); }).observe(one('#events'));
 one<HTMLButtonElement>('#jump').innerHTML = ICON.down;
 one<HTMLButtonElement>('#jump').onclick = () => body.scrollTo({ top: body.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 one<HTMLElement>('#chips').onclick = (event) => {
