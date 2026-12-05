@@ -43,6 +43,8 @@ export function prependPage(s, old) {
     for (const d of n.ups ?? []) toolUpdate(row, d);
     return row;
   });
+  // One plan, the newest: a page's older plan goes when the drawn part has one (a cleared one too).
+  if (s.events.some(e => e.t === 'plan')) old.events = old.events.filter(e => e.t !== 'plan');
   s.events = [...old.events, ...s.events];
 }
 // O73: who a message not typed by the user came from (a user event's info: the sending chat's ID, 'p9', or true): its

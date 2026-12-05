@@ -53,7 +53,7 @@ function OutputBlock({
   )
 }
 
-/** One call on one line; opened, the call itself — or its diff, when it changed a file. */
+/** One call on one line; opened, its diff when it changed a file, then the call itself and its output. */
 function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> }) {
   const [open, setOpen] = React.useState(false)
   const words = { ...defaultLabels, ...labels }
@@ -73,19 +73,17 @@ function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> })
         {canOpen && <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />}
       </button>
 
-      {open &&
-        (step.patch ? (
-          <DiffView patch={step.patch} />
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
-            {step.error ? (
-              <OutputBlock label={words.error} text={step.error} tone="error" />
-            ) : (
-              step.output && <OutputBlock label={words.output} text={step.output} />
-            )}
-          </div>
-        ))}
+      {open && (
+        <div className="flex flex-col gap-1.5">
+          {step.patch && <DiffView patch={step.patch} />}
+          {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
+          {step.error ? (
+            <OutputBlock label={words.error} text={step.error} tone="error" />
+          ) : (
+            step.output && <OutputBlock label={words.output} text={step.output} />
+          )}
+        </div>
+      )}
     </div>
   )
 }

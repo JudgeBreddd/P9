@@ -30,9 +30,20 @@ const labels = options => {
 };
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
 // A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
-// (Deleted, Renamed from…) read as hunk lines; rows with no hunk of their own start one.
+// (Deleted, Renamed from…) read as hunk lines; rows with no hunk of their own start one. A hunk's header gets its line
+// counts, so a removed line starting "-- " after it is drawn as a line, not taken for a file's header.
 const patchOf = rows => {
-  const out = rows.map(([k, l]) => k === 'hunk' ? (l.startsWith('@@') ? l : `@@ ${l}`) : k === 'file' ? `@@ ${l}` : (k === 'add' ? '+' : k === 'del' ? '-' : ' ') + l);
+  const out = rows.map(([k, l], i) => {
+    if (k === 'file') return `@@ ${l}`;
+    if (k !== 'hunk') return (k === 'add' ? '+' : k === 'del' ? '-' : ' ') + l;
+    const h = /^@@ -(\d+) \+(\d+) @@$/.exec(l);
+    if (!h) return l.startsWith('@@') ? l : `@@ ${l}`;
+    const end = rows.findIndex(([k], j) => j > i && (k === 'hunk' || k === 'file'));
+    const body = rows.slice(i + 1, end < 0 ? rows.length : end);
+    return `@@ -${h[1]},${body.filter(([k]) => k !== 'add').length} +${h[2]},${body.filter(([k]) => k !== 'del').length} @@`;
+  });
+  // toolDiff keeps the first 200 rows; a diff at that cap says the rest is not shown (its +/- count is of these).
+  if (rows.length >= 200) out.push('@@ Only the first 200 lines are shown');
   return (out[0]?.startsWith('@@') ? out : ['@@', ...out]).join('\n');
 };
 // The agent's plan (its last plan update) as the goal bar's steps, done when finished. ponytail: with no goal the bar

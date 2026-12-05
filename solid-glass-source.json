@@ -51,7 +51,7 @@
     {
       "path": "apps/web/src/components/ui/tool-steps.tsx",
       "source": "deeplethe/solid-glass/tool-steps",
-      "sha256": "65d161ca73c2c6ace8782302db0557ef4c101e39c78513f9de3dd00bb986f7bb"
+      "sha256": "866d299cd23488a8934735ba46dfef8ae6a0225747eb212b8724407e96dfd710"
     },
     {
       "path": "apps/web/src/components/ui/turn-status.tsx",
@@ -96,7 +96,7 @@
     {
       "path": "apps/web/src/components/ui/goal-bar.tsx",
       "source": "p9/composed/goal-bar",
-      "sha256": "63baeee85ac6b950774e58bd3bc48ae73004fefc547219143e3203704fa43691"
+      "sha256": "04da5d378e72554a03e1ca5caddddf2bde1a0398be4c1303a8729d0df05431cb"
     },
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
