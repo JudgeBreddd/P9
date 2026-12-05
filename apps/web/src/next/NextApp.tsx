@@ -1200,7 +1200,7 @@ export default function NextApp() {
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
                           <span className="flex min-w-0 items-center">
-                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
+                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
                           <QuoteBox

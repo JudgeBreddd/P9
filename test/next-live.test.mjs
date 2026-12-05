@@ -1797,6 +1797,13 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   // A long comment cuts the chip's words, never its pencil: a real click on it opens the comment.
   const long = 'a much longer comment that runs past the width of a chip';
   await quote(1, long);
+  const fits = await page.evaluate(() => {
+    const chip = [...document.querySelectorAll('[data-slot="quote-chip"]')].at(-1);
+    const pen = chip.querySelector('[aria-label="Edit the comment"]').getBoundingClientRect();
+    const box = chip.getBoundingClientRect();
+    return pen.width > 0 && pen.left >= box.left && pen.right <= box.right;
+  });
+  assert.ok(fits, 'the whole pencil sits inside its chip');
   await page.getByRole('button', { name: 'Edit the comment' }).last().click({ timeout: 3000 });
   assert.equal(await boxIn.inputValue(), long);
   await boxIn.press('Escape');
