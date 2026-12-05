@@ -9,7 +9,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { quickAction, menuItems, onDefault } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
@@ -309,7 +309,6 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.ok(LIMITS.actionMs < 600000);
 });
 
-// A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
 test('Git actions: push sends the commit the card saw to one checked URL, asks first for the default branch or an unknown one', async (t) => {
   const s = await setup();
   t.after(() => rm(s.top, { recursive: true, force: true }));
@@ -347,47 +346,55 @@ test('Git actions: push sends the commit the card saw to one checked URL, asks f
   assert.notEqual(remoteHead('main'), st.head);
   r = await push(st, { confirm: r.token });
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(remoteHead('main'), st.head);
-  // The destination says which branch is its default, not the local origin/HEAD: made feat there, a push of feat asks.
-  g(bare, 'symbolic-ref', 'HEAD', 'refs/heads/feat'); g(repo, 'switch', '-q', 'feat');
+  // Pushed by the remote's name: git moved origin/main itself, and a pre-push hook saw "origin", as from a terminal.
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), st.head);
+  const hook = path.join(repo, '.git/hooks/pre-push'), saw = path.join(s.top, 'hook-saw');
+  await writeFile(hook, `#!/bin/sh\necho "$1" > '${saw}'\n`); await chmod(hook, 0o755);
+  // A default branch P9 cannot tell (no origin/HEAD) asks too.
+  g(repo, 'switch', '-q', 'feat'); g(repo, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
   await writeFile(path.join(repo, 'f.txt'), 'f4\n'); g(repo, 'commit', '-qam', 'f4');
-  st = await git.status(id); assert.equal(st.defaultBranch, 'main');
-  r = await push(st); assert.equal(r.error, 'confirm-push', JSON.stringify(r)); assert.deepEqual([r.ref, r.isDefault], ['feat', true]);
-  g(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  st = await git.status(id); assert.equal(st.defaultBranch, null);
+  r = await push(st); assert.equal(r.error, 'confirm-push', JSON.stringify(r)); assert.deepEqual([r.ref, r.isDefault], ['feat', false]);
   // A tag the branch reaches stays behind, though push.followTags is on.
   g(repo, 'tag', '-a', '-m', 't', 't1'); g(repo, 'config', 'push.followTags', 'true');
   r = await push(st, { confirm: r.token }); assert.equal(r.status, 200, JSON.stringify(r));
   assert.equal(remoteHead('feat'), st.head); assert.equal(g(bare, 'tag', '-l').trim(), '', 'the push sent a tag');
-  // Another push URL: its default is unknown, so it asks; the token holds that URL. Switched back before the yes, the old
-  // token is refused, though that destination needs no question, and nothing goes anywhere.
-  const other = path.join(s.top, 'other.git'); g(s.top, 'init', '-q', '--bare', other); g(repo, 'remote', 'set-url', '--push', 'origin', other);
+  assert.equal((await readFile(saw, 'utf8')).trim(), 'origin'); await rm(hook);
+  // The token holds the URL: the remote moved to another URL before the yes, the old token is refused, nothing goes anywhere.
+  const other = path.join(s.top, 'other.git'); g(s.top, 'init', '-q', '--bare', other);
   await writeFile(path.join(repo, 'f.txt'), 'f5\n'); g(repo, 'commit', '-qam', 'f5'); st = await git.status(id);
-  r = await push(st); assert.equal(r.error, 'confirm-push'); assert.deepEqual([r.isDefault, r.label, r.ref], [false, other, 'feat']);
-  const asked = r.token; g(repo, 'remote', 'set-url', '--push', 'origin', bare);
-  r = await push(st, { confirm: asked }); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, bare); assert.notEqual(r.token, asked);
-  assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
-  r = await push(st, { confirm: r.token }); assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(remoteHead('feat'), st.head);
-  // A remote that pushes to two URLs: refused, nothing pushed to either.
-  g(repo, 'remote', 'set-url', '--add', '--push', 'origin', other);
-  await writeFile(path.join(repo, 'f.txt'), 'f6\n'); g(repo, 'commit', '-qam', 'f6'); st = await git.status(id);
+  r = await push(st); assert.equal(r.error, 'confirm-push'); const asked = r.token;
+  g(repo, 'remote', 'set-url', 'origin', other);
+  r = await push(st, { confirm: asked }); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, other); assert.notEqual(r.token, asked);
+  assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // Somewhere other than where the branch pulls from (a separate push URL, one a pushInsteadOf rule makes, a pushRemote
+  // or pushDefault naming another remote): refused, nothing pushed to either place.
+  g(repo, 'remote', 'add', 'fork', other);
+  for (const [set, unset] of [[['remote', 'set-url', '--push', 'origin', other], ['config', '--unset-all', 'remote.origin.pushurl']],
+    [['config', `url.${other}.pushInsteadOf`, 'https://github.com/example/'], ['config', '--unset', `url.${other}.pushInsteadOf`]],
+    [['config', 'branch.feat.pushRemote', 'fork'], ['config', '--unset', 'branch.feat.pushRemote']],
+    [['config', 'remote.pushDefault', 'fork'], ['config', '--unset', 'remote.pushDefault']]]) {
+    g(repo, ...set); r = await push(st, { confirm: asked });
+    assert.equal(r.error, 'push-elsewhere', set.join(' ')); assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+    g(repo, ...unset);
+  }
+  assert.match(GIT_WHY['push-elsewhere'], /terminal/);
+  g(repo, 'config', 'branch.feat.pushRemote', 'origin'); r = await push(st); assert.equal(r.error, 'confirm-push', 'a pushRemote naming the same remote is fine');
+  g(repo, 'config', '--unset', 'branch.feat.pushRemote'); g(repo, 'remote', 'remove', 'fork');
+  // A remote with two URLs: refused, nothing pushed to either.
+  g(repo, 'remote', 'set-url', '--add', 'origin', other);
   r = await push(st); assert.equal(r.error, 'many-urls'); assert.notEqual(remoteHead('feat'), st.head);
-  // A push URL apart from the fetch URL, with rules that would rewrite it when handed to git (pushInsteadOf naming it, an
-  // empty prefix, and rules aimed at P9's alias): the lookup and the push both reach the URL read, so it lands there, nothing reaches the
-  // rules' places; origin/feat (which follows the fetch URL) is left as it was.
-  g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'remote', 'set-url', '--push', 'origin', other);
-  for (const [k, v] of [['pushInsteadOf', other], ['pushInsteadOf', ''], ['insteadOf', 'p9-'], ['pushInsteadOf', 'p9-']]) g(repo, 'config', '--add', `url.${bare}.${k}`, v);
-  const tracked0 = g(repo, 'rev-parse', 'refs/remotes/origin/feat').trim();
-  r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, other); r = await push(st, { confirm: r.token }); assert.equal(r.status, 200, JSON.stringify(r));
-  assert.equal(g(other, 'rev-parse', 'refs/heads/feat').trim(), st.head); assert.notEqual(remoteHead('feat'), st.head);
-  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/feat').trim(), tracked0);
-  g(repo, 'config', '--unset-all', `url.${bare}.pushInsteadOf`); g(repo, 'config', '--unset-all', `url.${bare}.insteadOf`, '^p9-$');
-  // A password in the push URL never reaches the card.
-  g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'remote', 'set-url', '--push', 'origin', 'https://u:secret@example.invalid/r.git');
-  r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, 'https://example.invalid/r.git'); assert.doesNotMatch(JSON.stringify(r), /secret/);
-  // Nor a token in its query: not in the confirmation, nor in git's message when the push fails (it names the URL).
-  g(repo, 'remote', 'set-url', '--push', 'origin', "https://example.invalid/r.git?a='b&token=secret2#x");
-  r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, 'https://example.invalid/r.git'); assert.doesNotMatch(JSON.stringify(r), /secret2/);
-  r = await push(st, { confirm: r.token }); assert.equal(r.error, 'step-failed'); assert.match(r.output, /example\.invalid/); assert.doesNotMatch(JSON.stringify(r), /secret2/);
-  g(repo, 'config', '--unset-all', 'remote.origin.pushurl');
+  // No user name, password, query or fragment from the URL reaches the card: not in the confirmation, nor in git's message
+  // when the push fails; an @ in a pathless URL's query or fragment is not taken for user info.
+  for (const [url, label] of [['https://u:secret@example.invalid/r.git', 'https://example.invalid/r.git'],
+    ["https://example.invalid/r.git?a='b&token=secret#x", 'https://example.invalid/r.git'],
+    ['https://example.invalid?t=secret@x', 'https://example.invalid'], ['https://u:secret@example.invalid#f@x', 'https://example.invalid']]) {
+    g(repo, 'config', '--unset-all', 'remote.origin.url'); g(repo, 'config', 'remote.origin.url', url);
+    r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, label); assert.doesNotMatch(JSON.stringify(r), /secret/);
+    r = await push(st, { confirm: r.token }); assert.equal(r.error, 'step-failed'); assert.match(r.output, /example\.invalid/); assert.doesNotMatch(JSON.stringify(r), /secret/);
+  }
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   // An upstream branch deleted on the remote: the card offers Push, and the push makes it again.
   g(bare, 'branch', '-D', 'feat'); g(repo, 'fetch', '-q', '--prune', 'origin');
   st = await git.status(id); assert.equal(st.gone, true); assert.ok(st.ahead > 0); assert.equal(quickAction(st).action, 'push');
@@ -404,6 +411,7 @@ test('Git actions: push sends the commit the card saw to one checked URL, asks f
   st = await git.status(id); assert.equal(st.remote, '--receive-pack=touch pwned'); assert.equal((await push(st)).error, 'bad-remote');
 });
 
+// A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
   const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });

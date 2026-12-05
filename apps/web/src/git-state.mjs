@@ -68,6 +68,7 @@ export const GIT_WHY = {
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
   'many-urls': 'This remote pushes to more than one URL. Push from a terminal, or keep one push URL (git remote set-url --push).',
+  'push-elsewhere': 'This branch pushes somewhere other than where it pulls from (a fork, or a separate push URL). Push it from a terminal.',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
   'bad-confirm': 'The confirmation did not come through. Push again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
