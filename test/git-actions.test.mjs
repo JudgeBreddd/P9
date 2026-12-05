@@ -10,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY } from '../apps/web/src/git-state.mjs';
-import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor } from '../apps/web/src/git-state.mjs';
+import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
@@ -37,8 +37,8 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.' });
-  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
@@ -322,6 +322,132 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.ok(LIMITS.actionMs < 600000);
 });
 
+// gh stands in by a script on PATH: it logs each call and answers from files the test writes.
+test('Git actions: the PR read finds the branch\'s open PR in the repository or its parent, and says why when it cannot', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
+  // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent.
+  // The mv file names a branch the checkout switches to while GitHub answers; repoint, a URL origin is set to meanwhile.
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
+  const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { owner: { login: owner } } }, ...extra });
+  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo');
+  // A fork's default branch can be a PR's source: on main, the parent's open PR from example:main is found.
+  await writeFile(f('up'), JSON.stringify([item(2, 'example', 'main')]));
+  let r = await git.pr(id);
+  assert.equal(r.status, 200); assert.deepEqual([r.gh, r.branch, r.pr?.number], ['ok', 'main', 2], JSON.stringify(r));
+  // Every call names github.com (never gh's default host), and GitHub filters by head owner:branch before its page
+  // limit, so 30 other owners' PRs from a branch of the same name cannot hide this one. GitHub's own name is asked first.
+  let c = await calls(); assert.equal(c.length, 3, c.join('\n'));
+  for (const x of c) assert.match(x, /^api --hostname github\.com /);
+  assert.match(c[0], /^api --hostname github\.com repos\/example\/repo --jq /);
+  assert.match(c[1], /--method GET repos\/example\/repo\/pulls -f state=open -f head=example:main -f per_page=30$/);
+  // A branch whose open PRs with that name are another owner's, another branch's or on another host: none here, so
+  // the parent is asked, and its open PR from this owner and branch is the one.
+  g(repo, 'switch', '-q', '-c', 'feat'); await rm(log);
+  await writeFile(f('own'), JSON.stringify([item(3, 'someone-else', 'feat'), item(4, 'example', 'feat', { html_url: 'https://evil.example/up/repo/pull/4' }), item(5, 'example', 'feat2')]));
+  await writeFile(f('up'), JSON.stringify([item(9, 'Example', 'feat', { html_url: 'https://github.com/UP/repo/pull/9' })]));
+  r = await git.pr(id);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.root, r.remote, r.branch, r.repo, r.gh], [s.root, 'origin', 'feat', 'example/repo', 'ok']);
+  assert.deepEqual([r.pr.number, r.pr.repo, r.pr.url], [9, 'up/repo', 'https://github.com/UP/repo/pull/9']);
+  c = await calls(); assert.equal(c.length, 3, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
+  // The repository's own open PR wins; the parent is not asked.
+  await writeFile(f('own'), JSON.stringify([item(5, 'example', 'feat', { html_url: 'https://github.com/example/repo/pull/5' })])); await rm(log);
+  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 2);
+  // A fork workflow: topic tracks origin/main and pushes to fork/topic. The source is fork/topic; the answer still
+  // names the status it answers (origin, main).
+  g(repo, 'remote', 'add', 'fork', 'https://github.com/me/repo.git'); g(repo, 'switch', '-q', '-c', 'topic', '--track', 'origin/main');
+  g(repo, 'config', 'branch.topic.pushRemote', 'fork'); await rm(log);
+  await writeFile(f('up'), JSON.stringify([item(11, 'me', 'topic')]));
+  r = await git.pr(id); c = await calls();
+  assert.deepEqual([r.remote, r.branch, r.local, r.repo, r.pr?.number], ['origin', 'main', 'topic', 'me/repo', 11], JSON.stringify(r) + '\n' + c.join('\n'));
+  assert.match(c[1], /repos\/me\/repo\/pulls .*head=me:topic /);
+  // The fork's fetch refspec files its branches under another prefix: the name on GitHub is still topic.
+  g(repo, 'config', '--replace-all', 'remote.fork.fetch', '+refs/heads/*:refs/remotes/fork/published/*'); g(repo, 'config', 'push.default', 'current'); await rm(log);
+  r = await git.pr(id); c = await calls(); assert.equal(r.pr?.number, 11, c.join('\n')); assert.match(c[1], /head=me:topic /);
+  g(repo, 'config', '--unset', 'push.default');
+  // push.default simple refuses a push to an upstream of another name (topic tracks origin/main): published, topic is
+  // topic on origin, so that is the one asked; never main's PR.
+  g(repo, 'config', '--unset', 'branch.topic.pushRemote'); await rm(log);
+  r = await git.pr(id); c = await calls(); assert.match(c[1], /repos\/example\/repo\/pulls .*head=example:topic /, c.join('\n'));
+  // push.default upstream pushes to the upstream's branch, main; to another remote than the upstream's it refuses, so
+  // there the name stays topic.
+  g(repo, 'config', 'push.default', 'upstream'); await rm(log);
+  r = await git.pr(id); c = await calls(); assert.match(c[1], /repos\/example\/repo\/pulls .*head=example:main /, c.join('\n'));
+  g(repo, 'config', 'branch.topic.pushRemote', 'fork'); await rm(log);
+  r = await git.pr(id); c = await calls(); assert.match(c[1], /repos\/me\/repo\/pulls .*head=me:topic /, c.join('\n'));
+  g(repo, 'config', '--unset', 'branch.topic.pushRemote'); g(repo, 'config', '--unset', 'push.default');
+  // A renamed repository: the remote's old name still answers, GitHub's name is the one asked and matched.
+  g(repo, 'switch', '-q', 'feat'); g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/old.git');
+  await writeFile(f('canon'), 'example/repo'); await rm(log);
+  r = await git.pr(id); c = await calls();
+  assert.deepEqual([r.repo, r.pr?.number], ['example/repo', 5], c.join('\n')); assert.match(c[0], /repos\/example\/old --jq/); assert.match(c[1], /repos\/example\/repo\/pulls /);
+  await rm(f('canon')); g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // A push URL naming another host: the fetch URL is never the PR's repository then.
+  g(repo, 'config', 'remote.origin.pushurl', 'https://git.example.com/x/y.git'); await rm(log);
+  r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['not-github', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
+  // Two push URLs: git pushes to both, so no one repository answers for the branch; GitHub is not asked.
+  g(repo, 'config', 'remote.origin.pushurl', 'https://github.com/example/repo.git'); g(repo, 'config', '--add', 'remote.origin.pushurl', 'https://github.com/me/repo.git');
+  r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['several', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
+  g(repo, 'config', '--unset-all', 'remote.origin.pushurl');
+  // The checkout switches while GitHub answers: no answer for the old branch comes back, the move is said.
+  await writeFile(f('mv'), 'main');
+  r = await git.pr(id); assert.deepEqual([r.status, r.error, r.now, r.pr], [409, 'branch-moved', 'main', undefined], JSON.stringify(r)); assert.ok((await calls()).length > 0);
+  // The remote is repointed while GitHub answers, the branch untouched: the answer was for the old repository.
+  await writeFile(f('repoint'), 'https://github.com/me/repo.git');
+  r = await git.pr(id); assert.deepEqual([r.status, r.error, r.pr], [409, 'branch-moved', undefined], JSON.stringify(r));
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  // A pushInsteadOf rule sends pushes to another host while fetches stay on GitHub: the branch is not on GitHub.
+  g(repo, 'config', 'url.https://git.example.com/.pushInsteadOf', 'https://github.com/example/'); await rm(log, { force: true });
+  r = await git.pr(id); assert.deepEqual([r.gh, r.repo, r.pr], ['not-github', null, null], JSON.stringify(r)); assert.deepEqual(await calls(), []);
+  g(repo, 'config', '--unset', 'url.https://git.example.com/.pushInsteadOf');
+  g(repo, 'switch', '-q', 'feat');
+  // No open PR anywhere: none, not an error.
+  await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]');
+  r = await git.pr(id); assert.deepEqual([r.gh, r.pr], ['ok', null]);
+  // Signed out, gh not installed, a remote not on GitHub: each says so.
+  await writeFile(f('signed-out'), ''); assert.equal((await git.pr(id)).gh, 'signed-out'); await rm(f('signed-out'));
+  // gh not installed: a PATH holding only git.
+  const onlyGit = path.join(s.bin, 'only-git'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await mkdir(onlyGit); await writeFile(path.join(onlyGit, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`); await chmod(path.join(onlyGit, 'git'), 0o755);
+  process.env.PATH = onlyGit;
+  try { assert.equal((await git.pr(id)).gh, 'missing'); } finally { process.env.PATH = s.bin + path.delimiter + PATH; }
+  g(repo, 'remote', 'set-url', 'origin', 'https://gitlab.example.invalid/a/b.git'); assert.equal((await git.pr(id)).gh, 'not-github');
+  // The budget counts from the request's arrival: a gh that hangs ends the read inside the desktop's wait.
+  g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
+  await writeFile(path.join(s.bin, 'gh'), '#!/bin/sh\nexec sleep 60\n');
+  const was = LIMITS.prMs; LIMITS.prMs = 1500; const t0 = Date.now();
+  try { r = await git.pr(id); } finally { LIMITS.prMs = was; }
+  assert.equal(r.gh, 'error'); assert.ok(Date.now() - t0 < 1500 + 1000, String(Date.now() - t0));
+  assert.ok(LIMITS.prMs < 60000, 'the PR read ends inside the desktop wait');
+});
+
+test('Git actions: View PR shows only the PR read of the status it answers', () => {
+  assert.equal(githubRepo('git@github.com:a/b.git'), 'a/b'); assert.equal(githubRepo('https://u@github.com/a/b'), 'a/b');
+  assert.equal(githubRepo('https://gitlab.com/a/b'), null); assert.equal(githubRepo('git@github.com:-a/b'), null);
+  // GitHub's SSH over port 443, and its HTTPS port named.
+  assert.equal(githubRepo('ssh://git@ssh.github.com:443/a/b.git'), 'a/b'); assert.equal(githubRepo('https://github.com:443/a/b'), 'a/b');
+  assert.equal(githubRepo('ssh://git@ssh.github.com/a/b.git'), null);
+  const st = ST({ root: '/r', upBranch: 'feat' }), read = { root: '/r', remote: 'origin', branch: 'feat', local: 'feat', gh: 'ok', pr: { number: 7, url: 'https://github.com/a/b/pull/7', title: 'T' } };
+  assert.deepEqual(viewPr(st, read), { action: 'view-pr', label: 'View PR #7', disabled: false, why: '', url: read.pr.url, title: 'T' });
+  // Another folder, remote, tracked branch or checked-out branch (topic tracking the same feat): not shown, the card asks again.
+  for (const o of [{ root: '/other' }, { remote: 'fork' }, { upBranch: 'feat2' }, { branch: 'topic' }]) {
+    assert.equal(prFor(ST({ root: '/r', upBranch: 'feat', ...o }), read), null);
+    assert.equal(viewPr(ST({ root: '/r', upBranch: 'feat', ...o }), read).why, 'Looking for a pull request…');
+  }
+  // A branch tracking a local branch: its own name is the one on the remote, not the local upstream's.
+  assert.equal(prFor(ST({ root: '/r', branch: 'feat', upBranch: 'main', upLocal: true }), read), read);
+  assert.match(viewPr(st, { ...read, pr: null }).why, /no open pull request/);
+  assert.match(viewPr(st, { ...read, gh: 'missing', pr: null }).why, /Install the GitHub CLI/);
+  assert.match(viewPr(st, { ...read, gh: 'signed-out', pr: null }).why, /gh auth login/);
+  assert.match(viewPr(st, { ...read, gh: 'several', pr: null }).why, /pushes to several places/);
+  // The default branch can be a PR's source (a fork's main): looked for like any other.
+  assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
+  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr']);
+});
+
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
   const s = await setup();
   t.after(() => rm(s.top, { recursive: true, force: true }));
@@ -597,7 +723,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await mkdir(profile, { recursive: true });
   await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: false, mission: true }, name: '' }));
   await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  // The link opener stands in for the browser: it writes the URL it was given.
+  await writeFile(path.join(bin, 'open'), `#!/bin/sh\necho "$1" > "${bin}/opened"\n`); await chmod(path.join(bin, 'open'), 0o755);
+  const env = { ...process.env, P9_OPEN_URL: path.join(bin, 'open') }; delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
@@ -614,7 +742,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true]]);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true]]);
+  // Each step that is off says why under its own name, not in a tooltip a keyboard never reaches.
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.querySelector('[data-git-why]')?.textContent ?? '')),
+    ['', 'This repository has no remote to push to.', 'This repository has no remote.']);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -691,5 +822,40 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.locator('#toasts', { hasText: 'Pushed to feat on origin' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(execFileSync('git', ['rev-parse', 'refs/heads/feat'], { cwd: bare, encoding: 'utf8' }).trim(), g('rev-parse', 'HEAD').trim());
   await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
+  // View PR: the remote named as a GitHub repository (rewritten to the folder), gh answering with this branch's open PR.
+  // The menu asks when it opens; the item names the PR and opens its page.
+  g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
+  const pr = { number: 12, title: 'Feat', url: 'https://github.com/example/repo/pull/12' };
+  const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { owner: { login: 'example' } } } }];
+  const ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in *"--jq"*) echo 'example/repo ' ;; *"repos/example/repo/pulls "*"head=example:feat "*) cat "${prs}" ;; *) exit 1 ;; esac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await git.locator('[data-git-menu]').click();
+  const view = page.locator('.git-menu [data-git-item="view-pr"]');
+  await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
+  // Every item was off while it asked (up to date, the PR unread): the keyboard stayed in the menu and lands on View PR.
+  assert.equal(await view.evaluate(b => b === document.activeElement), true);
+  await shot(page, app, 'git-menu-view-pr');
+  await view.click();
+  for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);
+  assert.equal((await readFile(path.join(bin, 'opened'), 'utf8')).trim(), pr.url);
+  // GitHub answers with another PR than the one clicked (#12 closed, #13 opened from the branch): nothing opens.
+  await rm(path.join(bin, 'opened'));
+  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  await writeFile(prs, JSON.stringify([{ ...api[0], number: 13, html_url: 'https://github.com/example/repo/pull/13' }])); await view.click();
+  await page.locator('#toasts', { hasText: 'it is now #13. Nothing was opened' }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(existsSync(path.join(bin, 'opened')), false); await writeFile(prs, JSON.stringify(api));
+  // The click is bound to the checkout: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
+  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  const before = await asked(); await writeFile(ghSlow, ''); await view.click();
+  // The switch lands while GitHub answers (the click's first gh call is logged, then sleeps). No refresh of the card:
+  // its status still names the old branch when GitHub answers, so only the daemon's read after the answer can see it.
+  for (let i = 0; i < 100 && await asked() === before; i++) await page.waitForTimeout(50);
+  assert.ok(await asked() > before, 'the click asked GitHub before the switch');
+  g('switch', '-q', '-c', 'other'); await rm(ghSlow); // the click's read is still out
+  let said = '';
+  for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }
+  assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}; errors: ${errors.join(' | ')}; gh: ${(await readFile(path.join(bin, 'gh.log'), 'utf8').catch(() => '')).split('\n').slice(-8).join(' / ')}`);
+  await page.waitForTimeout(500); assert.equal(existsSync(path.join(bin, 'opened')), false);
   assert.deepEqual(errors, []);
 });

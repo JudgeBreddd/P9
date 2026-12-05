@@ -10,7 +10,8 @@ import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000 };
+// prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -44,6 +45,13 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
 function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
 export const urlLabel = (url) => redact(url);
+
+// A GitHub remote URL -> 'owner/name', or null (another host, or not a URL P9 reads).
+export function githubRepo(url) {
+  // ssh.github.com:443 is GitHub's SSH over the HTTPS port, for networks that block port 22.
+  const m = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com(?::443)?\/|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url).trim());
+  return m && !m[1].startsWith('-') ? m[1] + '/' + m[2] : null;
+}
 
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
@@ -409,7 +417,83 @@ export function createGit({ link }) {
     } finally { busy.delete(cwd); }
   }
 
+  // The branch's open PR -> { root, remote, branch, repo, gh, pr }. root/remote/branch say which status it answers, so
+  // the card shows it only while those still hold. The PR's source is where git pushes this branch (its push ref: a
+  // fork workflow tracks upstream/main and pushes to fork/topic), else its upstream, else the same name on the remote.
+  // Open PRs only, asked of github.com by name (never gh's default host), filtered at GitHub by head owner:branch: in
+  // the source repository, then in its parent (a fork's PR lives there). gh: 'ok', 'missing' (not installed),
+  // 'signed-out', 'error', 'not-github', 'several' (the remote has more than one push URL). The GitHub calls share one LIMITS.prMs budget from the request's arrival; the
+  // local git reads before them run on their own status limit (LIMITS.statusMs each), so the whole can take that much longer.
+  async function pr(id) {
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const d = await dest(st), r = await prAt(st, d, Date.now() + LIMITS.prMs);
+    // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
+    // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
+    // the chat's folder) is refused (the card reads its status again and asks anew).
+    const f2 = await folderOf(id), now = f2.cwd ? await read(f2.cwd) : { error: 'moved' };
+    if (f2.cwd !== f.cwd || now.error || JSON.stringify(await dest(now)) !== JSON.stringify(d)) return refuse(409, 'branch-moved', { now: now.branch ?? null });
+    return r;
+  }
+
+  // Where the status's branch pushes: { key, src, branch, urls, repo, gh } (gh set when no one GitHub repository answers).
+  async function dest(st) {
+    // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
+    // local: the branch checked out, so two branches tracking the same upstream never share an answer.
+    const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch };
+    if (!st.remote || !st.branch) return { key, repo: null, gh: 'ok' };
+    // The source: the remote git pushes the branch to, and the branch's name there, by git's own rule: a push refspec's
+    // remote ref; else push.default upstream to the upstream's own remote pushes to the upstream's branch; else (current,
+    // matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream refuses one to
+    // another remote than the upstream's. Never read off a tracking ref, whose prefix the fetch refspec chooses.
+    const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
+    const [pushRemote, remoteRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
+    const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
+    const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking') && src === st.upRemote;
+    const branch = remoteRef?.startsWith('refs/heads/') ? remoteRef.slice(11) : toUp ? st.upBranch : st.branch;
+    // The push URL as git uses it (insteadOf, pushInsteadOf applied). Only when fetch and push resolve to the same place
+    // (one rewrite to a mirror for both) does the URL as written name the GitHub repository; a push sent elsewhere than
+    // the fetch (a pushurl, a pushInsteadOf rule) is that elsewhere. A remote with several push URLs pushes to each: no one
+    // repository answers for the branch, so none is asked.
+    const [u, fu, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', '--all', src]), look(st.root, ['remote', 'get-url', src]), look(st.root, ['config', '--get-all', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
+    const lines = (x) => x.code === 0 ? x.stdout.split('\n').filter(y => y.trim()) : [], urls = lines(u), wrote = lines(pu);
+    const out = { key, src, branch, urls };
+    if (urls.length > 1 || wrote.length > 1) return { ...out, repo: null, gh: 'several' };
+    const asWritten = urls.length && fu.code === 0 && fu.stdout.trim() === urls[0].trim() ? githubRepo(wrote[0] ?? (w.code === 0 ? w.stdout : '')) : null;
+    const repo = (urls.length && githubRepo(urls[0])) || asWritten || null;
+    return repo ? { ...out, repo } : { ...out, repo: null, gh: 'not-github' };
+  }
+
+  async function prAt(st, d, end) {
+    const left = () => Math.max(1, end - Date.now()), { key, branch, repo } = d;
+    if (d.gh) return { status: 200, body: { ...key, repo: null, gh: d.gh, pr: null } };
+    const lc = (x) => String(x ?? '').toLowerCase();
+    const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });
+    const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+    let owner;
+    const open = async (base) => {
+      const r = await api(['--method', 'GET', `repos/${base}/pulls`, '-f', 'state=open', '-f', `head=${owner}:${branch}`, '-f', 'per_page=30']);
+      if (r.code !== 0) return { gh: why(r) };
+      try {
+        const x = JSON.parse(r.stdout).find(x => lc(x.head?.repo?.owner?.login) === lc(owner) && x.head?.ref === branch
+          && lc(x.html_url).startsWith(lc(`https://github.com/${base}/pull/`)));
+        return { gh: 'ok', pr: x ? { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, head: x.head?.sha ?? null, repo: base } : null };
+      } catch { return { gh: 'error' }; }
+    };
+    // GitHub's own name for the repository and its parent: after a rename or an owner's rename the remote's old name
+    // still answers (redirected), but PRs carry the new one.
+    const v = await api([`repos/${repo}`, '--jq', '.full_name + " " + (.parent.full_name // "")']);
+    if (v.code !== 0) return { status: 200, body: { ...key, repo, gh: why(v), pr: null } };
+    const [name, par] = v.stdout.trim().split(' '), canon = githubRepo('https://github.com/' + name), parent = par ? githubRepo('https://github.com/' + par) : null;
+    if (!canon) return { status: 200, body: { ...key, repo, gh: 'error', pr: null } };
+    owner = canon.split('/')[0];
+    let found = await open(canon);
+    if (found.gh === 'ok' && !found.pr && parent) found = await open(parent);
+    return { status: 200, body: { ...key, repo: canon, gh: found.gh, pr: found.pr ?? null } };
+  }
+
   // As server.mjs's reply() takes it: { status, ...body }.
   const flat = ({ status, body }) => ({ status, ...body });
-  return { status: (id) => status(id).then(flat), act: (id, body) => act(id, body).then(flat) };
+  return { status: (id) => status(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(flat) };
 }

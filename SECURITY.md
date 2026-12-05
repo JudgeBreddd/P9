@@ -1934,6 +1934,29 @@ folder.
   upstream branch deleted on the remote can be pushed again. Push runs as `git push` would in a terminal: the
   repository's pre-push hook runs (a failing one stops the push, step `push`, with its output), so a repository the
   person does not trust can run code on Push. It shares Commit's one-action-per-repository rule and 8 minute limit.
+- **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` (desktop only, like the rest) reads
+  the folder's status again. The PR's source is the remote git pushes the branch to, and the branch's name there by
+  git's own rule (a push refspec's remote ref; else push.default upstream to the upstream's own remote, the upstream's
+  branch; else the same name: simple refuses an upstream of another name), never read off a tracking ref. P9 asks GitHub
+  for the repository the source remote's push URL names (as git uses it, else as written; the fetch URL only when the
+  remote has no push URL of its own, as it may be another repository): its own current name (a renamed repository or owner still
+  answers under the old one) and its parent. It then asks `gh api --hostname github.com repos/<name>/pulls` for open
+  PRs with head `<owner>:<branch>` (GitHub filters them before its page limit): in that repository and, when none is
+  there, in its parent, where a fork's PR lives. Every
+  call names github.com, never `gh`'s default host. Only a PR whose head owner and branch are the source's and whose
+  page is `https://github.com/<that repository>/pull/` counts, so another person's branch of the same name, or a page on
+  another host, never shows. The repository name comes from a GitHub URL P9 parses (`owner/name`, never starting with
+  `-`), and every value goes to `gh` as its own argument. The GitHub calls share one 30 second budget that starts
+  once the first local reads are done; the local git reads before and after them run on their own status limit each; the
+  desktop waits at most 60 seconds for the whole answer. `gh` runs with the same allow-listed environment (its login is the
+  person's, from their home folder); not installed, signed out, or another host is said as such and changes nothing; a
+  remote with more than one push URL (git pushes to each) asks GitHub nothing and says so. The source is git's own push URL
+  (insteadOf and pushInsteadOf applied); the URL as written stands in only when fetch and push resolve to the same place.
+  Once GitHub has answered, the chat's folder, its status and the push destination are resolved again: anything changed
+  meanwhile (a switch, a remote repointed, another folder) gets no answer (409 `branch-moved`).
+  The answer names the folder, remote, tracked branch and checked-out branch it answers; the menu shows it only while
+  its status still names the same four and no newer read is out, and View PR asks again on the click and opens that
+  answer's page only when it is the PR clicked and the checkout is still the folder, remote and branch on screen, through the desktop's link opener, which takes `http(s)` URLs only.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
