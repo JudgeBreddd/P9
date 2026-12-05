@@ -275,10 +275,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       const pane = paneOf(await panes(), row); // a failed read throws: the row stays ending and the next try still sees the exit
       if (pane?.exited) db.prepare("UPDATE macro_runs SET why = 'exit', code = ?, tail = ? WHERE id = ? AND state = 'ending' AND why <> 'exit'")
         .run(pane.code, await capture(row).catch(() => UNREAD), id);
-      // proc has no terminal to watch, so a stopped run keeps the end of its output too: its only Output.
-      else if (proc && row.why === 'stop') db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(await capture(row).catch(() => null), id);
     }
-    await kill(row);
+    const out = await kill(row);
+    // proc has no terminal to watch, so a stopped run keeps the end of its output too, read once it has ended: its only Output.
+    if (proc && row.why === 'stop' && typeof out === 'string') db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(cut(out), id);
     return finish(id);
   }
 
@@ -537,7 +537,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       return false;
     },
     // The daemon's stop: proc's runs are its children, so each is stopped (and ends stopped); tmux's runs outlive it.
-    shutdown() { return proc ? this.stopAll() : Promise.resolve('stopped'); },
+    // No run starts after it: a launch already admitted is waited for, then stopped with the others.
+    shutdown() {
+      if (!proc) return Promise.resolve('stopped');
+      lifecycle.hold('daemon-stopping');
+      return lifecycle.stopAll(() => this.stopAll());
+    },
     tick, // tests: one poll now
     recovered: () => recovered,
   };

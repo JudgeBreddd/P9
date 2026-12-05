@@ -10,10 +10,10 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
 import { createProcessRunner } from '../apps/server/macro-process.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
 const W = process.platform === 'win32';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const lifecycle = { begin: () => () => {}, refusal: () => 'stopping' };
 
 async function setup() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-proc-'));
@@ -30,7 +30,7 @@ async function setup() {
   return { dir, project, chat, db, link };
 }
 // tmux: null, as on Windows: only the runner can run a command.
-const make = (s, proc) => createMacros({ db: s.db, home: path.join(s.dir, 'projects'), record: async (id) => id === s.project, link: s.link, lifecycle,
+const make = (s, proc) => createMacros({ db: s.db, home: path.join(s.dir, 'projects'), record: async (id) => id === s.project, link: s.link, lifecycle: createLifecycle(),
   tmux: null, proc, ensureServer: async () => { throw new Error('no unit here'); }, serverState: async () => 'inactive' });
 async function saved(s, macros, command) {
   const result = await macros.save(s.project, randomUUID(), { name: 'Build', kind: 'command', command });
@@ -47,10 +47,14 @@ async function ended(s, macros, id) {
   throw new Error('the run never ended');
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const pidIn = async (file) => { for (let i = 0; i < 100; i++) { const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim()) || 0; if (pid) return pid; await wait(100); } return 0; };
+// Every run a test starts is ended when it ends, whatever failed first.
+const ender = (t, proc) => t.after(async () => { for (const session of await proc.sessions()) await proc.kill(session).catch(() => {}); });
 
 test('macro process: exit 0 ends exited, exit 3 ends failed with its output noted; the list says saved, never refused', async (t) => {
   const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
-  const ok = await saved(s, macros, 'echo all-good'), bad = await saved(s, macros, 'echo broke-here; exit 3'); // the same in sh and PowerShell
+  ender(t, proc);
+  const ok = await saved(s, macros, 'echo "all-good"'), bad = await saved(s, macros, 'echo broke-here; exit 3'); // the same in sh and PowerShell
   const a = await macros.run(s.chat, ok.id, 'click', ok.rev);
   assert.equal(a.status, 201, JSON.stringify(a));
   assert.deepEqual(macros.output(s.chat, ok.id), { status: 409, error: 'output-at-end' }, 'no terminal to open while it runs');
@@ -62,8 +66,12 @@ test('macro process: exit 0 ends exited, exit 3 ends failed with its output note
   const second = await ended(s, macros, b.run.id);
   assert.equal(second.state, 'failed');
   assert.equal(second.code, 3);
+  // A native command's own code, which Windows PowerShell's -Command alone would turn into 1.
+  const native = await saved(s, macros, W ? 'cmd /c exit 4' : 'sh -c "exit 4"');
+  const c = await macros.run(s.chat, native.id, 'click', native.rev);
+  assert.equal((await ended(s, macros, c.run.id)).code, 4);
   const notes = s.db.prepare("SELECT data FROM said WHERE type = 'note'").all().map((r) => r.data);
-  assert.equal(notes.length, 1);
+  assert.equal(notes.length, 2);
   assert.match(notes[0], /broke-here/);
   const list = macros.runs(s.chat);
   assert.equal(list.refused, undefined, 'command macros are not refused without tmux');
@@ -73,15 +81,16 @@ test('macro process: exit 0 ends exited, exit 3 ends failed with its output note
 
 test('macro process: Stop ends the run and what it started, keeping its output; the daemon stop ends runs; a restart finds a run lost', async (t) => {
   const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
+  ender(t, proc);
   const kid = path.join(s.dir, 'kid');
+  t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
   // The run starts a second process of its own and records its id, then waits.
   const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
-    : `sh -c 'echo $$ > "${kid}"; exec sleep 300' & echo started-up; wait`;
+    : `trap 'echo stopping-now; exit 0' TERM; sh -c 'echo $$ > "${kid}"; exec sleep 300' & echo started-up; wait`;
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
   assert.equal(r.status, 201, JSON.stringify(r));
-  let pid = 0;
-  for (let i = 0; i < 100 && !pid; i++) { pid = Number((await readFile(kid, 'utf8').catch(() => '')).trim()) || 0; if (!pid) await wait(100); }
+  const pid = await pidIn(kid);
   assert.ok(pid && alive(pid), 'the started process runs');
   await wait(300); // its echo reaches the kept output
   await macros.tick();
@@ -90,6 +99,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   assert.equal(stopped.status, 200, JSON.stringify(stopped));
   assert.equal(stopped.run.state, 'stopped');
   assert.match(stopped.run.tail ?? '', /started-up/, 'a stopped run keeps its output: there was no terminal to watch');
+  if (!W) assert.match(stopped.run.tail, /stopping-now/, 'what it wrote while stopping is kept too');
   for (let i = 0; i < 50 && alive(pid); i++) await wait(100);
   assert.equal(alive(pid), false, 'Stop ends the process the run started too');
 
@@ -99,11 +109,51 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   assert.equal(await macros.shutdown(), 'stopped');
   assert.equal(row(s, before.run.id).state, 'stopped');
 
+  assert.equal((await macros.run(s.chat, one.id, 'click', one.rev)).error, 'daemon-stopping', 'nothing starts once the daemon stops');
+
   // A restart: a run the old daemon started is not this one's, so it ends lost.
-  const again = await saved(s, macros, W ? 'Start-Sleep 300' : 'sleep 300');
-  const live = await macros.run(s.chat, again.id, 'click', again.rev);
-  t.after(() => proc.kill('p9m-' + live.run.id).catch(() => {}));
+  const runner = createProcessRunner(), before2 = make(s, runner);
+  ender(t, runner);
+  const live = await before2.run(s.chat, one.id, 'click', one.rev);
+  assert.equal(live.status, 201, JSON.stringify(live));
   const after = make(s, createProcessRunner());
   await after.recovered();
   assert.equal(row(s, live.run.id).state, 'lost');
+});
+
+test('macro process: a run ends when its shell ends, and so does what it left running', async (t) => {
+  const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
+  ender(t, proc);
+  const kid = path.join(s.dir, 'left');
+  t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
+  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
+    : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & echo left-behind`;
+  const m = await saved(s, macros, command);
+  const r = await macros.run(s.chat, m.id, 'click', m.rev);
+  assert.equal(r.status, 201, JSON.stringify(r));
+  const pid = await pidIn(kid);
+  assert.ok(pid, 'the left process started');
+  const end = await ended(s, macros, r.run.id);
+  assert.equal(end.state, 'exited');
+  assert.match(end.tail, /left-behind/);
+  for (let i = 0; i < 50 && alive(pid); i++) await wait(100);
+  assert.equal(alive(pid), false, 'nothing it started outlives the run, so no Stop is needed for it');
+});
+
+test('macro process: the daemon stop waits for a launch already admitted, then stops it', async (t) => {
+  const s = await setup(), proc = createProcessRunner();
+  ender(t, proc);
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const macros = make(s, { ...proc, launch: async (spec) => { await gate; return proc.launch(spec); } }); // a launch paused before its process starts
+  const m = await saved(s, macros, W ? 'Start-Sleep 300' : 'sleep 300');
+  const running = macros.run(s.chat, m.id, 'click', m.rev);
+  await wait(50);
+  const stopping = macros.shutdown();
+  open();
+  const r = await running;
+  assert.equal(r.status, 201, JSON.stringify(r));
+  assert.equal(await stopping, 'stopped');
+  assert.equal(row(s, r.run.id).state, 'stopped');
+  assert.deepEqual(await proc.sessions(), [], 'no run is left once the daemon stop answers');
 });
