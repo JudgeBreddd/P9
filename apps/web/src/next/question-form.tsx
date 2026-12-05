@@ -59,6 +59,10 @@ function refusals(fields: QuestionField[], vals: Record<string, string>, touched
     return ok ? null : rule(f) || "This answer is not accepted."
   })
 }
+// The daemon refuses a whole answer over this many characters as JSON (chat.mjs validAnswer), whatever each field says.
+const MAX_ANSWER = 16384
+const tooLong = (fields: QuestionField[], vals: Record<string, string>, touched: Set<string>) =>
+  JSON.stringify({ action: "accept", content: answerContent(fields, vals, touched) }).length > MAX_ANSWER
 function QuestionForm({
   fields,
   unsupported,
@@ -97,6 +101,7 @@ function QuestionForm({
     })
   }
   const errors = checked ? refusals(fields, vals, touched) : []
+  const long = checked && tooLong(fields, vals, touched)
   return (
     <form
       data-slot="question-form"
@@ -105,7 +110,7 @@ function QuestionForm({
         e.preventDefault()
         if (sending) return
         setChecked(true)
-        if (refusals(fields, vals, touched).some(Boolean)) return
+        if (refusals(fields, vals, touched).some(Boolean) || tooLong(fields, vals, touched)) return
         onAnswer(vals, touched)
       }}
     >
@@ -166,6 +171,9 @@ function QuestionForm({
           {errors[i] && <p className="text-[11.5px] text-destructive">{errors[i]}</p>}
         </div>
       ))}
+      {long && (
+        <p className="text-[11.5px] text-destructive">This answer is too long to send. Shorten the longest field and try again.</p>
+      )}
       <p className="text-[11.5px] text-muted-foreground">To answer in a message instead, decline first, then send it.</p>
       <div className="flex gap-1.5">
         {!unsupported && (

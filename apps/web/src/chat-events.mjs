@@ -99,14 +99,16 @@ const BACK = ['removed', 'cancelled', 'stopped'];
 // A question form's reply, for both screens. vals: the form's fields by name (f<i>; a multi's boxes f<i>~<j>, there when
 // ticked); touched: the names of the fields the user changed. An untouched optional field is left out: no answer is not
 // '', [] or the first choice. A text or multi field the user touched sends its '' or [] as given; a choice's '' is the
-// "No answer" option, never a value (formSpec refuses '' choices).
+// "No answer" option, never a value (formSpec refuses '' choices). A number box is read trimmed: spaces alone are blank,
+// never Number('  '), which is 0.
 export function answerContent(fields, vals, touched) {
   const content = [];
   fields.forEach((f, i) => {
-    const v = f.kind === 'multi' ? f.options.filter((o, j) => vals[`f${i}~${j}`] !== undefined).map(o => o[0]) : vals['f' + i] ?? '';
+    const num = f.type === 'number' || f.type === 'integer', raw = vals['f' + i] ?? '';
+    const v = f.kind === 'multi' ? f.options.filter((o, j) => vals[`f${i}~${j}`] !== undefined).map(o => o[0]) : num ? raw.trim() : raw;
     const empty = v === '' || (Array.isArray(v) && !v.length);
-    if (!f.required && empty && (f.kind === 'radio' || f.type === 'number' || f.type === 'integer' || !touched?.has('f' + i))) return;
-    content.push([f.key, v === '' ? v : f.type === 'number' || f.type === 'integer' ? Number(v) : f.type === 'boolean' ? v === 'true' : v]);
+    if (!f.required && empty && (f.kind === 'radio' || num || !touched?.has('f' + i))) return;
+    content.push([f.key, v === '' ? v : num ? Number(v) : f.type === 'boolean' ? v === 'true' : v]);
   });
   return Object.fromEntries(content);
 }

@@ -701,6 +701,29 @@ test('live store: an answer retried after a failure clears the failure', async (
   assert.equal(n, 2);
 });
 
+// A retried answer that goes through clears its own failure's words only while they are still shown: a macro refused since keeps its own.
+test('live store: a retried answer going through leaves a macro refusal made since', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
+  let n = 0;
+  const b = bridge({ history: [...HISTORY, ask], act: (a, body) => a === 'answer' ? (n++ ? { status: 200, body: {} } : { status: 409, body: { error: 'not-waiting' } })
+    : a === 'macros' ? body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t' }] } }
+    : a === 'runMacro' ? { status: 409, body: { error: 'odd-refusal' } } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const err = () => store.getState().chats.find(c => c.id === A).sendError;
+  const card = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true);
+  await until(store, () => err() === 'Could not send your answer (not-waiting).');
+  await until(store, s => s.macros.length === 1);
+  assert.ok(store.toggleMacro('m1'));
+  await until(store, () => err() && err() !== 'Could not send your answer (not-waiting).');
+  const macro = err();
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true);
+  await waitFor(() => n === 2, 'the retried answer');
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(err(), macro, 'the macro\'s refusal stays');
+});
+
 // Review #707 (cut) r2: a success clears only its own request's failure, never another card's.
 test('live store: one card\'s answer going through leaves another card\'s failure shown', async (t) => {
   const opt = [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }];
@@ -840,7 +863,8 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;
-  // an answer that failed while another chat was open is still there to send again; a one-character field takes one emoji.
+  // an answer that failed while another chat was open is still there to send again; a one-character field takes one emoji;
+  // an answer over the daemon's whole-answer limit is refused on the card.
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -887,6 +911,12 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await card.getByRole('button', { name: 'Submit answer' }).click();
   await card.getByText('A whole number, 2 to 4.').nth(1).waitFor();
   assert.equal(await page.evaluate(() => window.answers.length), 0, 'a number out of range is not sent');
+  await card.getByRole('textbox', { name: 'How many' }).fill('3');
+  await card.getByRole('textbox', { name: 'Note' }).fill('x'.repeat(16400));
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await card.getByText('This answer is too long to send.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => window.answers.length), 0, 'an answer over the daemon\'s whole-answer limit is not sent');
+  await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
   await card.getByRole('textbox', { name: 'How many' }).fill('3');
   await card.getByRole('textbox', { name: 'Mark' }).fill('😀');
   await card.getByRole('button', { name: 'Submit answer' }).click();

@@ -90,4 +90,7 @@ test('chat-events: a question form\'s reply leaves out untouched optional fields
   assert.deepEqual(answerContent(fields, { f0: 'prod', f1: '', f2: '' }, new Set(['f0', 'f1', 'f2'])), { env: 'prod', note: '', tags: [] }, 'a touched text or multi sends its empty value');
   assert.deepEqual(answerContent(fields, { f0: 'prod', 'f2~1': 'b', f3: '5', f4: 'true' }, new Set()), { env: 'prod', tags: ['b'], n: 5, ok: true }, 'ticked boxes by value, a number as a number, a boolean as true');
   assert.deepEqual(answerContent(fields, {}, new Set()), { env: '' }, 'a required choice left unpicked is sent empty for the daemon to refuse');
+  assert.deepEqual(answerContent(fields, { f0: 'dev', f3: '  ' }, new Set(['f0', 'f3'])), { env: 'dev' }, 'a number box of spaces is blank, never 0');
+  assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' 7 ' }, new Set(['f0'])), { n: 7 }, 'a number is read trimmed');
+  assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' ' }, new Set(['f0'])), { n: '' }, 'a required number of spaces is sent blank for the daemon to refuse');
 });

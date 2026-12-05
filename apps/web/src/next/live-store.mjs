@@ -199,10 +199,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (answered.has(key)) return false;
     answered.add(key); emit();
     call('answer', { id: chatId, request: e.request, answer }).then(r => {
-      // A retry that went through clears the failed try's words: only that request's (a send's refusal or another card's stays).
-      if (r?.status < 400) { if (failedAnswer.get(chatId) === key && refused.has(chatId)) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }
-      answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`);
-      failedAnswer.set(chatId, key); emit();
+      // A retry that went through clears the failed try's words: only that request's, and only while they are still the
+      // ones shown (a send's or a macro's refusal since, or another card's, stays).
+      const [k, words] = failedAnswer.get(chatId) ?? [];
+      if (r?.status < 400) { if (k === key && refused.get(chatId) === words) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }
+      const text = chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`;
+      answered.delete(key); refused.set(chatId, text); failedAnswer.set(chatId, [key, text]); emit();
     });
     return true;
   };
