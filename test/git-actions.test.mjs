@@ -820,7 +820,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   const pr = { number: 12, title: 'Feat', url: 'https://github.com/example/repo/pull/12' };
   const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { owner: { login: 'example' } } } }];
   const ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in *"--jq"*) echo 'example/repo ' ;; *"repos/example/repo/pulls "*"head=example:feat "*) cat "${prs}" ;; *) exit 1 ;; esac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in *"--jq"*) echo 'example/repo ' ;; *"repos/example/repo/pulls "*"head=example:feat "*) cat "${prs}" ;; *) exit 1 ;; esac\n`); await chmod(path.join(bin, 'gh'), 0o755);
   await git.locator('[data-git-menu]').click();
   const view = page.locator('.git-menu [data-git-item="view-pr"]');
   await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
@@ -838,13 +838,15 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(existsSync(path.join(bin, 'opened')), false); await writeFile(prs, JSON.stringify(api));
   // The click is bound to the checkout: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
   await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
-  await writeFile(ghSlow, ''); await view.click();
-  // No refresh of the card: its status still names the old branch when GitHub answers, so only the daemon's read
-  // after the answer can see the switch.
+  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  const before = await asked(); await writeFile(ghSlow, ''); await view.click();
+  // The switch lands while GitHub answers (the click's first gh call is logged, then sleeps). No refresh of the card:
+  // its status still names the old branch when GitHub answers, so only the daemon's read after the answer can see it.
+  for (let i = 0; i < 100 && await asked() === before; i++) await page.waitForTimeout(50);
   g('switch', '-q', '-c', 'other'); await rm(ghSlow); // the click's read is still out
   let said = '';
   for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }
-  assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}`);
+  assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}; errors: ${errors.join(' | ')}; gh: ${(await readFile(path.join(bin, 'gh.log'), 'utf8').catch(() => '')).split('\n').slice(-8).join(' / ')}`);
   await page.waitForTimeout(500); assert.equal(existsSync(path.join(bin, 'opened')), false);
   assert.deepEqual(errors, []);
 });
