@@ -367,7 +367,9 @@ export function createGit({ link }) {
       // folder of its own, for this push only) refuses any URL but the confirmed one, then runs the repository's
       // pre-push hook as git would; its reference-transaction hook is passed through the same way. On the command line,
       // so no config git reads later can undo them: the pre-push event stays on (hook.pre-push.enabled) and an HTTP
-      // redirect is refused, not followed to a server the hook never saw (http.followRedirects).
+      // redirect is refused, not followed to a server the hook never saw (http.followRedirects, and again for the
+      // confirmed URL itself: a URL setting beats a general one, and the exact URL ties any repository key, which the
+      // command line, read last, wins).
       const hp = await run('git', ['rev-parse', '--git-path', 'hooks'], { cwd });
       if (hp.code !== 0) return refuse(409, 'status-failed');
       const was = path.resolve(cwd, hp.stdout.replace(/\n$/, '')), q = (v) => `'${v.replaceAll("'", "'\\''")}'`;
@@ -379,7 +381,7 @@ export function createGit({ link }) {
         // Git skips a hook it cannot run (a temp folder mounted noexec): then no push, not an unchecked one.
         if (!(await access(path.join(hooks, 'pre-push'), constants.X_OK).then(() => true, () => false))) return refuse(409, 'hook-unavailable');
         const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
-        const p = await run('git', ['-c', 'core.hooksPath=' + hooks, '-c', 'hook.pre-push.enabled=true', '-c', 'http.followRedirects=false', 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
+        const p = await run('git', ['-c', 'core.hooksPath=' + hooks, '-c', 'hook.pre-push.enabled=true', '-c', 'http.followRedirects=false', '-c', `http.${url}.followRedirects=false`, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
         if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
       } finally { await rm(hooks, { recursive: true, force: true }).catch(() => {}); } // a leftover folder never hides the push's result
       // A first push makes the branch the upstream.

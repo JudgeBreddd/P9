@@ -392,8 +392,13 @@ test('Git actions: push asks every time and sends the commit the card saw only t
   let hits = 0; const to = createServer((q, a) => { hits++; a.writeHead(404); a.end(); }), from = createServer((q, a) => { a.writeHead(302, { location: `http://127.0.0.1:${to.address().port}${q.url}` }); a.end(); });
   await Promise.all([to, from].map(v => new Promise(ok => v.listen(0, '127.0.0.1', ok))));
   try {
-    g(repo, 'remote', 'set-url', 'origin', `http://127.0.0.1:${from.address().port}/r.git`);
+    const u = `http://127.0.0.1:${from.address().port}/r.git`; g(repo, 'remote', 'set-url', 'origin', u);
     r = await yes(st); assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect');
+    // A repository setting for that very URL (more specific than a general one) does not turn redirects back on.
+    for (const k of [`http.${u}.followRedirects`, `http.http://127.0.0.1:${from.address().port}/.followRedirects`]) {
+      g(repo, 'config', k, 'true'); r = await yes(st); g(repo, 'config', '--unset', k);
+      assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect: ' + k);
+    }
   } finally { await Promise.all([to, from].map(v => new Promise(ok => v.close(ok)))); }
   g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
   // Somewhere other than where the branch pulls from (a separate push URL, one a pushInsteadOf rule makes, a pushRemote

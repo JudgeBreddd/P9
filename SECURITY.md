@@ -1911,11 +1911,13 @@ folder.
   (`-c core.hooksPath=<it>`, removed after) that refuses unless the URL git is about to send to (the hook's second
   argument) is the confirmed one, then runs the repository's own pre-push hook as git would; the repository's
   reference-transaction hook is passed through the same way. The push also carries `-c hook.pre-push.enabled=true` and
-  `-c http.followRedirects=false` on the command line, which no config file read later overrides: a repository setting
+  `-c http.followRedirects=false` (again as `http.<confirmed URL>.followRedirects`, which ties any repository key
+  for that URL and so wins, being read last) on the command line, which no config file read later overrides: a repository setting
   cannot turn the pre-push event off, and an HTTP redirect is refused rather than followed to a server the confirmation
   and the hook never saw. A config edit between P9's check and the push therefore sends nothing to a URL but the
-  confirmed one (a push URL added in that moment can still receive it after the confirmed one, and git's message says
-  which failed), and a hook git could not run (a temporary folder mounted noexec) refuses before git runs (409
+  confirmed one (when a second push URL is added in that moment, git may push to the confirmed URL first and then be
+  stopped at the second: the confirmed URL has the commit, the card reports the push as failed, and git's message names
+  both), and a hook git could not run (a temporary folder mounted noexec) refuses before git runs (409
   `hook-unavailable`). No force: a remote that has moved refuses it, and git's message is shown. Every push asks first:
   409 `confirm-push` with the remote, the branch, the URL with any user name, password, query or fragment left out,
   whether the branch is the default as this clone last saw the remote's HEAD (`refs/remotes/<remote>/HEAD`; yes, no or
