@@ -111,6 +111,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   const usage = async () => ({ status: 200, body: { limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: left(150) }, sevenDay: { usedPercent: 10, resetsAt: left(5 * 1440) } } } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
+  store.watchUsage(); // the card's usage section on screen
   let s = await until(store, s => s.macros.length === 3 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
   assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
     { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, no key shown (not wired), the last run\'s end and a changed command');
@@ -146,17 +147,51 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.ok(store.toggleMacro('m1'));
   s = await until(store, s => /did not start/.test(s.chats.find(c => c.id === A).sendError));
   assert.match(s.chats.find(c => c.id === A).sendError, /^Run tests did not start: Command macros need P9's terminal service/);
-  const runs = () => b.calls.filter(([a, x]) => a === 'runMacro' && x.macro === 'm3').length;
-  assert.ok(store.toggleMacro('m3'));
-  s = await until(store, s => /It runs: make ship/.test(s.chats.find(c => c.id === A).sendError));
-  assert.equal(runs(), 0, 'a command changed outside P9 shows what it runs first, and does not run');
-  assert.ok(store.toggleMacro('m3'));
-  await waitFor(() => runs() === 1, 'the second click runs it');
-  assert.equal(b.calls.find(([a, x]) => a === 'runMacro' && x.macro === 'm3')[1].rev, 4);
   const reads = a => b.calls.filter(([x]) => x === a).length, git = reads('gitStatus'), lists = reads('macros');
   win.dispatchEvent(new Event('focus'));
   await waitFor(() => reads('gitStatus') > git && reads('macros') > lists, 'the window\'s focus reads git and the macros again');
   assert.equal(store.toggleMacro('m-tests'), false, 'a macro not in the project does nothing');
+});
+
+test('live store: a changed command runs only after its confirmation, a turn\'s end anywhere reads git and macros again, usage is read only while the card shows it', async (t) => {
+  const asked = [], had = globalThis.confirm; let answer = false;
+  globalThis.confirm = msg => { asked.push(msg); return answer; };
+  t.after(() => { globalThis.confirm = had; });
+  const b = bridge({ act: action => ({
+    macros: { status: 200, body: { macros: [{ id: 'm3', rev: 4, name: 'Deploy', kind: 'command', command: 'make ship', trusted: false }] } },
+    macroRuns: { status: 200, body: { runs: [] } },
+    chatFolder: { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } },
+    gitStatus: { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } },
+    runMacro: { status: 201, body: { run: { id: 'r9', macro: 'm3', state: 'running', started: Date.now() } } },
+  })[action] || null });
+  let reads = 0;
+  const usage = async () => { reads++; return { status: 200, body: { limits: {} } }; };
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.macros.length === 1 && s.workspace.branch === 'main');
+  const runs = () => b.calls.filter(([a]) => a === 'runMacro').length;
+  store.toggleMacro('m3'); store.toggleMacro('m3');
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(runs(), 0, 'two quick clicks, both declined at the confirmation: nothing runs');
+  assert.equal(asked.length, 2);
+  assert.match(asked[0], /Deploy was changed outside P9[\s\S]*make ship/, 'the confirmation shows what it runs');
+  answer = true;
+  assert.ok(store.toggleMacro('m3'));
+  await waitFor(() => runs() === 1, 'confirmed, it runs');
+  assert.equal(b.calls.find(([a]) => a === 'runMacro')[1].rev, 4);
+  assert.equal(reads, 0, 'no usage read while no card shows it');
+  const unwatch = store.watchUsage();
+  await waitFor(() => reads === 1, 'showing the usage reads it');
+  unwatch();
+  const gitA = () => b.calls.filter(([a, x]) => a === 'gitStatus' && x.id === A).length, lists = () => b.calls.filter(([a]) => a === 'macros').length;
+  const [g0, l0] = [gitA(), lists()];
+  assert.ok(store.selectChat(B));
+  await until(store, s => s.activeChatId === B && s.workspace.branch === 'main');
+  b.push(ev(30, A, 'turn-end', { stopReason: 'end_turn' }));
+  await new Promise(r => setTimeout(r, 50));
+  assert.ok(store.selectChat(A));
+  await waitFor(() => gitA() > g0 && lists() > l0, 'a turn that ended while another chat was open: git and the macros are read again');
+  assert.equal(reads, 1, 'a turn\'s end reads no usage while no card shows it');
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {

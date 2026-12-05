@@ -109,7 +109,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
-  const macroBusy = new Set(), checked = new Map(); // checked: chat:macro -> the rev of a changed command the user was shown // chat:macro with a run, stop or send still out (toggleMacro)
+  const macroBusy = new Set(); // chat:macro with a run, stop or send still out (toggleMacro)
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
   const onFocus = () => card.refresh();
   globalThis.addEventListener?.('focus', onFocus);
@@ -268,6 +268,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
+    if (ev.type === 'turn-end') card.turnEnded(s);
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
@@ -505,14 +506,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A macro row's button on the open chat (macro-card.mjs's runMacro and stopMacro): a running one stops (the run the card
     // shows), a prompt macro is sent as a message, a command macro starts a run. A refusal says why under the box. One
     // request per macro at a time (the old card disabled its button), so a double click never starts or stops twice.
+    // The card shows the plan windows (NextApp, while its usage section is on screen); the returned function stops it.
+    watchUsage() { return card.watch(); },
     toggleMacro(macroId) {
       const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId; if (!m || macroBusy.has(key)) return false;
       const run = card.run(s, macroId);
-      // A command changed outside P9 runs only on a second click, after its words are shown under the box.
-      if (!run && m.kind === 'command' && m.trusted === false && checked.get(key) !== m.rev) {
-        checked.set(key, m.rev); refused.set(s.id, `${m.name} was changed outside P9. It runs: ${m.command}. Click it again to run it.`); emit(); return true;
-      }
-      checked.delete(key); macroBusy.add(key); const done = () => macroBusy.delete(key);
+      // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
+      // cannot pass it; no confirm, no run).
+      if (!run && m.kind === 'command' && m.trusted === false && !globalThis.confirm?.(`${m.name} was changed outside P9. It runs:\n\n${m.command}\n\nRun it?`)) return true;
+      macroBusy.add(key); const done = () => macroBusy.delete(key);
       const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error]; refused.set(s.id, what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`)); emit(); };
       const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
       const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };

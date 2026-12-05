@@ -157,6 +157,7 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    watchUsage() { return () => {}; },
     toggleMacro(macroId) {
       const macro = state.macros.find((m) => m.id === macroId);
       if (!macro) return false;

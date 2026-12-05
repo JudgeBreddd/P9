@@ -21,8 +21,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // stale: chat ids whose git, and project ids whose macros, are read again at the next draw (the turn's end, the window's
   // focus). One that goes stale while its read is out stays stale, so a read follows it.
   const gitStale = new Set(), listStale = new Set();
-  let plan = null, planAt = 0, planReading = false;
-  const wait = (fn, ms) => { const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+  let plan = null, planAt = 0, planReading = false, planTimer = null, watching = 0, off = false;
+  // Nothing is scheduled after stop, even by a read that ends after it.
+  const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
   // in its own map (lists, runsRead, folderAsked, git), so the draw does not ask again.
   const once = (key, go) => {
@@ -55,18 +56,21 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     gitStale.delete(id);
     const r = await call('gitStatus', { id });
     if (!r?.status || r.status === 503) return false;
-    git.set(id, { st: r.status === 200 && Array.isArray(r.body?.files) ? r.body : null, working: !!chat(id)?.working });
+    git.set(id, { st: r.status === 200 && Array.isArray(r.body?.files) ? r.body : null });
     return true;
   });
+  // The plan windows are read only while the card shows them (watch): when it opens, each minute, and at a turn's end or
+  // the window's focus. A hidden window skips the minute; its focus reads again.
   const readPlan = async () => {
-    if (planReading || !usage) return;
+    if (planReading || !usage || !watching || off) return;
     planReading = true; planAt = Date.now();
     const r = await usage().catch(() => null);
     planReading = false;
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule).
     if (r?.status === 200) plan = r.body?.limits ?? null;
-    // Draw again when the minute is up, so the bars move with no chat event (the draw reads them again).
-    wait(emit, USAGE_EVERY);
+    // One minute timer: a read for any other reason (watch, a turn's end, focus) replaces it.
+    if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); }
+    planTimer = wait(() => { planTimer = null; if (!globalThis.document?.hidden) readPlan(); }, USAGE_EVERY);
     emit();
   };
 
@@ -91,14 +95,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The card's rows for the open chat, starting any read it still needs.
     view(s) {
       if (!s?.loaded) return null;
-      if (Date.now() - planAt > USAGE_EVERY) readPlan();
       if (s.project && (!lists.has(s.project) || listStale.has(s.project))) readList(s.project);
       if (!runsRead.has(s.id)) readRuns(s.id);
       if (!s.folderAsked) readFolder(s.id); // again when its project changes (applyEvent clears it)
       const g = git.get(s.id);
-      // The turn ended: the agent may have changed files, or added a macro.
-      if (g?.working && !s.working) { gitStale.add(s.id); if (s.project) listStale.add(s.project); }
-      if (g) g.working = !!s.working;
       if (!g || gitStale.has(s.id)) readGit(s.id);
       const st = g?.st, now = Date.now();
       const sync = st?.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
@@ -122,9 +122,13 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The shown list stays until the new one lands, so the rows never blank.
     macroList(s) { if (s.project) readList(s.project); },
     usage() { planAt = 0; readPlan(); },
+    // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro.
+    turnEnded(s) { gitStale.add(s.id); if (s.project) listStale.add(s.project); },
+    // The card shows the plan windows: read them now if older than a minute, then each minute, until unwatched.
+    watch() { watching++; if (Date.now() - planAt >= USAGE_EVERY) readPlan(); let on = true; return () => { if (on) { on = false; watching--; } }; },
     // The window came back: the branch, the files and the macros may have changed outside P9.
-    refresh() { for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; emit(); },
-    stop() { for (const t of timers) clearTimeout(t); timers.clear(); },
+    refresh() { for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit(); },
+    stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
   };

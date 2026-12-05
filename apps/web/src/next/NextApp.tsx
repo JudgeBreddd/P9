@@ -323,6 +323,9 @@ export default function NextApp() {
     setCardHidden((h) => (on ? h.filter((x) => x !== id) : [...h, id]))
   React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
   const [showWorkspace, setShowWorkspace] = React.useState(true)
+  // The plan windows are read only while the card shows them (the live store's watchUsage).
+  const usageShown = showWorkspace && !cardHidden.includes("usage")
+  React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
