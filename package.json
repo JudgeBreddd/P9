@@ -108,7 +108,7 @@
     "@lezer/json": "1.0.3",
     "@lezer/markdown": "1.8.3",
     "@lezer/python": "1.1.20",
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
