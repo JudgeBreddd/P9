@@ -1652,14 +1652,14 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ LIST, HISTORY }) => {
     const into = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.dataset.reply); return into.call(this, o); };
+    Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.textContent); return into.call(this, o); };
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'prompt') return { status: 202, body: {} };
+      if (action === 'prompt') return body.text.includes('refuse') ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -1703,16 +1703,54 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await boxIn.press('Enter');
   await gone();
   await page.waitForFunction(() => document.querySelector('[data-slot="quote-chip"]')?.innerText.includes('why now?'));
+  // Show earlier renumbers the replies: the jump still finds the quoted one by its text.
+  await page.evaluate(() => { const [a, b] = document.querySelectorAll('[data-reply]'), x = a.dataset.reply; a.dataset.reply = b.dataset.reply; b.dataset.reply = x; });
   await page.getByTitle('Show the quoted reply').first().click();
-  assert.equal((await page.evaluate(() => window.__jumps || [])).length, 1, 'the chip scrolls to its reply');
+  assert.deepEqual(await page.evaluate(() => window.__jumps || []), ['Reading it now.'], 'the chip scrolls to its reply');
   await page.getByRole('button', { name: 'Remove quote' }).nth(1).click();
   assert.deepEqual(await chips(), ['“Reading it now.” · why now?']);
-  // Sent as '> ' lines, then the comment, then what was typed; the chips clear.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
-  await box.fill('go on');
+  const prompts = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text));
+  // Clicking away keeps what was typed, for a new quote and for an edit.
+  await page.getByRole('button', { name: 'Quote this reply' }).nth(1).click();
+  await boxIn.fill('kept');
+  await box.click();
+  await gone();
+  assert.deepEqual(await chips(), ['“Reading it now.” · why now?', '“Live commit is 4b33af2a.” · kept']);
+  await page.getByRole('button', { name: 'Edit the comment' }).nth(1).click();
+  await boxIn.fill('kept again');
+  await box.click();
+  await gone();
+  assert.equal((await chips())[1], '“Live commit is 4b33af2a.” · kept again');
+  await page.getByRole('button', { name: 'Remove quote' }).nth(1).click();
+  // Save checks the one-message limit as Add does: the box stays open and the chip keeps its comment.
+  await box.fill('x'.repeat(99960));
+  await page.getByRole('button', { name: 'Edit the comment' }).first().click();
+  await boxIn.fill('y'.repeat(100));
+  await boxIn.press('Enter');
+  await page.getByText('Not saved: with what is in the box', { exact: false }).waitFor();
+  assert.equal(await boxIn.count(), 1, 'the box stays open');
+  await boxIn.press('Escape');
+  await gone();
+  assert.deepEqual(await chips(), ['“Reading it now.” · why now?']);
+  // A slash command goes alone; its quotes stay in the box.
+  await box.fill('/goal status');
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
-  assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['> Reading it now.\n\nwhy now?\n\ngo on']);
+  assert.deepEqual(await prompts(), ['/goal status']);
+  assert.deepEqual(await chips(), ['“Reading it now.” · why now?'], 'the quote waits for the next message');
+  // A refused send gives back its words as typed and its quotes as chips.
+  await box.fill('refuse this');
+  await box.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="quote-chip"]').length === 1 && window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'refuse this');
+  assert.equal((await prompts())[1], '> Reading it now.\n\nwhy now?\n\nrefuse this');
+  assert.deepEqual(await chips(), ['“Reading it now.” · why now?']);
+  // Sent as '> ' lines, then the comment, then what was typed; the chips clear.
+  await box.fill('go on');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 3);
+  assert.equal((await prompts())[2], '> Reading it now.\n\nwhy now?\n\ngo on');
   assert.deepEqual(await chips(), [], 'the chips went with the message');
   assert.deepEqual(errors, []);
 });
