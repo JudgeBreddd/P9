@@ -111,6 +111,11 @@ A comment says **what** a function or block is and **why** it is needed. Nothing
   carries a line `No test: <reason>`.
 - Round 1 reviews the whole PR. Round 2 checks only the fix. After a round 2 that still blocks there is no round 3:
   cut, redesign or split, then start again at round 1.
+- Automated reviewers mark severity by the same bar. **Critical**: a security problem, or a report. **Major**: a finding
+  that blocks by the rule above; give the numbered steps a normal user follows to hit it. **Minor** or below: everything
+  else, including `pre-existing` and `nit`. A normal user is one person on a 4-core, 12 GB Linux server with P9 on
+  default settings, up to 10 agent chats open and P9 running for days. Not normal: killing P9 mid-action, two windows
+  racing on one item, hand-edited internal files, data from an old release, many agents writing one file at once.
 
 ## 8. Writing (code, commits, PRs, docs)
 
