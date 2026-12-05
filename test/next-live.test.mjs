@@ -2252,11 +2252,14 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
   }, { LIST, HISTORY: [...HISTORY, art] });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await page.getByText('plan.md · L14-19').count(), 0, 'a live chat starts with no sample chips');
+  // Every chip in the box has a remove button.
+  const chipsIn = () => page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Remove/ }).count();
+  assert.equal(await chipsIn(), 0, 'a live chat starts with no sample chips');
   await page.getByRole('button', { name: 'Artifacts (1)' }).click();
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page Coming soon HTML', exact: true });
   assert.ok(await row.isDisabled(), 'the row is greyed: opening an artifact here is not built yet');
   await row.click({ force: true });
+  assert.equal(await chipsIn(), 0, 'the greyed row put no chip in the box');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('look at this');
   await box.press('Enter');
