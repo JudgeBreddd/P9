@@ -106,7 +106,7 @@ export function WorkspacePanel({
   /** Background tasks; only running ones show. Hidden when none run, one runs as a row, more as an accordion. */
   tasks?: WorkspaceTask[]
   onStopTask?: (id: string) => void
-  onOpenFolder: () => void
+  onOpenFolder?: () => void
   onOpenDev: () => void
   onOpenExternal?: (kind: "terminal" | "files" | "copy") => void
   onToggleScript: (scriptId: string) => void
@@ -154,6 +154,7 @@ export function WorkspacePanel({
             data-slot="workspace-folder-btn"
             aria-label={`Open folder ${workspace.folder}`}
             onClick={onOpenFolder}
+            disabled={!onOpenFolder}
             className="h-6 max-w-[140px] gap-1 rounded-md px-1.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <FolderOpenIcon className="size-3 shrink-0 text-ring" />

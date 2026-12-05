@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-store.mjs';
+import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 
@@ -137,6 +138,8 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   const sent = b.calls.find(([a, x]) => a === 'prompt' && x.macro)[1];
   assert.deepEqual([sent.id, sent.text, sent.macro, sent.rev], [A, 'Sum it up', 'm2', 2], 'a prompt macro goes as a message carrying its entry');
   promptAnswer = { status: 409, body: { error: 'odd-refusal' } };
+  const apart = () => new Promise(r => setTimeout(r, 550)); // a later click, not a double click's second half
+  await apart();
   assert.ok(store.toggleMacro('m2'));
   s = await until(store, s => s.chats.find(c => c.id === A).sendError);
   assert.equal(s.chats.find(c => c.id === A).sendError, 'Not sent (odd-refusal).', 'a refused prompt macro does not say its text went back in the box');
@@ -144,6 +147,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   b.push(ev(11, A, 'macro', { run: { id: 'r1', macro: 'm1', state: 'failed', code: 1, started: Date.now(), ended: Date.now() } }));
   s = await until(store, s => !s.macros[0].running);
   assert.deepEqual([s.macros[0].note, s.macros[0].warn], ['Failed · exit 1', true], 'a failed run says so, with its exit code');
+  await apart();
   assert.ok(store.toggleMacro('m1'));
   s = await until(store, s => /did not start/.test(s.chats.find(c => c.id === A).sendError));
   assert.match(s.chats.find(c => c.id === A).sendError, /^Run tests did not start: Command macros need P9's terminal service/);
@@ -158,7 +162,8 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   globalThis.confirm = msg => { asked.push(msg); return answer; };
   t.after(() => { globalThis.confirm = had; });
   const b = bridge({ act: action => ({
-    macros: { status: 200, body: { macros: [{ id: 'm3', rev: 4, name: 'Deploy', kind: 'command', command: 'make ship', trusted: false }] } },
+    macros: { status: 200, body: { macros: [{ id: 'm3', rev: 4, name: 'Deploy', kind: 'command', command: 'make ship', trusted: false }, { id: 'm4', rev: 1, name: 'Sum', kind: 'prompt', text: 'Sum it up' }] } },
+    prompt: { status: 202, body: {} },
     macroRuns: { status: 200, body: { runs: [] } },
     chatFolder: { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } },
     gitStatus: { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } },
@@ -168,7 +173,7 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   const usage = async () => { reads++; return { status: 200, body: { limits: {} } }; };
   const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.macros.length === 1 && s.workspace.branch === 'main');
+  await until(store, s => s.macros.length === 2 && s.workspace.branch === 'main');
   const runs = () => b.calls.filter(([a]) => a === 'runMacro').length;
   store.toggleMacro('m3'); store.toggleMacro('m3');
   await new Promise(r => setTimeout(r, 50));
@@ -179,6 +184,11 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   assert.ok(store.toggleMacro('m3'));
   await waitFor(() => runs() === 1, 'confirmed, it runs');
   assert.equal(b.calls.find(([a]) => a === 'runMacro')[1].rev, 4);
+  // A double click on a prompt macro whose first send was answered between the clicks queues it once.
+  const sends = () => b.calls.filter(([a]) => a === 'prompt').length;
+  store.toggleMacro('m4'); await waitFor(() => sends() === 1, 'the first click sends'); await new Promise(r => setTimeout(r, 30));
+  store.toggleMacro('m4'); await new Promise(r => setTimeout(r, 50));
+  assert.equal(sends(), 1, 'the double click\'s second half sends nothing');
   assert.equal(reads, 0, 'no usage read while no card shows it');
   const unwatch = store.watchUsage();
   await waitFor(() => reads === 1, 'showing the usage reads it');
@@ -192,6 +202,38 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   assert.ok(store.selectChat(A));
   await waitFor(() => gitA() > g0 && lists() > l0, 'a turn that ended while another chat was open: git and the macros are read again');
   assert.equal(reads, 1, 'a turn\'s end reads no usage while no card shows it');
+});
+
+test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
+  const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
+  let up = true; const calls = [];
+  const call = async (action, { id }) => {
+    calls.push([action, id]);
+    if (!up && (action === 'gitStatus' || action === 'macros')) return { status: 503, body: { error: 'daemon-unavailable' } };
+    return { gitStatus: { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
+      chatFolder: id === 'c' ? { status: 404, body: { error: 'no-folder' } } : { status: 200, body: { folder: '/w', cursor: 1 } } }[action];
+  };
+  let reads = 0, answer = null; const usage = () => { reads++; return new Promise(r => { answer = () => r({ status: 200, body: { limits: {} } }); }); };
+  const chats = Object.fromEntries(['a', 'b', 'c'].map(id => [id, { id, loaded: true, project: 'p', folder: '/saved/' + id, events: [] }]));
+  const card = liveCard({ call, usage, chat: id => chats[id], emit() {}, later });
+  const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
+  for (const id of ['a', 'b', 'c']) card.view(chats[id]);
+  await tick();
+  card.turnEnded(chats.a); card.view(chats.b); await tick();
+  assert.equal(n('gitStatus', 'b'), 2, 'a turn that ended in a: b (maybe the same checkout) reads git again when shown');
+  up = false; card.refresh(); card.view(chats.a); await tick();
+  const [g, l] = [n('gitStatus', 'a'), n('macros', 'p')];
+  up = true; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
+  assert.ok(n('gitStatus', 'a') > g && n('macros', 'p') > l, 'the daemon back after a failed re-read: git and the macros are read again');
+  card.view(chats.c); card.view(chats.c); await tick(); timers.splice(0).forEach(f => f()); card.view(chats.c); await tick();
+  assert.equal(n('chatFolder', 'c'), 1, 'a missing folder is an answer, not a failure to retry');
+  assert.equal(card.view(chats.c).workspace.folder, 'Folder unavailable', 'and the card says so, not the saved path');
+  const unwatch = card.watch(); assert.equal(reads, 1);
+  card.usage(); answer(); await tick();
+  assert.equal(reads, 2, 'new limits reported during a read: one more read when it ends');
+  const left = timers.length; card.stop(); answer(); await tick();
+  assert.equal(timers.length, left, 'a read that ends after stop schedules nothing');
+  unwatch();
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {

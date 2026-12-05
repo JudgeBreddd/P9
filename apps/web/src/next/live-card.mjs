@@ -19,9 +19,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const lists = new Map(), git = new Map(), runsRead = new Set(), arts = new WeakMap();
   const reading = new Set(), timers = new Set();
   // stale: chat ids whose git, and project ids whose macros, are read again at the next draw (the turn's end, the window's
-  // focus). One that goes stale while its read is out stays stale, so a read follows it.
+  // focus). One that goes stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
   const gitStale = new Set(), listStale = new Set();
-  let plan = null, planAt = 0, planReading = false, planTimer = null, watching = 0, off = false;
+  let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
@@ -35,7 +35,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     listStale.delete(pid);
     const r = await call('macros', { id: pid });
     if (r?.status === 200 && Array.isArray(r.body?.macros)) { lists.set(pid, { macros: r.body.macros, damaged: !!r.body.damaged }); return true; }
-    return false;
+    listStale.add(pid); return false;
   });
   const readRuns = id => once('runs:' + id, async () => {
     const r = await call('macroRuns', { id });
@@ -43,34 +43,40 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const s = chat(id); if (s) for (const run of r.body.runs) mergeRun(s, run);
     runsRead.add(id); return true;
   });
-  // A read answers with a 'folder' event too; the cursor decides which one shows (folderTakes).
+  // A read answers with a 'folder' event too; the cursor decides which one shows (folderTakes). Any answer but a daemon
+  // that did not answer (503) is final: no folder is 'Folder unavailable', as on the old screen (chat-view.mjs).
   const readFolder = id => once('folder:' + id, async () => {
     const r = await call('chatFolder', { id }), s = chat(id);
-    if (r?.status === 200 && s && folderTakes(r.body?.cursor, s.folderAt)) { s.folderAt = r.body.cursor; s.cwd = r.body.folder ?? 'Folder unavailable'; s.branch = r.body.branch ?? null; }
-    if (s && r?.status === 200) s.folderAsked = true;
-    return r?.status === 200;
+    if (!r?.status || r.status === 503) return false;
+    const ok = r.status === 200;
+    if (s && folderTakes(ok ? r.body?.cursor : undefined, s.folderAt)) { if (ok) s.folderAt = r.body.cursor; s.cwd = ok && r.body?.folder || 'Folder unavailable'; s.branch = ok && r.body?.branch || null; }
+    if (s) s.folderAsked = true;
+    return true;
   });
   // Only a real status shows the git rows (git-card.mjs): no folder, no repository or a failed read hides them. A daemon
   // that did not answer (503) is read again after RETRY; anything else waits for the turn's end.
   const readGit = id => once('git:' + id, async () => {
     gitStale.delete(id);
     const r = await call('gitStatus', { id });
-    if (!r?.status || r.status === 503) return false;
+    if (!r?.status || r.status === 503) { gitStale.add(id); return false; }
     git.set(id, { st: r.status === 200 && Array.isArray(r.body?.files) ? r.body : null });
     return true;
   });
-  // The plan windows are read only while the card shows them (watch): when it opens, each minute, and at a turn's end or
-  // the window's focus. A hidden window skips the minute; its focus reads again.
+  // The plan windows are read only while the card shows them (watch) in a window on screen: when it opens, each minute, and
+  // at a turn's end or the window's focus. A hidden window reads nothing; its focus reads again. A read asked for during
+  // one (new limits reported) follows it.
   const readPlan = async () => {
-    if (planReading || !usage || !watching || off) return;
-    planReading = true; planAt = Date.now();
+    if (!usage || !watching || off || globalThis.document?.hidden) return;
+    if (planReading) { planAgain = true; return; }
+    planReading = true; planAgain = false; planAt = Date.now();
     const r = await usage().catch(() => null);
     planReading = false;
+    if (planAgain && !off) return readPlan();
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule).
     if (r?.status === 200) plan = r.body?.limits ?? null;
     // One minute timer: a read for any other reason (watch, a turn's end, focus) replaces it.
     if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); }
-    planTimer = wait(() => { planTimer = null; if (!globalThis.document?.hidden) readPlan(); }, USAGE_EVERY);
+    planTimer = wait(() => { planTimer = null; readPlan(); }, USAGE_EVERY);
     emit();
   };
 
@@ -111,7 +117,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
         workspace: {
-          folder: s.cwd && s.cwd !== 'Folder unavailable' ? s.cwd : s.folder ?? '',
+          folder: s.cwd || s.folder || '',
           hasGit: !!st, branch: st ? st.branch ?? 'Detached HEAD' : s.branch ?? null,
           status: st ? [st.files.length ? st.files.length + (st.more ? '+' : '') + ' changed' : 'Clean working tree', sync].filter(Boolean).join(' · ') : 'No git repository',
           scripts: [],
@@ -122,10 +128,14 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The shown list stays until the new one lands, so the rows never blank.
     macroList(s) { if (s.project) readList(s.project); },
     usage() { planAt = 0; readPlan(); },
-    // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro.
-    turnEnded(s) { gitStale.add(s.id); if (s.project) listStale.add(s.project); },
+    // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro. Other chats
+    // may share its checkout, so every chat's git is read again when next shown (only the open one is drawn).
+    turnEnded(s) { for (const id of git.keys()) gitStale.add(id); gitStale.add(s.id); if (s.project) listStale.add(s.project); },
     // The card shows the plan windows: read them now if older than a minute, then each minute, until unwatched.
-    watch() { watching++; if (Date.now() - planAt >= USAGE_EVERY) readPlan(); let on = true; return () => { if (on) { on = false; watching--; } }; },
+    watch() {
+      watching++; if (Date.now() - planAt >= USAGE_EVERY) readPlan(); let on = true;
+      return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
+    },
     // The window came back: the branch, the files and the macros may have changed outside P9.
     refresh() { for (const id of git.keys()) gitStale.add(id); for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit(); },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },

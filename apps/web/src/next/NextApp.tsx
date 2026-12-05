@@ -323,9 +323,6 @@ export default function NextApp() {
     setCardHidden((h) => (on ? h.filter((x) => x !== id) : [...h, id]))
   React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
   const [showWorkspace, setShowWorkspace] = React.useState(true)
-  // The plan windows are read only while the card shows them (the live store's watchUsage).
-  const usageShown = showWorkspace && !cardHidden.includes("usage")
-  React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
@@ -351,6 +348,9 @@ export default function NextApp() {
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showWorkspace
   const hasRightPanel = cardsOpen && floatStack && anyCard
+  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
+  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage")
+  React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {
     setCardsPref(true)
@@ -857,7 +857,8 @@ export default function NextApp() {
                 serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
                 workspace={workspaceInfo}
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
-                onOpenFolder={() => setShowFiles((v) => !v)}
+                // ponytail: the Files panel draws the fake store's tree, so a live chat's real folder opens nothing until it reads that folder.
+                onOpenFolder={isLive ? undefined : () => setShowFiles((v) => !v)}
                 tasks={snap.tasks}
                 onStopTask={(id) => store.stopTask(id)}
                 onOpenDev={() => store.setFocus("dev")}

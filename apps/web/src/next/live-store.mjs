@@ -109,7 +109,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
-  const macroBusy = new Set(); // chat:macro with a run, stop or send still out (toggleMacro)
+  const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
+  const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
   const onFocus = () => card.refresh();
   globalThis.addEventListener?.('focus', onFocus);
@@ -514,6 +515,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
       // cannot pass it; no confirm, no run).
       if (!run && m.kind === 'command' && m.trusted === false && !globalThis.confirm?.(`${m.name} was changed outside P9. It runs:\n\n${m.command}\n\nRun it?`)) return true;
+      if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
+      if (!run) clicked.set(key, Date.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
       const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error]; refused.set(s.id, what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`)); emit(); };
       const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
