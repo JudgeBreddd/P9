@@ -172,6 +172,16 @@ test('drift check 2: clean pins pass, one-character edit to an installed compone
   }
 });
 
+// A pinned file without `text eol=lf` checks out with CRLF on Windows, its sha256 changes, and the Windows installers
+// fail the pin check (nightly v0.1.9-beta.26: context-menu.tsx was pinned in #785 but not listed here).
+test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)', async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, 'solid-glass-source.json'), 'utf8'));
+  const attributes = new Set((await readFile(path.join(root, '.gitattributes'), 'utf8')).split('\n')
+    .map((line) => line.trim().split(/\s+/)).filter((f) => f.includes('eol=lf')).map((f) => f[0]));
+  const missing = manifest.files.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
+  assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
+});
+
 test('installed app routes never link or navigate to /next', async () => {
   const checkDirs = ['apps/desktop', 'apps/server', 'apps/web/src'];
   const offenders = [];
