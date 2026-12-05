@@ -76,6 +76,22 @@ test('real daemon: owner permissions, full-route login matrix, origin, CSRF and 
   console.log('PASS listener sweep: ss TCP=1 (MCP) Unix=2 (daemon, pv.sock 0600); route/method 401, hostile origin 403, CSRF and WS, duplicate daemon safe');
 });
 
+test('O248: a connection over the daemon\'s cap of 32 is logged, not cut unseen', async (t) => {
+  const instance = await daemon(t);
+  const socketPath = path.join(instance.state, 'daemon.sock');
+  let log = '';
+  instance.child.stderr.on('data', (chunk) => { log += chunk; });
+  const held = await Promise.all(Array.from({ length: 33 }, () => new Promise((resolve, reject) => {
+    const socket = net.connect(socketPath, () => resolve(socket));
+    socket.on('error', () => {}); // the one over the cap is cut: that is the point
+    socket.once('error', reject);
+  })));
+  t.after(() => held.forEach((socket) => socket.destroy()));
+  while (!log.includes('P9_CONNECTION_DROPPED')) await once(instance.child.stderr, 'data');
+  const line = log.split('\n').find((text) => text.includes('P9_CONNECTION_DROPPED'));
+  assert.deepEqual(JSON.parse(line), { event: 'P9_CONNECTION_DROPPED', server: 'local', max: 32 });
+});
+
 test('isolated dormant remote transport rejects cookie and forged proxy identity', async (t) => {
   const credentials = { cookie: 'fixture-cookie', csrf: 'fixture-csrf' };
   const server = createListener({ workspace: '.', credentials, transport: 'remote' });
