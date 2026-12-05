@@ -990,6 +990,12 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
+  // A run nobody prompted that ends on its own (quiet time, end mark) sends the turn-end a prompted turn sends, so every
+  // window, a phone list row read from GET /chat included, stops showing Working; a Stop sends its own (below).
+  const runEnded = (session, id) => {
+    if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+    unpromptedEnd(session, id);
+  };
   const unpromptedEnd = (session, id) => {
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
@@ -1010,7 +1016,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
       session.quiet = null;
       session.marked = null;
-      unpromptedEnd(session, id);
+      runEnded(session, id);
     }, ms());
     session.quiet.unref?.();
   };
@@ -1035,7 +1041,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
       clearTimeout(session.quiet); session.quiet = null;
       session.marked = null;
-      unpromptedEnd(session, id);
+      runEnded(session, id);
     }
   };
   const compacting = (session, id) => {
@@ -1892,6 +1898,14 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   function toolStep(id, session, update) {
     // MC-15: the files the agent's own edit calls named, kept per call and counted at its finish (a failed write changed nothing),
     // so the turn's Shell edits leave them to those calls' own diffs.
+    // The turn's own commands, each from its first sight to its finish: Shell edits lists a file only if it changed while one
+    // ran, so files other chats, timers or a sync wrote in the same folder at other times are not credited to this turn.
+    const runs = session.turnEdits?.runs;
+    if (runs && update.toolCallId) {
+      const run = runs.get(update.toolCallId);
+      if (!run && !['read', 'search', 'fetch', 'edit'].includes(update.kind)) runs.set(update.toolCallId, { from: Date.now(), to: null });
+      if (run && (update.status === 'completed' || update.status === 'failed')) run.to ??= Date.now();
+    }
     if (session.turnEdits && (update.kind === 'edit' || session.turnEdits.calls.has(update.toolCallId))) {
       const calls = session.turnEdits.calls, paths = calls.get(update.toolCallId) ?? new Set();
       calls.set(update.toolCallId, paths);
@@ -2423,7 +2437,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       decline(id, session, body);
       const turn = session.turn = randomUUID();
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
-      const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set() };
+      const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       session.starting = shellFrom; // O252: the prompt goes when this settles; a steer meanwhile waits for it (steer)
       act(id);
       // O176: a prompted turn ends the unprompted run; the agent's next one has a new ID (ownRun), never the old one back.
@@ -2451,7 +2465,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
-      const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named)).then((content) => {
+      const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
         if (content?.length && session.turn === turn && live.get(id) === session) emit(id, 'update', { sessionUpdate: 'tool_call', toolCallId: 'p9-shell-' + turn, title: 'Shell edits', kind: 'edit', status: 'completed', content, locations: content.map((c) => ({ path: c.path })) });
       });
       // The snapshot is taken before the prompt goes, so the agent's first write is never in it.

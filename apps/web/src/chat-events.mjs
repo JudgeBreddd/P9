@@ -159,8 +159,8 @@ export function applyEvent(s, ev, into, on = {}) {
       break;
     case 'update':
       // Claude Code also runs turns nobody prompted (the continuation after a compaction, a background task's report): no
-      // 'user' starts them and no 'turn-end' closes them. Agent output marks the chat working; that turn's closing
-      // usage_update (the one with a cost) marks it done.
+      // 'user' starts them. Agent output marks the chat working; the turn-end the daemon sends once the run goes quiet
+      // (unprompted: true) marks it done, and so does that turn's closing usage_update (the one with a cost), if it comes first.
       if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) s.working = true;
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a

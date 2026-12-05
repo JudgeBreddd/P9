@@ -147,9 +147,18 @@ async function snap(cwd, deadline) {
 export const shellStart = (cwd) => (cwd ? snap(cwd, Date.now() + LIMIT_MS).catch(() => null) : Promise.resolve(null));
 
 // The turn's end: the diffs of files changed since from, or null. named: paths the agent's finished edit calls gave
-// (absolute, or relative to the chat's folder).
-export async function shellEnd(from, cwd, named = []) {
+// (absolute, or relative to the chat's folder). runs: the turn's own commands as { from, to } times (to null: still
+// running); when given, a file counts only if its change time (ctime) falls inside one, and a turn that ran none lists
+// nothing. ctime, not mtime: a rename keeps the mtime and sets the ctime, and no writer can set the ctime back.
+// ponytail: another writer in the same folder during one of this turn's commands is still counted. A deleted file has
+// no ctime: it counts when any command ran.
+// ponytail: a process a command left running in the background, writing after the command ended, is not counted.
+export const SLACK_MS = 2000;
+export async function shellEnd(from, cwd, named = [], runs) {
   if (!from) return null;
+  if (runs && !runs.length) { await rm(from.store, { recursive: true, force: true }).catch(() => {}); return null; }
+  const during = async (file) => { if (!runs) return true; const t = await lstat(file).then((st) => st.ctimeMs, () => null), now = Date.now();
+    return t === null || runs.some((r) => t >= r.from - SLACK_MS && t <= (r.to ?? now) + SLACK_MS); };
   let b;
   try {
     b = await box(cwd, Date.now() + LIMIT_MS, from.store);
@@ -164,7 +173,7 @@ export async function shellEnd(from, cwd, named = []) {
     for (let i = 0; i < parts.length - 1 && picked.length < FILES;) {
       const two = /^[RC]/.test(parts[i]), files = parts.slice(i + 1, i + (two ? 3 : 2));
       i += two ? 3 : 2;
-      if (!own.has(path.join(here, files.at(-1)))) picked.push(...files);
+      if (!own.has(path.join(here, files.at(-1))) && await during(path.join(here, files.at(-1)))) picked.push(...files);
     }
     if (!picked.length) return null;
     const patch = await b.git(['diff', '--relative', '-M', '--no-prefix', '--no-color', '--no-ext-diff', '--no-textconv', '-U3', from.tree, to.tree, '--', ...picked]);

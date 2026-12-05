@@ -101,6 +101,21 @@ test('MC-15 a turn\'s shell edits come as one Shell edits call: changed, new, de
   assert.equal(shells(await ended(id, 2)).length, 1, 'a turn with no change adds no Shell edits');
 });
 
+// Several chats, timers and a sync tool write in one folder: a file changed while none of this turn's commands ran is
+// not this turn's. A turn with no command lists nothing; a file another writer changed before the command is left out.
+test('Shell edits lists only files changed while one of the turn\'s own commands ran', { timeout: 90000 }, async (t) => {
+  const { call, ended, chat, shells } = await start(t);
+  const id = await chat('proj');
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'shell other' });
+  assert.equal(shells(await ended(id, 1)).length, 0, 'a change with no command running is not this turn\'s');
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'shell writes and other' });
+  const found = shells(await ended(id, 2));
+  assert.equal(found.length, 1, 'the command\'s own writes still come');
+  const names = found[0].data.content.map((c) => path.basename(c.path));
+  assert.ok(names.includes('a.txt') && names.includes('new.md'), names.join());
+  assert.ok(!names.includes('dirty.txt'), 'dirty.txt, changed by another writer before the command, is left out: ' + names.join());
+});
+
 test('MC-15 Shell edits caps the files and the hunks; a folder outside git adds nothing and the turn ends as before', { timeout: 90000 }, async (t) => {
   const { call, ended, chat, shells } = await start(t);
   const id = await chat('proj');

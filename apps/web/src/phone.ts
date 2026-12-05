@@ -1179,7 +1179,9 @@ async function listen() {
       if (woke) void drain();
       // A chat made, used, stopped or closed anywhere moves in the picker.
       // A stub's row reads its state from the list, so a turn's end or a question asked or answered lists again too.
-      if (state.events.slice(held).some((event) => ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
+      // A run nobody prompted sends only agent output: a stub's row (state from the list) not yet Working lists again.
+      const idle = (event: Json) => { const id = String(event.conversation), item = state.stubs.has(id) && state.conversations.find((c) => String(c.id) === id); return !!item && item.state !== 'turn' && !item.unprompted; };
+      if (state.events.slice(held).some((event) => (event.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(String((event.data as Json | undefined)?.sessionUpdate)) && idle(event)) || ['created', 'user', 'stopped', 'closed', 'turn-end', 'interrupted', 'exited', 'error', 'approval', 'question', 'answered', 'project', 'renamed', 'archived', 'deleted'].includes(String(event.type)))) { const relisted = await request('/chat'); state.conversations = relisted.conversations ?? []; agentLists = relisted.lists ?? agentLists; await loadPhoneProjects(request); fillPicker(); }
       render();
     }
     catch { await pause(3000); }
