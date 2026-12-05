@@ -219,6 +219,15 @@ section[data-view=chat]>:not(.bar){margin-left:0;margin-right:0}
 body.inchat nav{display:none}
 .sec{margin:16px 16px 4px;font-size:13px;font-weight:600;color:var(--dim)}
 .sec-go{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;min-height:32px}.sec-go::after{content:'›';font-size:15px} /* O210: opens the project's sprints */
+h2.sec:has(.sec-go){display:flex;align-items:center;margin:12px 4px 0 0}
+.sec-go{flex:1;min-width:0;min-height:44px}
+.sec-fold,.sec-new{all:unset;cursor:pointer;flex:none;display:grid;place-items:center;width:44px;height:44px;color:var(--dim)}
+.sec-fold::before{content:'';width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s}
+.sec-fold[aria-expanded=false]::before{transform:rotate(-45deg)}
+.sec-new::before{content:'+';font-size:24px;font-weight:400}
+.sec-fold:focus-visible,.sec-new:focus-visible,.sec-go:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px;border-radius:8px}
+#chatList .row[data-depth="1"]{padding-left:40px}#chatList .row[data-depth="2"]{padding-left:64px}#chatList .row[data-depth="3"]{padding-left:88px}
+#chatList .row.subs{min-height:44px;color:var(--dim);font-size:14px}
 .sprint-row{display:flex;align-items:center;gap:10px;min-height:52px;border-bottom:1px solid rgba(255,255,255,.08)}.sprint-row .t{flex:1;display:flex;flex-direction:column;min-width:0}.sprint-row small{color:var(--dim)}.sheet-h{margin:4px 0;font-size:13px;color:var(--dim)}
 #chatList .row{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:8px 16px;border:0;border-radius:0;background:linear-gradient(rgba(255,255,255,.08),rgba(255,255,255,.08)) right bottom/calc(100% - 16px) 1px no-repeat;color:var(--text);font-weight:400;text-align:left}
 #chatList .row .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--dim)}

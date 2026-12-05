@@ -706,6 +706,9 @@ function markRead(id: string) {
   const item = state.conversations.find((entry) => entry.id === id); if (!item) return;
   const mark = rowInfo(item).last.slice(0, 60); if (read[id] !== mark) { read[id] = mark; keepRead(); }
 }
+// A project folded on this phone, and a group of workers the reader opened or closed (nested's opened), kept across reloads.
+let shutProjects = new Set<string>(), workersOpen: Record<string, boolean> = {};
+try { shutProjects = new Set(JSON.parse(localStorage.getItem('p9-folded') ?? '[]')); workersOpen = JSON.parse(localStorage.getItem('p9-workers') ?? '{}') ?? {}; } catch {}
 const listHeld = pressHold(one('#chatList'), renderList); // O247: not redrawn under a tap (press-hold.mjs)
 function renderList() {
   if (listHeld()) return;
@@ -717,9 +720,12 @@ function renderList() {
     const second = run === 'working' ? 'Working…' : run === 'needs' ? 'Needs you' : escape(plain(info.last) || (info.last.trim() ? 'Code' : '')); // a reply that opens with a code fence
     return `<button type="button" class="row" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
   };
-  const section = (label: string, items: Json[], project?: string) => project ? `<h2 class="sec"><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button></h2>${items.map(row).join('')}`
-    : items.length ? `<h2 class="sec">${label}</h2>${items.map(row).join('')}` : '';
-  const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section) // N1 point 12: by project (phone-projects.mjs)
+  const ent = (e: Json) => e.s ? row(e.s).replace('<button type="button" class="row"', `<button type="button" class="row" data-depth="${Math.min(e.depth, 3)}"`)
+    : `<button type="button" class="row subs" data-subs="${escape(e.fold)}" data-depth="${Math.min(e.depth, 3)}" aria-expanded="${e.open}"${e.held ? ' disabled' : ''}>${e.open ? 'Hide' : 'Show'} ${e.n} workers</button>`;
+  const section = (label: string, items: Json[], project?: string, shut = false) => project
+    ? `<h2 class="sec"><button type="button" class="sec-fold" data-fold="${escape(project)}" aria-expanded="${!shut}" aria-label="${shut ? 'Show' : 'Hide'} chats of ${label}"></button><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button><button type="button" class="sec-new" data-newin="${escape(project)}" aria-label="New chat in ${label}"></button></h2>${items.map(ent).join('')}`
+    : items.length ? `<h2 class="sec">${label}</h2>${items.map(ent).join('')}` : '';
+  const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section, { folded: shutProjects, opened: workersOpen, cur: openId ? [openId] : [] }) // N1 point 12: by project (phone-projects.mjs)
     || '<div class="empty">No chats yet. Tap + to start one.</div>';
   if (seeded) keepRead();
   if (html !== listSig) { listSig = html; one('#chatList').innerHTML = html; }
@@ -1007,7 +1013,13 @@ one<HTMLElement>('#chips').onclick = (event) => {
   if (target.closest('[data-chip-close]')) { try { localStorage.setItem('p9-pins-closed:' + openId, pinSig); } catch {} render(); return; }
   if (target.closest('[data-chip]')) { openSheet('Plan and pinned', one('#pinned').innerHTML); pinGen = sheetGen; pinChat = openId; }
 };
-one<HTMLElement>('#chatList').onclick = (event) => { const row = (event.target as Element).closest<HTMLElement>('[data-chip],[data-chat],[data-project]'); if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project); };
+one<HTMLElement>('#chatList').onclick = (event) => {
+  const row = (event.target as Element).closest<HTMLElement>('[data-fold],[data-subs],[data-newin],[data-chip],[data-chat],[data-project]');
+  if (row?.dataset.fold) { const id = row.dataset.fold; if (!shutProjects.delete(id)) shutProjects.add(id); try { localStorage.setItem('p9-folded', JSON.stringify([...shutProjects])); } catch {} renderList(); }
+  else if (row?.dataset.subs) { workersOpen[row.dataset.subs] = row.getAttribute('aria-expanded') !== 'true'; try { localStorage.setItem('p9-workers', JSON.stringify(workersOpen)); } catch {} renderList(); }
+  else if (row?.dataset.newin) openNewChatSheet(row.dataset.newin);
+  else if (row?.dataset.chat) openChat(row.dataset.chat); else if (row?.dataset.project) void openProject(row.dataset.project);
+};
 // O210 (plan A): a project's heading opens its sprints, read from GET /projects/:id on the phone's own listener. Each
 // sprint not closed has one button that opens a chat of the project with the ask typed in; sending it is the ask, and the
 // agent's start_sprint or close_sprint asks the user here. No sprint press on the phone (SECURITY.md stays as it is).
