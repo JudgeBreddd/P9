@@ -7,6 +7,8 @@ import {
   PanelLeftIcon,
   PanelRightIcon,
   PaperclipIcon,
+  PencilIcon,
+  QuoteIcon,
   PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -31,6 +33,7 @@ import {
   type ModelOption,
 } from "@/components/ui/model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ProjectSwitcher } from "@/components/ui/project-switcher"
 import {
   ResizableHandle,
@@ -39,13 +42,14 @@ import {
 } from "@/components/ui/resizable"
 import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
 import { Tag } from "@/components/ui/tag"
+import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo } from "@/components/ui/workspace-panel"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
-import { pastedFiles } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, MAX_TEXT } from "../helpers.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -83,7 +87,40 @@ type ChatMessage = {
 // files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
 // a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[] }
+type Quote = { msg: string; text: string; comment: string }
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[] }
+
+// The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
+// chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it. onAdd returns false to keep it open.
+function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
+  trigger: React.ReactElement; start?: string; onAdd: (comment: string) => boolean; onOpenChange?: (open: boolean) => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const [text, setText] = React.useState(start ?? "")
+  const set = (o: boolean) => { setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
+  const add = () => { if (onAdd(text.trim())) set(false) }
+  return (
+    <Popover open={open} onOpenChange={set}>
+      <PopoverTrigger render={trigger} />
+      <PopoverContent align="start" data-slot="quote-box" className="w-72 gap-2 p-2">
+        <Textarea
+          autoFocus
+          rows={3}
+          value={text}
+          aria-label="Comment on the quote"
+          placeholder="Add a comment (optional)"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+          className="min-h-16 text-[13px]"
+        />
+        <div className="flex justify-end gap-1.5">
+          <Button type="button" variant="ghost" size="xs" onClick={() => set(false)}>Cancel</Button>
+          <Button type="button" size="xs" onClick={add}>{start === undefined ? "Add" : "Save"}</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 type ChatThread = {
   id: string
@@ -258,6 +295,7 @@ export default function NextApp() {
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
   const files = drafts[activeId]?.files ?? []
+  const quotes = drafts[activeId]?.quotes ?? []
   const draftsRef = React.useRef(drafts)
   draftsRef.current = drafts
   const activeIdRef = React.useRef(activeId)
@@ -297,6 +335,46 @@ export default function NextApp() {
     return { ...all, [id]: { ...d, text: back + rest, back } }
   })), [store])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
+  // Quote a reply, or the part of it selected, with a comment: a chip over the box, sent as '> ' lines and the comment
+  // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
+  const addQuote = (msg: string, raw: string, comment: string) => {
+    const text = raw.length > 8000 ? `${raw.slice(0, 8000)}…` : raw
+    if (overCap([...quotes, { text, comment }], draft.trim())) {
+      setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+      return false
+    }
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { msg, text, comment }] }))
+    setAttachSay(null)
+    window.getSelection()?.removeAllRanges()
+    return true
+  }
+  const editQuote = (k: number, comment: string) => {
+    patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).map((q, j) => (j === k ? { ...q, comment } : q)) }))
+    return true
+  }
+  const jumpTo = (msg: string) =>
+    document.querySelector(`[data-reply="${CSS.escape(msg)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
+  // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
+  // button is pressed, so Copy still works; it goes when the selection does, or the history scrolls.
+  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number } | null>(null)
+  const boxOpenRef = React.useRef(false)
+  const readSel = () => {
+    if (boxOpenRef.current) return
+    const s = window.getSelection(), text = s?.toString() ?? ""
+    if (!s || s.isCollapsed || !s.rangeCount || !text.trim()) return setSel(null)
+    const r = s.getRangeAt(0)
+    const reply = (n: Node) => (n.nodeType === 1 ? (n as Element) : n.parentElement)?.closest("[data-reply]")
+    const a = reply(r.startContainer)
+    if (!a || a !== reply(r.endContainer)) return setSel(null)
+    const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
+    setSel({ msg: a.getAttribute("data-reply")!, text, top: at.top, left: at.left })
+  }
+  React.useEffect(() => {
+    const off = () => { if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null) }
+    document.addEventListener("selectionchange", off)
+    return () => document.removeEventListener("selectionchange", off)
+  }, [])
+  React.useEffect(() => setSel(null), [activeId])
   // Paperclip, paste and drop on a live chat: each file read and checked as the old screen does (attach.mjs), against the
   // box as it is when that file is read; a refused one says why and the rest still attach.
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
@@ -489,15 +567,19 @@ export default function NextApp() {
 
   const handleSend = (text: string) => {
     const trimmed = text.trim()
-    if ((!trimmed && !(isLive && files.length)) || !activeChat) return
+    if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
+    if (quotes.length && overCap(quotes, trimmed))
+      return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+    const body = quoted(quotes, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still attaching a file. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, trimmed, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     // ponytail: a live chat's text chips (plan.md · L14-19) are not sent yet; they stay in the box rather than vanish unsent.
     setAttachSay(null)
-    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [], files: [] }))
+    // Quotes go with the text; a refused live send puts back the text as sent, its quotes as '> ' lines.
+    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [], files: [], quotes: [] }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -829,7 +911,10 @@ export default function NextApp() {
           <div
             ref={threadScrollRef}
             data-slot="thread-scroll"
+            onMouseUp={readSel}
+            onKeyUp={readSel}
             onScroll={(e) => {
+              if (!boxOpenRef.current) setSel(null)
               const el = e.currentTarget
               followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
             }}
@@ -941,8 +1026,18 @@ export default function NextApp() {
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
+                      {msg.text && (
+                        <QuoteBox
+                          onAdd={(c) => addQuote(msg.id, msg.text, c)}
+                          trigger={
+                            <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
+                              <QuoteIcon className="size-3" /> Quote
+                            </Button>
+                          }
+                        />
+                      )}
                     </div>
-                    <div className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
+                    <div data-reply={msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
                       {msg.text}
                     </div>
                     {msg.ask && (
@@ -977,6 +1072,27 @@ export default function NextApp() {
           />
         </div>
 
+        {sel && (
+          <div className="fixed z-40" style={{ top: Math.max(8, sel.top - 34), left: sel.left }}>
+            <QuoteBox
+              key={`${sel.msg}:${sel.top}:${sel.left}`}
+              onAdd={(c) => addQuote(sel.msg, sel.text, c)}
+              onOpenChange={(o) => { boxOpenRef.current = o; if (!o) setSel(null) }}
+              trigger={
+                <Button
+                  type="button"
+                  size="xs"
+                  data-slot="comment-pop"
+                  title="Comment on the selected text"
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="h-7 gap-1 rounded-lg px-2 text-[12px] shadow-md"
+                >
+                  <QuoteIcon className="size-3" /> Comment
+                </Button>
+              }
+            />
+          </div>
+        )}
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {snap.focus === "chat" && (
           <div
@@ -1009,7 +1125,7 @@ export default function NextApp() {
                 value={draft}
                 onValueChange={setDraft}
                 onSubmit={handleSend}
-                canSubmit={draft.trim().length > 0 || (isLive && files.length > 0)}
+                canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={!isLive && activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
@@ -1030,7 +1146,7 @@ export default function NextApp() {
                   />
                 }
                 above={
-                  chips.length > 0 || files.length > 0 ? (
+                  chips.length > 0 || files.length > 0 || quotes.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {files.map((f, k) => (
                         <Tag
@@ -1042,6 +1158,29 @@ export default function NextApp() {
                           className="rounded-md border-border bg-card text-[11.5px]"
                         >
                           {f.name}
+                        </Tag>
+                      ))}
+                      {quotes.map((q, k) => (
+                        <Tag
+                          key={`q${k}:${q.msg}`}
+                          data-slot="quote-chip"
+                          icon={<QuoteIcon />}
+                          removeLabel="Remove quote"
+                          onRemove={() => patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).filter((_, j) => j !== k) }))}
+                          className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
+                        >
+                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q.msg)} className="h-auto max-w-56 truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
+                            {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
+                          </Button>
+                          <QuoteBox
+                            start={q.comment}
+                            onAdd={(c) => editQuote(k, c)}
+                            trigger={
+                              <Button type="button" variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 text-muted-foreground hover:text-foreground">
+                                <PencilIcon className="size-3" />
+                              </Button>
+                            }
+                          />
                         </Tag>
                       ))}
                       {chips.map((chip) => (

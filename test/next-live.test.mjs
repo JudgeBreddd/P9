@@ -1639,6 +1639,84 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.deepEqual(errors, []);
 });
 
+test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const into = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.dataset.reply); return into.call(this, o); };
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'prompt') return { status: 202, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const chips = () => page.locator('[data-slot="quote-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
+  const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  // A closed box fades out before it leaves the page; the next one opens only after, so the box is always one.
+  const gone = () => page.waitForFunction(() => !document.querySelector('[data-slot="quote-box"]'));
+  // Quote on a whole reply: the box opens, Enter adds the chip with its comment.
+  await page.getByRole('button', { name: 'Quote this reply' }).first().click();
+  await boxIn.fill('why?');
+  await boxIn.press('Enter');
+  await gone();
+  await page.locator('[data-slot="quote-chip"]').first().waitFor();
+  assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
+  // Part of a reply selected: a Comment button over it, which opens the same box; Esc closes it adding nothing.
+  const pick = () => page.evaluate(() => {
+    const el = document.querySelector('[data-reply]'), node = el.firstChild, r = document.createRange();
+    r.setStart(node, 0); r.setEnd(node, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await pick();
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('dropped');
+  await boxIn.press('Escape');
+  await gone();
+  assert.equal(await page.locator('[data-slot="comment-pop"]').count(), 0, 'the button goes with the box');
+  assert.equal((await chips()).length, 1, 'Esc adds nothing');
+  await pick();
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('this word');
+  await boxIn.press('Enter');
+  await gone();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="quote-chip"]').length === 2);
+  assert.deepEqual(await chips(), ['“Reading it now.” · why?', '“Reading” · this word']);
+  // The pencil edits a chip's comment; its text jumps to the reply; x removes it.
+  await page.getByRole('button', { name: 'Edit the comment' }).first().click();
+  assert.equal(await boxIn.inputValue(), 'why?');
+  await boxIn.fill('why now?');
+  await boxIn.press('Enter');
+  await gone();
+  await page.waitForFunction(() => document.querySelector('[data-slot="quote-chip"]')?.innerText.includes('why now?'));
+  await page.getByTitle('Show the quoted reply').first().click();
+  assert.equal((await page.evaluate(() => window.__jumps || [])).length, 1, 'the chip scrolls to its reply');
+  await page.getByRole('button', { name: 'Remove quote' }).nth(1).click();
+  assert.deepEqual(await chips(), ['“Reading it now.” · why now?']);
+  // Sent as '> ' lines, then the comment, then what was typed; the chips clear.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('go on');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['> Reading it now.\n\nwhy now?\n\ngo on']);
+  assert.deepEqual(await chips(), [], 'the chips went with the message');
+  assert.deepEqual(errors, []);
+});
+
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
 // ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
 // draws a real chat's transcript; since PR 3 it also sends and answers (prompt, answer). A packaged build ignores the switch.
