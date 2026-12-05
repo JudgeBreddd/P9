@@ -109,6 +109,11 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent)) { const viewport = one<HTMLMetaE
 let tallest = innerHeight;
 function fit() {
   const vv = window.visualViewport, height = vv?.height ?? innerHeight;
+  // With the keyboard up, iOS scrolls the page itself to show the box. The column follows (--vvtop below) and is drawn in the
+  // right place, but taps still hit where the buttons were before that scroll until something else changes the layout: Send
+  // and Comment did nothing until a key was typed or the keyboard closed. The column already fits the visible part, so the page
+  // is scrolled back to the top and nothing is offset. Not while pinch-zoomed: that offset is the user's own.
+  if (vv && vv.offsetTop > 0 && vv.scale <= 1.01) scrollTo(0, 0);
   tallest = Math.max(tallest, innerHeight);
   document.documentElement.style.setProperty('--vvh', height + 'px');
   document.documentElement.style.setProperty('--vvtop', (vv?.offsetTop ?? 0) + 'px');

@@ -43,3 +43,40 @@ test('phone: six lines in the composer with the keyboard up keep the box and Sen
   }
   console.log('PASS fit ' + JSON.stringify(seen));
 });
+
+// iOS scrolls the page to show the box when the keyboard opens; taps then hit where the buttons were before that scroll (Send
+// and Comment did nothing until a key was typed). A test browser has no keyboard: visualViewport is a stand-in that moves the
+// way iOS's does, and scrollTo moves it back the way iOS's does.
+test('phone: the page iOS scrolls for the keyboard goes back to the top, and a pinch zoom is left alone', { timeout: 180000 }, async (t) => {
+  const server = await remoteDaemon(t, { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'phone-keyboard-scroll');
+  const session = await enrollDevice(server, device);
+  const { page, context } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript(() => {
+    if (navigator.serviceWorker) navigator.serviceWorker.register = async () => undefined;
+    const vv = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, pageTop: 0, width: 390, height: 844, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
+    window.__scrolls = [];
+    window.scrollTo = (x, y) => { window.__scrolls.push([x, y]); vv.offsetTop = y; vv.dispatchEvent(new Event('scroll')); };
+  });
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--vvh'));
+  const keyboard = (scale) => page.evaluate((scale) => {
+    window.__scrolls = []; const vv = window.visualViewport;
+    Object.assign(vv, { height: 400, offsetTop: 300, scale }); vv.dispatchEvent(new Event('resize'));
+    return { scrolls: window.__scrolls, top: document.documentElement.style.getPropertyValue('--vvtop'), offset: vv.offsetTop };
+  }, scale);
+  const up = await keyboard(1);
+  assert.deepEqual(up.scrolls, [[0, 0]], JSON.stringify(up));
+  assert.equal(up.offset, 0, 'the page is back at the top');
+  assert.equal(up.top, '0px', 'the column is not offset');
+  const zoomed = await keyboard(2);
+  assert.deepEqual(zoomed.scrolls, [], 'a pinch zoom is not undone: ' + JSON.stringify(zoomed));
+  assert.equal(zoomed.top, '300px');
+});
