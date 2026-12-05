@@ -206,6 +206,22 @@ test('update: a packaged app has the server download its version; a missing rele
   assert.equal((await lines(instance.log.run)).length, 1);
 });
 
+// A nightly's tag sits on main's head with no version commit, so its source says an older version (beta.27's said
+// beta.22, 2026-12-05: every remote update since beta.23 failed version-mismatch). The tag is the version: written in.
+test('update: a downloaded release whose package.json names an older version gets the tag\'s version and updates', { skip, timeout: 60000 }, async (t) => {
+  const stale = await archive(VERSION);
+  const site = http2.createServer((req, res) => { req.url === '/v' + NEXT + '.tar.gz' ? res.end(stale.data) : res.writeHead(404).end(); });
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => site.close());
+  const instance = await server(t, { args: ['--update-archive', 'http://127.0.0.1:' + site.address().port + '/'] });
+  assert.equal((await call(instance, '/update/fetch', 'POST', { version: NEXT })).status, 202);
+  const j = await until(async () => { const j = await job(instance); return (j?.phase === 'restarting' || j?.phase === 'failed') && j; }, 'built or failed');
+  assert.equal(j.phase, 'restarting', JSON.stringify(j));
+  const [next] = await leftovers(instance);
+  assert.equal(JSON.parse(await readFile(path.join(instance.share, next, 'package.json'), 'utf8')).version, NEXT);
+  await swapCall(instance);
+});
+
 test('update: a missing release fails as download-failed, nothing is built, and last-try.json keeps the try for p9 doctor', { skip, timeout: 60000 }, async (t) => {
   const site = http2.createServer((req, res) => res.writeHead(404).end());
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));

@@ -96,7 +96,10 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
 
   // Unpack, check, build, check dependencies, wait for turns, hand over to the swap. Any failure before the swap removes
   // the new tree; the running checkout was never touched.
-  async function prepare(archiveFile) {
+  // fetched: the archive came from the release's own tag. A nightly tags main's head without a version commit (its installers
+  // stamp the number at build), so that tree's package.json names the last version a commit set; the tag is the version,
+  // and the new tree gets it written in. A pushed archive must name its version itself.
+  async function prepare(archiveFile, fetched) {
     const next = path.join(parent, base + '.new-' + job.id);
     const fail = async (error, extra) => {
       lifecycle.release?.('updating');
@@ -111,6 +114,11 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       if (!(await run('tar', ['-xzf', archiveFile, '-C', next, '--strip-components=1', '--no-same-owner', '--no-same-permissions'], parent)).ok) return fail('unpack-failed');
       await rm(archiveFile, { force: true });
       const unpacked = await readFile(path.join(next, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
+      if (fetched && unpacked && typeof unpacked.version === 'string' && unpacked.version !== job.version) {
+        await log('the tag is ' + job.version + ', its package.json says ' + unpacked.version + ': writing ' + job.version + '\n');
+        await writeFile(path.join(next, 'package.json'), JSON.stringify({ ...unpacked, version: job.version }, null, 2) + '\n');
+        unpacked.version = job.version;
+      }
       if (unpacked?.version !== job.version) return fail('version-mismatch', { found: unpacked?.version ?? null });
       // install.sh's steps: --ignore-scripts skips Electron's download, which only a desktop install has.
       const electron = existsSync(path.join(root, 'node_modules', 'electron', 'dist'));
@@ -165,9 +173,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       }
     } catch (error) { await fail('update-failed', { detail: String(error?.message ?? error).slice(0, 300) }); }
   }
-  function start(id, target, commit, archiveFile) {
+  function start(id, target, commit, archiveFile, fetched = false) {
     job = { id, phase: 'building', version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() };
-    prepare(archiveFile);
+    prepare(archiveFile, fetched);
     return { status: 202, id, phase: job.phase };
   }
 
@@ -216,7 +224,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
           out.destroy(); await rm(file, { force: true });
           return failed(job, 'download-failed', { detail: String(error.message).slice(0, 200) });
         }
-        start(id, body.version, undefined, file);
+        start(id, body.version, undefined, file, true);
       })();
       return { status: 202, id, phase: job.phase };
     },

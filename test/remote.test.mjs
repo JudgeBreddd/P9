@@ -1076,6 +1076,16 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   assert.doesNotMatch(await page.locator('#mdlBody').innerText(), /In the real app/);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'k1-too-old');
+  // A failed update says what happened and what to do, never a bare code (beta.27's version-mismatch, 2026-12-05).
+  await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'failed', host: 'test-host', version: '0.1.9-beta.27', error: 'version-mismatch' }));
+  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.27' }).click();
+  await page.locator('#mdl[open] #mdlBody .start').waitFor({ timeout: 10000 });
+  const failText = await page.locator('#mdlBody').innerText();
+  assert.match(failText, /was not updated to 0\.1\.9-beta\.27: the downloaded source names another version/);
+  assert.match(failText, /Where to start: Update this app \(Settings > Updates\)/);
+  assert.doesNotMatch(failText, /\(version-mismatch\)|In the real app/);
+  await evidence(page, 'remote-update-failed');
   console.log('PASS remote list: nothing built in, an option refused, added and removed; too-old shows the steps');
 });
 

@@ -437,7 +437,7 @@ function renderModal() {
     $('#mdlFoot [data-dismiss]').onclick = () => closeModal();
   } else if (m.kind === 'alert') {
     const a = m.a; $('#mdlT').textContent = a.kind;
-    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || a.chat || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
+    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}</div>`;
     body.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
     // U11: a macro's toast opens its chat, where the card shows the run and its output.
     $('#mdlFoot').innerHTML = `${a.chat && S.sessions.some(s => s.id === a.chat) ? '<button data-slot="button" data-variant="outline" data-open-chat>Open chat</button>' : ''}<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
@@ -1162,7 +1162,19 @@ window.p9?.onMove?.(onMove);
 function onServerUpdate(u) {
   if (!u) return;
   const on = 'P9 on ' + u.host;
-  const why = { 'turn-never-ended': 'a chat\'s turn did not end within 2 hours', 'still-older': 'its old P9 kept running after the reinstall; restart that computer or stop P9 there, then connect again' }[u.error] ?? u.error;
+  // Each failure: what happened, then what to do. An unknown code still shows, with the log as the place to look.
+  const log = 'its log is in ~/.local/state/p9-foundation/update/ on ' + u.host;
+  const [why, fix] = {
+    'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'Stop that chat, then connect again.'],
+    'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer or stop P9 there, then connect again.'],
+    'version-mismatch': ['the downloaded source names another version than ' + u.version, 'Update this app (Settings > Updates) and connect again; if it repeats, ' + log + '.'],
+    'download-failed': ['it could not download ' + u.version + ' from GitHub Releases', 'Check that ' + u.host + ' can reach github.com, then connect again.'],
+    'unpack-failed': ['the downloaded file did not unpack', 'Connect again to download it again; if it repeats, ' + log + '.'],
+    incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
+    'build-failed': ['the new version did not build', 'Nothing changed on ' + u.host + '; ' + log + ' (the last lines say why).'],
+    'dependency-check-failed': ['the new version needs a program ' + u.host + ' does not have', 'The setup notice lists it; install it there, then connect again.'],
+    'restart-not-started': ['the restart into the new version did not start', 'Connect again; if it repeats, run systemctl --user status p9-foundation on ' + u.host + '.'],
+  }[u.error] ?? [u.error, 'Connect again; if it repeats, ' + log + '.'];
   const say = {
     downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
     building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],
@@ -1170,7 +1182,7 @@ function onServerUpdate(u) {
     restarting: [on + ' is restarting on ' + u.version + '.', 'ok'],
     done: [on + ' is now ' + u.version + '.', 'ok', true],
     'rolled-back': [on + (u.rolledBack ? ' did not start on ' + u.version + ' and went back to its old copy (' + u.reason + ').' : ' did not start on ' + u.version + ' and could not go back by itself (' + u.reason + '): see journalctl --user -u p9-foundation on the remote (or journalctl _SYSTEMD_USER_UNIT=p9-foundation.service where the journal is kept in memory).'), 'bad', true],
-    failed: [on + ' was not updated to ' + u.version + ' (' + why + '). It runs on as before.', 'bad', true],
+    failed: [on + ' was not updated to ' + u.version + ': ' + why + '. It runs on as before.', 'bad', true],
     'timed-out': [on + ' did not finish updating to ' + u.version + ' within ' + u.minutes + ' minutes. Connect again to see where it stands.', 'bad', true],
     'too-old': [on + ' runs ' + u.server + ', too old to update itself. Update it once by hand, in a terminal on ' + u.host + ' (from the folder P9 was cloned into):', 'bad', true],
     'app-older': ['The remote runs P9 ' + u.server + '; this app is ' + u.app + '. Update this app (Settings > Updates).', 'bad', true],
@@ -1182,7 +1194,7 @@ function onServerUpdate(u) {
   if (!say) return;
   // A remote before 0.1.6 (K1): the steps in a dialog at once, then connect again and it updates itself from then on.
   const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
-  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}) };
+  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.phase === 'failed' ? { start: fix } : {}) };
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
   // O301: setup the remote still lacks is its own short notice, never pasted into the update's text; once per item per
