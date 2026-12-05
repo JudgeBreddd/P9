@@ -767,6 +767,8 @@ export async function createDesktop({ state, open } = {}) {
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
+    // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
+    chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
     prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
     answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
     cancel: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/cancel`],

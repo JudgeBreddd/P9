@@ -2,6 +2,18 @@
 import { esc } from './helpers.mjs';
 
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+// The files pane on its Workspace scope with every folder down to this one opened (K9's Apps Folder, a folder link in a reply).
+export function openFilesAt(outer, folder) {
+  const files = outer.files, parts = String(folder).split('/').filter(Boolean);
+  files.scope = 'workspace';
+  for (let i = 1; i <= parts.length; i++) files.open.add(parts.slice(0, i).join('/'));
+  files.dirs = {};
+  // The Files tool button only exists while a chat is open; without it, open the pane the way P9's toggleFiles does.
+  const tool = document.querySelector('[data-tool=files]');
+  if (!outer.S.files && tool) return void tool.click();
+  if (!outer.S.files) { outer.S.files = true; const p = document.getElementById('files'); if (p) p.hidden = false; }
+  outer.renderTree();
+}
 export function installFiles(outer) {
 // MC-18 (N1 point 11): Current project is the project page's work folder, else the shown chat's project's, else the chat's own
 // folder as before. In P9 projects use an internal project identifier rather than a workspace path.
@@ -148,6 +160,8 @@ function editorHtml(name, id) {
 // Keeps the doc, the gutter and the caret in step with the textarea; after() repaints dirty marks.
 function wireEditor(root, name, after, save = () => saveDoc(name)) {
   const d = doc(name), ta = root.querySelector('.ed textarea'), gut = root.querySelector('.ed .gut');
+  // F10 b: opened at a line (a path link's :line), once: that line a third of the way down.
+  if (d.line) { d.top = Math.max(0, (d.line - 1) * (parseFloat(getComputedStyle(ta).lineHeight) || 18) - ta.clientHeight / 3); delete d.line; }
   ta.setSelectionRange(...d.sel); ta.scrollTop = d.top; gut.scrollTop = d.top;
   ta.oninput = () => { const was = dirty(name); d.text = ta.value; fitGut(ta, gut); d.sel = [ta.selectionStart, ta.selectionEnd]; if (was !== dirty(name)) after(); };
   ta.onscroll = () => { d.top = gut.scrollTop = ta.scrollTop; };

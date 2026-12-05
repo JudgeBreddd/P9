@@ -170,16 +170,53 @@ const colouredCode = t => {
   return `<pre><code class="language-${esc(lang)}">${pieces.map(([text, c]) => c ? `<span class="${c}">${esc(text)}</span>` : esc(text)).join('')}\n</code></pre>\n`;
 };
 const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode };
+// F10 b: a word in a reply that looks like a file path (in backticks, or plain text) is marked data-path; pathLinks below turns
+// the ones the daemon found (POST /chat/:id/paths) into links. Looks like one: no space, not a web link, has a letter, and
+// starts with ~/ ./ ../ or /, or has a /, or ends in a dot and a short extension; :line or :line:col may follow.
+export const pathLike = w => w.length >= 3 && w.length <= 300 && !/[\s<>"'`]/.test(w) && /[a-z]/i.test(w) && !/^([a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(w) && !/^([a-z]\.)+[a-z]?$/i.test(w)
+  && /^(~|\.\.?)?\/|[^/]\/[^/]|\.[a-z][a-z0-9]{0,7}(:\d+){0,2}$/i.test(w);
+const pathSpan = w => { const m = /^(\(?)(.*?)([.,;:!?)]*)$/.exec(w); return pathLike(m[2]) ? `${esc(m[1])}<span data-path="${esc(m[2])}">${esc(m[2])}</span>${esc(m[3])}` : esc(w); };
+// ponytail: plain text is matched per text piece, and marked cuts a piece at _ and ~, so an unquoted path with either is
+// missed; one in backticks is always seen.
+const pathText = t => t.tokens ? false : t.escaped ? t.text : t.text.split(/(\s+)/).map((w, i) => i % 2 ? w : pathSpan(w)).join('');
+const pathCode = t => pathLike(t.text) ? `<code data-path="${esc(t.text)}">${esc(t.text)}</code>` : false;
 export const md = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText, link: textLink } });
 // Item 19: a fenced block marked as an artifact (artifact.mjs) is a chip that opens it, never the code in place.
 export const mdReply = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText,
   code(t) { const a = artifactInfo(t.lang); return a ? artifactChip(a, t.text) : colouredCode(t); },
+  codespan: pathCode, text: pathText,
   link(t) {
     const u = webLink(t.href); if (!u) return textLink.call(this, t);
     const same = [t.href, u.href, u.host, u.href.replace(/^https?:\/\//, '')].includes(t.text.trim());
     return `<a class="link" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(t.tokens)}</a>` + (same ? '' : ` <span class="link-host">(${esc(u.host)})</span>`);
   },
 } });
+// F10 b: each chat's answers, by the path as written: a found entry ({ type, rel, project, line... }), false (not there, or
+// not one this screen opens yet), or null (asked). pathAsk is set once by the desktop or the phone: ask(chat, list) answers
+// the daemon's found list (or null), usable(entry) says what this screen opens, redraw(chat) draws the chat again.
+export const pathAsk = { ask: null, usable: () => false, redraw: () => {} };
+const pathSeen = new Map(), unesc = v => v.replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]);
+export const pathFound = (chat, text) => pathSeen.get(chat)?.get(text) || null;
+// A click found it gone: no link from the next draw on.
+export const pathGone = (chat, text) => { pathSeen.get(chat)?.set(text, false); pathAsk.redraw(chat); };
+export function pathLinks(html, chat) {
+  if (!chat || !pathAsk.ask || !html.includes(' data-path="')) return html;
+  const seen = pathSeen.get(chat) || pathSeen.set(chat, new Map()).get(chat), want = new Set();
+  const out = html.replace(/ data-path="([^"]*)"/g, (m, v) => { const t = unesc(v), got = seen.get(t);
+    if (got === undefined && want.size < 100) want.add(t);
+    return got ? m + ` data-path-link role="link" tabindex="0" title="Open ${v}"` : m; });
+  if (want.size) {
+    const list = [...want]; list.forEach(t => seen.set(t, null));
+    Promise.resolve(pathAsk.ask(chat, list)).catch(() => null).then(found => {
+      // No answer: asked again on a later draw, half a minute on (not on every streamed token).
+      if (!Array.isArray(found)) return setTimeout(() => list.forEach(t => seen.get(t) === null && seen.delete(t)), 30000);
+      const by = new Map(found.map(f => [f.text, f]));
+      list.forEach(t => seen.set(t, by.has(t) && pathAsk.usable(by.get(t)) ? by.get(t) : false));
+      if (found.length) pathAsk.redraw(chat);
+    });
+  }
+  return out;
+}
 // P19: a reply's code blocks get a Copy button (desktop and phone); copy() says Copied or why not on the button.
 export const copyCode = html => html.replaceAll('<pre><code', '<pre><button data-slot="button" data-variant="ghost" data-size="sm" data-copycode>Copy</button><code');
 export const copy = (text, btn) => navigator.clipboard.writeText(text).then(() => 'Copied', e => { btn.title = String(e?.message || e); return 'Copy failed'; }).then(said => { const was = btn.textContent; btn.textContent = said; btn.dataset.said = said; setTimeout(() => { btn.textContent = was; delete btn.dataset.said; }, 2000); });
