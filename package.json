@@ -113,7 +113,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@xterm/xterm": "6.1.0-beta.340",
-    "astro": "7.4.13",
+    "astro": "7.4.14",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "codemirror": "6.0.2",
