@@ -113,8 +113,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
-  // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in.
-  let newSay = null, newBusy = false, newWait = null, ready = false;
+  // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
+  // making: the create out, { op, agent, def: its saved defaults }, until its chat took them.
+  let newSay = null, newBusy = false, newWait = null, ready = false, making = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
@@ -271,6 +272,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
       if (creating && !c) hidden.add(ev.conversation);
       if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created']) if (d[k] !== undefined) c[k] = st[k];
+      if (making && d.op === making.op) claim(ev.conversation);
       return;
     }
     const s = chats.get(ev.conversation); if (!s) return;
@@ -507,17 +509,31 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return new Promise(res => { newWait = { projectId, res }; });
     }
     newBusy = true; newSay = null; emit();
-    return Promise.all([call('create', { provider: agent, ...(project && { project }) }), call('newChatDefaults', {})]).then(([r, d]) => {
-      newBusy = false;
-      const id = r?.status === 201 && r.body?.conversation;
-      if (stopped) return null;
-      if (!id) { newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
-      if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
-      const s = chats.get(id), def = d?.status === 200 && d.body?.[agent], eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
-      if (def?.model && !s.modelPick && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;
-      if (def?.effort && eff?.options.some(o => o.value === def.effort) && s.pick?.[eff.id] === undefined) s.pick = { ...s.pick, [eff.id]: def.effort };
-      show(id); return id;
+    // The saved defaults are read first, and the create carries its own op: the daemon's 'created' (which carries op) comes
+    // before or after its answer, and whichever comes first applies them, so the row is never sendable without them.
+    return call('newChatDefaults', {}).then(d => {
+      if (stopped) { newBusy = false; return null; }
+      const op = crypto.randomUUID(); making = { op, agent, def: d?.status === 200 ? d.body?.[agent] : null };
+      return call('create', { op, provider: agent, ...(project && { project }) }).then(r => {
+        newBusy = false;
+        const id = r?.status === 201 && r.body?.conversation;
+        if (stopped || !id) making = null;
+        if (stopped) return null;
+        if (!id) { newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
+        if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
+        if (making) claim(id);
+        show(id); return id;
+      });
     });
+  };
+  // The chat this New chat made takes the saved defaults its agent offers, once (the old screen's claimFresh and startDefaults);
+  // a pick made in the chat after is never overwritten.
+  const claim = id => {
+    const s = chats.get(id), { agent, def } = making; making = null;
+    if (!s || !def) return;
+    const eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
+    if (def.model && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;
+    if (def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
   };
   // A press kept while connecting is made once the daemon answered and an agent is known.
   const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };

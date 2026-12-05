@@ -2144,8 +2144,9 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
       if (action === 'newChatDefaults') return { status: 200, body: { claude: { model: 'quick', effort: 'high' }, codex: {} } };
       if (action === 'create') {
         if (refuse) return { status: 400, body: { error: refuse } };
+        // The daemon sends 'created' (with the create's op) before it answers.
+        const id = made.shift(); b.push(ev(next++, id, 'created', { provider: body.provider, ...(body.project && { project: body.project }), folder: '/w', op: body.op }));
         if (hold) await hold;
-        const id = made.shift(); b.push(ev(next++, id, 'created', { provider: body.provider, ...(body.project && { project: body.project }), folder: '/w' }));
         return { status: 201, body: { conversation: id } };
       }
       if (action === 'prompt') { b.push(ev(next++, body.id, 'user', { text: body.text })); return { status: 200, body: {} }; }
@@ -2154,21 +2155,24 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   const creates = () => b.calls.filter(([a]) => a === 'create').map(([, x]) => x);
   // A press before the daemon answered is kept, said, and made once it answers (one chat, in the project asked).
   b.fail.add('list');
+  let release; hold = new Promise(r => { release = r; });
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   const early = store.addChat({ projectId: 'p1' });
   await waitFor(() => b.calls.some(([a]) => a === 'list'), 'the first list read');
   assert.equal(creates().length, 0, 'nothing is made before the daemon answers');
   b.fail.delete('list');
-  assert.equal(await early, D, 'the kept press makes its chat once the daemon answers');
-  assert.deepEqual(creates().map(x => [x.provider, x.project]), [['claude', 'p1']]);
-  assert.equal((await until(store, s => s.activeChatId === D && !s.live.error)).activeChatId, D);
-  // Its first send carries the saved New chats model and effort.
+  // Its row is in (from 'created') before the create is answered: a send made then carries the saved New chats model and effort.
+  await until(store, s => s.chats.some(c => c.id === D));
   await store.sendMessage(D, 'first words');
   const sent = b.calls.find(([a, x]) => a === 'prompt' && x.id === D)[1];
   assert.deepEqual([sent.model, sent.config?.effort], ['quick', 'high'], 'the saved defaults go with the first send');
+  release(); hold = null;
+  assert.equal(await early, D, 'the kept press makes its chat once the daemon answers');
+  assert.deepEqual(creates().map(x => [x.provider, x.project]), [['claude', 'p1']]);
+  assert.equal((await until(store, s => s.activeChatId === D && !s.live.error)).activeChatId, D);
   // A create answered after a send to another agent does not undo that send's agent.
-  let release; hold = new Promise(r => { release = r; });
+  hold = new Promise(r => { release = r; });
   const late = store.addChat({ projectId: null });
   await waitFor(() => creates().length === 2, 'the second create');
   store.selectChat(B); await until(store, s => s.activeChatId === B && !s.chats.find(c => c.id === B).loading);
