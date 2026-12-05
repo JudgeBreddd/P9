@@ -40,11 +40,28 @@ function patchStats(patch: string): { added: number; removed: number } {
   return { added, removed }
 }
 
-function DiffStats({ added, removed, className }: { added: number; removed: number; className?: string }) {
+/** partial: only part of the patch was kept, so more lines changed than these counts say. */
+function DiffStats({
+  added,
+  removed,
+  partial,
+  className,
+}: {
+  added: number
+  removed: number
+  partial?: boolean
+  className?: string
+}) {
   return (
     <span data-slot="diff-stats" className={cn("shrink-0 text-[12px] tabular-nums", className)}>
       <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>{" "}
       <span className="text-rose-600 dark:text-rose-400">−{removed}</span>
+      {partial && (
+        <span title="More lines changed than shown" className="text-muted-foreground">
+          {" "}
+          …
+        </span>
+      )}
     </span>
   )
 }

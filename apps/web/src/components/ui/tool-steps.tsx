@@ -21,6 +21,8 @@ export type Step = {
   error?: string
   /** A unified patch: the row then reads as a diff. */
   patch?: string
+  /** The patch is only the first part of the change: its counts are marked as partial. */
+  partial?: boolean
 }
 
 const lineClass =
@@ -69,7 +71,7 @@ function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> })
         className={cn(lineClass, step.status === "running" && "animate-pulse")}
       >
         <span className="truncate text-[12.5px]">{step.label}</span>
-        {step.patch && <DiffStats {...patchStats(step.patch)} />}
+        {step.patch && <DiffStats {...patchStats(step.patch)} partial={step.partial} />}
         {canOpen && <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />}
       </button>
 
@@ -108,7 +110,8 @@ function StepList({ steps, labels, className }: { steps: Step[]; labels?: Partia
 function totalStats(steps: Step[]) {
   const patches = steps.flatMap((step) => (step.patch ? [patchStats(step.patch)] : []))
   if (patches.length === 0) return null
-  return patches.reduce((sum, stats) => ({ added: sum.added + stats.added, removed: sum.removed + stats.removed }))
+  const sum = patches.reduce((sum, stats) => ({ added: sum.added + stats.added, removed: sum.removed + stats.removed }))
+  return { ...sum, partial: steps.some((step) => step.patch && step.partial) }
 }
 
 /**

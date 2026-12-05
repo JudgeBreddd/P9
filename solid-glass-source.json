@@ -31,7 +31,7 @@
     {
       "path": "apps/web/src/components/ui/diff-view.tsx",
       "source": "deeplethe/solid-glass/diff-view",
-      "sha256": "f2661b83cbd3e3994ae865c3de399ebe8fe136c9d6e5dadd9d44d200438ae00c"
+      "sha256": "66872a80f89d8f74a9e228379eb2e2b9b18c48ed2831a46e8b4d2b56b710f27a"
     },
     {
       "path": "apps/web/src/components/ui/panel.tsx",
@@ -51,7 +51,7 @@
     {
       "path": "apps/web/src/components/ui/tool-steps.tsx",
       "source": "deeplethe/solid-glass/tool-steps",
-      "sha256": "866d299cd23488a8934735ba46dfef8ae6a0225747eb212b8724407e96dfd710"
+      "sha256": "579c643489eae1dc46c50e56466697b6049857c222f830d54b3d84d39e9748b6"
     },
     {
       "path": "apps/web/src/components/ui/turn-status.tsx",

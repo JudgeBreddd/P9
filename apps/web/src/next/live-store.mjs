@@ -42,7 +42,7 @@ const patchOf = rows => {
     const body = rows.slice(i + 1, end < 0 ? rows.length : end);
     return `@@ -${h[1]},${body.filter(([k]) => k !== 'add').length} +${h[2]},${body.filter(([k]) => k !== 'del').length} @@`;
   });
-  // toolDiff keeps the first 200 rows; a diff at that cap says the rest is not shown (its +/- count is of these).
+  // toolDiff keeps the first 200 rows; a diff at that cap says the rest is not shown (its step's count is marked partial).
   if (rows.length >= 200) out.push('@@ Only the first 200 lines are shown');
   return (out[0]?.startsWith('@@') ? out : ['@@', ...out]).join('\n');
 };
@@ -65,7 +65,7 @@ export function toMessages(s, titleOf = () => null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (e.t === 'tool') {
-      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }) };
+      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       return;
     }

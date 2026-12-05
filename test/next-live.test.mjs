@@ -767,7 +767,7 @@ test('toMessages: a diff names its file and marks as hunk lines, and rows with n
   assert.equal(toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Read', status: 'completed', diff: null }] })[0].steps[0].patch, undefined, 'no diff, no patch');
 });
 
-test('/next opens an edit to its diff and its output, a removed "-- " line kept, and a long plan step reads whole', { timeout: 60000 }, async (t) => {
+test('/next opens an edit to its diff and its output, a removed "-- " line kept, a cut diff counted as partial, and a long plan step reads whole', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -784,8 +784,10 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
     ev(3, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit q.sql', kind: 'edit', status: 'completed', content: [
       { type: 'diff', path: '/w/q.sql', newText: '', _meta: { hunks: [{ old: 3, new: 3, rows: [['ctx', 'select 1;'], ['del', '-- old explanation'], ['add', '-- new explanation']] }] } },
       { type: 'content', content: { type: 'text', text: 'first run output' } }] }),
-    ev(4, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' }, messageId: 'm9' }),
-    ev(5, A, 'turn-end', { stopReason: 'end_turn' })];
+    ev(4, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e2', title: 'Write big.txt', kind: 'edit', status: 'completed', content: [
+      { type: 'diff', path: '/w/big.txt', newText: '', _meta: { hunks: [{ old: 0, new: 1, rows: Array.from({ length: 250 }, (_, i) => ['add', `line ${i}`]) }] } }] }),
+    ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' }, messageId: 'm9' }),
+    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -797,6 +799,12 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Done.', { exact: true }).waitFor({ timeout: 15000 });
+  // The folded group holding the cut diff says its count is partial; opened, the cut step does too, the whole edit does not.
+  const partial = page.getByTitle('More lines changed than shown');
+  assert.equal(await partial.count(), 1, 'the closed group marks its count partial');
+  await page.getByText('Ran 2 steps', { exact: true }).click();
+  await page.getByText('Write big.txt', { exact: true }).waitFor();
+  assert.equal(await partial.count(), 2, 'the cut step marks its count partial');
   await page.getByText('Edit q.sql', { exact: true }).first().click();
   await page.getByText('first run output').waitFor({ timeout: 5000 });
   assert.equal(await page.getByText('-- old explanation').count(), 1, 'the removed "-- " line is drawn');
