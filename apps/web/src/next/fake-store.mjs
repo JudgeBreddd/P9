@@ -123,6 +123,8 @@ export function createFakeStore(initial = {}) {
     onReplaced(_fn) { return () => {}; },
     // Nor holds sent pictures (the live store's imageOf reads them from the daemon).
     imageOf(_chatId, _hash) { return ''; },
+    // The fake's asks are approvals only; it has no question forms to answer.
+    answerQuestion(_chatId, _messageId, _vals, _touched) { return false; },
     answerApproval(chatId, messageId, choice) {
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat) return false;

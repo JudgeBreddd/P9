@@ -1,8 +1,8 @@
 // /next's live chats: the daemon's chat list, its projects, and each opened chat's newest events, read through the
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
-// not wired yet (the Files and Tasks panels, a project's scripts, question forms) still comes from base, the seeded fake
+// not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun } from '../chat-events.mjs';
+import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed, modes, LOOSE } from '../helpers.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
@@ -90,7 +90,7 @@ export function toMessages(s, titleOf = () => null) {
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: { question: e.title, options: labels(e.options ?? []) } });
+    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
   });
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
   for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
@@ -192,6 +192,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
   const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] } };
+  // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).
+  const asked = (chatId, messageId, t) => { const req = String(messageId).split(':ask:')[1]; return chats.get(chatId)?.events.find(x => x.t === t && String(x.request) === req); };
+  const answerOnce = (chatId, e, answer) => {
+    const key = chatId + ':' + e.request;
+    if (answered.has(key)) return false;
+    answered.add(key);
+    call('answer', { id: chatId, request: e.request, answer }).then(r => {
+      // A retry that went through clears the failed try's words: only that request's (a send's refusal or another card's stays).
+      if (r?.status < 400) { if (failedAnswer.get(chatId) === key && refused.has(chatId)) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }
+      answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`);
+      failedAnswer.set(chatId, key); emit();
+    });
+    return true;
+  };
   const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? NO_CARD), chats: order().map(thread), activeChatId: active, projects, live: { error: error ?? newSay }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
@@ -622,22 +636,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       else call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); } else { changed(r); fail(r, m.name + ' did not start'); } });
       return true;
     },
-    // An approval, by the option clicked (labels: two that share a label are told apart); each request answered
-    // once (a second click sends nothing). The daemon's answer event closes the card. ponytail: question forms are not
-    // drawn as forms yet, so not answered here.
+    // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
+    // values (chat-events.mjs answerContent), or declined (vals null). Each request is answered once (a second click
+    // sends nothing); a failed answer can be sent again. The daemon's answer event closes the card.
     answerApproval(chatId, messageId, choice) {
-      const req = String(messageId).split(':ask:')[1], e = chats.get(chatId)?.events.find(x => x.t === 'approval' && String(x.request) === req);
-      const option = e?.t === 'approval' && e.options[labels(e.options).indexOf(choice)];
-      const key = chatId + ':' + e?.request;
-      if (!option || answered.has(key)) return false;
-      answered.add(key);
-      call('answer', { id: chatId, request: e.request, answer: { optionId: option[0] } }).then(r => {
-        // A retry that went through clears the failed try's words: only that request's (a send's refusal or another card's stays).
-        if (r?.status < 400) { if (failedAnswer.get(chatId) === key && refused.has(chatId)) { refused.delete(chatId); failedAnswer.delete(chatId); emit(); } return; }
-        answered.delete(key); refused.set(chatId, chatFailed('answer', r?.body, 0) ?? `Could not send your answer (${r?.body?.error || 'no answer'}).`);
-        failedAnswer.set(chatId, key); emit();
-      });
-      return true;
+      const e = asked(chatId, messageId, 'approval'), option = e && e.options[labels(e.options).indexOf(choice)];
+      return !!option && answerOnce(chatId, e, { optionId: option[0] });
+    },
+    answerQuestion(chatId, messageId, vals, touched) {
+      const e = asked(chatId, messageId, 'question');
+      if (!e || (vals && e.unsupported)) return false;
+      return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' });
     },
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.

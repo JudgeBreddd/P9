@@ -17,6 +17,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
+import { QuestionForm, type QuestionField } from "./question-form"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -98,7 +99,9 @@ type ChatMessage = {
   ask?: {
     question: string
     detail?: string
-    options: string[]
+    options?: string[]
+    fields?: QuestionField[] // a question asked as a form (live chats), answered with store.answerQuestion
+    unsupported?: boolean
     chosen?: string
   }
 }
@@ -1187,14 +1190,27 @@ export default function NextApp() {
                             Decision recorded: {msg.ask.chosen}
                           </Tag>
                         ) : (
-                          <AskCard
-                            eyebrow="Needs your decision"
-                            question={msg.ask.question}
-                            options={msg.ask.options}
-                            onAnswer={(choice: string) =>
-                              activeChat && store.answerApproval(activeChat.id, msg.id, choice)
-                            }
-                          />
+                          msg.ask.fields ? (
+                            <AskCard eyebrow="Needs your answer" question={msg.ask.question}>
+                              <QuestionForm
+                                key={msg.id}
+                                fields={msg.ask.fields}
+                                unsupported={msg.ask.unsupported}
+                                onAnswer={(vals, touched) =>
+                                  activeChat && store.answerQuestion(activeChat.id, msg.id, vals, touched)
+                                }
+                              />
+                            </AskCard>
+                          ) : (
+                            <AskCard
+                              eyebrow="Needs your decision"
+                              question={msg.ask.question}
+                              options={msg.ask.options}
+                              onAnswer={(choice: string) =>
+                                activeChat && store.answerApproval(activeChat.id, msg.id, choice)
+                              }
+                            />
+                          )
                         )}
                       </div>
                     )}

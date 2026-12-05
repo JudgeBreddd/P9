@@ -7,6 +7,7 @@ import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
 import { WHATS_NEW } from './whats-new.mjs';
 import { chip, waiting, turnKey, lineDiff } from './composer.mjs';
 import { liveCall } from './live-call.mjs';
+import { answerContent } from './chat-events.mjs';
 import { MAINTENANCE, maintenanceGroup } from './maintenance.mjs';
 import { PATH_KEYS, missionKeys, missionShown, missionValue, editItems } from './mission-files.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode, defaultMode, startMode } from './security.mjs';
@@ -1127,16 +1128,7 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
 liveChat.approve = (s, optionId) => { const a = s.events.find(e => e.t === 'approval'); if (a) liveChat.call('answer', { id: s.id, request: a.request, answer: { optionId } }); };
 liveChat.answer = (s, vals) => {
   const q = s.events.find(e => e.t === 'question'); if (!q || q.unsupported) return;
-  const content = [];
-  q.fields.forEach((f, i) => {
-    const v = f.kind === 'multi' ? f.options.filter((o, j) => vals[`f${i}~${j}`] !== undefined).map(o => o[0]) : vals['f' + i] ?? '';
-    // An untouched optional field is left out: no answer is not '', [] or the first choice. A text or multi field the
-    // user touched sends its '' or [] as given; a choice's '' is the "No answer" option, never a value (formSpec refuses '' choices).
-    const empty = v === '' || (Array.isArray(v) && !v.length);
-    if (!f.required && empty && (f.kind === 'radio' || f.type === 'number' || f.type === 'integer' || !q.touched?.has('f' + i))) return;
-    content.push([f.key, v === '' ? v : f.type === 'number' || f.type === 'integer' ? Number(v) : f.type === 'boolean' ? v === 'true' : v]);
-  });
-  liveChat.call('answer', { id: s.id, request: q.request, answer: { action: 'accept', content: Object.fromEntries(content) } });
+  liveChat.call('answer', { id: s.id, request: q.request, answer: { action: 'accept', content: answerContent(q.fields, vals, q.touched) } });
 };
 liveChat.decline = s => { const q = s.events.find(e => e.t === 'question'); if (q) liveChat.call('answer', { id: s.id, request: q.request, answer: { action: 'decline' } }); };
 // s.stops: a new one each Stop, so a send still in this chat's line from before it goes back to the box (liveChat.prompt).

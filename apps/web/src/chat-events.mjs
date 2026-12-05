@@ -96,6 +96,20 @@ const sameReply = (events, mid) => { if (mid == null) return null; for (let i = 
 // stopped (the chat closed, stopped or exited before its turn). Anything else is told as not sent.
 // Only the user's own: one another chat or P9 sent (from) is told as not sent, never put in the user's box.
 const BACK = ['removed', 'cancelled', 'stopped'];
+// A question form's reply, for both screens. vals: the form's fields by name (f<i>; a multi's boxes f<i>~<j>, there when
+// ticked); touched: the names of the fields the user changed. An untouched optional field is left out: no answer is not
+// '', [] or the first choice. A text or multi field the user touched sends its '' or [] as given; a choice's '' is the
+// "No answer" option, never a value (formSpec refuses '' choices).
+export function answerContent(fields, vals, touched) {
+  const content = [];
+  fields.forEach((f, i) => {
+    const v = f.kind === 'multi' ? f.options.filter((o, j) => vals[`f${i}~${j}`] !== undefined).map(o => o[0]) : vals['f' + i] ?? '';
+    const empty = v === '' || (Array.isArray(v) && !v.length);
+    if (!f.required && empty && (f.kind === 'radio' || f.type === 'number' || f.type === 'integer' || !touched?.has('f' + i))) return;
+    content.push([f.key, v === '' ? v : f.type === 'number' || f.type === 'integer' ? Number(v) : f.type === 'boolean' ? v === 'true' : v]);
+  });
+  return Object.fromEntries(content);
+}
 export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 // Applies one daemon event to the chat s; returns s when a turn ended (so queued messages can go). on: what the window
 // does beyond the chat. into: s holds Show earlier's older blocks; those count no turn, set no shared model list and
