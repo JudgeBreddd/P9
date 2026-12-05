@@ -93,6 +93,51 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   assert.equal(b.calls.find(([act, body]) => act === 'events' && body.only?.[0] === A)[1].tail, 200, 'loads the newest 200 events');
 });
 
+test('live store: the card shows the open chat\'s macros, plan windows, context, folder, git and artifacts, and runs its macros', async (t) => {
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } };
+  const b = bridge({ history: [...HISTORY, art], act: (action, body) => ({
+    macros: body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t', key: 'Ctrl+T' }, { id: 'm2', rev: 2, name: 'Summarize', kind: 'prompt', text: 'Sum it up' }] } },
+    macroRuns: { status: 200, body: { runs: [{ id: 'r0', macro: 'm1', state: 'exited', started: T0 }] } },
+    chatFolder: { status: 200, body: { folder: '/w/p9', branch: 'main', cursor: 8 } },
+    gitStatus: { status: 200, body: { branch: 'next/x', ahead: 2, behind: 0, files: [{ path: 'a', xy: ' M' }, { path: 'b', xy: '??' }] } },
+    runMacro: runAnswer, stopMacro: { status: 200, body: { run: { id: 'r1', macro: 'm1', state: 'ending', started: Date.now() } } }, prompt: { status: 202, body: {} },
+  })[action] || null });
+  const left = m => Date.now() + m * 60000;
+  const usage = async () => ({ status: 200, body: { limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: left(150) }, sevenDay: { usedPercent: 10, resetsAt: left(5 * 1440) } } } } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.macros.length === 2 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
+  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: 'Ctrl+T', running: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false }], 'the project\'s macros, none running');
+  assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
+  assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
+  assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: true, branch: 'next/x', status: '2 changed · ↑2', scripts: [] });
+  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html']]);
+  assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
+  b.push(ev(10, A, 'update', { sessionUpdate: 'usage_update', used: 50, size: 200 }));
+  s = await until(store, s => s.usage.contextPercent === 25);
+  assert.ok(store.toggleMacro('m1'));
+  assert.equal(store.toggleMacro('m1'), false, 'a second click while the first is out sends nothing');
+  s = await until(store, s => s.macros[0].running);
+  const noOp = ({ op, ...x }) => x; // liveCall's operation ID
+  assert.deepEqual(noOp(b.calls.find(([a]) => a === 'runMacro')[1]), { id: A, macro: 'm1', rev: 1, trigger: 'click' }, 'a command macro starts a run of the entry as read');
+  await waitFor(() => b.calls.filter(([a]) => a === 'macros').length >= 2, 'the list read again after a run');
+  assert.ok(store.toggleMacro('m1'));
+  await waitFor(() => b.calls.some(([a]) => a === 'stopMacro'), 'a stop');
+  assert.deepEqual(noOp(b.calls.find(([a]) => a === 'stopMacro')[1]), { id: A, macro: 'm1', run: 'r1' }, 'Stop names the run the card shows');
+  assert.ok(store.toggleMacro('m2'));
+  await waitFor(() => b.calls.some(([a, x]) => a === 'prompt' && x.macro), 'a prompt macro sent');
+  const sent = b.calls.find(([a, x]) => a === 'prompt' && x.macro)[1];
+  assert.deepEqual([sent.id, sent.text, sent.macro, sent.rev], [A, 'Sum it up', 'm2', 2], 'a prompt macro goes as a message carrying its entry');
+  runAnswer = { status: 409, body: { error: 'macros-need-tmux' } };
+  b.push(ev(11, A, 'macro', { run: { id: 'r1', macro: 'm1', state: 'stopped', started: Date.now(), ended: Date.now() } }));
+  await until(store, s => !s.macros[0].running);
+  assert.ok(store.toggleMacro('m1'));
+  s = await until(store, s => s.chats.find(c => c.id === A).sendError);
+  assert.match(s.chats.find(c => c.id === A).sendError, /^Run tests did not start: Command macros need P9's terminal service/);
+  assert.equal(store.toggleMacro('m-tests'), false, 'a macro not in the project does nothing');
+});
+
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {
   const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
@@ -1876,6 +1921,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.getByText(/^echo:with a picture\[image image\/png \d+\]$/).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => [...document.querySelectorAll('img[alt="Sent picture"]')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 30000 });
   assert.equal(await page.evaluate(() => window.p9.chat('delegation', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
+  assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
   assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'a delete from /next that does not say empty is refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();

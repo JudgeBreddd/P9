@@ -111,7 +111,8 @@ export function WorkspacePanel({
   onOpenExternal?: (kind: "terminal" | "files" | "copy") => void
   onToggleScript: (scriptId: string) => void
   onAddScript: () => void
-  onInitGit: () => void
+  /** Left out where nothing can start a repository: the empty state then shows no button. */
+  onInitGit?: () => void
   /** Sections not drawn. */
   hidden?: WorkspaceSection[]
   /** Controls beside the card's name. */
@@ -304,6 +305,7 @@ export function WorkspacePanel({
           ) : (
             <div data-slot="workspace-git-empty" className="flex items-center justify-between gap-2 px-0.5">
               <span className="text-[11.5px] text-muted-foreground">No git repository</span>
+              {onInitGit && (
               <Button
                 type="button"
                 variant="outline"
@@ -314,6 +316,7 @@ export function WorkspacePanel({
               >
                 Initialize Git
               </Button>
+              )}
             </div>
           )}
         </div>

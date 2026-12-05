@@ -794,8 +794,9 @@ export default function NextApp() {
   const renderRightStack = (floating = false) => {
     const workspaceProjectId: string =
       activeChat?.projectId ?? (snap.selectedProjectId !== "all" ? snap.selectedProjectId : "proj-p9")
+    // A live chat's own folder and git status (live-card.mjs); the preview's seeded project otherwise.
     const workspaceInfo: WorkspaceInfo =
-      (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
+      (snap as { workspace?: WorkspaceInfo }).workspace ?? (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
         folder: "~/workspace",
         hasGit: false,
         branch: null,
@@ -864,7 +865,7 @@ export default function NextApp() {
                     command: "pnpm check",
                   })
                 }
-                onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+                onInitGit={live ? undefined : () => store.initWorkspaceGit(workspaceProjectId)}
                 actions={
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -892,7 +893,7 @@ export default function NextApp() {
                     macros={on("macros") ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id)}
                     onStop={(id) => store.toggleMacro(id)}
-                    onNew={() =>
+                    onNew={live ? undefined : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",

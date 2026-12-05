@@ -317,6 +317,11 @@ export function mergeRun(list, run) {
   const seen = new Set();
   return [...list.filter(r => r.id !== run.id), run].sort((a, b) => b.started - a.started).filter(r => runLive(r) || !seen.has(r.macro) && seen.add(r.macro));
 }
+// Why a macro did not start or stop, by the daemon's error: the old card and /next's (next/live-card.mjs) say the same.
+export const NEED_TMUX = 'Command macros need P9\'s terminal service, which runs only on Linux and is not running here. Prompt macros still work.';
+export const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such as a tab. Your text is still in the box.', 'macros-need-tmux': NEED_TMUX, 'too-many-runs': 'P9 is already running 8 macros. Stop one first.', 'macro-changed': 'This macro changed since the card read it. Try again.',
+  'unknown-macro': 'This macro is gone from the project. Try again.', 'folder-unavailable': 'This chat\'s folder is not there now.', 'chat-moving': 'This chat is moving to another computer.',
+  'no-project': 'This chat has no project.', starting: 'It is still starting.', running: 'It is already running.', ending: 'It is still stopping.', 'not-running': 'It is not running now.' };
 // The card's rows: one per macro (its newest run), live ones first.
 export const cardRows = list => { const seen = new Set(), rows = list.filter(r => !seen.has(r.macro) && seen.add(r.macro)); return [...rows.filter(runLive), ...rows.filter(r => !runLive(r))]; };
 // The card's one loader: one read per key in flight or done; only a key's newest read lands (forget or reset drops the
