@@ -184,7 +184,7 @@ overrides:
   '@peculiar/asn1-rsa': 3.1.0
   '@peculiar/asn1-schema': 3.0.0
   '@peculiar/asn1-x509': 3.0.0
-  '@peculiar/asn1-x509-attr': 3.0.0
+  '@peculiar/asn1-x509-attr': 3.1.0
   '@peculiar/asn1-x509-post-quantum': 3.0.0
   asn1js: 4.0.0
 
@@ -1607,8 +1607,8 @@ packages:
     peerDependencies:
       asn1js: 4.0.0
 
-  '@peculiar/asn1-x509-attr@3.0.0':
-    resolution: {integrity: sha512-5aLS6ICUdDB42Y3tGfCFAvUzw8SppVGsRogyc1ic4QOBlt358p7iInON4YQP+/V6wzFDWYAN/jfw9gQ/oSG6sg==}
+  '@peculiar/asn1-x509-attr@3.1.0':
+    resolution: {integrity: sha512-GBdeVXODDCKEBk+FbeOLvJ83uME2x37QPFbJW2W7QdgTHfEIuMeCP+Sk4ae3Khq9pqaqnJY9QWb2fB0LpPiQCQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@peculiar/asn1-schema': 3.0.0
@@ -6154,7 +6154,7 @@ snapshots:
     dependencies:
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
       '@peculiar/asn1-x509': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
-      '@peculiar/asn1-x509-attr': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
+      '@peculiar/asn1-x509-attr': 3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
     transitivePeerDependencies:
       - asn1js
 
@@ -6195,7 +6195,7 @@ snapshots:
       '@peculiar/asn1-pkcs8': 3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
       '@peculiar/asn1-x509': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
-      '@peculiar/asn1-x509-attr': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
+      '@peculiar/asn1-x509-attr': 3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
     transitivePeerDependencies:
       - asn1js
 
@@ -6211,7 +6211,7 @@ snapshots:
       '@peculiar/utils': 4.1.0
       asn1js: 4.0.0
 
-  '@peculiar/asn1-x509-attr@3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)':
+  '@peculiar/asn1-x509-attr@3.1.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)':
     dependencies:
       '@peculiar/asn1-schema': 3.0.0(asn1js@4.0.0)
       '@peculiar/asn1-x509': 3.0.0(@peculiar/asn1-schema@3.0.0(asn1js@4.0.0))(asn1js@4.0.0)
