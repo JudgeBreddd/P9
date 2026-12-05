@@ -38,6 +38,9 @@ export type WorkspaceInfo = {
   scripts: WorkspaceScript[]
 }
 
+/** The card's sections a user can switch off; the rest of the card (macros, buttons, usage) comes in as children. */
+export type WorkspaceSection = "machine" | "dev" | "tasks" | "scripts" | "git"
+
 export type WorkspaceTask = {
   id: string
   title: string
@@ -91,6 +94,9 @@ export function WorkspacePanel({
   onInitGit,
   tasks = [],
   onStopTask,
+  hidden = [],
+  actions,
+  children,
   className,
 }: {
   serverLabel: string
@@ -106,18 +112,27 @@ export function WorkspacePanel({
   onToggleScript: (scriptId: string) => void
   onAddScript: () => void
   onInitGit: () => void
+  /** Sections not drawn. */
+  hidden?: WorkspaceSection[]
+  /** Controls beside the card's name. */
+  actions?: React.ReactNode
+  /** More sections, drawn after Git, in order. */
+  children?: React.ReactNode
   className?: string
 }) {
-  const running = tasks.filter((t) => t.status === "running")
+  const shows = (id: WorkspaceSection) => !hidden.includes(id)
+  const running = shows("tasks") ? tasks.filter((t) => t.status === "running") : []
   return (
     <Panel
       data-slot="workspace-panel"
       title="Workspace"
+      actions={actions}
       onClose={onClose}
       className={className}
     >
       <div className="flex flex-col gap-3 px-3 pt-1 pb-3">
         {/* Machine / server + folder button */}
+        {shows("machine") && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-2.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -144,8 +159,10 @@ export function WorkspacePanel({
             <span className="truncate">{workspace.folder.split("/").pop() || workspace.folder}</span>
           </Button>
         </div>
+        )}
 
         {/* Open in Dev split button + dropdown for other ways to open */}
+        {shows("dev") && (
         <div className="flex items-center gap-1">
           <Button
             type="button"
@@ -190,6 +207,7 @@ export function WorkspacePanel({
           </DropdownMenu>
           )}
         </div>
+        )}
 
         {/* Project scripts */}
         {running.length === 1 && <TaskRow task={running[0]} onStop={(id) => onStopTask?.(id)} />}
@@ -210,6 +228,7 @@ export function WorkspacePanel({
           </Collapsible>
         )}
 
+        {shows("scripts") && (
         <Collapsible defaultOpen data-slot="workspace-scripts" className="flex flex-col gap-1.5">
           <CollapsibleTrigger className={sectionTrigger}>
             <span>Project scripts · {workspace.scripts.length}</span>
@@ -267,8 +286,10 @@ export function WorkspacePanel({
           </Button>
           </CollapsibleContent>
         </Collapsible>
+        )}
 
         {/* Separator + Git status or Initialize Git */}
+        {shows("git") && (
         <div className="border-t border-border pt-2.5">
           {workspace.hasGit ? (
             <div data-slot="workspace-git-status" className="flex flex-col gap-0.5 px-0.5">
@@ -296,6 +317,8 @@ export function WorkspacePanel({
             </div>
           )}
         </div>
+        )}
+        {children}
       </div>
     </Panel>
   )

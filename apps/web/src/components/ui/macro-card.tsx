@@ -23,7 +23,8 @@ export function MacroCard({
   onOpenArtifacts,
   className,
 }: {
-  macros: MacroItem[]
+  /** Left out when the card hides its Macros section; the Session and Artifacts buttons can still show. */
+  macros?: MacroItem[]
   onRun: (id: string) => void
   onStop: (id: string) => void
   onNew?: () => void
@@ -35,6 +36,7 @@ export function MacroCard({
 }) {
   return (
     <div data-slot="macro-card" className={cn("flex flex-col gap-2.5", className)}>
+      {macros && (<>
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
           Macros
@@ -108,15 +110,17 @@ export function MacroCard({
           </div>
         ))}
       </div>
+      </>)}
 
       {(sessionLabel || artifactCount !== undefined) && (
-        <div className="grid grid-cols-2 gap-1.5 pt-1">
+        <div className={cn("grid gap-1.5 pt-1", sessionLabel && artifactCount !== undefined && "grid-cols-2")}>
           {sessionLabel && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={onOpenSession}
+              disabled={!onOpenSession}
               className="h-8 justify-center truncate rounded-lg border-border bg-card text-[12px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
             >
               {sessionLabel}

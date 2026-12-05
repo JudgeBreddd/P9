@@ -317,3 +317,11 @@ test('a failed run reports each job\'s result and the release state it read, nev
   assert.match(untagged.out, /stays unpublished; keep it, since its tag could not be made/);
   assert.match((await go({ TAG: '' })).out, /Nightly \(no version\) failed: .*No version was taken\./);
 });
+
+test('only a dispatch starts the nightly: the server timer or a hand run, never GitHub\'s own schedule', async () => {
+  // GitHub's schedule ran hours late on this repo and cut a build the timer had not asked for.
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const on = /^on:\n((?: .*\n|\n)*)/m.exec(yaml)[1];
+  assert.match(on, /^  workflow_dispatch:/m);
+  assert.doesNotMatch(on, /^  schedule:/m);
+});

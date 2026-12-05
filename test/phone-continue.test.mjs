@@ -750,7 +750,12 @@ test('Code colours on the phone: a ts, python, json and shell reply coloured in 
 test('O180: the last reply line stays in view when the pinned chip row appears', { timeout: 150000 }, async (t) => {
   const { page, server } = await phoneOn(t);
   const id = await newChat(page, 'claude');
-  const send = async (text) => { await page.fill('#prompt', text); await page.click('#composer button'); };
+  // The phone takes one send at a time (a tap while one is on its way is refused), so each send waits until the phone has
+  // dropped its p9-sending key: the tap writes it before its first await, and the send's end clears it just before the guard.
+  const send = async (text) => {
+    await page.fill('#prompt', text); await page.click('#composer button');
+    await page.waitForFunction((key) => localStorage.getItem(key) === null, 'p9-sending:' + id, { timeout: 15000 });
+  };
   await send('mcp');
   let entry;
   await until(async () => (entry = (await server.desk('/chat/events?after=0&only=' + id)).body.events.find((e) => e.data?.content?.text?.startsWith('mcp:'))), 'mcp entry');

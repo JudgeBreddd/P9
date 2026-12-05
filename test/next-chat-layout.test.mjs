@@ -62,12 +62,12 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(themeInfo.dockBg, themeInfo.bodyBg, 'dock background must equal page background');
   assert.equal(themeInfo.composerFooterRingCount, 0, 'separate spinner/ring at bottom right of composer must be removed');
 
-  // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Usage & Macros padding
+  // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Workspace card padding
   const dockGeometry = await page.evaluate(() => {
     const scroll = document.querySelector('[data-slot="thread-scroll"]')?.getBoundingClientRect();
     const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect();
     const ask = document.querySelector('[data-slot="ask-card"]')?.getBoundingClientRect();
-    const macros = document.querySelector('[data-slot="macros-panel"]')?.getBoundingClientRect();
+    const macros = document.querySelector('[data-slot="workspace-panel"]')?.getBoundingClientRect();
     const usage = document.querySelector('[data-slot="usage-pace"]')?.getBoundingClientRect();
     const comp = document.querySelector('[data-slot="composer"]')?.getBoundingClientRect();
     const ta = document.querySelector('[data-slot="composer"] textarea');
@@ -86,7 +86,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.ok(dockGeometry.taMinHeight >= 48 && dockGeometry.composerHeight >= 80, 'composer must remain taller than default');
   assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1, 'thread scroll must not sit under dock');
   assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1, 'AskCard must be visible above dock');
-  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'Usage & Macros must have horizontal padding');
+  assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'usage inside the Workspace card must have horizontal padding');
 
   // 3. Working / Settled counts match fake data (2 Working, 12 Settled, Show 2 more)
   const workingCount = await page.locator('[data-slot="sidebar-working-count"]').textContent();
@@ -160,8 +160,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
   await page.waitForTimeout(150);
 
-  // 7. (a) Floating overlay + Macros stability + left x unchanged + zero thread text nodes intersecting panel box (1440 & 1200)
-  const macrosBefore = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  // 7. (a) Floating overlay + Workspace card stability + left x unchanged + zero thread text nodes intersecting panel box (1440 & 1200)
+  const macrosBefore = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   const mainBefore = await page.locator('[data-slot="chat-main"]').boundingBox();
   const colBefore = await page.locator('[data-slot="thread-column"]').boundingBox();
   assert.ok(macrosBefore && mainBefore && colBefore);
@@ -169,11 +169,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('[data-slot="workspace-folder-btn"]');
   await page.waitForTimeout(260);
   const filesBox = await page.locator('[data-slot="files-panel"]').boundingBox();
-  const macrosWithFiles = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  const macrosWithFiles = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   const mainWithFiles = await page.locator('[data-slot="chat-main"]').boundingBox();
   const colWithFiles = await page.locator('[data-slot="thread-column"]').boundingBox();
-  assert.ok(filesBox && filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below Macros');
-  assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1 && Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'Macros must not move');
+  assert.ok(filesBox && filesBox.y >= macrosWithFiles.y + macrosWithFiles.height - 2, 'Files must stack below the Workspace card');
+  assert.ok(Math.abs(macrosWithFiles.y - macrosBefore.y) <= 1 && Math.abs(macrosWithFiles.x - macrosBefore.x) <= 1, 'the Workspace card must not move');
   assert.ok(Math.abs(mainWithFiles.width - mainBefore.width) <= 1, 'chat-main box must not change');
   assert.ok(Math.abs(colWithFiles.x - colBefore.x) <= 1, 'thread-column left x must not change at 1440');
 
@@ -218,7 +218,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.deepEqual(overlap1200.hits, [], `no thread text node may intersect right panels at 1200px: ${JSON.stringify(overlap1200.hits)}`);
   assert.ok(overlap1200.asideZ > overlap1200.dockZ, `right panels z-index (${overlap1200.asideZ}) must sit above dock (${overlap1200.dockZ})`);
 
-  // Close Files and Macros at 1200px and confirm left x stays unchanged (<= 1px) while right edge expands back
+  // Close Files and the Workspace card at 1200px and confirm left x stays unchanged (<= 1px) while right edge expands back
   await page.click('[data-slot="workspace-folder-btn"]');
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(300);
@@ -228,19 +228,18 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.ok(col1200Closed.width > col1200Open.width + 80,
     `thread-column right edge should expand when overlapping panels close (${col1200Open.width} -> ${col1200Closed.width})`);
 
-  // Restore 1440px and Macros open
+  // Restore 1440px and the Workspace card open
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
-  // 7b. Workspace panel: stacks under Macros, Macros box unchanged, scripts + git, Initialize Git, Open in Dev
-  const macrosPreWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
+  // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; scripts + git, Initialize Git, Open in Dev
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
-  const macrosWithWs = await page.locator('[data-slot="macros-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');
-  assert.ok(wsBox.y >= macrosWithWs.y + macrosWithWs.height - 2, 'Workspace must stack below Macros');
-  assert.ok(Math.abs(macrosWithWs.y - macrosPreWs.y) <= 1 && Math.abs(macrosWithWs.height - macrosPreWs.height) <= 1,
-    'Macros box must not change when Workspace opens');
+  assert.equal(await page.locator('[data-slot="macros-panel"]').count(), 0, 'no separate Usage & Macros card');
+  assert.equal(await page.locator('[data-slot="workspace-panel"] [data-slot="macro-card"]').count(), 1, 'macros sit in the Workspace card');
+  assert.equal(await page.locator('[data-slot="workspace-panel"] [data-slot="usage-pace"]').count(), 1, 'usage sits in the Workspace card');
+  assert.equal(await page.locator('[data-slot="workspace-panel"] button', { hasText: /^Session/ }).isDisabled(), true, 'Session has nothing to open yet, so it is not a live button');
   assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 3, 'P9 project shows its 3 scripts');
   assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /next\/chat-layout/);
   await page.click('[data-slot="workspace-add-script"]');
@@ -702,4 +701,73 @@ test('review #683 r1c #3: the reply names the model the composer shows', { timeo
 test('review #683 r1c #4: no Workspace command that does nothing', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   assert.equal(await page.locator('button[aria-label="More ways to open workspace"]').count(), 0, 'the open-elsewhere menu waits for a handler');
+});
+
+test('Workspace card: right-click picks its sections, the pick is kept, Reset brings all back, live greys what has no source', { timeout: 45000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const card = page.locator('[data-slot="workspace-panel"]');
+  const menu = page.locator('[data-slot="card-sections-menu"]');
+  const item = name => menu.getByRole('menuitemcheckbox', { name });
+  await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
+  assert.equal(await menu.locator('[aria-checked="true"]').count(), 10, 'all on by default');
+  await item('Macros').click();
+  await item('Context').click();
+  assert.equal(await menu.isVisible(), true, 'the menu stays open while ticking');
+  await page.keyboard.press('Escape');
+  assert.equal(await card.getByText('Run Test Suite').count(), 0, 'macros gone from the card');
+  assert.equal(await card.locator('[data-slot="usage-pace"]').getByText(/^Context \d+%$/).count(), 0, 'context gone');
+  assert.equal(await card.locator('[data-slot="usage-pace"]').count(), 1, 'usage stays');
+  await page.reload({ waitUntil: 'networkidle' });
+  await card.waitFor();
+  assert.equal(await card.getByText('Run Test Suite').count(), 0, 'the pick survives a reload');
+  await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  await menu.waitFor();
+  await menu.getByText('Reset to default').click();
+  await page.waitForTimeout(150);
+  assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset brings macros back');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-workspace-card')), null, 'Reset clears the kept pick');
+
+  // With the window's bridge (a live chat), sections the daemon has no source for stay listed, greyed, Coming soon.
+  const live = await page.context().newPage();
+  await live.addInitScript(() => { window.p9 = { chat: () => new Promise(() => {}) }; });
+  await live.goto(page.url());
+  const liveCard = live.locator('[data-slot="workspace-panel"]');
+  await liveCard.waitFor();
+  assert.equal(await liveCard.locator('[data-slot="workspace-scripts"]').count(), 0, 'no scripts section on a live chat');
+  await liveCard.click({ button: 'right', position: { x: 40, y: 20 } });
+  const liveMenu = live.locator('[data-slot="card-sections-menu"]');
+  await liveMenu.waitFor();
+  for (const name of ['Background tasks', 'Project scripts', 'Session']) {
+    const row = liveMenu.locator('[data-slot="context-menu-checkbox-item"]', { hasText: name });
+    assert.equal(await row.getAttribute('data-disabled'), '', `${name} is greyed`);
+    assert.match(await row.textContent(), /Coming soon/, `${name} says Coming soon`);
+  }
+  assert.equal(await liveMenu.getByText('Coming soon').count(), 3, 'only those three');
+});
+
+test('Workspace card: its text stays selectable, and the header button opens the same checklist from the keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const card = page.locator('[data-slot="workspace-panel"]');
+  await card.waitFor();
+  assert.notEqual(await card.evaluate(el => getComputedStyle(el).userSelect), 'none', 'the right-click area does not turn off text selection');
+  const button = card.getByRole('button', { name: 'Show in this card' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.locator('[data-slot="card-sections-menu"]');
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
+  await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
+  await page.keyboard.press('Space');
+  assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');
+  await page.keyboard.press('Escape');
+  assert.equal(await card.getByText('Run Test Suite').count(), 0, 'macros gone from the card');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await menu.waitFor();
+  await menu.getByRole('menuitem', { name: 'Reset to default' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset from the keyboard brings macros back');
 });

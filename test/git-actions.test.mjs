@@ -306,6 +306,18 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.equal(g(repo, 'log', '-1', '--format=%s', 'trunk').trim(), 'u2');
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'u2side'); assert.equal(g(repo, 'status', '--porcelain', '--', 'u2.txt'), '?? u2.txt\n');
   g(repo, 'symbolic-ref', 'HEAD', 'refs/heads/trunk'); g(repo, 'reset', '-q');
+  // The same switch while the staging is being written (after the check above, before the rename over the index):
+  // HEAD's lock is held, so it fails, and the staging written matches the branch that got the commit.
+  g(repo, 'branch', '-q', 'u3side');
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\n"${realGit}" "$@"; c=$?\ncase " $* " in *" reset -q "*) "${realGit}" symbolic-ref HEAD refs/heads/u3side; echo $? > ${lockLog}.u3 ;; esac\nexit $c\n`);
+  await chmod(path.join(s.bin, 'git'), 0o755);
+  await writeFile(path.join(repo, 'u3.txt'), 'u3\n');
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'trunk', message: 'u3', files: ['u3.txt'], confirmDefault: true });
+  await rm(path.join(s.bin, 'git'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.moved, undefined, JSON.stringify(r));
+  assert.notEqual((await readFile(lockLog + '.u3', 'utf8')).trim(), '0', 'the switch got past the HEAD lock');
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'trunk'); assert.equal(g(repo, 'status', '--porcelain', '--', 'u3.txt'), '');
+  assert.ok(!existsSync(path.join(repo, '.git', 'HEAD.lock')), 'HEAD lock let go');
   assert.deepEqual(readdirSync(path.join(repo, '.git')).filter(n => n.startsWith('p9-commit-')), [], 'no private index or message left behind');
   assert.ok(LIMITS.actionMs < 600000);
 });

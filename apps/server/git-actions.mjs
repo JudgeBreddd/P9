@@ -221,7 +221,7 @@ export function createGit({ link }) {
     busy.add(cwd);
     const end = Date.now() + LIMITS.actionMs, left = () => Math.max(1000, end - Date.now());
     const git = (args, o = {}) => run('git', args, { cwd, ...o, timeout: left() });
-    let index = null, msg = null, lock = null, held = null;
+    let index = null, msg = null, lock = null, held = null, headLock = null, headHeld = null;
     try {
       // The index lock git itself takes for a commit, held until the person's staging is written back: meanwhile
       // another program's switch, add or commit in this checkout fails on it, as it would beside a running git commit,
@@ -258,9 +258,9 @@ export function createGit({ link }) {
       // 2. the commit hooks, through git hook run, on the private index: they see what the commit holds.
       // 3. write-tree; a tree with any file the person did not pick (a hook staged it) is refused.
       // 4. commit-tree, then update-ref from the seen commit to the new one, which fails if anything moved the branch.
-      const u = randomUUID(), gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${u}.index`, '--git-path', `p9-commit-${u}.msg`]);
+      const u = randomUUID(), gp = await look(cwd, ['rev-parse', '--git-path', `p9-commit-${u}.index`, '--git-path', `p9-commit-${u}.msg`, '--git-path', 'HEAD']);
       if (gp.code !== 0) return fail('commit', gp);
-      const [mine, note] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
+      const [mine, note, headFile] = gp.stdout.trim().split('\n').map(x => path.resolve(cwd, x));
       index = mine; msg = note;
       const hookEnv = { GIT_INDEX_FILE: index, GIT_EDITOR: ':' }, own = { ...hookEnv, GIT_LITERAL_PATHSPECS: '1' };
       if (b.head) await copyFile(theirs, index).catch(() => {}); // kept file timestamps: git does not read every file again
@@ -302,8 +302,13 @@ export function createGit({ link }) {
       // into the lock and renamed over the index, as git writes one; every other entry stays as it was. A switch the
       // lock cannot stop (one to a branch on the same commit leaves the index alone, as does symbolic-ref) leaves the
       // staging as it is: it belongs to the branch now checked out, not to the one that got the commit.
+      // Git's own HEAD lock, held from this check until the staging is written: a switch or symbolic-ref in between
+      // fails on it, as beside a running git commit, so the staging cannot land on a checkout of another branch.
+      // Taken only now, as update-ref locks HEAD itself to log the commit. One already there: a HEAD change is under
+      // way, so the staging is left as it is.
+      try { headHeld = await open(headFile + '.lock', 'wx'); headLock = headFile + '.lock'; } catch { /* left as it is */ }
       const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
-      if (still.stdout.trim() !== 'refs/heads/' + b.branch) {
+      if (!headLock || still.stdout.trim() !== 'refs/heads/' + b.branch) {
         const now = await read(cwd);
         return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
       }
@@ -321,16 +326,20 @@ export function createGit({ link }) {
         }
         const sync = await git(['reset', '-q', commit, '--', ...back], { env });
         if (sync.code !== 0) return fail('index', sync);
-        await held.writeFile(await readFile(next)); await held.close(); held = null;
-        const t = await stat(next); await utimes(lock, t.atime, t.mtime); // git's same-second check reads the index's own time
-        await rename(lock, theirs); lock = null;
+        // The new index goes in whole while both locks are still held; then HEAD's lock goes, then the index's, so a
+        // switch let in by a free index lock never finds HEAD still locked after writing its files. Both go before
+        // post-commit, which may switch.
+        await rename(next, theirs);
+        await headHeld.close(); headHeld = null; await rm(headLock); headLock = null;
+        await held.close(); held = null; await rm(lock); lock = null;
       } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
       return { status: 200, body: { done, commit, git: now.error ? null : now } };
     } finally {
-      await held?.close().catch(() => {});
-      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true })));
+      await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
+      if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above
+      await Promise.all([lock, index, index && index + '.lock', index && index + '.next', index && index + '.next.lock', msg].filter(Boolean).map(x => rm(x, { recursive: true, force: true }))).catch(() => {}); // busy is let go even so
       busy.delete(cwd);
     }
   }
