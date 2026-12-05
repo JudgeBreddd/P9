@@ -1861,12 +1861,15 @@ folder.
   it (folding HEAD into the ref update needs `symref-verify`, git 2.46). A switch that needs no index (to a branch on
   the same commit, or `symbolic-ref`) is not stopped by the lock. Landing before the first check, it answers 409
   `branch-moved`; between that check and `update-ref`, or between `update-ref` and the second check, the commit stays
-  on the branch the person saw and the staging is left as it is; after the second check and before the staging is
-  written back, the committed paths are written into the staging now under the other branch (staged as the new
-  commit's content; the files on disk are not touched). If both the card's read and the commit's own read land inside
+  on the branch the person saw and the staging is left as it is. From the second check until the staging is written
+  back P9 also holds `HEAD.lock` (taken only after `update-ref`, which locks HEAD itself to log the commit), so a
+  switch then fails on it; a `HEAD.lock` already there leaves the staging as it is. The new index is renamed in
+  while both locks are held, then `HEAD.lock` goes, then `index.lock`, so a switch let in by the index lock finds HEAD
+  free. With the reftable ref backend HEAD has no `HEAD.lock`, and this window stays open there. If both the card's read and the commit's own read land inside
   one `git switch`'s gap, both see the same half-switched staging, so the stamp matches: the commit takes the ticked
   files as the dialog listed them onto the branch the card showed, and the write-back lands in the other branch's
-  staging. A daemon killed mid-commit can leave `index.lock` behind, as a killed git can; git then names the file to
+  staging. A daemon killed mid-commit can leave `index.lock` or `HEAD.lock` behind (a linked worktree's own, under its
+  git folder), as a killed git can; git then names the file to
   remove.
 - **What a click changes.** The request names the folder and branch the card showed (the dialog shows the folder);
   another repository (409 `folder-moved`), another branch (409 `branch-moved`) or detached HEAD changes nothing. A commit
