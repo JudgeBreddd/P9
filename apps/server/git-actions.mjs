@@ -575,7 +575,7 @@ export function createGit({ link }) {
         const again = await prRead(st, d, Date.now() + LIMITS.prMs); // made meanwhile (another window, a terminal): that one
         if (again.pr) return reuse(again);
         // A create cut off by the time limit, one GitHub did not refuse outright (a 5xx, a gateway that timed out: it may
-        // still land, #805 redesign 2 r1 3), or a read after it that GitHub did not answer: P9 cannot say.
+        // still land), or a read after it that GitHub did not answer: P9 cannot say.
         if (c.code === 'killed' || again.gh !== 'ok' || !/HTTP 4\d\d/.test(c.out)) return refuse(502, 'pr-unknown', { output: c.out });
         return refuse(502, 'step-failed', { step: 'pr', output: c.out });
       }

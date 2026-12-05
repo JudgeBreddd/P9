@@ -182,7 +182,7 @@ export function installGit(outer, { renderChats }) {
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     f.onsubmit = e => {
       e.preventDefault();
-      // #805 redesign 2 r1 2: a commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
+      // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
       const no = !f.title.value.trim() ? 'Write a title.' : f.title.value.length > 256 ? `The title is ${f.title.value.length} characters; shorten it to 256.`
         : f.body.value.length > 60000 ? `The description is ${f.body.value.length} characters; shorten it to 60,000.` : '';
       if (no) { err.hidden = false; err.textContent = no; return; }
