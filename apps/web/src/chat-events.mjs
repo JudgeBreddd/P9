@@ -196,7 +196,7 @@ export function applyEvent(s, ev, into, on = {}) {
       const field = f => {
         const radio = options => f.required ? { kind: 'radio', options, def: null } : { kind: 'radio', options: [['', 'No answer'], ...options], def: '' };
         const shape = f.kind === 'choice' ? radio(f.options) : f.kind === 'boolean' ? radio([['true', 'Yes'], ['false', 'No']]) : f.kind === 'multi' ? { kind: 'multi', options: f.options } : { kind: 'text' };
-        return { ...shape, key: f.key, label: f.label, hint: f.hint, required: f.required, type: f.kind, ...(f.min != null && { min: f.min }), ...(f.max != null && { max: f.max }) };
+        return { ...shape, key: f.key, label: f.label, hint: f.hint, required: f.required, type: f.kind, min: f.min, max: f.max };
       };
       s.events.push({ t: 'question', at: ev.at, request: d.request, title: d.message, unsupported: !d.form, fields: d.form ? d.form.fields.map(field) : [] }); s.pending = 'question'; break; }
     case 'answered': {
