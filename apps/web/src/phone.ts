@@ -1051,23 +1051,27 @@ const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet (#650 r1 5, 6): a reply acts only while this opening is still the open sheet. Its runs
 // are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
 // events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string> };
+type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean; ops: Record<string, string> };
 let macroSheet: MacroSheet | null = null;
 const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen;
-const macroEvents = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
+// #806 r1 3: a catch-up (jump) replaces the history, maybe without changing the count, so its era is part of what was seen.
+const macroCount = perChat((events) => String(events.filter((event) => event.type === 'macro').length));
+const macroEvents = (chat: string) => folderEra + ':' + macroCount(chat);
 const ENDED: Record<string, string> = { exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
 const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'running' ? 'Running since ' + clock(r.started) : r.state === 'starting' ? 'Starting…'
   : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
 function openMacros(chat: string, project: string) {
   openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {} });
+  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, ops: {} });
 }
 async function readMacros(o: MacroSheet) {
   const n = ++o.reads, seen = macroEvents(o.chat);
   let list: Json, runs: Json;
   o.asking++;
   // #650a r2 1: both reads end at the sends' deadline, so a GET that never answers cannot hold `asking` (and the refresh).
-  try { [list, runs] = await Promise.all([request('/projects/' + encodeURIComponent(o.project) + '/macros', deadline(SEND_DEADLINE)), request('/chat/' + encodeURIComponent(o.chat) + '/macro-runs', deadline(SEND_DEADLINE))]); }
+  try { [list, runs] = await Promise.all([request('/projects/' + encodeURIComponent(o.project) + '/macros', deadline(SEND_DEADLINE)), request('/chat/' + encodeURIComponent(o.chat) + '/macro-runs', deadline(SEND_DEADLINE))]);
+    // #806 r1 4: a body cut off by the deadline reads as {}: without both lists it is a failed read, never "no macros".
+    if (!Array.isArray(list.macros) || !Array.isArray(runs.runs)) throw new Error('unread'); }
   catch {
     o.asking--;
     if (!macroShown(o)) return;
@@ -1081,7 +1085,7 @@ async function readMacros(o: MacroSheet) {
   if (!macroShown(o)) return; // closed, or opened for something else meanwhile
   o.tries = 0;
   for (const r of (runs.runs ?? []) as Json[]) o.runs = mergeRun(o.runs, r);
-  if (n > o.landed) { o.landed = n; o.seen = seen; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; for (const m of o.list) o.names[String(m.id)] = String(m.name); }
+  if (n > o.landed) { o.landed = n; o.seen = seen; o.list = ((list.macros ?? []) as Json[]).filter((m) => m.kind === 'command'); o.refused = runs.refused; o.damaged = !!list.damaged; for (const m of o.list) o.names[String(m.id)] = String(m.name); }
   drawMacros(o);
   if (!o.asking && macroEvents(o.chat) !== o.seen) void readMacros(o); // an event that came while this read was out
 }
@@ -1095,22 +1099,36 @@ function drawMacros(o: MacroSheet) {
     // #650 r1 (second device): a macro deleted on the desktop while it runs keeps a row here, so its run can still be stopped.
     + o.runs.filter((r) => LIVE_RUN.includes(String(r.state)) && !o.list!.some((m) => m.id === r.macro)).map((r) => { const name = o.names[String(r.macro)] ?? 'A deleted macro';
       return `<div class="sprint-row macro-row"><span class="t"><b>${escape(name)}</b><small>${escape(runWords(r))} · <em class="macro-mark warn">Deleted on the desktop</em></small></span><button type="button" class="quiet" aria-label="Stop ${escape(name)}" data-macro-stop="${escape(r.macro)}" data-run="${escape(r.id)}"${r.state === 'running' ? '' : ' disabled'}>Stop</button></div>`; }).join('')
-    + `<p class="muted">${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
+    + `<p class="muted">${o.damaged ? '<em class="macro-mark warn">The macros file has entries P9 cannot read</em>; the ones listed still run. ' : ''}${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
 }
 // Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
 const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
   running: 'It is already running.', starting: 'It is starting.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
 async function macroPress(button: HTMLButtonElement) {
-  const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!);
+  const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!) + (run ? '/run' : '/stop');
+  // #806 r1 1, 2: the sheet keeps this press's operation ID until P9 answers it (a retry is the same operation), never past
+  // it: a kept ID would replay the old answer to the next deliberate Run. Not in p9-pending: it ends with this opening.
+  const body = run ? { rev: button.dataset.rev } : { run: button.dataset.run }, key = path + '\n' + JSON.stringify(body), op = o.ops[key] ??= crypto.randomUUID();
   button.disabled = true;
-  let error = '', ran: Json | null = null;
-  let lost = false;
-  try { const result = await mutate(path + (run ? '/run' : '/stop'), run ? { rev: button.dataset.rev } : { run: button.dataset.run }, SEND_DEADLINE); if (result.status >= 400) error = String(result.body.error ?? result.status); else ran = (result.body.run as Json | undefined) ?? null; }
-  // Sent, then no answer (#650 r1 wording): P9 may have acted, so the sheet says so and reads the list again.
-  catch (failure) { error = (failure as Error).message; lost = !['offline', 'login-required'].includes(error); }
+  let result: { status: number; body: Json } | null = null, error = '';
+  try { result = await mutate(path, body, SEND_DEADLINE, op); }
+  catch (failure) { error = (failure as Error).message; }
+  // Sent, then no answer (#650 r1 wording): P9 may have acted, so it is asked what became of this ID.
+  if (!result && !['offline', 'login-required'].includes(error)) {
+    const found: Json | null = await request('/operation/' + encodeURIComponent(op), deadline(SEND_DEADLINE)).catch((e) => e?.status === 404 ? { state: 'unknown' } : null);
+    if (found?.state === 'done') { let answer: Json = {}; try { answer = JSON.parse(String(found.body ?? '{}')) ?? {}; } catch {} result = { status: Number(found.status), body: answer }; }
+    else if (found?.state === 'running') result = { status: 409, body: { error: 'outcome-unknown' } };
+    else if (found) delete o.ops[key]; // never arrived (or forgotten): the next press is a new one
+  }
+  const said = result?.body.error === 'outcome-unknown' ? 'working' : result ? '' : error && ['offline', 'login-required'].includes(error) ? error : 'lost';
+  if (result && said !== 'working') delete o.ops[key];
   if (!macroShown(o)) return; // a late reply leaves alone the sheet opened since
+  const ran = result && result.status < 400 ? (result.body.run as Json | undefined) ?? null : null;
   if (ran) o.runs = mergeRun(o.runs, ran);
-  o.said = lost ? 'No answer from P9; the list below is read again to show whether it ' + (run ? 'started.' : 'stopped.') : error ? (run ? 'Not run. ' : 'Not stopped. ') + (MACRO_SAID[error] ?? error) : '';
+  const why = result && result.status >= 400 ? String(result.body.error ?? result.status) : said === 'lost' || said === 'working' ? '' : said;
+  o.said = said === 'working' ? 'P9 is still working on this ' + (run ? 'Run' : 'Stop') + '; the list below shows it when it is done.'
+    : said === 'lost' ? 'No answer from P9; the list below is read again to show whether it ' + (run ? 'started.' : 'stopped.')
+    : why ? (run ? 'Not run. ' : 'Not stopped. ') + (MACRO_SAID[why] ?? why) : '';
   drawMacros(o);
   await readMacros(o);
 }
@@ -1247,10 +1265,11 @@ async function listen() {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   for (;;) {
     if (document.hidden || !navigator.onLine) { await pause(2000); continue; }
-    const held = state.events.length;
+    const held = state.events.length, jumped = jumps;
     try {
       await fetchEvents(8000);
-      if (state.events.length === held) continue;
+      // #806 r1 3: a catch-up (jump) replaces the history, maybe with as many events as before: it is drawn again too.
+      if (state.events.length === held && jumps === jumped) continue;
       // O267 round 4: a chat whose turn ended can take its queued message now, not after the refusal's wait.
       // Review 5: it wakes the queue itself (a redraw on the list or a loading chat does not), and counts the end (ends), so
       // a refusal answered after it does not wait out a new backoff.
