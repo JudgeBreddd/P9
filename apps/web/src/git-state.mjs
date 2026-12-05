@@ -38,12 +38,29 @@ export function pushWhy(st) {
   return '';
 }
 
-// The menu's steps, each with the reason it is off.
-export function menuItems(st) {
+// The PR read (GET /chat/:id/git/pr) if it answers this status: the same folder, remote and tracked branch, else null.
+export const prFor = (st, p) => (p && st && !st.error && p.root === st.root && p.remote === st.remote && p.branch === ((!st.upLocal && st.upBranch) || st.branch) ? p : null);
+const PR_WHY = {
+  missing: 'Install the GitHub CLI (gh) to see this branch\'s pull request.',
+  'signed-out': 'Sign in to GitHub in a terminal (gh auth login) to see this branch\'s pull request.',
+  'not-github': 'This repository\'s remote is not on GitHub.',
+  error: 'GitHub did not answer. Open this menu again to ask again.',
+};
+// View PR: the branch's open pull request, with the reason it is off.
+export function viewPr(st, p) {
+  const pr = prFor(st, p), on = pr?.gh === 'ok' && pr.pr;
+  const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
+    : st.isDefault ? 'This is the default branch; pull requests come from other branches.' : !st.remote ? 'This repository has no remote.'
+    : !pr ? 'Looking for a pull request…' : pr.gh !== 'ok' ? PR_WHY[pr.gh] ?? PR_WHY.error : !pr.pr ? 'This branch has no open pull request.' : '';
+  return { action: 'view-pr', label: on ? `View PR #${pr.pr.number}` : 'View PR', disabled: !!why, why, ...(on ? { url: pr.pr.url, title: pr.pr.title } : {}) };
+}
+
+// The menu's steps, each with the reason it is off. p: the card's PR read.
+export function menuItems(st, pr) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
     : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
   const p = st ? pushWhy(st) : 'Reading git status';
-  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }];
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }, viewPr(st, pr)];
 }
 
 // The daemon's refusals, as the toast says them.

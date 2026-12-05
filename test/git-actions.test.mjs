@@ -10,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY } from '../apps/web/src/git-state.mjs';
-import { createGit, parsePorcelain, LIMITS } from '../apps/server/git-actions.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor } from '../apps/web/src/git-state.mjs';
+import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
@@ -37,8 +37,8 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.' });
-  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
@@ -322,6 +322,64 @@ test('Git actions: the branch moves only from the commit the card saw, a hook ca
   assert.ok(LIMITS.actionMs < 600000);
 });
 
+// gh stands in by a script on PATH: it logs each call and answers from files the test writes.
+test('Git actions: the PR read finds the branch\'s open PR in the repository or its parent, and says why when it cannot', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"repo view"*) cat "${f('parent')}" 2>/dev/null ;;\n  *"--repo example/repo "*) cat "${f('own')}" 2>/dev/null ;;\n  *"--repo up/repo "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
+  const item = (n, owner, extra = {}) => ({ number: n, title: 'PR ' + n, url: `https://github.com/x/y/pull/${n}`, isDraft: false, headRefOid: 'a'.repeat(40), headRepositoryOwner: { login: owner }, ...extra });
+  // The default branch has no PR to look for: gh is not asked.
+  let r = await git.pr(id);
+  assert.equal(r.status, 200); assert.deepEqual([r.gh, r.pr, r.branch], ['ok', null, 'main']); assert.deepEqual(await calls(), []);
+  // A branch whose only open PRs with that name come from other owners: none here, so the parent is asked, and its
+  // open PR from this owner is the one. Each call asks for open PRs of that branch only.
+  g(repo, 'switch', '-q', '-c', 'feat');
+  await writeFile(f('own'), JSON.stringify([item(3, 'someone-else'), item(4, 'example', { url: 'javascript:alert(1)' })]));
+  await writeFile(f('parent'), 'up/repo\n'); await writeFile(f('up'), JSON.stringify([item(9, 'Example')]));
+  r = await git.pr(id);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.root, r.remote, r.branch, r.repo, r.gh], [s.root, 'origin', 'feat', 'example/repo', 'ok']);
+  assert.deepEqual([r.pr.number, r.pr.repo, r.pr.url], [9, 'up/repo', 'https://github.com/x/y/pull/9']);
+  const c = await calls(); assert.equal(c.length, 3, c.join('\n'));
+  for (const x of [c[0], c[2]]) assert.match(x, /^pr list --repo \S+ --head feat --state open /);
+  // The repository's own open PR wins; the parent is not asked.
+  await writeFile(f('own'), JSON.stringify([item(5, 'example')])); await rm(log);
+  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 1);
+  // No open PR anywhere: none, not an error.
+  await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]');
+  r = await git.pr(id); assert.deepEqual([r.gh, r.pr], ['ok', null]);
+  // Signed out, gh not installed, a remote not on GitHub: each says so.
+  await writeFile(f('signed-out'), ''); assert.equal((await git.pr(id)).gh, 'signed-out'); await rm(f('signed-out'));
+  // gh not installed: a PATH holding only git.
+  const onlyGit = path.join(s.bin, 'only-git'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await mkdir(onlyGit); await writeFile(path.join(onlyGit, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`); await chmod(path.join(onlyGit, 'git'), 0o755);
+  process.env.PATH = onlyGit;
+  try { assert.equal((await git.pr(id)).gh, 'missing'); } finally { process.env.PATH = s.bin + path.delimiter + PATH; }
+  g(repo, 'remote', 'set-url', 'origin', 'https://gitlab.example.invalid/a/b.git'); assert.equal((await git.pr(id)).gh, 'not-github');
+  assert.ok(LIMITS.prMs < 60000, 'the PR read ends inside the desktop wait');
+});
+
+test('Git actions: View PR shows only the PR read of the status it answers', () => {
+  assert.equal(githubRepo('git@github.com:a/b.git'), 'a/b'); assert.equal(githubRepo('https://u@github.com/a/b'), 'a/b');
+  assert.equal(githubRepo('https://gitlab.com/a/b'), null); assert.equal(githubRepo('git@github.com:-a/b'), null);
+  const st = ST({ root: '/r', upBranch: 'feat' }), read = { root: '/r', remote: 'origin', branch: 'feat', gh: 'ok', pr: { number: 7, url: 'https://github.com/a/b/pull/7', title: 'T' } };
+  assert.deepEqual(viewPr(st, read), { action: 'view-pr', label: 'View PR #7', disabled: false, why: '', url: read.pr.url, title: 'T' });
+  // Another folder, remote or tracked branch: not shown, the card asks again.
+  for (const o of [{ root: '/other' }, { remote: 'fork' }, { upBranch: 'feat2' }]) {
+    assert.equal(prFor(ST({ root: '/r', upBranch: 'feat', ...o }), read), null);
+    assert.equal(viewPr(ST({ root: '/r', upBranch: 'feat', ...o }), read).why, 'Looking for a pull request…');
+  }
+  // A branch tracking a local branch: its own name is the one on the remote, not the local upstream's.
+  assert.equal(prFor(ST({ root: '/r', branch: 'feat', upBranch: 'main', upLocal: true }), read), read);
+  assert.match(viewPr(st, { ...read, pr: null }).why, /no open pull request/);
+  assert.match(viewPr(st, { ...read, gh: 'missing', pr: null }).why, /Install the GitHub CLI/);
+  assert.match(viewPr(st, { ...read, gh: 'signed-out', pr: null }).why, /gh auth login/);
+  assert.match(viewPr(ST({ isDefault: true, branch: 'main' }), read).why, /default branch/);
+  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr']);
+});
+
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
   const s = await setup();
   t.after(() => rm(s.top, { recursive: true, force: true }));
@@ -597,7 +655,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await mkdir(profile, { recursive: true });
   await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: false, mission: true }, name: '' }));
   await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  // The link opener stands in for the browser: it writes the URL it was given.
+  await writeFile(path.join(bin, 'open'), `#!/bin/sh\necho "$1" > "${bin}/opened"\n`); await chmod(path.join(bin, 'open'), 0o755);
+  const env = { ...process.env, P9_OPEN_URL: path.join(bin, 'open') }; delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
@@ -614,7 +674,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true]]);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true]]);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -691,5 +751,17 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.locator('#toasts', { hasText: 'Pushed to feat on origin' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(execFileSync('git', ['rev-parse', 'refs/heads/feat'], { cwd: bare, encoding: 'utf8' }).trim(), g('rev-parse', 'HEAD').trim());
   await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
+  // View PR: the remote named as a GitHub repository (rewritten to the folder), gh answering with this branch's open PR.
+  // The menu asks when it opens; the item names the PR and opens its page.
+  g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
+  const pr = { number: 12, title: 'Feat', url: 'https://github.com/example/repo/pull/12', isDraft: false, headRefOid: g('rev-parse', 'HEAD').trim(), headRepositoryOwner: { login: 'example' } };
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *"pr list --repo example/repo --head feat --state open "*) echo '${JSON.stringify([pr])}' ;; *) exit 1 ;; esac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await git.locator('[data-git-menu]').click();
+  const view = page.locator('.git-menu [data-git-item="view-pr"]');
+  await view.locator('span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
+  await shot(page, app, 'git-menu-view-pr');
+  await view.click();
+  for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);
+  assert.equal((await readFile(path.join(bin, 'opened'), 'utf8')).trim(), pr.url);
   assert.deepEqual(errors, []);
 });

@@ -424,9 +424,12 @@ export function createGit({ link }) {
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
-    const branch = st.upBranch || st.branch, key = { root: st.root, remote: st.remote, branch };
+    // The branch's name on the remote: its upstream's, unless that upstream is a local branch.
+    const branch = (!st.upLocal && st.upBranch) || st.branch, key = { root: st.root, remote: st.remote, branch };
     if (!st.remote || !st.branch || st.isDefault) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
-    const u = await look(st.root, ['remote', 'get-url', st.remote]), repo = u.code === 0 ? githubRepo(u.stdout) : null;
+    // The URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub repository).
+    const [u, w] = await Promise.all([look(st.root, ['remote', 'get-url', st.remote]), look(st.root, ['config', '--get', `remote.${st.remote}.url`])]);
+    const repo = (u.code === 0 && githubRepo(u.stdout)) || (w.code === 0 && githubRepo(w.stdout)) || null;
     if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
     const end = Date.now() + LIMITS.prMs, left = () => Math.max(1, end - Date.now()), owner = repo.split('/')[0].toLowerCase();
     const gh = (args) => run('gh', args, { cwd: st.root, timeout: left() });
