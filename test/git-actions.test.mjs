@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr, pushWhy } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
@@ -30,15 +30,20 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.equal(q({}), 'off:Up to date');
   // Push: commits the upstream lacks, or a branch with no upstream yet; behind it, Pull says why; no remote or commit, off.
   assert.equal(q({ ahead: 2 }), 'Push>push'); assert.equal(q({ upstream: null, upRemote: null }), 'Push>push');
-  assert.equal(q({ ahead: 1, behind: 1 }), 'off:Pull'); assert.match(quickAction(ST({ behind: 1 })).why, /1 commit this branch lacks/);
+  assert.equal(q({ ahead: 1, behind: 1, upBranch: 'feat' }), 'off:Pull'); assert.match(quickAction(ST({ ahead: 1, behind: 1, upBranch: 'feat' })).why, /both have new commits/);
+  // Pull: behind a remote upstream, the button pulls; the menu's Pull is on for any remote upstream (it fetches first).
+  assert.equal(q({ behind: 2, upBranch: 'feat' }), 'Pull>pull'); assert.match(pushWhy(ST({ behind: 1 })), /1 commit this branch lacks: pull first/);
+  assert.equal(menuItems(ST({ behind: 2, upBranch: 'feat' }))[2].label, 'Pull 2 commits'); assert.equal(menuItems(ST({ upBranch: 'feat' }))[2].disabled, false);
+  assert.match(m0({ upstream: null, upRemote: null }).pull, /does not track a remote branch/); assert.match(m0({ upBranch: 'feat', upLocal: true }).pull, /local|another branch|this clone/i);
+  assert.match(m0({ upBranch: 'feat', op: 'merge' }).pull, /merge is not finished/);
   assert.equal(q({ remote: null, upstream: null, upRemote: null }), 'off:No changes'); assert.equal(q({ head: null, upstream: null, upRemote: null }), 'off:No changes');
   assert.match(m0({ remote: null, upstream: null }).push, /no remote/); assert.match(m0({ head: null, upstream: null }).push, /no commit/);
   assert.equal(q({ branch: null }), 'off:Commit');
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
-  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', pull: GIT_WHY['no-upstream'], 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', pull: GIT_WHY['no-upstream'], 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
@@ -113,7 +118,7 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   await writeFile(path.join(repo, 'b.txt'), 'b2\n'); g(repo, 'checkout', '-q', '--detach');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'] });
   assert.equal(r.error, 'detached');
-  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'pull', branch: 'feat' });
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'rebase', branch: 'feat' });
   assert.equal(r.error, 'bad-action');
 });
 
@@ -564,7 +569,7 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   assert.match(viewPr(st, { ...read, gh: 'several', pr: null }).why, /pushes to several places/);
   // The default branch can be a PR's source (a fork's main): looked for like any other.
   assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
-  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr', 'open-pr']);
+  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'pull', 'view-pr', 'open-pr']);
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
@@ -725,6 +730,49 @@ test('Git actions: push asks every time and sends the commit the card saw only t
 });
 
 // A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
+test('Git actions: Pull fetches the upstream and only fast-forwards; diverged, touched or moved refuses and keeps everything', async (t) => {
+  const s = await setup();
+  t.after(() => rm(s.top, { recursive: true, force: true }));
+  const { git, id, repo, root, bare, top, g, head } = s;
+  const pull = (st, o = {}) => git.act(id, { action: 'pull', root, branch: st.branch, head: st.head, ...o });
+  // Someone else pushes to the remote's main from a clone of their own.
+  const other = path.join(top, 'other'); g(top, 'clone', '-q', bare, other);
+  g(other, 'config', 'user.name', 'O'); g(other, 'config', 'user.email', 'o@example.invalid');
+  const theirs = async (file, text) => { await writeFile(path.join(other, file), text); g(other, 'add', '.'); g(other, 'commit', '-qm', file); g(other, 'push', '-q', 'origin', 'main'); return g(other, 'rev-parse', 'HEAD').trim(); };
+  let st = await git.status(id);
+  // Bad input refuses before any git runs.
+  assert.equal((await pull(st, { head: 'x' })).error, 'bad-head'); assert.equal((await pull(st, { branch: '' })).error, 'bad-branch');
+  // Nothing new: up to date, nothing moves.
+  const h0 = head(); let r = await pull(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.upToDate, true); assert.equal(head(), h0);
+  // New commits upstream, and an uncommitted change in a file they do not touch: fast-forward, the change stays.
+  const t1 = await theirs('t1.txt', 't1\n'); await writeFile(path.join(repo, 'mine.txt'), 'mine\n');
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['fetch', 'merge']); assert.deepEqual([r.from, r.to], [h0, t1]);
+  assert.equal(head(), t1); assert.equal(await readFile(path.join(repo, 'mine.txt'), 'utf8'), 'mine\n');
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), t1); assert.equal(r.git.behind, 0);
+  assert.equal(g(repo, 'log', '-1', '--format=%P').trim(), h0, 'a fast-forward, no merge commit');
+  // The card's head is old: nothing fetched into the branch, nothing moves.
+  await theirs('t2.txt', 't2\n');
+  r = await pull({ ...st, head: h0 }); assert.equal(r.error, 'branch-moved'); assert.equal(head(), t1);
+  // Their change touches a file changed here and not committed: git refuses, the local change and the branch stay.
+  const t3 = await theirs('base.txt', 'theirs\n'); await writeFile(path.join(repo, 'base.txt'), 'local edit\n');
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.error, 'pull-dirty', JSON.stringify(r)); assert.deepEqual(r.done, ['fetch']); assert.equal(head(), t1);
+  assert.equal(await readFile(path.join(repo, 'base.txt'), 'utf8'), 'local edit\n');
+  // Diverged: a local commit the upstream lacks; refused, the local commit stays, no merge commit.
+  g(repo, 'checkout', '-q', '--', 'base.txt'); g(repo, 'add', 'mine.txt'); g(repo, 'commit', '-qm', 'mine'); const mine = head();
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.error, 'diverged', JSON.stringify(r)); assert.equal(head(), mine); assert.equal(r.git.behind, 2);
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), t3);
+  // Upstream behind this branch (only local commits): up to date, nothing moves.
+  g(repo, 'reset', '-q', '--hard', t3); g(repo, 'commit', '-q', '--allow-empty', '-m', 'ahead'); const ahead = head();
+  st = await git.status(id); r = await pull(st); assert.equal(r.upToDate, true, JSON.stringify(r)); assert.equal(head(), ahead);
+  // A branch that tracks nothing, and a detached HEAD, refuse.
+  g(repo, 'switch', '-q', '-c', 'loose'); st = await git.status(id); assert.equal((await pull(st)).error, 'no-upstream');
+  g(repo, 'switch', '-q', '--detach'); st = await git.status(id); assert.equal((await pull({ ...st, branch: 'loose' })).error, 'detached');
+});
+
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
   const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
@@ -857,14 +905,14 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-changes="2"]').waitFor({ timeout: 15000 });
   assert.match(await git.locator('.pc-gitrow b').innerText(), /^feat$/);
   await shot(page, app, 'git-card');
-  // The button is Commit; the menu holds Commit… and Push (off: no remote).
+  // The button is Commit; the menu holds Commit…, Push and Pull (off: no remote).
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true], ['open-pr', true]]);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['pull', true], ['view-pr', true], ['open-pr', true]]);
   // Each step that is off says why under its own name, not in a tooltip a keyboard never reaches.
   assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.querySelector('[data-git-why]')?.textContent ?? '')),
-    ['', 'This repository has no remote to push to.', 'This repository has no remote.', 'This repository has no remote.']);
+    ['', 'This repository has no remote to push to.', GIT_WHY['no-upstream'], 'This repository has no remote.', 'This repository has no remote.']);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -941,6 +989,18 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.locator('#toasts', { hasText: 'Pushed to feat on origin' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(execFileSync('git', ['rev-parse', 'refs/heads/feat'], { cwd: bare, encoding: 'utf8' }).trim(), g('rev-parse', 'HEAD').trim());
   await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
+  // Pull: someone else pushes to feat; the menu's Pull fetches it and fast-forwards, the card follows.
+  const elsewhere = path.join(instance.workspace, 'elsewhere'), eg = (...a) => execFileSync('git', ['-c', 'user.name=O', '-c', 'user.email=o@example.invalid', ...a], { cwd: elsewhere, encoding: 'utf8' });
+  execFileSync('git', ['clone', '-q', '-b', 'feat', bare, elsewhere]); await writeFile(path.join(elsewhere, 'theirs.txt'), 'theirs\n');
+  eg('add', '.'); eg('commit', '-qm', 'theirs'); eg('push', '-q', 'origin', 'feat'); const tip = eg('rev-parse', 'HEAD').trim();
+  await git.locator('[data-git-menu]').click();
+  const pullItem = page.locator('.git-menu [data-git-item="pull"]');
+  await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="pull"]')?.disabled === false, null, { timeout: 15000 });
+  await shot(page, app, 'git-menu-pull');
+  await pullItem.click();
+  await page.locator('#toasts', { hasText: `Pulled: feat is now at ${tip.slice(0, 7)}.` }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(g('rev-parse', 'HEAD').trim(), tip); assert.equal(await readFile(path.join(repo, 'theirs.txt'), 'utf8'), 'theirs\n');
+  await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
   // View PR: the remote named as a GitHub repository (rewritten to the folder), gh answering with this branch's open PR.
   // The menu asks when it opens; the item names the PR and opens its page.
   g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
@@ -956,7 +1016,8 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await openItem.click();
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
   assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat into example\/repo main/);
-  assert.equal(await dlg.locator('[name=title]').inputValue(), 'rest'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
+  // The head is the commit Pull brought in: the title starts from its subject.
+  assert.equal(await dlg.locator('[name=title]').inputValue(), 'theirs'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
   // #805 redesign 2 r1 2: a commit subject over the title's limit is said in the dialog, which stays open.
   await dlg.locator('[name=title]').evaluate(i => { i.value = 'x'.repeat(257); }); await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'The title is 257 characters; shorten it to 256.'); assert.equal(await dlg.evaluate(d => d.open), true);
@@ -973,7 +1034,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await openItem.click();
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
   assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat2 into/);
-  assert.deepEqual([await dlg.locator('[name=title]').inputValue(), await dlg.locator('[name=draft]').isChecked()], ['rest', true]);
+  assert.deepEqual([await dlg.locator('[name=title]').inputValue(), await dlg.locator('[name=draft]').isChecked()], ['theirs', true]);
   await dlg.locator('[name=title]').fill('Other'); await writeFile(postFails, ''); await dlg.locator('[data-git-ok]').click();
   const posts = async () => (await readFile(path.join(bin, 'gh.log'), 'utf8')).split('\n').filter(l => l.includes('--method POST')).length;
   for (let i = 0; i < 150 && await posts() < 2; i++) await new Promise(r => setTimeout(r, 100));
@@ -991,8 +1052,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-menu]').click();
   const view = page.locator('.git-menu [data-git-item="view-pr"]');
   await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
-  // Every item was off while it asked (up to date, the PR unread): the keyboard stayed in the menu and lands on View PR.
-  assert.equal(await view.evaluate(b => b === document.activeElement), true);
+  // Pull is on (it fetches first, even when up to date): the keyboard starts on it, the first item that is on.
+  const focused = await page.evaluate(() => document.activeElement?.closest?.('[data-git-item]')?.dataset.gitItem ?? document.activeElement?.tagName);
+  assert.equal(focused, 'pull');
   await shot(page, app, 'git-menu-view-pr');
   await view.click();
   for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);

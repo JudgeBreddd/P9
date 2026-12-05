@@ -1934,6 +1934,16 @@ folder.
   upstream branch deleted on the remote can be pushed again. Push runs as `git push` would in a terminal: the
   repository's pre-push hook runs (a failing one stops the push, step `push`, with its output), so a repository the
   person does not trust can run code on Push. It shares Commit's one-action-per-repository rule and 8 minute limit.
+- **Pull only fast-forwards to the branch's upstream.** The request carries the folder, branch and commit the card
+  saw; a different one answers 409 `branch-moved` before anything runs, and the checkout is read again just before the
+  move (ponytail: a switch in the milliseconds after that read, before git's own locks, is not caught). Pull needs an
+  upstream on a remote (409 `no-upstream`; a branch tracking a local branch, a detached HEAD, an unfinished merge or
+  unmerged files refuse). It runs `git fetch --no-tags --recurse-submodules=no -- <remote> refs/heads/<branch>` (the
+  remote's own URL and fetch refspec, as a terminal fetch, with the person's ssh agent), then `git merge --ff-only` to
+  exactly the fetched commit: never a merge commit or a rebase. A branch with commits the upstream lacks answers 409
+  `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
+  changes stay), other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
+  would in a terminal.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` (desktop only, like the rest) reads
   the folder's status again. The PR's source is the remote git pushes the branch to, and the branch's name there by
   git's own rule (a push refspec's remote ref; else push.default upstream to the upstream's own remote, the upstream's

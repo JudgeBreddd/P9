@@ -18,7 +18,7 @@ export function quickAction(st) {
   const p = pushWhy(st);
   if (!p) return ACT('Push', 'push');
   if (st.upLocal || st.pushBlock) return OFF('Push', p);
-  if (st.upstream && st.behind) return OFF('Pull', p);
+  if (st.upstream && st.behind) return pullWhy(st) ? OFF('Pull', pullWhy(st)) : ACT('Pull', 'pull');
   if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -33,8 +33,21 @@ export function pushWhy(st) {
   if (!st.remote) return 'This repository has no remote to push to.';
   if (st.upLocal) return GIT_WHY['local-upstream'];
   if (st.pushBlock) return GIT_WHY[st.pushBlock] ?? 'P9 cannot push this branch. Push it from a terminal.';
-  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
+  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull first.`;
   if (st.upstream && st.upRemote && !st.gone && !st.ahead) return 'Everything is pushed.';
+  return '';
+}
+
+// Why Pull is off ('' when on): it needs a branch tracking a remote branch, with no unfinished operation. On even when
+// the last fetch saw nothing new: Pull fetches first.
+export function pullWhy(st) {
+  if (!st || st.error) return 'Git status could not be read.';
+  if (st.branch === null) return 'Detached HEAD: check out a branch first.';
+  if (st.op) return OP(st.op);
+  if (st.unmerged) return GIT_WHY.unmerged;
+  if (st.upLocal) return GIT_WHY['local-upstream'];
+  if (!st.upRemote || !st.upBranch) return GIT_WHY['no-upstream'];
+  if (st.ahead && st.behind) return 'This branch and its upstream both have new commits: merge or rebase in a terminal.';
   return '';
 }
 
@@ -71,7 +84,9 @@ export function menuItems(st, pr) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
     : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
   const p = st ? pushWhy(st) : 'Reading git status';
-  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }, viewPr(st, pr), openPr(st, pr)];
+  const pl = st ? pullWhy(st) : 'Reading git status';
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p },
+    { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
 }
 
 // The daemon's refusals, as the toast says them.
@@ -87,6 +102,9 @@ export const GIT_WHY = {
   'file-not-changed': 'A picked file has no change any more. Look again.',
   'bad-message': 'Write a commit message.',
   'bad-branch': 'That is not a branch name git accepts.',
+  'no-upstream': 'This branch does not track a remote branch yet: push it first.',
+  diverged: 'This branch and its upstream both have new commits. P9 pulls only by fast-forward; merge or rebase in a terminal. Nothing was changed.',
+  'pull-dirty': 'Your uncommitted changes touch files the new commits change. Commit or stash them first. Nothing was changed.',
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',

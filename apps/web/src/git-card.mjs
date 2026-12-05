@@ -11,7 +11,8 @@ const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><
 const COMMIT = ico('<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>');
 const PUSH = ico('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
 const PR = ico('<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8"/><path d="M18 16V9a2 2 0 0 0-2-2h-4"/><path d="m14 5-2 2 2 2"/>');
-const ICON = { commit: COMMIT, push: PUSH, 'view-pr': PR, 'open-pr': PR };
+const PULL = ico('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>');
+const ICON = { commit: COMMIT, push: PUSH, pull: PULL, 'view-pr': PR, 'open-pr': PR };
 
 export function installGit(outer, { renderChats }) {
   const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
@@ -86,6 +87,7 @@ export function installGit(outer, { renderChats }) {
     const g = one(s.id), st = g.st; if (!st || g.run) return;
     if (action === 'commit') return commitDialog(s);
     if (action === 'push') return send(s, { action: 'push', root: st.root, branch: st.branch, head: st.head });
+    if (action === 'pull') return send(s, { action: 'pull', root: st.root, branch: st.branch, head: st.head ?? null });
     if (action === 'view-pr') return viewPull(s);
     if (action === 'open-pr') return send(s, { action: 'open-pr', root: st.root, branch: st.branch, head: st.head });
   }
@@ -105,7 +107,7 @@ export function installGit(outer, { renderChats }) {
   }
 
   async function send(s, act) {
-    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : act.action === 'open-pr' ? (act.confirm ? 'Opening PR…' : 'Asking GitHub…') : 'Committing…';
+    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : act.action === 'pull' ? 'Pulling…' : act.action === 'open-pr' ? (act.confirm ? 'Opening PR…' : 'Asking GitHub…') : 'Committing…';
     renderChats();
     const r = await call('gitAct', { id: s.id, act });
     g.run = null;
@@ -119,6 +121,14 @@ export function installGit(outer, { renderChats }) {
         g.pr = null; // the menu reads it again
       } else if (r.body?.error === 'confirm-pr') { renderChats(); prDialog(s, act, r.body); return r; }
       else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      refresh(s);
+      return r;
+    }
+    if (act.action === 'pull') {
+      if (r.status === 200) {
+        g.st = r.body.git ?? g.st;
+        outer.toast({ kind: 'git', txt: r.body.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(r.body.to).slice(0, 7)}.`, level: 'ok' }, true);
+      } else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
       refresh(s);
       return r;
     }
@@ -147,7 +157,7 @@ export function installGit(outer, { renderChats }) {
     const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
     return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
       : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
-      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : `The ${b.step} step failed: ${said}`);
+      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
   // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
@@ -261,7 +271,7 @@ export function installGit(outer, { renderChats }) {
   function commands(chatAt) {
     const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
       return !menuItems(st, prShown(one(s.id))).find(i => i.action === action)?.disabled; } }];
-    outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
+    outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: Pull', 'pull'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
   }
 
   return { section, wire, refresh, commands, state: id => G.get(id) };
