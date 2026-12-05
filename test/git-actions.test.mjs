@@ -432,7 +432,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   const { git, id, repo, root, g, head } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
   // gh: the create's JSON (stdin) goes to the posted file; 'late' is a PR another window made during the create, which
   // then fails; 'down' fails every call after the create; 'mv' switches the checkout during the open-PR lookup.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-noread')}" ] && { echo 'HTTP 401: Bad credentials' >&2; exit 1; }; cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) if [ -f "${f('mv-ref-skip')}" ]; then rm "${f('mv-ref-skip')}"; elif [ -f "${f('mv-ref')}" ]; then git -C "${repo}" switch -q "$(cat "${f('mv-ref')}")"; rm "${f('mv-ref')}"; fi; [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]'); await writeFile(f('parent'), 'up/repo\n');
@@ -487,6 +487,16 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   await writeFile(f('up'), '[]'); await writeFile(f('post-fails'), ''); r = await open({ ...pr, confirm: t2 });
   assert.deepEqual([r.status, r.error, r.step], [502, 'step-failed', 'pr']); assert.match(r.output, /already exists/);
   await rm(f('post-fails'));
+  // #805 r2 10: gh refuses the create without reading a long description: its failure, not a crash of the daemon.
+  await writeFile(f('post-noread'), ''); r = await open({ ...pr, body: long, confirm: t2 });
+  assert.deepEqual([r.status, r.error, r.step], [502, 'step-failed', 'pr'], JSON.stringify(r)); assert.match(r.output, /Bad credentials/);
+  await rm(f('post-noread'));
+  // #805 r2 9: the checkout switched while GitHub answered the last branch read (the one just before the create):
+  // refused, nothing created.
+  await writeFile(f('mv-ref-skip'), ''); await writeFile(f('mv-ref'), 'main'); await rm(log);
+  r = await open({ ...pr, confirm: t2 });
+  assert.equal(r.error, 'branch-moved', JSON.stringify(r)); assert.ok(!(await calls()).some(c => c.includes('POST')));
+  g(repo, 'switch', '-q', 'feat');
   // It fails and GitHub then answers nothing: P9 cannot say whether it was opened.
   await writeFile(f('post-down'), ''); r = await open({ ...pr, confirm: t2 });
   assert.deepEqual([r.status, r.error], [502, 'pr-unknown'], JSON.stringify(r));

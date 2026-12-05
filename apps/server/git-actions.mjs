@@ -31,6 +31,9 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
       const out = redact(String(stdout) + String(stderr)).slice(-LIMITS.output); // whole URLs redacted before the cut
       resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
     });
+    // A child that exits without reading all of its input (gh refusing early) closes the pipe: EPIPE is that child's
+    // failure, which its exit already reports, never the daemon's.
+    child.stdin?.on('error', () => {});
     if (input !== undefined) child.stdin.end(input); else child.stdin?.end();
   });
 }
@@ -552,6 +555,8 @@ export function createGit({ link }) {
       // put more in the PR than was confirmed). ponytail: GitHub's create takes a branch name, not a commit, so a push
       // landing in the second between this read and the create still goes in.
       if (!await r.tip()) return refuse(409, 'unpushed');
+      // And the checkout read again after that read, so nothing awaited stands between the last check and the create.
+      const m2 = await moved(); if (m2) return refuse(409, 'branch-moved', m2);
       // The fields go as JSON on stdin (one argument could pass the system's limit); head_repo names the source when
       // GitHub needs it, a fork and its parent under one owner.
       const pr = { title: b.title.trim(), body: b.body ?? '', head, base: baseBranch, draft: b.draft === true, ...(base !== r.repo && base.split('/')[0] === r.owner ? { head_repo: r.repo.split('/')[1] } : {}) };
