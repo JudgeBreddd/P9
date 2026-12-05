@@ -926,7 +926,9 @@ test('every process the server starts gets childEnv(); only launchTree adds name
     // git-actions.mjs: the card's status read and commit; each value a constant or a path it builds.
     GIT_ALLOW_PROTOCOL: 'Git actions: a read uses no transport (empty list)', GIT_COMMON_DIR: 'Git actions: the frozen config\'s repository folder',
     GIT_INDEX_FILE: 'Git actions: commit builds its tree in its own index file', GIT_EDITOR: 'Git actions: a hook never opens an editor',
-    GIT_LITERAL_PATHSPECS: 'Git actions: a picked name is never a pattern', SSH_AUTH_SOCK: 'Git actions: a push over ssh uses the person\'s own agent' };
+    GIT_LITERAL_PATHSPECS: 'Git actions: a picked name is never a pattern', SSH_AUTH_SOCK: 'Git actions: a push over ssh uses the person\'s own agent',
+    GIT_CONFIG_COUNT: 'Git actions: push, one config entry (redirects off for the confirmed URL)', GIT_CONFIG_KEY_0: 'Git actions: push, http.<confirmed URL>.followRedirects',
+    GIT_CONFIG_VALUE_0: 'Git actions: push, false' };
   const WITH = (list) => 'childEnv(process.env, process.platform, ' + list + ')';
   const TOOLS = { 'server.mjs': WITH('TOOL_NAMES'), 'update.mjs': WITH('names'), 'setup-routes.mjs': WITH('FETCH_NAMES') };
   const KNOWN = []; // [file, words in the start's line, what is wrong with it exactly]: open question, held to that shape
