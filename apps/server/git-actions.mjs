@@ -11,7 +11,7 @@ import { childEnv } from './child-env.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
-export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000 };
+export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
@@ -213,6 +213,7 @@ export function createGit({ link }) {
   async function act(id, body) {
     const b = Object(body);
     if (b.action === 'push') return push(id, b);
+    if (b.action === 'open-pr') return openPr(id, b);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -428,16 +429,24 @@ export function createGit({ link }) {
     const f = await folderOf(id); if (!f.cwd) return f;
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
-    const d = await dest(st), r = await prAt(st, d, Date.now() + LIMITS.prMs);
+    const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
     // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).
-    const f2 = await folderOf(id), now = f2.cwd ? await read(f2.cwd) : { error: 'moved' };
-    if (f2.cwd !== f.cwd || now.error || JSON.stringify(await dest(now)) !== JSON.stringify(d)) return refuse(409, 'branch-moved', { now: now.branch ?? null });
-    return r;
+    const m = await movedFrom(id, f.cwd, d); if (m) return refuse(409, 'branch-moved', m);
+    return { status: 200, body: { ...r.key, repo: r.repo, gh: r.gh, pr: r.pr, head: st.head, pushed: r.pushed } };
   }
 
-  // Where the status's branch pushes: { key, src, branch, urls, repo, gh } (gh set when no one GitHub repository answers).
+  // Null while the chat's folder, its status and its push destination are still d's (and the head, when given);
+  // else { now: the branch checked out now }.
+  async function movedFrom(id, cwd, d, head) {
+    const f = await folderOf(id), now = f.cwd ? await read(f.cwd) : { error: 'moved' };
+    const same = f.cwd === cwd && !now.error && (head === undefined || now.head === head) && JSON.stringify(await dest(now)) === JSON.stringify(d);
+    return same ? null : { now: now.branch ?? null };
+  }
+
+  // Where the status's branch pushes: { key, src, branch, pushTrack, urls, repo, gh } (gh set when no one GitHub
+  // repository answers).
   async function dest(st) {
     // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
     // local: the branch checked out, so two branches tracking the same upstream never share an answer.
@@ -447,8 +456,8 @@ export function createGit({ link }) {
     // remote ref; else push.default upstream to the upstream's own remote pushes to the upstream's branch; else (current,
     // matching, simple) the same name: simple refuses a push to an upstream of another name, and upstream refuses one to
     // another remote than the upstream's. Never read off a tracking ref, whose prefix the fetch refspec chooses.
-    const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
-    const [pushRemote, remoteRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
+    const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)%00%(push)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
+    const [pushRemote, remoteRef, pushTrack] = p.code === 0 ? p.stdout.trim().split('\0') : [];
     const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
     const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking') && src === st.upRemote;
     const branch = remoteRef?.startsWith('refs/heads/') ? remoteRef.slice(11) : toUp ? st.upBranch : st.branch;
@@ -458,16 +467,23 @@ export function createGit({ link }) {
     // repository answers for the branch, so none is asked.
     const [u, fu, pu, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', '--all', src]), look(st.root, ['remote', 'get-url', src]), look(st.root, ['config', '--get-all', `remote.${src}.pushurl`]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
     const lines = (x) => x.code === 0 ? x.stdout.split('\n').filter(y => y.trim()) : [], urls = lines(u), wrote = lines(pu);
-    const out = { key, src, branch, urls };
+    const out = { key, src, branch, pushTrack: pushTrack || null, urls };
     if (urls.length > 1 || wrote.length > 1) return { ...out, repo: null, gh: 'several' };
     const asWritten = urls.length && fu.code === 0 && fu.stdout.trim() === urls[0].trim() ? githubRepo(wrote[0] ?? (w.code === 0 ? w.stdout : '')) : null;
     const repo = (urls.length && githubRepo(urls[0])) || asWritten || null;
     return repo ? { ...out, repo } : { ...out, repo: null, gh: 'not-github' };
   }
 
-  async function prAt(st, d, end) {
-    const left = () => Math.max(1, end - Date.now()), { key, branch, repo } = d;
-    if (d.gh) return { status: 200, body: { ...key, repo: null, gh: d.gh, pr: null } };
+  // The PR read for a status and its destination d: { key, repo, gh, pr, pushed (the source branch on the remote is
+  // this commit, as this clone last saw it), src, branch, owner, parent, api, why }.
+  async function prRead(st, d, end) {
+    const left = () => Math.max(1, end - Date.now()), { key, src, branch, repo } = d;
+    // Pushed: the tracking ref git keeps for that destination is this commit. git names it (%(push)) except for simple
+    // to another remote than the upstream's; there the default layout is read.
+    // ponytail: that one case misses a fork whose fetch refspec files branches under another prefix (Open PR then says push first).
+    const t = src ? await look(st.root, ['rev-parse', '--verify', '--quiet', d.pushTrack || `refs/remotes/${src}/${branch}`]) : { code: 1 };
+    const pushed = !!st.head && t.code === 0 && t.stdout.trim() === st.head;
+    if (d.gh) return { key, repo: null, gh: d.gh, pr: null, pushed };
     const lc = (x) => String(x ?? '').toLowerCase();
     const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });
     const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
@@ -484,13 +500,67 @@ export function createGit({ link }) {
     // GitHub's own name for the repository and its parent: after a rename or an owner's rename the remote's old name
     // still answers (redirected), but PRs carry the new one.
     const v = await api([`repos/${repo}`, '--jq', '.full_name + " " + (.parent.full_name // "")']);
-    if (v.code !== 0) return { status: 200, body: { ...key, repo, gh: why(v), pr: null } };
+    if (v.code !== 0) return { key, repo, gh: why(v), pr: null, pushed };
     const [name, par] = v.stdout.trim().split(' '), canon = githubRepo('https://github.com/' + name), parent = par ? githubRepo('https://github.com/' + par) : null;
-    if (!canon) return { status: 200, body: { ...key, repo, gh: 'error', pr: null } };
+    if (!canon) return { key, repo, gh: 'error', pr: null, pushed };
     owner = canon.split('/')[0];
     let found = await open(canon);
     if (found.gh === 'ok' && !found.pr && parent) found = await open(parent);
-    return { status: 200, body: { ...key, repo: canon, gh: found.gh, pr: found.pr ?? null } };
+    return { key, repo: canon, gh: found.gh, pr: found.pr ?? null, pushed, src, branch, owner, parent, api, why };
+  }
+
+  // body: { action: 'open-pr', root, branch, head (what the card showed), confirm? (the token of the 'confirm-pr'
+  // refusal: the dialog's target), title, body, draft }. Opens a PR from the branch as pushed (its push source, as View
+  // PR finds it) into the default branch of the source repository's parent, else of the source repository itself.
+  // Refuses while the source branch on the remote is not this commit, and answers the branch's open PR instead of a
+  // second one. The first call (no confirm) answers 'confirm-pr' with the target, the commit's subject and body (the
+  // dialog's start) and a token over the target and commit; the second, with that token, creates it.
+  async function openPr(id, b) {
+    if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    if (!(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    if (b.confirm !== undefined && !(str(b.confirm, 64) && str(b.title, 256) && b.title.trim() && str(b.body ?? '', LIMITS.prBody) && typeof (b.draft ?? false) === 'boolean')) return refuse(400, 'bad-pr');
+    const end = Date.now() + LIMITS.prMs;
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const cwd = st.root;
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    try {
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch === null) return refuse(409, 'detached');
+      if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
+      if (!st.remote) return refuse(409, 'no-remote');
+      const d = await dest(st), r = await prRead(st, d, end);
+      if (r.gh !== 'ok') return refuse(409, 'gh-' + r.gh);
+      if (r.pr) return { status: 200, body: { reused: true, pr: r.pr } };
+      if (!r.pushed) return refuse(409, 'unpushed');
+      const v = await r.api([`repos/${r.parent ?? r.repo}`, '--jq', '.default_branch']);
+      if (v.code !== 0) return refuse(409, 'gh-' + r.why(v));
+      const base = r.parent ?? r.repo, baseBranch = v.stdout.trim();
+      if (!baseBranch) return refuse(409, 'gh-error');
+      // GitHub's answers hold only for the checkout they were asked for: read again before confirming or opening.
+      const m = await movedFrom(id, f.cwd, d, st.head); if (m) return refuse(409, 'branch-moved', m);
+      if (base === r.repo && baseBranch === r.branch) return refuse(409, 'pr-same-branch');
+      const head = `${r.owner}:${r.branch}`;
+      const token = createHash('sha256').update([base, baseBranch, head, st.head].join('\0')).digest('hex').slice(0, 32);
+      if (b.confirm !== token) {
+        const m = await look(cwd, ['log', '-1', '--format=%s%x00%b', st.head]), [subject, text] = m.code === 0 ? m.stdout.split('\0') : ['', ''];
+        return refuse(409, 'confirm-pr', { base, baseBranch, head, isDefault: r.branch === st.defaultBranch, subject: subject.trim(), text: (text ?? '').trim(), token });
+      }
+      // -f: every value as a raw string (no @file, no number parsing); draft as a JSON boolean.
+      const c = await r.api(['--method', 'POST', `repos/${base}/pulls`, '-f', `title=${b.title.trim()}`, '-f', `body=${b.body ?? ''}`, '-f', `head=${head}`, '-f', `base=${baseBranch}`, '-F', `draft=${b.draft === true}`]);
+      if (c.code !== 0) {
+        const again = await prRead(st, d, end); // made meanwhile (another window, a terminal): that one
+        if (again.pr) return { status: 200, body: { reused: true, pr: again.pr } };
+        return refuse(502, 'step-failed', { step: 'pr', output: c.out });
+      }
+      try {
+        const x = JSON.parse(c.stdout);
+        return { status: 200, body: { pr: { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, repo: base } } };
+      } catch { return refuse(502, 'step-failed', { step: 'pr', output: '' }); }
+    } finally { busy.delete(cwd); }
   }
 
   // As server.mjs's reply() takes it: { status, ...body }.

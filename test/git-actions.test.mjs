@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
@@ -37,8 +37,8 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…' });
-  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
@@ -424,6 +424,68 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   assert.ok(LIMITS.prMs < 60000, 'the PR read ends inside the desktop wait');
 });
 
+test('Git actions: Open PR asks first, then opens one from the pushed branch into the parent\'s default, and reuses an open one', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, root, g, head } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}" ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\nesac\nexit 0\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
+  await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]'); await writeFile(f('parent'), 'up/repo\n');
+  await writeFile(f('made'), JSON.stringify({ number: 21, title: 'Add feat', html_url: 'https://github.com/up/repo/pull/21', draft: true }));
+  g(repo, 'switch', '-q', '-c', 'feat'); await writeFile(path.join(repo, 'x.txt'), 'x\n'); g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'Add feat', '-m', 'Why it is needed.');
+  const open = (o = {}) => git.act(id, { action: 'open-pr', root, branch: 'feat', head: head(), ...o });
+  // Not on the remote yet: refused, nothing asked of GitHub but the read.
+  let r = await open();
+  assert.deepEqual([r.status, r.error], [409, 'unpushed'], JSON.stringify(r));
+  assert.ok(!(await calls()).some(c => c.includes('POST')));
+  g(repo, 'push', '-q', '-u', 'origin', 'feat');
+  // Pushed: the first call only asks. It names the target (the parent's default branch, this owner's branch) and starts
+  // the title and description from the commit.
+  r = await open();
+  assert.equal(r.status, 409); assert.equal(r.error, 'confirm-pr', JSON.stringify(r));
+  assert.deepEqual([r.base, r.baseBranch, r.head, r.subject, r.text, r.isDefault], ['up/repo', 'main', 'example:feat', 'Add feat', 'Why it is needed.', false]);
+  const token = r.token, pr = { title: 'Add feat', body: 'Why it is needed.', draft: true };
+  // A token for another commit is no confirmation: it asks again, nothing opened.
+  r = await open({ ...pr, confirm: 'f'.repeat(32) }); assert.equal(r.error, 'confirm-pr');
+  assert.ok(!(await calls()).some(c => c.includes('POST')));
+  // A missing title with a token is refused before anything runs.
+  assert.equal((await open({ confirm: token, title: ' ', body: '' })).error, 'bad-pr');
+  await rm(log);
+  r = await open({ ...pr, confirm: token });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.pr.number, r.pr.repo, r.pr.isDraft, r.reused], [21, 'up/repo', true, undefined]);
+  const post = (await calls()).find(c => c.includes('POST'));
+  assert.match(post, /^api --hostname github\.com --method POST repos\/up\/repo\/pulls -f title=Add feat -f body=Why it is needed\. -f head=example:feat -f base=main -F draft=true$/);
+  // The branch already has an open PR: that one is the answer, no second one.
+  await writeFile(f('up'), JSON.stringify([{ number: 21, title: 'Add feat', html_url: 'https://github.com/up/repo/pull/21', draft: true, head: { ref: 'feat', sha: head(), repo: { owner: { login: 'example' } } } }]));
+  await rm(log); r = await open();
+  assert.deepEqual([r.status, r.reused, r.pr.number], [200, true, 21]); assert.ok(!(await calls()).some(c => c.includes('POST')));
+  // GitHub refuses the create because one was made meanwhile (another window): the read again finds it.
+  await writeFile(f('up'), '[]'); r = await open(); const t2 = r.token;
+  await writeFile(f('post-fails'), ''); await writeFile(f('up'), JSON.stringify([{ number: 22, title: 'X', html_url: 'https://github.com/up/repo/pull/22', head: { ref: 'feat', repo: { owner: { login: 'example' } } } }]));
+  r = await open({ ...pr, confirm: t2 }); assert.deepEqual([r.status, r.reused, r.pr.number], [200, true, 22]);
+  // It fails and none exists: GitHub's own words come back.
+  await writeFile(f('up'), '[]'); r = await open({ ...pr, confirm: t2 });
+  assert.deepEqual([r.status, r.error, r.step], [502, 'step-failed', 'pr']); assert.match(r.output, /already exists/);
+  await rm(f('post-fails'));
+  // A commit after the card read: nothing asked, nothing opened.
+  assert.equal((await git.act(id, { action: 'open-pr', root, branch: 'feat', head: 'a'.repeat(40) })).error, 'branch-moved');
+  // No parent, on the repository's default branch: a PR from main into main is refused.
+  await writeFile(f('parent'), '\n'); g(repo, 'switch', '-q', 'main');
+  r = await git.act(id, { action: 'open-pr', root, branch: 'main', head: head() }); assert.equal(r.error, 'pr-same-branch', JSON.stringify(r));
+  assert.ok(LIMITS.prBody >= 10000);
+});
+
+test('Git actions: Open PR is on only for a pushed branch without an open PR', () => {
+  const st = ST({ root: '/r', upBranch: 'feat', head: 'h1' }), read = { root: '/r', remote: 'origin', branch: 'feat', local: 'feat', head: 'h1', gh: 'ok', pr: null, pushed: true };
+  assert.deepEqual(openPr(st, read), { action: 'open-pr', label: 'Open PR…', disabled: false, why: '' });
+  assert.match(openPr(st, { ...read, pushed: false }).why, /Push this branch first/);
+  assert.match(openPr(st, { ...read, pr: { number: 7, url: 'https://github.com/a/b/pull/7' } }).why, /already has pull request #7/);
+  assert.match(openPr(st, { ...read, gh: 'missing' }).why, /Install the GitHub CLI/);
+  // A read of an older commit (a commit since): it waits for the new read rather than trust "pushed".
+  assert.equal(openPr(st, { ...read, head: 'h0' }).why, 'Looking for a pull request…');
+});
+
 test('Git actions: View PR shows only the PR read of the status it answers', () => {
   assert.equal(githubRepo('git@github.com:a/b.git'), 'a/b'); assert.equal(githubRepo('https://u@github.com/a/b'), 'a/b');
   assert.equal(githubRepo('https://gitlab.com/a/b'), null); assert.equal(githubRepo('git@github.com:-a/b'), null);
@@ -445,7 +507,7 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   assert.match(viewPr(st, { ...read, gh: 'several', pr: null }).why, /pushes to several places/);
   // The default branch can be a PR's source (a fork's main): looked for like any other.
   assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
-  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr']);
+  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr', 'open-pr']);
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
@@ -742,10 +804,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true]]);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true], ['open-pr', true]]);
   // Each step that is off says why under its own name, not in a tooltip a keyboard never reaches.
   assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.querySelector('[data-git-why]')?.textContent ?? '')),
-    ['', 'This repository has no remote to push to.', 'This repository has no remote.']);
+    ['', 'This repository has no remote to push to.', 'This repository has no remote.', 'This repository has no remote.']);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -827,8 +889,22 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
   const pr = { number: 12, title: 'Feat', url: 'https://github.com/example/repo/pull/12' };
   const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { owner: { login: 'example' } } } }];
-  const ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in *"--jq"*) echo 'example/repo ' ;; *"repos/example/repo/pulls "*"head=example:feat "*) cat "${prs}" ;; *) exit 1 ;; esac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  // gh: no open PR until one is made; no parent, so the PR goes into this repository's default branch.
+  const posted = path.join(bin, 'posted'), ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"--method POST"*) printf '%s' "$*" > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat "*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  // Open PR: the menu's step asks first; the dialog names where it goes and starts from the commit.
+  await git.locator('[data-git-menu]').click();
+  const openItem = page.locator('.git-menu [data-git-item="open-pr"]');
+  await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
+  await openItem.click();
+  await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
+  assert.match(await dlg.locator('p.body2').innerText(), /From example:feat into example\/repo main/);
+  assert.equal(await dlg.locator('[name=title]').inputValue(), 'rest'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
+  await dlg.locator('[name=title]').fill('Feat'); await dlg.locator('[name=body]').fill('Adds feat.');
+  await shot(page, app, 'git-open-pr');
+  await dlg.locator('[data-git-ok]').click();
+  await page.locator('#toasts', { hasText: 'Opened pull request #12 on example/repo as a draft' }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.match(await readFile(posted, 'utf8'), /-f title=Feat -f body=Adds feat\. -f head=example:feat -f base=main -F draft=true$/);
   await git.locator('[data-git-menu]').click();
   const view = page.locator('.git-menu [data-git-item="view-pr"]');
   await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
