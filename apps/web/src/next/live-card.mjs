@@ -90,12 +90,12 @@ export function liveCard({ call, usage, idOf, chat, emit, later = setTimeout }) 
   const artifactsOf = s => s.events.filter(e => e.t === 'agent').flatMap(e => {
     const c = arts.get(e), list = c?.n === e.text?.length ? c.list : artifactsIn(e.text);
     if (c?.list !== list) arts.set(e, { n: e.text?.length, list });
-    // A name the reply already used gets the first number that is no other title in the reply, so its row and quote
-    // say which one it is.
-    const msg = idOf(s, e), k = (a, t) => a.kind + '\0' + t, all = new Set(list.map(a => k(a, a.title))), given = new Set();
+    // A name an earlier artifact of the reply has gets the first free number, so its row and quote say which one it is.
+    // Only earlier ones count: a reply only grows, so a name once given never changes under a chip already in the box.
+    const msg = idOf(s, e), k = (a, t) => a.kind + '\0' + t, given = new Set();
     return list.map(a => {
       let t = a.title, n = 2;
-      if (given.has(k(a, t))) { while (given.has(k(a, `${a.title} (${n})`)) || all.has(k(a, `${a.title} (${n})`))) n++; t = `${a.title} (${n})`; }
+      if (given.has(k(a, t))) { while (given.has(k(a, `${a.title} (${n})`))) n++; t = `${a.title} (${n})`; }
       given.add(k(a, t));
       return [a, msg, t];
     });

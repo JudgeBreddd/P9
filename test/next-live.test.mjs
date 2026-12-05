@@ -119,7 +119,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: false, branch: 'main', status: '', scripts: [] }, 'the folder and its branch; git status is not on the live card yet');
-  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (3)', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html']], 'a name the reply already used gets a number no other title in it has');
+  assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html'], ['HTML', 'HTML', 'html'], ['HTML (2)', 'HTML', 'html'], ['HTML (2) (2)', 'HTML', 'html']], 'a name an earlier artifact has gets a number; a later block never moves an earlier name');
   const carrier = store.getState().chats.find(c => c.id === A).messages.find(m => m.text?.includes('artifact Demo page'));
   assert.equal(s.artifacts[0].msg, carrier.id, 'an artifact names the reply that carries it, for its chip');
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
@@ -2287,8 +2287,15 @@ test('/next live: an artifact row puts a quote of the artifact in the box, sent 
   await page.waitForFunction(() => !document.querySelector('[data-slot="quote-chip"]'));
   await rowOf('HTML').click();
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="quote-chip"]').length === 1);
+  // A comment being written on the re-added chip stays open, with its words, when the refused send comes back.
+  await page.getByRole('button', { name: 'Edit the comment' }).click();
+  const note = page.getByLabel('Comment on the quote');
+  await note.fill('not saved yet');
   await page.evaluate(() => window.__holds.shift()());
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value.includes('refuse this'));
+  assert.equal(await note.inputValue(), 'not saved yet', 'the open comment kept its words');
+  await note.press('Escape');
+  await page.locator('[data-slot="quote-box"]').waitFor({ state: 'detached' });
   const back = await chips();
   assert.equal(back.length, 2, back.join(' | '));
   assert.ok(back[0].includes('HTML: HTML') && !back[0].includes('(2)') && back[1].includes('HTML: HTML (2)'), 'they come back in the order sent: ' + back.join(' | '));

@@ -404,8 +404,11 @@ export default function NextApp() {
       const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
       const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
       const same = (a: Quote, b: Quote) => a.msg === b.msg && a.text === b.text && a.comment === b.comment
-      const qs = (broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? []).filter((o) => o.back || !kept?.quotes.some((q) => same(o, q))), m = qs.findIndex((q) => !q.back)
-      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
+      const had = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? []
+      const took = new Set<number>(), copy = (q: Quote) => { const o = had.find((o) => !o.back && !took.has(o.key) && same(o, q)); if (o) took.add(o.key); return o }
+      const qs = had.filter((o) => o.back || !kept?.quotes.some((q) => same(o, q))), m = qs.findIndex((q) => !q.back)
+      // A returned quote takes the key of the copy it replaces, so a comment open on that copy stays open.
+      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, key: copy(q)?.key ?? q.key, back: true }))
       const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
       if (!text) return { ...all, [id]: d }
       // A line of the block the user went on typing stays whole: the next comes after the end of that line.
