@@ -817,6 +817,13 @@ const connection = acp.connectAgent(stream, {
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
       return { stopReason: 'end_turn' };
     }
+    // "permission fail": the turn fails while its approval is still open (any failure mid-ask); the approval is never answered.
+    if (text === 'permission fail') {
+      void connection.requestPermission({ sessionId, toolCall: { toolCallId: 'call-f', title: 'Write marker', kind: 'edit', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      throw new Error('turn failed mid-ask');
+    }
     // plan decline: Claude's plan approval in its real shape (ledger, adapter 0.106.0), then the failure it gave after "No, keep
     // planning" in phone-1 (2026-11-15). It fails whatever the answer, so a test can show only the decline is turned into a cancel.
     // The turn's teardown races the decline message's steering (whichever stdio read comes first), as the real adapter's prompt

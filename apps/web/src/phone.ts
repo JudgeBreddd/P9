@@ -1257,7 +1257,9 @@ const asking = perChat((events) => {
     const kind = String(event.type), request = String((event.data as Json | undefined)?.request);
     if (kind === 'approval' || kind === 'question') open.add(request);
     else if (kind === 'answered') open.delete(request);
-    else if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(kind)) open.clear();
+    // A failed turn (an error that ends it) and a closed tab end the ask too, as the daemon's waiting reads them: missed,
+    // a question stayed open on this phone for good and its queue never sent.
+    else if (['turn-end', 'interrupted', 'exited', 'stopped', 'closed'].includes(kind) || kind === 'error' && (event.data as Json | undefined)?.ends) open.clear();
   }
   return open.size > 0;
 });
@@ -1319,7 +1321,7 @@ const putBack = (id: string, text: string) => editDraft(id, (now) => text + (now
 addEventListener('pagehide', keepDraft); document.addEventListener('visibilitychange', () => { if (document.hidden) keepDraft(); });
 function label() {
   const id = openId, send = one<HTMLButtonElement>('#composer button[type="submit"]');
-  const local = !navigator.onLine || asking(id) || queued(id).length > 0, busy = !local && running(id);
+  const local = !navigator.onLine || queued(id).length > 0, busy = !local && running(id);
   const empty = !one<HTMLTextAreaElement>('#prompt').value.trim() && !boxFiles(id).length && !(quotes.get(id) ?? []).length;
   const again = sending.has(id) && !going.has(id); // O262: any send button sends that one again first
   const box = one<HTMLTextAreaElement>('#prompt');
@@ -1483,15 +1485,17 @@ async function submitFromBox(event: Event) {
   // O206, O209: which picks this send carries, each by its pid, so a refusal clears those and not newer ones of the same value.
   const pids = Object.fromEntries([...chosen.get(id) ?? []].map(([key, pick]) => [key, pick.pid ?? ''])), sentPick = pids.model;
   // Behind a queued message it queues too, so they go in the order typed. Attachments are not queued (up to 12 MiB does not
-  // fit this phone's storage): they stay attached and the box says why.
-  if (!navigator.onLine || asking(id) || queued(id).length) {
+  // fit this phone's storage): they stay attached and the box says why. Not while the agent asks: the daemon takes the
+  // message and declines the ask with it, where kept here it waited for an answer the user might never give.
+  if (!navigator.onLine || queued(id).length) {
     if (images.length) { note('Not sent: attachments go only with a message sent now. Send again when the agent is free' + (navigator.onLine ? '.' : ' and the phone is online.')); return; }
     if (!keepQueue(id, [...queued(id), { qid: crypto.randomUUID(), at: Date.now(), ...(sentPick && { pick: sentPick }), ...body }])) { note('Not queued: this phone\'s storage is full. Your message is still in the box.'); return; }
     spend(id, picked); if (art === null) input.value = ''; dropQuotes(id, qs); renderQueue(); label(); void drain(); return true;
   }
   // P18: Interrupt goes as when 'now': the daemon stops the turn and sends this first (O255), in one request, so there is no
   // wait here for the turn to end that a reload could cut in two. Mid-turn the default is Steer.
-  const when = running(id) ? (submitter?.dataset.when ?? 'steer') : undefined;
+  // While it asks, Queue goes as Steer: a queued message waits for a turn end the open ask holds back.
+  const chose = submitter?.dataset.when ?? 'steer', when = running(id) ? (chose === 'queue' && asking(id) ? 'steer' : chose) : undefined;
   // O262: from the tap on, this send is its own record (its own key, written now) and the box is the next message. The record is
   // written first, then the emptied box, in the same task, so no code runs between them; either refused (storage full), nothing
   // is sent and the box is as it was.
@@ -1947,7 +1951,7 @@ one<HTMLTextAreaElement>('#prompt').addEventListener('paste', (event) => {
   if (!files.length) return; // over a selection it stays text, so it replaces what was selected as any paste does
   const id = openId, was = box.value, at = box.selectionStart, text = event.clipboardData?.files.length ? '' : event.clipboardData?.getData('text/plain') ?? '';
   // Round 9 review: a file does not queue, so while this message would queue (agent busy or asking, a queue, offline) a big paste stays text.
-  if (text && (!navigator.onLine || running(id) || asking(id) || queued(id).length)) { note('A big paste stays as text while the agent is busy or the phone is offline, so it can wait in the queue.'); return; }
+  if (text && (!navigator.onLine || running(id) || queued(id).length)) { note('A big paste stays as text while the agent is busy or the phone is offline, so it can wait in the queue.'); return; }
   event.preventDefault();
   void addImages(files).then((ok) => { // a refused big paste (four files already, or over 6 MiB) goes back into its own chat's box as text, not lost:
     if (!text || !id) return; if (ok) { if (openId === id) note('A big paste went in as pasted.txt. Remove it with ✕.'); return; }
