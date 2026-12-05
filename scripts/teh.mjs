@@ -45,9 +45,9 @@ export const health = (state, timeout = 2000) => withCredentials(state, (credent
 // A request that starts an agent waits for it: the daemon allows 45 s for the start (chat.mjs START_MS), then up to 5 s each for the
 // mode, model and up to 6 effort settings. Everything else keeps the 10 s default.
 export const AGENT_START_MS = 90_000;
-// O248: reads share one small kept-alive pool. With no cap, a Settings open on a busy remote link opened a new connection
-// per read, and the daemon still counted finished ones as open (their closes queued behind a big download) until its
-// 32-connection cap cut the next request, a save, with no answer. 8 covers the widest burst (Settings' reads) in one round
+// Reads share one small kept-alive pool. Without a cap, a burst of reads on a busy remote link opens a new connection per
+// read, and the daemon still counts finished ones as open (their closes queue behind a big download) until its
+// 32-connection cap cuts the next request, a save, with no answer. 8 covers the widest burst (Settings' reads) in one round
 // and leaves the rest of the 32 to changes and terminals. The other options are Node's own global pool's.
 const reads = new Agent({ keepAlive: true, scheduling: 'lifo', timeout: 5000, maxSockets: 8 });
 // One authenticated request to the daemon over its Unix socket; resolves { status, body }.

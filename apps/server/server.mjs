@@ -1078,7 +1078,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     attachTerminal(request, socket, head, route);
   });
   server.maxConnections = 32;
-  // O248: a connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
+  // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
   server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
   Object.assign(server, { chat, mission, terminals, lifecycle, auth });
   if (history) server.on('close', () => history.close());
