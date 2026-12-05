@@ -61,7 +61,7 @@ export function viewPr(st, p) {
 export function openPr(st, p) {
   const pr = prFor(st, p), v = viewPr(st, p);
   const why = !v.disabled ? `This branch already has pull request #${pr.pr.number}.` : !pr || pr.gh !== 'ok' ? v.why
-    : pr.head !== st.head ? 'Looking for a pull request…' : !pr.pushed ? 'Push this branch first: the pull request shows what GitHub has.' : '';
+    : pr.head !== st.head ? 'Looking for a pull request…' : pr.pushed === null ? GIT_WHY['ref-unread'] : !pr.pushed ? GIT_WHY.unpushed : '';
   return { action: 'open-pr', label: 'Open PR…', disabled: !!why, why };
 }
 
@@ -95,6 +95,7 @@ export const GIT_WHY = {
   'gh-signed-out': 'Sign in to GitHub in a terminal (gh auth login) to open a pull request.',
   'gh-not-github': 'This repository\'s remote is not on GitHub.',
   'gh-error': 'GitHub did not answer. Nothing was opened; try again.',
+  'ref-unread': 'GitHub did not show P9 this branch (a token without read access to the code, or no answer). Try again, or open the pull request on GitHub.',
   'pr-unknown': 'GitHub did not say whether the pull request was opened. Look with View PR before you try again.',
   'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
   unmerged: 'Some files still have conflicts: resolve them first.',

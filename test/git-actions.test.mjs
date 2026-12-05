@@ -331,10 +331,10 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   // The mv file names a branch the checkout switches to while GitHub answers; repoint, a URL origin is set to meanwhile.
   // GitHub's branch read (Open PR's "pushed", read beside the PR lookups) is answered first and not logged: this test
   // counts and orders the lookups.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) [ -f "${f('hold-ref')}" ] && exec sleep 5; exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
-  const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { owner: { login: owner } } }, ...extra });
+  const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { full_name: owner + '/repo', owner: { login: owner } } }, ...extra });
   await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo');
   // A fork's default branch can be a PR's source: on main, the parent's open PR from example:main is found.
   await writeFile(f('up'), JSON.stringify([item(2, 'example', 'main')]));
@@ -349,12 +349,17 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   // A branch whose open PRs with that name are another owner's, another branch's or on another host: none here, so
   // the parent is asked, and its open PR from this owner and branch is the one.
   g(repo, 'switch', '-q', '-c', 'feat'); await rm(log);
-  await writeFile(f('own'), JSON.stringify([item(3, 'someone-else', 'feat'), item(4, 'example', 'feat', { html_url: 'https://evil.example/up/repo/pull/4' }), item(5, 'example', 'feat2')]));
+  await writeFile(f('own'), JSON.stringify([item(3, 'someone-else', 'feat'), item(4, 'example', 'feat', { html_url: 'https://evil.example/up/repo/pull/4' }), item(5, 'example', 'feat2'), item(6, 'example', 'feat', { html_url: 'https://github.com/example/repo/pull/6', head: { ref: 'feat', sha: 'a'.repeat(40), repo: { full_name: 'example/other', owner: { login: 'example' } } } })]));
   await writeFile(f('up'), JSON.stringify([item(9, 'Example', 'feat', { html_url: 'https://github.com/UP/repo/pull/9' })]));
   r = await git.pr(id);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.root, r.remote, r.branch, r.repo, r.gh], [s.root, 'origin', 'feat', 'example/repo', 'ok']);
   assert.deepEqual([r.pr.number, r.pr.repo, r.pr.url], [9, 'up/repo', 'https://github.com/UP/repo/pull/9']);
   c = await calls(); assert.equal(c.length, 3, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
+  // #805 r1 1: GitHub's branch read (Open PR's) stalls past the read's deadline: View PR's lookups, the parent's too, are
+  // not held behind it.
+  await writeFile(f('hold-ref'), ''); const wasMs = LIMITS.prMs; LIMITS.prMs = 2500;
+  try { r = await git.pr(id); } finally { LIMITS.prMs = wasMs; await rm(f('hold-ref')); }
+  assert.deepEqual([r.gh, r.pr?.number, r.pushed], ['ok', 9, null], JSON.stringify(r));
   // The repository's own open PR wins; the parent is not asked.
   await writeFile(f('own'), JSON.stringify([item(5, 'example', 'feat', { html_url: 'https://github.com/example/repo/pull/5' })])); await rm(log);
   r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 2);
@@ -432,7 +437,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   const { git, id, repo, root, g, head } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
   // gh: the create's JSON (stdin) goes to the posted file; 'late' is a PR another window made during the create, which
   // then fails; 'down' fails every call after the create; 'mv' switches the checkout during the open-PR lookup.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-noread')}" ] && { echo 'HTTP 401: Bad credentials' >&2; exit 1; }; cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) if [ -f "${f('mv-ref-skip')}" ]; then rm "${f('mv-ref-skip')}"; elif [ -f "${f('mv-ref')}" ]; then git -C "${repo}" switch -q "$(cat "${f('mv-ref')}")"; rm "${f('mv-ref')}"; fi; [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n  *"--method POST"*) [ -f "${f('post-noread')}" ] && { echo 'HTTP 401: Bad credentials' >&2; exit 1; }; cat > "${f('posted')}"; [ -f "${f('late')}" ] && { mv "${f('late')}" "${f('up')}"; echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; [ -f "${f('post-down')}" ] && { touch "${f('down')}"; echo 'HTTP 502' >&2; exit 1; }; [ -f "${f('post-fails')}" ] && { echo 'HTTP 422: A pull request already exists' >&2; exit 1; }; cat "${f('made')}"; exit 0 ;;\nesac\n[ -f "${f('down')}" ] && { echo 'HTTP 502' >&2; exit 1; }\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\ncase "$*" in\n  *"/git/ref/heads/feat "*) if [ -f "${f('mv-ref-skip')}" ]; then rm "${f('mv-ref-skip')}"; elif [ -f "${f('mv-ref')}" ]; then git -C "${repo}" switch -q "$(cat "${f('mv-ref')}")"; rm "${f('mv-ref')}"; elif [ -f "${f('ref-late')}" ]; then cat "${f('ref-late')}"; exit 0; fi; [ -f "${f('ref-denied')}" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }; [ -f "${f('ref')}" ] && cat "${f('ref')}" || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;\n  *"/git/ref/heads/main "*) git -C "${repo}" rev-parse main ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo "example/repo $(cat "${f('parent')}")" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" ;;\n  *"repos/example/base/pulls "*) echo '[]' ;;\nesac\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   await writeFile(f('own'), '[]'); await writeFile(f('up'), '[]'); await writeFile(f('parent'), 'up/repo\n');
@@ -462,6 +467,14 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   await writeFile(f('ref'), 'b'.repeat(40) + '\n'); await rm(log);
   assert.equal((await open({ ...pr, confirm: token })).error, 'unpushed'); assert.ok(!(await calls()).some(c => c.includes('POST')));
   await writeFile(f('ref'), head() + '\n'); await rm(log);
+  // #805 r1 6: the first read finds the confirmed commit, and only the last one, just before the create, a newer one.
+  await writeFile(f('mv-ref-skip'), ''); await writeFile(f('ref-late'), 'b'.repeat(40) + '\n');
+  assert.equal((await open({ ...pr, confirm: token })).error, 'unpushed'); assert.ok(!(await calls()).some(c => c.includes('POST')));
+  assert.equal((await calls()).filter(c => c.includes('/git/ref/heads/feat ')).length, 2); await rm(f('ref-late')); await rm(log);
+  // #805 r1 2: GitHub refuses the branch read (a token without read access to the code): said as that, never "push".
+  await writeFile(f('ref-denied'), '');
+  assert.equal((await open({ ...pr, confirm: token })).error, 'ref-unread'); assert.ok(!(await calls()).some(c => c.includes('POST')));
+  await rm(f('ref-denied')); await rm(log);
   // The create: the fields as JSON on stdin, never as arguments; a long description in a script of many bytes a
   // character goes whole.
   const long = '漢'.repeat(45000);
@@ -471,7 +484,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   assert.equal(post, 'api --hostname github.com --method POST repos/up/repo/pulls --input -');
   assert.deepEqual(JSON.parse(await readFile(f('posted'), 'utf8')), { title: 'Add feat', body: long, head: 'example:feat', base: 'main', draft: true });
   // The branch already has an open PR: that one is the answer, no second one.
-  await writeFile(f('up'), JSON.stringify([{ number: 21, title: 'Add feat', html_url: 'https://github.com/up/repo/pull/21', draft: true, head: { ref: 'feat', sha: head(), repo: { owner: { login: 'example' } } } }]));
+  await writeFile(f('up'), JSON.stringify([{ number: 21, title: 'Add feat', html_url: 'https://github.com/up/repo/pull/21', draft: true, head: { ref: 'feat', sha: head(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }]));
   await rm(log); r = await open();
   assert.deepEqual([r.status, r.reused, r.pr.number], [200, true, 21]); assert.ok(!(await calls()).some(c => c.includes('POST')));
   // An open PR found while the checkout moved (switched during GitHub's answer): the PR is not this branch's to name.
@@ -479,7 +492,7 @@ test('Git actions: Open PR asks first, then opens one from the pushed branch int
   assert.equal(r.error, 'branch-moved', JSON.stringify(r)); g(repo, 'switch', '-q', 'feat');
   // GitHub refuses the create because one was made during it (another window): the read after the create finds it.
   await writeFile(f('up'), '[]'); r = await open(); const t2 = r.token;
-  await writeFile(f('late'), JSON.stringify([{ number: 22, title: 'X', html_url: 'https://github.com/up/repo/pull/22', head: { ref: 'feat', repo: { owner: { login: 'example' } } } }]));
+  await writeFile(f('late'), JSON.stringify([{ number: 22, title: 'X', html_url: 'https://github.com/up/repo/pull/22', head: { ref: 'feat', repo: { full_name: 'example/repo', owner: { login: 'example' } } } }]));
   await rm(log); r = await open({ ...pr, confirm: t2 }); assert.deepEqual([r.status, r.reused, r.pr.number], [200, true, 22]);
   const after = await calls(), at = after.findIndex(c => c.includes('POST'));
   assert.ok(at >= 0 && after.slice(at + 1).some(c => c.includes('repos/up/repo/pulls ')), after.join('\n'));
@@ -519,6 +532,7 @@ test('Git actions: Open PR is on only for a pushed branch without an open PR', (
   const st = ST({ root: '/r', upBranch: 'feat', head: 'h1' }), read = { root: '/r', remote: 'origin', branch: 'feat', local: 'feat', head: 'h1', gh: 'ok', pr: null, pushed: true };
   assert.deepEqual(openPr(st, read), { action: 'open-pr', label: 'Open PR…', disabled: false, why: '' });
   assert.match(openPr(st, { ...read, pushed: false }).why, /Push this branch first/);
+  assert.match(openPr(st, { ...read, pushed: null }).why, /GitHub did not show P9 this branch/, 'a branch read that failed is not "push"');
   assert.match(openPr(st, { ...read, pr: { number: 7, url: 'https://github.com/a/b/pull/7' } }).why, /already has pull request #7/);
   assert.match(openPr(st, { ...read, gh: 'missing' }).why, /Install the GitHub CLI/);
   // A read of an older commit (a commit since): it waits for the new read rather than trust "pushed".
@@ -927,10 +941,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // The menu asks when it opens; the item names the PR and opens its page.
   g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
   const pr = { number: 12, title: 'Feat', url: 'https://github.com/example/repo/pull/12' };
-  const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { owner: { login: 'example' } } } }];
+  const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }];
   // gh: no open PR until one is made; no parent, so the PR goes into this repository's default branch.
   const posted = path.join(bin, 'posted'), postFails = path.join(bin, 'post-fails'), ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat "*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat "*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
   // Open PR: the menu's step asks first; the dialog names where it goes and starts from the commit.
   await git.locator('[data-git-menu]').click();
   const openItem = page.locator('.git-menu [data-git-item="open-pr"]');
@@ -944,7 +958,15 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await writeFile(postFails, ''); await dlg.locator('[data-git-ok]').click();
   await page.locator('#toasts', { hasText: 'GitHub did not open the pull request' }).waitFor({ state: 'attached', timeout: 15000 });
   await rm(postFails);
-  await git.locator('[data-git-menu]').click();
+  // #805 r1 5: another branch's PR starts from its own commit, never from the fields left for feat; feat's come back.
+  const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 }); };
+  g('switch', '-q', '-c', 'feat2'); await onBranch('feat2');
+  await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
+  await openItem.click();
+  await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
+  assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat2 into/);
+  assert.deepEqual([await dlg.locator('[name=title]').inputValue(), await dlg.locator('[name=draft]').isChecked()], ['rest', true]);
+  await dlg.locator('[data-git-cancel]').click(); g('switch', '-q', 'feat'); await onBranch('feat');
   await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
   await openItem.click();
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });

@@ -1966,7 +1966,9 @@ folder.
   refused. The first call only answers with the target and a token over the target and the commit; the dialog names
   the head, the base repository and branch, and nothing is created until a second call brings that token back, so a
   repository repointed, a parent changed or a commit made in between makes it ask again. Just before the create, GitHub's
-  branch is read again and must still be the confirmed commit. The create is one
+  branch is read again and must still be the confirmed commit, then the checkout is read again. A branch read GitHub
+  refuses (a token that cannot read the code) or does not answer is said as that, never as "push first"; an open PR is
+  the branch's only when its head repository's whole name is the source. The create is one
   `gh api --hostname github.com --method POST repos/<base>/pulls --input -` with the fields as JSON on stdin (title,
   description, head, base, draft, and `head_repo` for a fork and its parent under one owner), so no field is an argument
   or a file name; the title is at most 256 characters and the description 60,000. If GitHub refuses, P9 reads again

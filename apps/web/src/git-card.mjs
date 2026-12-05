@@ -161,11 +161,12 @@ export function installGit(outer, { renderChats }) {
 
   // Open PR: names where it goes (the source and base repositories and branches, as GitHub has them), with the title and
   // description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the person says.
-  // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it.
+  // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
+  // source repository and branch only, never on another branch's PR.
   const prDrafts = new Map();
   function prDialog(s, act, c) {
     const dlg = dialog(); if (!dlg) return busyDialog('Open PR');
-    const was = prDrafts.get(s.id);
+    const src = c.source + '\0' + c.branch, kept = prDrafts.get(s.id), was = kept?.src === src ? kept : null;
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
       <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
       <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
@@ -179,7 +180,7 @@ export function installGit(outer, { renderChats }) {
       e.preventDefault();
       if (!f.title.value.trim()) { err.hidden = false; err.textContent = 'Write a title.'; return; }
       const pr = { title: f.title.value, body: f.body.value, draft: f.draft.checked };
-      prDrafts.set(s.id, pr); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
+      prDrafts.set(s.id, { ...pr, src }); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
     };
     dlg.showModal(); f.title.focus();
   }
