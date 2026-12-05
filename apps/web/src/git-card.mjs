@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -145,20 +145,13 @@ export function installGit(outer, { renderChats }) {
       drafts.delete(s.id);
       const to = r.body.branch ?? act.branch; g.st = r.body.git ?? g.st;
       outer.toast({ kind: 'git', txt: r.body.moved ? (r.body.branch ? `Committed on the new branch ${to}. The folder moved to another branch meanwhile, so it stays there and its staging was left as it is.` : `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.`)
-        : r.body.branch ? newBranchText(r.body, to) : 'Committed', level: r.body.branch && r.body.git?.branch !== to ? 'warn' : 'ok' }, true);
+        : r.body.branch ? newBranchText(r.body, to) : 'Committed', level: r.body.branch && (r.body.git?.branch !== to || r.body.switched !== true) ? 'warn' : 'ok' }, true);
     } else {
       const b = r.body ?? {};
       outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
     }
     refresh(s);
     return r;
-  }
-  // Where the folder is comes from the status read after the switch and the commit's hooks, not from the request.
-  function newBranchText(b, to) {
-    const on = b.git?.branch;
-    if (on === to) return `Committed on the new branch ${to}, now checked out.`;
-    const why = typeof b.switched === 'string' ? ` Git did not switch to it: ${b.switched}` : '';
-    return `Committed on the new branch ${to}.` + (on ? ` The folder is on ${on}.` : b.git ? ' The folder is on no branch.' : '') + why;
   }
   // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
   function failText(r) {

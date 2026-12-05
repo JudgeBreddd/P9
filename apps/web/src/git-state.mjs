@@ -132,3 +132,11 @@ export const GIT_WHY = {
   'bad-confirm': 'The confirmation did not come through. Push again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };
+// Where the folder is comes from the status read after the switch and the commit's hooks, not from the request.
+export function newBranchText(b, to) {
+  // A switch git ended with an error after it moved the folder (a failing post-checkout hook) is not a clean success.
+  const on = b.git?.branch, said = typeof b.switched === 'string' ? b.switched : b.switched === true ? '' : 'no output';
+  if (on === to) return `Committed on the new branch ${to}, now checked out.` + (said ? ` Git reported an error while switching: ${said}` : '');
+  const why = said ? ` Git did not switch to it: ${said}` : '';
+  return `Committed on the new branch ${to}.` + (on ? ` The folder is on ${on}.` : b.git ? ' The folder is on no branch.' : '') + why;
+}

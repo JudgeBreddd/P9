@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr, pushWhy } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr, pushWhy, newBranchText } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
@@ -151,6 +151,16 @@ test('Git actions: Commit on a new branch makes it from the seen commit, moves t
   assert.match(g(repo, 'reflog', '-1', '--format=%gs', 'topic'), /commit on a new branch: add a/);
   assert.equal(existsSync(path.join(repo, '.git', 'HEAD.lock')), false); assert.equal(existsSync(path.join(repo, '.git', 'index.lock')), false);
   g(repo, 'switch', '-q', '-'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
+  // A post-checkout hook that fails after git moved the folder: the commit and the switch stand, git's words come back, and
+  // the toast warns with them instead of a clean success.
+  await writeFile(path.join(hooks, 'post-checkout'), '#!/bin/sh\necho "hook broke here" >&2\nexit 1\n'); await chmod(path.join(hooks, 'post-checkout'), 0o755);
+  await writeFile(path.join(repo, 'h.txt'), 'h\n');
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add h', files: ['h.txt'], newBranch: 'hooked' });
+  await rm(path.join(hooks, 'post-checkout'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.match(r.switched, /hook broke here/); assert.equal(r.git.branch, 'hooked');
+  assert.equal(newBranchText(r, 'hooked'), 'Committed on the new branch hooked, now checked out. Git reported an error while switching: hook broke here');
+  assert.equal(newBranchText({ switched: true, git: { branch: 'hooked' } }, 'hooked'), 'Committed on the new branch hooked, now checked out.');
+  g(repo, 'switch', '-q', 'main');
   // Another git command holding HEAD's lock (a switch under way): no branch is made, the checkout stays, git says why.
   g(repo, 'switch', '-q', 'topic'); await writeFile(path.join(repo, 'c.txt'), 'c\n');
   await writeFile(path.join(repo, '.git', 'HEAD.lock'), '');
