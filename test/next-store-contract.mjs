@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 
 export const STORE_METHODS = ['subscribe', 'getState', 'selectChat', 'listChats', 'listProjects', 'addChat', 'sendMessage',
-  'setModelConfig', 'toggleFavoriteModel', 'answerApproval', 'toggleThreadState', 'onPutBack', 'onReplaced', 'imageOf',
+  'setModelConfig', 'toggleFavoriteModel', 'answerApproval', 'answerQuestion', 'toggleThreadState', 'onPutBack', 'onReplaced', 'imageOf',
   'watchUsage', 'toggleMacro', 'setSelectedProject', 'setFocus'];
 
 export async function storeContract(store, { until }) {
