@@ -1221,7 +1221,13 @@ export default function NextApp() {
                                   ? undefined
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
-                            />
+                            >
+                              {isLive && !msg.ask.sending && (
+                                <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+                                  Sending a message declines this and sends the message instead.
+                                </p>
+                              )}
+                            </AskCard>
                           )
                         )}
                       </div>

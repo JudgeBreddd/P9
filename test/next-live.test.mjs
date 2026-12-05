@@ -534,6 +534,22 @@ test('live store: during a run sends queue one at a time; /next offers no Stop y
   assert.ok(!b.calls.some(([a]) => a === 'cancel'), 'nothing cancelled');
 });
 
+test('live store: a send while the agent\'s question or approval is open goes bare, so the daemon steers it in and declines the ask', async (t) => {
+  // Queued, it would wait behind an ask nobody answers. One sent behind a send still on its way queues, as the old screen's does.
+  for (const ask of [ev(8, A, 'question', { request: 'q1', message: 'Deploy where?', form: null }), ev(8, A, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })]) {
+    let release; const first = new Promise(r => { release = r; });
+    const b = bridge({ history: [...HISTORY.slice(0, -1), ask], list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : null });
+    const store = await opened(b);
+    t.after(() => { store.stop(); b.push(); });
+    assert.ok(store.getState().chats.find(c => c.id === A).messages.some(m => m.ask), `the ${ask.type} is open`);
+    const one = store.sendMessage(A, 'one'), two = store.sendMessage(A, 'two');
+    await waitFor(() => sends(b).length === 1, 'the first send');
+    release({ status: 200, body: {} });
+    assert.equal(await one, null); assert.equal(await two, null);
+    assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', undefined], ['two', 'queue']], `${ask.type}: the first steers, the next waits behind it`);
+  }
+});
+
 test('live store: a refused send comes back with the old screen\'s words', async (t) => {
   const b = bridge({ act: a => a === 'prompt' && { status: 409, body: { error: 'turn-running' } } });
   const store = await opened(b);
@@ -899,7 +915,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await card.getByRole('button', { name: 'Dev' }).click();
   await card.getByRole('button', { name: 'Beta' }).click();
   await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
-  assert.match(await card.innerText(), /To answer in a message instead, decline first, then send it\./);
+  assert.match(await card.innerText(), /Sending a message declines this question and sends the message instead\./);
   await page.getByText('Old chat', { exact: true }).click();
   await card.waitFor({ state: 'detached' });
   await page.getByText('Deploy check', { exact: true }).first().click();
