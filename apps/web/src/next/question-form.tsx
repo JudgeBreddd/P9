@@ -174,7 +174,7 @@ function QuestionForm({
       {long && (
         <p className="text-[11.5px] text-destructive">This answer is too long to send. Shorten the longest field and try again.</p>
       )}
-      <p className="text-[11.5px] text-muted-foreground">To answer in a message instead, decline first, then send it.</p>
+      <p className="text-[11.5px] text-muted-foreground">Sending a message declines this question and sends the message instead, unless a message is already waiting.</p>
       <div className="flex gap-1.5">
         {!unsupported && (
           <Button type="submit" size="sm" disabled={sending}>

@@ -2288,7 +2288,16 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
           // adapter itself is still starting (connect not done: no session.ready) it is still refused (#540 review 13): a start
           // that fails there ends before startFailed's exit, so a held Interrupt would never go.
           if (session?.ready && (session.turn || !notes.has(body)) && !session.stopping && body.when === 'now') { const r = hold(id, session, body, images, 'queue', repicks, held ?? []); if (r.status === 202) await sendNow(id, session, r.held); return r; }
-          if (session?.turn && !session.stopping && (body.when === 'queue' || session.solo || repicks || waitingReplace(session, body) || session.steering && session.tools.size && !session.pending.size)) return hold(id, session, body, images, session.solo || repicks ? 'queue' : body.when ?? 'steer', repicks, held ?? []);
+          if (session?.turn && !session.stopping && (body.when === 'queue' || session.solo || repicks || waitingReplace(session, body) || session.steering && session.tools.size && !session.pending.size)) {
+            const r = hold(id, session, body, images, session.solo || repicks ? 'queue' : body.when ?? 'steer', repicks, held ?? []);
+            // One that would have steered, held only for a changed model, effort or mode, still declines the open ask as
+            // steer() does, or the turn would wait on it with the message behind it. A /goal line or a macro just waits. Not in
+            // a turn answering another chat (solo), and only when nothing else waits: decline() puts this one first at a
+            // cancelled end, which must never pass an earlier one.
+            if (r.status === 202 && repicks && !goalLine && body.macro === undefined && !session.solo && body.when !== 'queue' && !notes.has(body) && !commands.has(body)
+              && session.held.length + session.queued.length === 1) decline(id, session, body);
+            return r;
+          }
           if (solo) return refused(409, 'turn-running');
           // A steer a Stop cut (session.cut) is refused still: holding it would send it as work after the Stop. A note
           // (its 409 parks it, note()) and a command (refused during a turn) keep their 409 too. So does one with no prompted

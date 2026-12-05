@@ -504,7 +504,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // macro: { id, rev } of a prompt macro (the card's run): sent as the entry is now; refused, nothing goes back in the box.
   const send = (id, text, files = [], keep, macro) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
-    const s = chats.get(id), when = s.working || s.pending || sending.get(id) ? 'queue' : undefined;
+    // An open question or approval: sent bare, the daemon steers it in and declines the ask, as the old screen's send does
+    // (queued, it would wait behind an ask nobody answers). One behind a send still on its way or a message the daemon
+    // holds queues, as there, so it never goes past them.
+    const s = chats.get(id), when = sending.get(id) || s.held?.length || s.working && !s.pending ? 'queue' : undefined;
     store('p9-agent-last', s.agent); // the old screen's usedAgent: New chat starts on the agent last sent to
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
