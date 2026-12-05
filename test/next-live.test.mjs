@@ -1118,7 +1118,7 @@ const swapBridge = ({ list, history = [], deleted = () => ({ status: 200, body: 
     other: { state: 'ok', at: 9.6e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }, { value: 'y', name: 'Y' }, ...also] }, pickers: [] } });
   let made = 0;
   return bridge({ list, lists, history, act: (a, body) => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', modes: [] }, { id: 'other', name: 'Other', modes: [] }] } }
-    : a === 'profiles' ? { status: 200, body: { profiles } }
+    : a === 'profiles' ? (typeof profiles === 'function' ? profiles() : { status: 200, body: { profiles } })
     : a === 'create' ? { status: 201, body: { conversation: `44444444-4444-4444-8444-44444444444${made++}` } }
     : a === 'deleteChat' ? deleted(body)
     : a === 'prompt' && { status: 202, body: {} } });
@@ -1283,6 +1283,30 @@ test('live store: an empty profile chat whose model left the profile still offer
   store.setModelConfig({ modelId: 'new', agentId: 'claude' });
   await until(store, s => s.activeChatId === N0);
   assert.equal(b.calls.find(([a]) => a === 'create')[1].model, 'new');
+});
+
+test('live store: an agent change on an empty project chat keeps the chat\'s own folder as well as its project', async (t) => {
+  const E = 'chat-s11';
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/a', project: 'p1', created: T0, used: T0, state: 'idle' }] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
+  store.setModelConfig({ modelId: 'x', agentId: 'other' });
+  await until(store, s => s.activeChatId === N0);
+  const made = b.calls.find(([a]) => a === 'create')[1];
+  assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
+});
+
+test('live store: a profile list that failed at start is read again, so an empty profile chat still offers its models', async (t) => {
+  const P = 'chat-s12', pr = { id: 'pr3', name: 'Router', model: 'a' };
+  let asked = 0;
+  const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }],
+    profiles: () => asked++ ? { status: 200, body: { profiles: [{ id: 'pr3', name: 'Router', models: ['a', 'b'] }] } } : { status: 500, body: { error: 'daemon-unavailable' } } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === P && s.models.length === 2);
+  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  assert.ok(asked >= 2, 'the list was read again after the failed read');
 });
 
 test('every action the live store asks the bridge for is one the desktop lets /next ask', async () => {

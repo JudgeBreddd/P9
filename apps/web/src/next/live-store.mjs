@@ -354,15 +354,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (me !== agentsAsk) return;
     }
   };
-  // ponytail: read once at start; a profile saved later shows its other models after a reload.
-  const loadProfiles = async () => { const r = await call('profiles', {}); if (!stopped && r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); } };
+  // Read at start, and again every 3 s until a read works (a refusal ends it).
+  // ponytail: a profile saved later shows its other models after a reload.
+  const loadProfiles = async () => { for (;;) { const r = await call('profiles', {}); if (stopped) return;
+    if (r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); return; }
+    if (r?.status && r.status < 500) return; await pause(3000); } };
   // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
   // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
   // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown.
   const replace = async (s, agent, model, profile = null) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
-    const r = await call('create', { provider: agent, ...(s.project ? { project: s.project } : s.folder && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
+    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(s.folder && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
     if (id) { made.add(id); hidden.add(id); }
     if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
