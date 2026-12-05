@@ -4,13 +4,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
+import { answerContent } from "../chat-events.mjs"
+
 // A question the agent asked as a form (chat-events.mjs keeps its fields): one choice, several, or text, drawn inside
 // its AskCard. Values are named as the old screen's form names them (f<i>; a multi's boxes f<i>~<j>, there when ticked),
 // so one function (chat-events.mjs answerContent) shapes the reply for both. touched: the fields the user changed (an
 // untouched optional field is left out). onAnswer(null) declines. A form P9 cannot show faithfully (unsupported) can
 // only be declined or answered in a message. draft: the card's ID with its question and field keys (an agent restarted
 // may number a new question's request as an old one's); what was picked and typed is kept under it, so a chat switch and
-// back finds it as left, until it is sent or declined. sending: its answer is on its way, so nothing in it can change or be sent again.
+// back finds it as left, also after a send that failed. sending: its answer is on its way, so nothing in it can change or be sent again.
 // ponytail: drafts are kept while the page is open (a few strings a question), not across a reload.
 export type QuestionField = {
   kind: "radio" | "multi" | "text"
@@ -37,25 +39,26 @@ function rule(f: QuestionField) {
   const len = between(f.min, f.max, " characters")
   return len && `${len[0].toUpperCase()}${len.slice(1)}.`
 }
-// The first field the daemon would refuse, as words for under it; null when the answer can go. An untouched optional
-// field is left out of the reply (answerContent), so it is not checked.
-function wrong(f: QuestionField, i: number, vals: Record<string, string>, touched: Set<string>) {
-  if (f.kind === "radio") return f.required && !vals["f" + i] ? "Pick one." : null
-  if (f.kind === "multi") {
-    const n = (f.options ?? []).filter((_, j) => `f${i}~${j}` in vals).length
-    if (!f.required && !n && !touched.has("f" + i)) return null
-    return (f.min != null && n < f.min) || (f.max != null && n > f.max) ? rule(f) : null
-  }
-  const v = vals["f" + i] ?? ""
-  if (!v) return f.required ? "This one needs an answer." : null
-  if (f.type === "number" || f.type === "integer") {
-    const x = Number(v)
-    const ok = v.trim() !== "" && Number.isFinite(x) && (f.type !== "integer" || Number.isInteger(x))
-    return !ok || (f.min != null && x < f.min) || (f.max != null && x > f.max) ? rule(f) : null
-  }
-  return (f.min != null && v.length < f.min) || (f.max != null && v.length > f.max) ? rule(f) : null
+// What the daemon would refuse in the reply answerContent shapes, by its own rules (chat.mjs validAnswer and fieldOk:
+// a required field present, a text's length in code points, a number finite and in range, a multi's count): words for
+// under each field, null where it is fine. A field left out (untouched and optional) is not checked.
+function refusals(fields: QuestionField[], vals: Record<string, string>, touched: Set<string>) {
+  const content: Record<string, unknown> = answerContent(fields, vals, touched)
+  return fields.map((f) => {
+    const v = content[f.key]
+    // A required choice left unpicked is in the reply as '' (no option is ''), which the daemon refuses.
+    if (f.kind === "radio" && v === "") return "Pick one."
+    if (!Object.hasOwn(content, f.key)) return f.required ? "This one needs an answer." : null
+    const within = (n: number) => (f.min == null || n >= f.min) && (f.max == null || n <= f.max)
+    const ok =
+      f.kind === "multi" ? Array.isArray(v) && within(v.length)
+      : f.type === "number" ? Number.isFinite(v) && within(v as number)
+      : f.type === "integer" ? Number.isInteger(v) && within(v as number)
+      : f.kind === "text" ? typeof v === "string" && within([...v].length)
+      : true
+    return ok ? null : rule(f) || "This answer is not accepted."
+  })
 }
-
 function QuestionForm({
   fields,
   unsupported,
@@ -93,7 +96,7 @@ function QuestionForm({
       return next
     })
   }
-  const errors = fields.map((f, i) => (checked ? wrong(f, i, vals, touched) : null))
+  const errors = checked ? refusals(fields, vals, touched) : []
   return (
     <form
       data-slot="question-form"
@@ -102,8 +105,7 @@ function QuestionForm({
         e.preventDefault()
         if (sending) return
         setChecked(true)
-        if (fields.some((f, i) => wrong(f, i, vals, touched))) return
-        drafts.delete(draft)
+        if (refusals(fields, vals, touched).some(Boolean)) return
         onAnswer(vals, touched)
       }}
     >
@@ -171,7 +173,7 @@ function QuestionForm({
             Submit answer
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => (drafts.delete(draft), onAnswer(null))}>
+        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => onAnswer(null)}>
           Decline
         </Button>
       </div>
