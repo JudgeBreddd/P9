@@ -16,7 +16,7 @@
     {
       "path": "apps/web/src/components/ui/ask-card.tsx",
       "source": "deeplethe/solid-glass/ask-card",
-      "sha256": "867b2d22b1fdfef4506a2867ea31b855f24e3106ce8399e02d62d4b5c5cb9afe"
+      "sha256": "3ab165cfa2c8b8b695658a031d97a5bb58dc100e5518ae8a4896d1f9f386ec7f"
     },
     {
       "path": "apps/web/src/components/ui/composer.tsx",

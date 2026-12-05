@@ -580,6 +580,26 @@ test('live store: an approval is answered once, by the option clicked', async (t
   assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
 });
 
+test('live store: a question is drawn as its form and answered once, by its values or a decline; one P9 cannot show only declined', async (t) => {
+  const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] }, { key: 'note', label: 'Note', kind: 'text', required: false }] };
+  const asks = [ev(9, A, 'question', { request: 'q1', message: 'Deploy where?', form }), ev(10, A, 'question', { request: 'q2', message: 'Odd form', form: null })];
+  const b = bridge({ history: [...HISTORY, ...asks], act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const [one, odd] = store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask);
+  assert.deepEqual([one.ask.question, one.ask.fields.map(f => [f.key, f.kind]), one.ask.unsupported, 'options' in one.ask], ['Deploy where?', [['env', 'radio'], ['note', 'text']], false, false]);
+  assert.equal(store.answerApproval(A, one.id, 'Production'), false, 'a question is no approval');
+  assert.equal(store.answerQuestion(A, one.id, { f0: 'dev', f1: '' }, new Set(['f0'])), true);
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.find(m => m.id === one.id).ask.sending, true, 'its card shows the answer on its way');
+  assert.equal(store.answerQuestion(A, one.id, null), false, 'a second answer sends nothing');
+  assert.equal(odd.ask.unsupported, true);
+  assert.equal(store.answerQuestion(A, odd.id, {}, new Set()), false, 'a form P9 cannot show is not answered with values');
+  assert.equal(store.answerQuestion(A, odd.id, null), true, 'it can be declined');
+  await waitFor(() => b.calls.filter(([act]) => act === 'answer').length === 2, 'both answers');
+  const answers = b.calls.filter(([act]) => act === 'answer').map(([, { op, ...x }]) => x);
+  assert.deepEqual(answers, [{ id: A, request: 'q1', answer: { action: 'accept', content: { env: 'dev' } } }, { id: A, request: 'q2', answer: { action: 'decline' } }]);
+});
+
 // Review #707 r1.
 // Review #718 r1: a queued send's files wait with it by held ID, and come back with its text when the daemon hands it back
 // (a declined plan cancels the turn), whether the hand-back comes after the 202 or before it.
@@ -679,6 +699,29 @@ test('live store: an answer retried after a failure clears the failure', async (
   assert.equal(store.answerApproval(A, card().id, 'Allow'), true, 'a failed answer can be clicked again');
   await until(store, s => !s.chats.find(c => c.id === A).sendError);
   assert.equal(n, 2);
+});
+
+// A retried answer that goes through clears its own failure's words only while they are still shown: a macro refused since keeps its own.
+test('live store: a retried answer going through leaves a macro refusal made since', async (t) => {
+  const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
+  let n = 0;
+  const b = bridge({ history: [...HISTORY, ask], act: (a, body) => a === 'answer' ? (n++ ? { status: 200, body: {} } : { status: 409, body: { error: 'not-waiting' } })
+    : a === 'macros' ? body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t' }] } }
+    : a === 'runMacro' ? { status: 409, body: { error: 'odd-refusal' } } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const err = () => store.getState().chats.find(c => c.id === A).sendError;
+  const card = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.ask);
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true);
+  await until(store, () => err() === 'Could not send your answer (not-waiting).');
+  await until(store, s => s.macros.length === 1);
+  assert.ok(store.toggleMacro('m1'));
+  await until(store, () => err() && err() !== 'Could not send your answer (not-waiting).');
+  const macro = err();
+  assert.equal(store.answerApproval(A, card().id, 'Allow'), true);
+  await waitFor(() => n === 2, 'the retried answer');
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(err(), macro, 'the macro\'s refusal stays');
 });
 
 // Review #707 (cut) r2: a success clears only its own request's failure, never another card's.
@@ -814,6 +857,87 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   const label = page.getByText(long, { exact: true });
   await label.waitFor();
   assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
+test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
+  // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
+  // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;
+  // an answer that failed while another chat was open is still there to send again; a one-character field takes one emoji;
+  // an answer over the daemon's whole-answer limit is refused on the card.
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] },
+    { key: 'tags', label: 'Tags', kind: 'multi', required: false, options: [['a', 'Alpha'], ['b', 'Beta']] },
+    { key: 'note', label: 'Note', kind: 'text', required: false, hint: 'Anything to add' },
+    { key: 'count', label: 'How many', kind: 'integer', required: true, min: 2, max: 4 },
+    { key: 'mark', label: 'Mark', kind: 'text', required: false, max: 1 }] };
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'question', { request: 'q1', message: 'Deploy where?', form })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.answers = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'answer') { window.answers.push(body); return new Promise(r => { window.release = r; }); }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Deploy where?', { exact: true }).waitFor({ timeout: 15000 });
+  const card = page.locator('[data-slot="question-form"]');
+  assert.equal(await card.getByText('Anything to add').count(), 1, 'a field\'s hint is drawn');
+  await card.getByRole('button', { name: 'Dev' }).click();
+  await card.getByRole('button', { name: 'Beta' }).click();
+  await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
+  assert.match(await card.innerText(), /To answer in a message instead, decline first, then send it\./);
+  await page.getByText('Old chat', { exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  await page.getByText('Deploy check', { exact: true }).first().click();
+  await card.waitFor();
+  assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'typed text kept across a chat switch');
+  assert.equal(await card.getByRole('button', { name: 'Dev' }).getAttribute('aria-pressed'), 'true', 'a pick kept across a chat switch');
+  assert.equal(await card.getByText('A whole number, 2 to 4.').count(), 1, 'the rule is shown');
+  await card.getByRole('textbox', { name: 'How many' }).fill('5');
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await card.getByText('A whole number, 2 to 4.').nth(1).waitFor();
+  assert.equal(await page.evaluate(() => window.answers.length), 0, 'a number out of range is not sent');
+  await card.getByRole('textbox', { name: 'How many' }).fill('3');
+  await card.getByRole('textbox', { name: 'Note' }).fill('x'.repeat(16400));
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await card.getByText('This answer is too long to send.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => window.answers.length), 0, 'an answer over the daemon\'s whole-answer limit is not sent');
+  await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
+  await card.getByRole('textbox', { name: 'How many' }).fill('3');
+  await card.getByRole('textbox', { name: 'Mark' }).fill('😀');
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await page.waitForFunction(() => window.answers.length === 1);
+  await page.getByText('Sending your answer…').waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Submit answer' }).isDisabled(), true, 'no second answer while it goes');
+  assert.equal(await card.getByRole('textbox', { name: 'Note' }).isDisabled(), true);
+  await page.getByText('Old chat', { exact: true }).click();
+  await card.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.release({ status: 500, body: { error: 'boom' } }));
+  await page.getByText('Deploy check', { exact: true }).first().click();
+  await card.getByRole('button', { name: 'Submit answer' }).and(page.locator(':enabled')).waitFor();
+  assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'a failed answer\'s text is there to send again');
+  assert.equal(await card.getByRole('textbox', { name: 'How many' }).inputValue(), '3');
+  assert.ok(await card.getByText('At most 1 character.', { exact: true }).isVisible(), 'one, not "1 characters"');
+  await card.getByRole('button', { name: 'Submit answer' }).click();
+  await page.waitForFunction(() => window.answers.length === 2);
+  await page.evaluate(() => window.release({ status: 200, body: {} }));
+  const sent = (await page.evaluate(() => window.answers)).map(({ op, ...x }) => x);
+  const want = { id: A, request: 'q1', answer: { action: 'accept', content: { env: 'dev', tags: ['b'], note: 'after lunch', count: 3, mark: '😀' } } };
+  assert.deepEqual(sent, [want, want], 'the same answer, sent again after it failed');
   assert.deepEqual(errors, []);
 });
 

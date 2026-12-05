@@ -1,7 +1,7 @@
 // chat-events.mjs alone: one daemon event applied to one chat's state, with no window around it, the way /next uses it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, prependPage } from '../apps/web/src/chat-events.mjs';
+import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
 
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
@@ -75,4 +75,22 @@ test('chat-events: Show earlier keeps the newest plan, a cleared one too; an old
   const none = { events: [{ t: 'user', text: 'go' }] };
   prependPage(none, { events: [{ t: 'plan', entries: [['pending', 'x']] }] });
   assert.equal(none.events.filter(e => e.t === 'plan').length, 1, 'the only plan is on the older page');
+});
+
+test('chat-events: a question form\'s reply leaves out untouched optional fields and types each value', () => {
+  const s = { events: [] };
+  applyEvent(s, { conversation: 'c1', type: 'question', at: 1, data: { request: 'q1', message: 'Deploy?', form: { fields: [
+    { key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] },
+    { key: 'note', label: 'Note', kind: 'text', required: false },
+    { key: 'tags', label: 'Tags', kind: 'multi', required: false, options: [['a', 'A'], ['b', 'B']] },
+    { key: 'n', label: 'Count', kind: 'integer', required: false },
+    { key: 'ok', label: 'Sure', kind: 'boolean', required: false }] } } });
+  const { fields } = s.events[0];
+  assert.deepEqual(answerContent(fields, { f0: 'dev', f3: '', f4: '' }, new Set(['f0'])), { env: 'dev' }, 'untouched optional fields and "No answer" are left out');
+  assert.deepEqual(answerContent(fields, { f0: 'prod', f1: '', f2: '' }, new Set(['f0', 'f1', 'f2'])), { env: 'prod', note: '', tags: [] }, 'a touched text or multi sends its empty value');
+  assert.deepEqual(answerContent(fields, { f0: 'prod', 'f2~1': 'b', f3: '5', f4: 'true' }, new Set()), { env: 'prod', tags: ['b'], n: 5, ok: true }, 'ticked boxes by value, a number as a number, a boolean as true');
+  assert.deepEqual(answerContent(fields, {}, new Set()), { env: '' }, 'a required choice left unpicked is sent empty for the daemon to refuse');
+  assert.deepEqual(answerContent(fields, { f0: 'dev', f3: '  ' }, new Set(['f0', 'f3'])), { env: 'dev' }, 'a number box of spaces is blank, never 0');
+  assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' 7 ' }, new Set(['f0'])), { n: 7 }, 'a number is read trimmed');
+  assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' ' }, new Set(['f0'])), { n: '' }, 'a required number of spaces is sent blank for the daemon to refuse');
 });
