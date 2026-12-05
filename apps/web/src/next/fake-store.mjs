@@ -157,9 +157,12 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
-    toggleMacro(macroId) {
+    watchUsage() { return () => {}; },
+    // want: 'run' (the row) or 'stop' (its Stop button), as the live store's.
+    toggleMacro(macroId, want) {
       const macro = state.macros.find((m) => m.id === macroId);
       if (!macro) return false;
+      if (want && (want === 'stop') !== macro.running) return true;
       macro.running = !macro.running;
       macro.elapsed = macro.running ? '1s' : undefined;
       emit();

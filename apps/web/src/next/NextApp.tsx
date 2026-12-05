@@ -201,7 +201,7 @@ const CARD_SECTIONS = [
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
-const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
+const CARD_SOON: CardSection[] = ["tasks", "scripts", "session", "git"]
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -348,6 +348,9 @@ export default function NextApp() {
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showWorkspace
   const hasRightPanel = cardsOpen && floatStack && anyCard
+  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
+  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage")
+  React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {
     setCardsPref(true)
@@ -794,8 +797,9 @@ export default function NextApp() {
   const renderRightStack = (floating = false) => {
     const workspaceProjectId: string =
       activeChat?.projectId ?? (snap.selectedProjectId !== "all" ? snap.selectedProjectId : "proj-p9")
+    // A live chat's own folder (live-card.mjs); the preview's seeded project otherwise.
     const workspaceInfo: WorkspaceInfo =
-      (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
+      (snap as { workspace?: WorkspaceInfo }).workspace ?? (snap.workspaces as Record<string, WorkspaceInfo>)[workspaceProjectId] ?? {
         folder: "~/workspace",
         hasGit: false,
         branch: null,
@@ -853,7 +857,8 @@ export default function NextApp() {
                 serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
                 workspace={workspaceInfo}
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
-                onOpenFolder={() => setShowFiles((v) => !v)}
+                // ponytail: the Files panel draws the fake store's tree, so a live chat's real folder opens nothing until it reads that folder.
+                onOpenFolder={isLive ? undefined : () => setShowFiles((v) => !v)}
                 tasks={snap.tasks}
                 onStopTask={(id) => store.stopTask(id)}
                 onOpenDev={() => store.setFocus("dev")}
@@ -864,7 +869,7 @@ export default function NextApp() {
                     command: "pnpm check",
                   })
                 }
-                onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+                onInitGit={live ? undefined : () => store.initWorkspaceGit(workspaceProjectId)}
                 actions={
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -890,9 +895,9 @@ export default function NextApp() {
                   <MacroCard
                     className="border-t border-border pt-3"
                     macros={on("macros") ? snap.macros : undefined}
-                    onRun={(id) => store.toggleMacro(id)}
-                    onStop={(id) => store.toggleMacro(id)}
-                    onNew={() =>
+                    onRun={(id) => store.toggleMacro(id, "run")}
+                    onStop={(id) => store.toggleMacro(id, "stop")}
+                    onNew={live ? undefined : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",

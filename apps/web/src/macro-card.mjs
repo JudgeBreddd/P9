@@ -2,6 +2,7 @@
 // and the sprint section it carries. Moved out of chat-view.mjs so the shell's startup JS stays inside its budget
 // (shell-bundle.test.mjs): chat-view loads this file with the first chat pane it draws, then draws the card from here.
 import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
+import { NEED_TMUX, MACRO_WHY, RUN_LABEL } from './macro-words.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
@@ -47,11 +48,6 @@ const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
-const RUN_LABEL = { starting: 'Starting', running: 'Running', ending: 'Stopping', exited: 'Finished', failed: 'Failed', stopped: 'Stopped', lost: 'Lost' };
-const NEED_TMUX = 'Command macros need P9\'s terminal service, which runs only on Linux and is not running here. Prompt macros still work.';
-const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such as a tab. Your text is still in the box.', 'macros-need-tmux': NEED_TMUX, 'too-many-runs': 'P9 is already running 8 macros. Stop one first.', 'macro-changed': 'This macro changed since the card read it. Try again.',
-  'unknown-macro': 'This macro is gone from the project. Try again.', 'folder-unavailable': 'This chat\'s folder is not there now.', 'chat-moving': 'This chat is moving to another computer.',
-  'no-project': 'This chat has no project.', starting: 'It is still starting.', running: 'It is already running.', ending: 'It is still stopping.', 'not-running': 'It is not running now.' };
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
 // The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {

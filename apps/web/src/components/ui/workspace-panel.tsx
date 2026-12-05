@@ -106,12 +106,13 @@ export function WorkspacePanel({
   /** Background tasks; only running ones show. Hidden when none run, one runs as a row, more as an accordion. */
   tasks?: WorkspaceTask[]
   onStopTask?: (id: string) => void
-  onOpenFolder: () => void
+  onOpenFolder?: () => void
   onOpenDev: () => void
   onOpenExternal?: (kind: "terminal" | "files" | "copy") => void
   onToggleScript: (scriptId: string) => void
   onAddScript: () => void
-  onInitGit: () => void
+  /** Left out where nothing can start a repository: the empty state then shows no button. */
+  onInitGit?: () => void
   /** Sections not drawn. */
   hidden?: WorkspaceSection[]
   /** Controls beside the card's name. */
@@ -153,6 +154,7 @@ export function WorkspacePanel({
             data-slot="workspace-folder-btn"
             aria-label={`Open folder ${workspace.folder}`}
             onClick={onOpenFolder}
+            disabled={!onOpenFolder}
             className="h-6 max-w-[140px] gap-1 rounded-md px-1.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <FolderOpenIcon className="size-3 shrink-0 text-ring" />
@@ -304,6 +306,7 @@ export function WorkspacePanel({
           ) : (
             <div data-slot="workspace-git-empty" className="flex items-center justify-between gap-2 px-0.5">
               <span className="text-[11.5px] text-muted-foreground">No git repository</span>
+              {onInitGit && (
               <Button
                 type="button"
                 variant="outline"
@@ -314,6 +317,7 @@ export function WorkspacePanel({
               >
                 Initialize Git
               </Button>
+              )}
             </div>
           )}
         </div>

@@ -556,8 +556,9 @@ export async function createDesktop({ state, open } = {}) {
     await local.wake();
     return { status: 'unavailable', reason: local.reason() };
   });
+  // The plan windows: the old screen and /next's card (Part 2 PR 5b) both read them, so the page that is loaded may ask.
   ipcMain.handle('p9:usage', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL || args.length) throw new Error('ipc-sender-refused');
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { state: 'unavailable' } };
     try { return await daemonRequest(state, 'GET', '/usage'); }
     catch { return { status: 503, body: { state: 'unavailable' } }; }
@@ -817,7 +818,8 @@ export async function createDesktop({ state, open } = {}) {
   // and a sent picture's copy (image, PR 3b). Each later PR adds the actions it wires (Stop, cancel, is PR 3d).
   // Part 2 PR 4a3: create, deleteChat and profiles, so an empty chat can change agent (or a profile's model). From /next a
   // delete must carry empty: true: the page can drop only a chat with no message (the daemon checks it is empty).
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents', 'create', 'deleteChat', 'profiles'];
+  // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
