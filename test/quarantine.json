@@ -22,11 +22,5 @@
     "name": "O180: the last reply line stays in view when the pinned chip row appears",
     "row": "O339",
     "since": "2026-12-03"
-  },
-  {
-    "file": "test/remote.test.mjs",
-    "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
-    "row": "O339",
-    "since": "2026-12-04"
   }
 ]
