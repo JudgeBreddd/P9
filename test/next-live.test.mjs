@@ -729,6 +729,94 @@ test('toMessages: a message held by a paused sprint waits for the sprint', () =>
   assert.deepEqual(m.map(x => x.author), ['Waiting for the sprint to resume', 'Waiting for this turn to end']);
 });
 
+test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn: a diff step, a closed Thinking row on its own, the plan on the goal bar', async (t) => {
+  const up = (cursor, d) => ev(cursor, A, 'update', d);
+  const history = [
+    ev(1, A, 'user', { text: 'Fix the typo' }),
+    up(2, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'The typo is ' } }),
+    up(3, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'in a.ts.' } }),
+    up(4, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find it' }, { status: 'pending', content: 'Fix it' }] }),
+    up(5, { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a.ts', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: '/w/a.ts', oldText: 'keep\nteh', newText: 'keep\nthe' }] }),
+    up(6, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '  ' } }),
+    up(7, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixed.' }, messageId: 'm9' }),
+    ev(8, A, 'turn-end', { stopReason: 'end_turn' }),
+  ];
+  const b = bridge({ history }), store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const a = store.getState().chats.find(c => c.id === A), groups = a.messages.filter(m => m.role === 'steps'), steps = groups.flatMap(m => m.steps);
+  // A thought is a row on its own: a tool call after it starts its own group, so it never folds an opened thought away.
+  assert.deepEqual(groups.map(m => m.steps.map(x => [x.label, x.status])), [[['Thinking', 'done']], [['Edit a.ts', 'done']]], 'the thought on its own row; a blank one is left out');
+  assert.equal(steps[0].detail, 'The typo is in a.ts.', 'the whole thought, inside the closed row');
+  assert.ok(steps[1].patch.startsWith('@@'), 'the edit is a patch');
+  assert.deepEqual(steps[1].patch.split('\n').filter(l => /^[+-]/.test(l)), ['-teh', '+the'], 'its removed and added lines');
+  assert.deepEqual(a.goal, { title: 'Plan', steps: [{ id: `${A}:plan:0`, label: 'Find it', done: true }, { id: `${A}:plan:1`, label: 'Fix it', done: false }] }, 'with no goal the plan is the bar');
+  b.push(up(9, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find it' }, { status: 'completed', content: 'Fix it' }] }));
+  const g = (await until(store, s => s.chats.find(c => c.id === A).goal?.steps.every(x => x.done))).chats.find(c => c.id === A).goal;
+  assert.equal(g.steps.length, 2, 'a plan update replaces the steps');
+  b.push(up(10, { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { goal: { objective: 'Ship the fix', status: 'active' } } } } }));
+  const both = (await until(store, s => s.chats.find(c => c.id === A).goal?.title === 'Ship the fix')).chats.find(c => c.id === A).goal;
+  assert.deepEqual(both.steps.map(x => x.label), ['Find it', 'Fix it'], 'with a goal the plan is its steps');
+});
+
+test('toMessages: a diff names its file and marks as hunk lines, and rows with no hunk start one', () => {
+  const step = rows => toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Edit', status: 'completed', diff: rows }] })[0].steps[0].patch;
+  assert.equal(step([['file', 'a.ts'], ['hunk', 'Deleted'], ['hunk', '@@ -1 +1 @@'], ['del', 'x'], ['add', 'y'], ['ctx', 'z']]), '@@ a.ts\n@@ Deleted\n@@ -1,2 +1,2 @@\n-x\n+y\n z');
+  // A hunk says how many lines it has, so a removed line that starts "-- " is not read as a file header after it.
+  assert.equal(step([['hunk', '@@ -3 +3 @@'], ['ctx', 'a'], ['del', '-- old'], ['add', '-- new']]), '@@ -3,2 +3,2 @@\n a\n--- old\n+-- new');
+  assert.match(step(Array.from({ length: 200 }, (_, i) => ['add', `l${i}`])).split('\n').at(-1), /^@@ .*200/, 'a diff cut at the cap says only part is shown');
+  assert.equal(step([['del', 'x'], ['add', 'y']]), '@@\n-x\n+y');
+  assert.equal(toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Read', status: 'completed', diff: null }] })[0].steps[0].patch, undefined, 'no diff, no patch');
+});
+
+test('/next opens an edit to its diff and its output, a removed "-- " line kept, a cut diff counted as partial, and a long plan step reads whole', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const long = 'Run the migration check against every table in the reporting schema and write down each column that changed type '.repeat(3).trim();
+  const HISTORY = [ev(1, A, 'user', { text: 'Fix the comment' }),
+    ev(2, A, 'update', { sessionUpdate: 'plan', entries: [{ status: 'pending', content: long }] }),
+    ev(3, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit q.sql', kind: 'edit', status: 'completed', content: [
+      { type: 'diff', path: '/w/q.sql', newText: '', _meta: { hunks: [{ old: 3, new: 3, rows: [['ctx', 'select 1;'], ['del', '-- old explanation'], ['add', '-- new explanation']] }] } },
+      { type: 'content', content: { type: 'text', text: 'first run output' } }] }),
+    ev(4, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e2', title: 'Write big.txt', kind: 'edit', status: 'completed', content: [
+      { type: 'diff', path: '/w/big.txt', newText: '', _meta: { hunks: [{ old: 0, new: 1, rows: Array.from({ length: 250 }, (_, i) => ['add', `line ${i}`]) }] } }] }),
+    ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' }, messageId: 'm9' }),
+    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Done.', { exact: true }).waitFor({ timeout: 15000 });
+  // The folded group holding the cut diff says its count is partial; opened, the cut step does too, the whole edit does not.
+  const partial = page.getByTitle('Counted up to a limit; more may have changed');
+  assert.equal(await partial.count(), 1, 'the closed group marks its count partial');
+  await page.getByText('Ran 2 steps', { exact: true }).click();
+  await page.getByText('Write big.txt', { exact: true }).waitFor();
+  assert.equal(await partial.count(), 2, 'the cut step marks its count partial');
+  await page.getByText('Edit q.sql', { exact: true }).first().click();
+  await page.getByText('first run output').waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText('-- old explanation').count(), 1, 'the removed "-- " line is drawn');
+  assert.equal(await page.getByText('-- new explanation').count(), 1);
+  await page.getByText(/^Plan/).first().click();
+  const label = page.getByText(long, { exact: true });
+  await label.waitFor();
+  assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
 test('live store: a suffix never takes a label already in use', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }, { optionId: 'b', name: 'Allow', kind: 'allow_once' }, { optionId: 'c', name: 'Allow (2)', kind: 'allow_always' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });
@@ -820,9 +908,9 @@ test('toMessages: asks, attachments and ages', () => {
   assert.deepEqual(m[0].attached, ['a.txt', 'picture 1']);
   const sent = toMessages({ id: 'x', agent: 'codex', events: [{ t: 'user', text: 'pic', images: [{ hash: 'a'.repeat(64), mimeType: 'image/png' }] }] });
   assert.deepEqual([sent[0].images, sent[0].attached], [['a'.repeat(64)], undefined], 'a kept picture is drawn by its hash, not named');
-  assert.equal(m.length, 2, 'a thought is not drawn yet');
-  assert.deepEqual(m[1].ask, { question: 'Edit server.ts', options: ['Allow', 'Reject'] });
-  assert.equal(m[1].author, 'Codex');
+  assert.deepEqual(m.map(x => x.role === 'steps' ? x.steps.map(y => y.label) : x.ask?.question ?? x.text), ['see', ['Thinking'], 'Edit server.ts'], 'a thought is a Thinking row between the message and the ask');
+  assert.deepEqual(m[2].ask, { question: 'Edit server.ts', options: ['Allow', 'Reject'] });
+  assert.equal(m[2].author, 'Codex');
   const now = T0;
   assert.deepEqual([ago(now, now), ago(now - 5 * 60000, now), ago(now - 3 * 3600000, now), ago(now - 2 * 86400000, now)], ['now', '5m', '3h', '2d']);
 });

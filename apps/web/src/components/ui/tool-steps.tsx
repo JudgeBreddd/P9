@@ -21,6 +21,8 @@ export type Step = {
   error?: string
   /** A unified patch: the row then reads as a diff. */
   patch?: string
+  /** The patch is only the first part of the change: its counts are marked as partial. */
+  partial?: boolean
 }
 
 const lineClass =
@@ -53,7 +55,7 @@ function OutputBlock({
   )
 }
 
-/** One call on one line; opened, the call itself — or its diff, when it changed a file. */
+/** One call on one line; opened, its diff when it changed a file, then the call itself and its output. */
 function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> }) {
   const [open, setOpen] = React.useState(false)
   const words = { ...defaultLabels, ...labels }
@@ -69,23 +71,21 @@ function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> })
         className={cn(lineClass, step.status === "running" && "animate-pulse")}
       >
         <span className="truncate text-[12.5px]">{step.label}</span>
-        {step.patch && <DiffStats {...patchStats(step.patch)} />}
+        {step.patch && <DiffStats {...patchStats(step.patch)} partial={step.partial} />}
         {canOpen && <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />}
       </button>
 
-      {open &&
-        (step.patch ? (
-          <DiffView patch={step.patch} />
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
-            {step.error ? (
-              <OutputBlock label={words.error} text={step.error} tone="error" />
-            ) : (
-              step.output && <OutputBlock label={words.output} text={step.output} />
-            )}
-          </div>
-        ))}
+      {open && (
+        <div className="flex flex-col gap-1.5">
+          {step.patch && <DiffView patch={step.patch} />}
+          {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
+          {step.error ? (
+            <OutputBlock label={words.error} text={step.error} tone="error" />
+          ) : (
+            step.output && <OutputBlock label={words.output} text={step.output} />
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -110,7 +110,8 @@ function StepList({ steps, labels, className }: { steps: Step[]; labels?: Partia
 function totalStats(steps: Step[]) {
   const patches = steps.flatMap((step) => (step.patch ? [patchStats(step.patch)] : []))
   if (patches.length === 0) return null
-  return patches.reduce((sum, stats) => ({ added: sum.added + stats.added, removed: sum.removed + stats.removed }))
+  const sum = patches.reduce((sum, stats) => ({ added: sum.added + stats.added, removed: sum.removed + stats.removed }))
+  return { ...sum, partial: steps.some((step) => step.patch && step.partial) }
 }
 
 /**

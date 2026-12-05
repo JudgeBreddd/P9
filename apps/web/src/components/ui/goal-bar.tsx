@@ -73,7 +73,7 @@ export function GoalBar({
               )}
               <span
                 className={cn(
-                  "truncate",
+                  "min-w-0 break-words",
                   step.done ? "text-muted-foreground line-through" : "text-foreground"
                 )}
               >

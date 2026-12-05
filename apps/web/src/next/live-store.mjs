@@ -29,10 +29,30 @@ const labels = options => {
   });
 };
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
+// A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
+// (Deleted, Renamed from…) read as hunk lines; rows with no hunk of their own start one. A hunk's header gets its line
+// counts, so a removed line starting "-- " after it is drawn as a line, not taken for a file's header.
+const patchOf = rows => {
+  const out = rows.map(([k, l], i) => {
+    if (k === 'file') return `@@ ${l}`;
+    if (k !== 'hunk') return (k === 'add' ? '+' : k === 'del' ? '-' : ' ') + l;
+    const h = /^@@ -(\d+) \+(\d+) @@$/.exec(l);
+    if (!h) return l.startsWith('@@') ? l : `@@ ${l}`;
+    const end = rows.findIndex(([k], j) => j > i && (k === 'hunk' || k === 'file'));
+    const body = rows.slice(i + 1, end < 0 ? rows.length : end);
+    return `@@ -${h[1]},${body.filter(([k]) => k !== 'add').length} +${h[2]},${body.filter(([k]) => k !== 'del').length} @@`;
+  });
+  // toolDiff keeps the first 200 rows; a diff at that cap says the rest is not shown (its step's count is marked partial).
+  if (rows.length >= 200) out.push('@@ Only the first 200 lines are shown');
+  return (out[0]?.startsWith('@@') ? out : ['@@', ...out]).join('\n');
+};
+// The agent's plan (its last plan update) as the goal bar's steps, done when finished. ponytail: with no goal the bar
+// reads "Goal: Plan" (the pinned bar always says Goal:); its own label waits for the design pass.
+const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, text], i) => ({ id: `${s.id}:plan:${i}`, label: text, done: st === 'completed' }));
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
-// reports are a divider line; an approval or a question is an ask (answered in PR 3). ponytail: thoughts and the plan
-// are not drawn yet.
+// reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
+// on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
 // titleOf(id): a chat's title now, for a sender that left no title.
 // A message's id is its event's, given once (the old screen's quote keeps the event itself): Show earlier puts a page in
 // front and keeps the events it has, so an id there, a quote's link to its reply, does not move.
@@ -45,11 +65,18 @@ export function toMessages(s, titleOf = () => null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (e.t === 'tool') {
-      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }) };
+      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       return;
     }
-    if (e.t === 'thought' || e.t === 'plan') return;
+    if (e.t === 'thought') {
+      if (!e.text?.trim()) return;
+      // On its own row: a tool call after it starts its own group, so a thought being read is not folded away.
+      out.push({ id, role: 'steps', steps: [{ id, label: 'Thinking', status: 'done', detail: e.text, detailLabel: 'Thought' }] });
+      steps = null;
+      return;
+    }
+    if (e.t === 'plan') return;
     steps = null;
     if (e.t === 'user') {
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
@@ -154,7 +181,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived,
-    goal: s.goal?.objective ? { title: s.goal.objective, steps: [] } : null,
+    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front

@@ -1,7 +1,7 @@
 // chat-events.mjs alone: one daemon event applied to one chat's state, with no window around it, the way /next uses it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent } from '../apps/web/src/chat-events.mjs';
+import { applyEvent, prependPage } from '../apps/web/src/chat-events.mjs';
 
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
@@ -63,4 +63,16 @@ test('chat-events: on /next a pick the chat reports it is on ends only after a s
   const old = { ...chat(), modelPick: 'a', pick: { effort: 'low' } };
   applyEvent(old, cfg(3), true);
   assert.deepEqual([old.modelPick, old.pick], [null, {}], 'the old screen keeps no record: its rule is as before');
+});
+
+test('chat-events: Show earlier keeps the newest plan, a cleared one too; an older page has its own', () => {
+  const s = { events: [{ t: 'plan', entries: [['completed', 'Find it']] }] };
+  prependPage(s, { events: [{ t: 'user', text: 'go' }, { t: 'plan', entries: [['pending', 'Find it']] }] });
+  assert.deepEqual(s.events.filter(e => e.t === 'plan').map(e => e.entries), [[['completed', 'Find it']]], 'one plan, the newest, so a plan update changes it');
+  const cleared = { events: [{ t: 'plan', entries: [] }] };
+  prependPage(cleared, { events: [{ t: 'plan', entries: [['pending', 'x']] }] });
+  assert.deepEqual(cleared.events.filter(e => e.t === 'plan').map(e => e.entries), [[]], 'a cleared plan stays cleared');
+  const none = { events: [{ t: 'user', text: 'go' }] };
+  prependPage(none, { events: [{ t: 'plan', entries: [['pending', 'x']] }] });
+  assert.equal(none.events.filter(e => e.t === 'plan').length, 1, 'the only plan is on the older page');
 });
