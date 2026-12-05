@@ -4,11 +4,5 @@
     "name": "O248 the switcher opens at once on a remote over a slow link",
     "row": "O339",
     "since": "2026-12-03"
-  },
-  {
-    "file": "test/shell-regressions.test.mjs",
-    "name": "Phase 4 round 1 shell regressions in actual Electron",
-    "row": "O339",
-    "since": "2026-12-03"
   }
 ]
