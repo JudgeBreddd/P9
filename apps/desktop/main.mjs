@@ -819,12 +819,13 @@ export async function createDesktop({ state, open } = {}) {
   // Part 2 PR 4a3: create, deleteChat and profiles, so an empty chat can change agent (or a profile's model). From /next a
   // delete must carry empty: true: the page can drop only a chat with no message (the daemon checks it is empty).
   // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder'];
+  // New chat reads the saved New chats defaults (newChatDefaults with no fields, a GET); saving them stays the old screen's.
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'answer', 'image', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'newChatDefaults'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && (!NEXT_ACTIONS.includes(action) || action === 'deleteChat' && payload?.empty !== true)) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && (!NEXT_ACTIONS.includes(action) || action === 'deleteChat' && payload?.empty !== true || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op'))) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };

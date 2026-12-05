@@ -70,6 +70,9 @@ export function toMessages(s, titleOf = () => null) {
   return out;
 }
 
+// New chat's refusals in its own words (the daemon's create, chat.mjs): it sends no folder, so a refused request is a project
+// that is gone (chatFailed's words are about a folder), and a project whose folder is gone has no words there.
+const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a project in the list again.', 'folder-unavailable': 'This project\'s folder is not there now. Check where the project points before starting a chat in it.' };
 // A chat from the daemon's list, its events not read yet (the old screen's stubOf, the fields /next draws). named: the
 // title stays over the agent's. waiting: an ask not answered yet; turn or unprompted: a run is going (the daemon's state
 // 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
@@ -108,8 +111,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const parked = new Map(), filing = new Map();
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null;
-  // newSay: why the last New chat was not made (shown where the daemon's word goes, until a chat is opened or New chat is pressed again); newBusy: one out.
-  let newSay = null, newBusy = false;
+  // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
+  // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
+  // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in.
+  let newSay = null, newBusy = false, newWait = null, ready = false;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
@@ -370,7 +375,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
         agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
         seed(ok);
-        emit(); return;
+        emit(); flushNew(); return;
       }
       await pause(10000);
       if (me !== agentsAsk) return;
@@ -431,9 +436,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       error = why(head?.status === 200 ? l : head); emit();
       await pause(2000);
     }
-    error = null;
+    error = null; ready = true;
     loadProjects(); loadAgents(); loadProfiles();
-    show(pick());
+    show(pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       const r = await call('events', { after: cursor, wait: 8000 });
@@ -488,6 +493,34 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     });
   };
 
+  // New chat (the old screen's New button): on the agent last sent to on this device (p9-agent-last, the old screen's key),
+  // else the first agent; in the project picked in the list (passed as picked, so the daemon refuses one that is gone), none
+  // for All projects. Shown once the daemon made it, on the saved New chats defaults its agent offers (the old screen's
+  // startDefaults; a pick made in the chat after wins). A refusal says the old screen's words. One at a time: a second
+  // click while one is out makes nothing.
+  const newChat = ({ projectId = null } = {}) => {
+    const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
+    const agent = ids.includes(last) ? last : ids[0], project = projectId || null;
+    if (stopped || newBusy) return Promise.resolve(null);
+    if (!ready || !agent) {
+      newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
+      return new Promise(res => { newWait = { projectId, res }; });
+    }
+    newBusy = true; newSay = null; emit();
+    return Promise.all([call('create', { provider: agent, ...(project && { project }) }), call('newChatDefaults', {})]).then(([r, d]) => {
+      newBusy = false;
+      const id = r?.status === 201 && r.body?.conversation;
+      if (stopped) return null;
+      if (!id) { newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
+      if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
+      const s = chats.get(id), def = d?.status === 200 && d.body?.[agent], eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
+      if (def?.model && !s.modelPick && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;
+      if (def?.effort && eff?.options.some(o => o.value === def.effort) && s.pick?.[eff.id] === undefined) s.pick = { ...s.pick, [eff.id]: def.effort };
+      show(id); return id;
+    });
+  };
+  // A press kept while connecting is made once the daemon answered and an agent is known.
+  const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };
   return {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
@@ -496,24 +529,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
-    // New chat (the old screen's New button): on the agent last sent to on this device (p9-agent-last, the old screen's key),
-    // else the first agent; in the project picked in the list, none for All projects. Shown once the daemon made it; a
-    // refusal says the old screen's words. One at a time: a second click while one is out makes nothing.
-    addChat({ projectId = null } = {}) {
-      const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
-      const agent = ids.includes(last) ? last : ids[0], project = projects.some(p => p.id === projectId) ? projectId : null;
-      if (!agent || newBusy) return Promise.resolve(null);
-      newBusy = true; newSay = null; emit();
-      return call('create', { provider: agent, ...(project && { project }) }).then(r => {
-        newBusy = false;
-        const id = r?.status === 201 && r.body?.conversation;
-        if (stopped) return null;
-        if (!id) { newSay = chatFailed('create', r?.body, 0) ?? 'The new chat could not be made.'; emit(); return null; }
-        store('p9-agent-last', agent);
-        if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
-        show(id); return id;
-      });
-    },
+    addChat: newChat,
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
     sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep) : null; },
@@ -608,6 +624,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     start() { run(); return this; },
-    stop() { stopped = true; card.stop(); globalThis.removeEventListener?.('focus', onFocus); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('focus', onFocus); },
   };
 }
