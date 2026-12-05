@@ -330,7 +330,8 @@ export default function NextApp() {
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
-  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => ({
+  // The preview's sample chips; a live chat never holds text chips, so no made-up name reaches a real agent.
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => "live" in store.getState() ? {} : ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
 
@@ -669,9 +670,8 @@ export default function NextApp() {
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
-    // ponytail: a live chat's text chips (plan.md · L14-19) are not sent yet; they stay in the box rather than vanish unsent.
     setAttachSay(null)
-    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [], files: [], quotes: bare ? d.quotes : [] }))
+    patchDraft((d) => ({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [] }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -962,16 +962,23 @@ export default function NextApp() {
             >
               <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
                 {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
+                  // A live chat's row opens nothing yet (the old screen opens the artifact; that comes with its own row):
+                  // greyed, never a chip the agent would get as a made-up name.
                   <PanelRow
                     key={art.id}
+                    disabled={isLive}
+                    title={isLive ? "Opening an artifact here is coming soon" : undefined}
                     onClick={() => handleAttachChip(art.title)}
-                    className="items-center justify-between gap-2 py-1.5"
+                    className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
                       <span className="truncate text-[12.5px] font-medium">{art.title}</span>
                     </span>
-                    <Tag className="shrink-0 text-[10.5px]">{art.kind}</Tag>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {isLive && <Tag className="text-[10px]">Coming soon</Tag>}
+                      <Tag className="text-[10.5px]">{art.kind}</Tag>
+                    </span>
                   </PanelRow>
                 ))}
               </div>

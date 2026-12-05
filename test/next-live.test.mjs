@@ -2227,6 +2227,48 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a chat starts with no sample chips and its artifact rows add none, as no made-up name may reach the agent', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'prompt') return { status: 202, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY: [...HISTORY, art] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  // Every chip in the box has a remove button.
+  const chipsIn = () => page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Remove/ }).count();
+  assert.equal(await chipsIn(), 0, 'a live chat starts with no sample chips');
+  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
+  const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page Coming soon HTML', exact: true });
+  assert.ok(await row.isDisabled(), 'the row is greyed: opening an artifact here is not built yet');
+  await row.click({ force: true });
+  assert.equal(await chipsIn(), 0, 'the greyed row put no chip in the box');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('look at this');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
+  assert.equal(await page.getByText('Demo page', { exact: true }).count(), 1, 'no chip of it in the box, only its row');
+  assert.deepEqual(errors, []);
+});
+
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
 // ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
 // draws a real chat's transcript; since PR 3 it also sends and answers (prompt, answer). A packaged build ignores the switch.
