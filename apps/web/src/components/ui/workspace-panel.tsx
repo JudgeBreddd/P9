@@ -95,6 +95,7 @@ export function WorkspacePanel({
   tasks = [],
   onStopTask,
   hidden = [],
+  actions,
   children,
   className,
 }: {
@@ -113,6 +114,8 @@ export function WorkspacePanel({
   onInitGit: () => void
   /** Sections not drawn. */
   hidden?: WorkspaceSection[]
+  /** Controls beside the card's name. */
+  actions?: React.ReactNode
   /** More sections, drawn after Git, in order. */
   children?: React.ReactNode
   className?: string
@@ -123,6 +126,7 @@ export function WorkspacePanel({
     <Panel
       data-slot="workspace-panel"
       title="Workspace"
+      actions={actions}
       onClose={onClose}
       className={className}
     >

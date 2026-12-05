@@ -707,10 +707,10 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   const { page } = await openNext(t, { width: 1440, height: 900 });
   const card = page.locator('[data-slot="workspace-panel"]');
   const menu = page.locator('[data-slot="card-sections-menu"]');
-  const item = name => menu.locator('[data-slot="context-menu-checkbox-item"]', { hasText: name });
+  const item = name => menu.getByRole('menuitemcheckbox', { name });
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   await menu.waitFor();
-  assert.equal(await menu.locator('[data-slot="context-menu-checkbox-item"]').count(), 10, 'every section is listed');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
   assert.equal(await menu.locator('[aria-checked="true"]').count(), 10, 'all on by default');
   await item('Macros').click();
   await item('Context').click();
@@ -745,4 +745,29 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
     assert.match(await row.textContent(), /Coming soon/, `${name} says Coming soon`);
   }
   assert.equal(await liveMenu.getByText('Coming soon').count(), 3, 'only those three');
+});
+
+test('Workspace card: its text stays selectable, and the header button opens the same checklist from the keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const card = page.locator('[data-slot="workspace-panel"]');
+  await card.waitFor();
+  assert.notEqual(await card.evaluate(el => getComputedStyle(el).userSelect), 'none', 'the right-click area does not turn off text selection');
+  const button = card.getByRole('button', { name: 'Show in this card' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.locator('[data-slot="card-sections-menu"]');
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
+  await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
+  await page.keyboard.press('Space');
+  assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');
+  await page.keyboard.press('Escape');
+  assert.equal(await card.getByText('Run Test Suite').count(), 0, 'macros gone from the card');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await menu.waitFor();
+  await menu.getByRole('menuitem', { name: 'Reset to default' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset from the keyboard brings macros back');
 });

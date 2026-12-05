@@ -57,6 +57,16 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, MAX_TEXT } from "../helpers.mjs"
@@ -310,11 +320,8 @@ export default function NextApp() {
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
   const setCardSection = (id: CardSection, on: boolean) =>
-    setCardHidden((h) => {
-      const next = on ? h.filter((x) => x !== id) : [...h, id]
-      writeCardHidden(next)
-      return next
-    })
+    setCardHidden((h) => (on ? h.filter((x) => x !== id) : [...h, id]))
+  React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
   const [showWorkspace, setShowWorkspace] = React.useState(true)
 
   // Composer state
@@ -803,12 +810,44 @@ export default function NextApp() {
     const soon = (id: CardSection) => live && CARD_SOON.includes(id)
     const on = (id: CardSection) => !cardHidden.includes(id) && !soon(id)
     const showUsage = on("usage") || on("context")
+    // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
+    const cardChecklist = (M: {
+      Group: React.ElementType
+      Label: React.ElementType
+      CheckboxItem: React.ElementType
+      Separator: React.ElementType
+      Item: React.ElementType
+    }) => (
+      <>
+        <M.Group>
+          <M.Label>Show in this card</M.Label>
+          {CARD_SECTIONS.map((c) => (
+            <M.CheckboxItem
+              key={c.id}
+              checked={on(c.id)}
+              disabled={soon(c.id)}
+              closeOnClick={false}
+              onCheckedChange={(v: boolean) => setCardSection(c.id, v)}
+              className="text-[12.5px]"
+            >
+              {c.label}
+              {soon(c.id) && <Tag className="ml-auto text-[10px]">Coming soon</Tag>}
+            </M.CheckboxItem>
+          ))}
+        </M.Group>
+        <M.Separator />
+        <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
+          Reset to default
+        </M.Item>
+      </>
+    )
 
     return (
       <div data-slot="right-panel-stack" className="flex flex-col gap-3">
         {showWorkspace && (
           <ContextMenu>
-            <ContextMenuTrigger render={<div className={wrapClass} />}>
+            {/* select-text: the card's text (a branch name) stays selectable inside the right-click area. */}
+            <ContextMenuTrigger className={cn(wrapClass, "select-text")} render={<div />}>
               <WorkspacePanel
                 serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
                 serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
@@ -826,6 +865,25 @@ export default function NextApp() {
                   })
                 }
                 onInitGit={() => store.initWorkspaceGit(workspaceProjectId)}
+                actions={
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Show in this card"
+                          className="text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      <SlidersHorizontalIcon className="size-3.5" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent data-slot="card-sections-menu" align="end" className="w-56">
+                      {cardChecklist({ Group: DropdownMenuGroup, Label: DropdownMenuLabel, CheckboxItem: DropdownMenuCheckboxItem, Separator: DropdownMenuSeparator, Item: DropdownMenuItem })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                }
                 className={panelClass}
               >
                 {(on("macros") || on("session") || on("artifacts")) && (
@@ -855,26 +913,7 @@ export default function NextApp() {
               </WorkspacePanel>
             </ContextMenuTrigger>
             <ContextMenuContent data-slot="card-sections-menu" className="w-56">
-              <ContextMenuGroup>
-              <ContextMenuLabel>Show in this card</ContextMenuLabel>
-              {CARD_SECTIONS.map((c) => (
-                <ContextMenuCheckboxItem
-                  key={c.id}
-                  checked={on(c.id)}
-                  disabled={soon(c.id)}
-                  closeOnClick={false}
-                  onCheckedChange={(v) => setCardSection(c.id, v)}
-                  className="text-[12.5px]"
-                >
-                  {c.label}
-                  {soon(c.id) && <Tag className="ml-auto text-[10px]">Coming soon</Tag>}
-                </ContextMenuCheckboxItem>
-              ))}
-              </ContextMenuGroup>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => { writeCardHidden([]); setCardHidden([]) }} className="text-[12.5px]">
-                Reset to default
-              </ContextMenuItem>
+              {cardChecklist({ Group: ContextMenuGroup, Label: ContextMenuLabel, CheckboxItem: ContextMenuCheckboxItem, Separator: ContextMenuSeparator, Item: ContextMenuItem })}
             </ContextMenuContent>
           </ContextMenu>
         )}
