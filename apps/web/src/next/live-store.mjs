@@ -88,7 +88,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
-  const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map();
+  const sending = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   // keep: what the screen gave with the send (sendMessage opts.keep), handed back with it untouched.
   const back = (id, text, files = [], keep) => { for (const fn of backs) fn(id, text, files, keep); };
@@ -522,12 +522,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
       if (!run) clicked.set(key, Date.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
-      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error]; refused.set(s.id, what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`)); emit(); };
+      // A retry that went through clears that macro's failed try's words (not a newer or another message).
+      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
+      const cleared = () => { const [id, text] = failedMacro.get(s.id) ?? []; if (id === macroId && refused.get(s.id) === text) { refused.delete(s.id); failedMacro.delete(s.id); } };
       const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
       const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
-      if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); emit(); } else fail(r, 'Not stopped'); });
+      if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); });
       else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
-      else call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }).then(r => { done(); if (r?.status === 201) { took(r); card.macroList(s); emit(); } else { changed(r); fail(r, m.name + ' did not start'); } });
+      else call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); } else { changed(r); fail(r, m.name + ' did not start'); } });
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); each request answered

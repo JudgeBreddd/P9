@@ -20,7 +20,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const reading = new Set(), timers = new Set();
   // listStale: project ids whose macros are read again at the next draw (a turn's end, the window's focus). One that goes
   // stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
-  // shown: every chat the card was drawn for (the window's focus asks again for a folder shown as unavailable).
+  // shown: every chat the card was drawn for (the window's focus asks again for its folder, read when next drawn).
   // ponytail: git status is not on the live card (its section says Coming soon); it moves over on its own row.
   const listStale = new Set(), shown = new Set();
   let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
@@ -45,13 +45,14 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const s = chat(id); if (s) for (const run of r.body.runs) mergeRun(s, run);
     runsRead.add(id); return true;
   });
-  // A read answers with a 'folder' event too; the cursor decides which one shows (folderTakes). Any answer but a daemon
-  // that did not answer (503) is final: no folder is 'Folder unavailable', as on the old screen (chat-view.mjs).
+  // A read answers with a 'folder' event too, found or not, and its cursor decides which one shows (folderTakes), as on
+  // the old screen (chat-view.mjs). Any answer but a daemon that did not answer (503) is final: no folder is 'Folder
+  // unavailable'.
   const readFolder = id => once('folder:' + id, async () => {
     const r = await call('chatFolder', { id }), s = chat(id);
     if (!r?.status || r.status === 503) return false;
-    const ok = r.status === 200;
-    if (s && folderTakes(ok ? r.body?.cursor : undefined, s.folderAt)) { if (ok) s.folderAt = r.body.cursor; s.cwd = ok && r.body?.folder || 'Folder unavailable'; s.branch = ok && r.body?.branch || null; }
+    const ok = r.status === 200, at = typeof r.body?.cursor === 'number' ? r.body.cursor : undefined;
+    if (s && folderTakes(at, s.folderAt)) { if (at !== undefined) s.folderAt = at; s.cwd = ok && r.body?.folder || 'Folder unavailable'; s.branch = ok && r.body?.branch || null; }
     if (s) s.folderAsked = true;
     return true;
   });
@@ -134,10 +135,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       let on = true;
       return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
     },
-    // The window came back: the macros and a folder shown as unavailable (by a read or the daemon's folder event) may have
-    // changed outside P9.
+    // The window came back: the macros and the folder (removed or restored) may have changed outside P9. Only the open
+    // chat is drawn, so only its folder is read now; the others are read when opened.
     refresh() {
-      for (const id of shown) { const s = chat(id); if (s?.cwd === 'Folder unavailable') s.folderAsked = false; } for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
+      for (const id of shown) { const s = chat(id); if (s) s.folderAsked = false; } for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,

@@ -150,6 +150,11 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.ok(store.toggleMacro('m1'));
   s = await until(store, s => /did not start/.test(s.chats.find(c => c.id === A).sendError));
   assert.match(s.chats.find(c => c.id === A).sendError, /^Run tests did not start: Command macros need P9's terminal service/);
+  runAnswer = { status: 201, body: { run: { id: 'r2', macro: 'm1', state: 'running', started: Date.now() } } };
+  await apart();
+  assert.ok(store.toggleMacro('m1'));
+  s = await until(store, s => s.macros[0].running);
+  assert.equal(s.chats.find(c => c.id === A).sendError, null, 'a retry that started clears the failed try\'s words');
   const reads = a => b.calls.filter(([x]) => x === a).length, lists = reads('macros');
   win.dispatchEvent(new Event('focus'));
   await waitFor(() => reads('macros') > lists, 'the window\'s focus reads the macros again');
@@ -247,21 +252,26 @@ test('live card: a failed re-read stays due until one lands, a missing folder sa
   unwatch();
 });
 
-test('live card: a folder lost by an event is asked again on focus, a turn\'s end reads the macros again, a removed macro\'s run keeps its row', async () => {
+test('live card: a folder lost by an event is asked again on focus, a folder removed while shown says so after focus, a turn\'s end reads the macros again, a removed macro\'s run keeps its row', async () => {
   const calls = [], tick = () => new Promise(r => setTimeout(r, 0));
+  let gone = false, at = 1; // the daemon's newest 'folder' event: its cursor; once the checkout is removed, no folder
   const call = (action, { id }) => {
     calls.push([action, id]);
     return Promise.resolve({ macros: { status: 200, body: { macros: [{ id: 'm1', name: 'Tests', kind: 'command' }] } },
-      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action]);
+      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: gone ? { status: 404, body: { error: 'folder-unavailable', cursor: 5 } } : { status: 200, body: { folder: '/w', cursor: at } } }[action]);
   };
   const chats = Object.fromEntries(['a'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
   const card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: () => 0 });
   const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
   card.view(chats.a);
   await tick();
+  assert.equal(card.view(chats.a).workspace.folder, '/w');
   chats.a.cwd = 'Folder unavailable'; // the daemon's folder event (chat-events.mjs), not a read
-  card.refresh(); card.view(chats.a); await tick();
+  at = 3; card.refresh(); card.view(chats.a); await tick();
   assert.equal(n('chatFolder', 'a'), 2, 'the window\'s focus asks again for a folder an event said was gone');
+  assert.equal(card.view(chats.a).workspace.folder, '/w', 'and shows it again once it is back');
+  gone = true; card.refresh(); card.view(chats.a); await tick();
+  assert.equal(card.view(chats.a).workspace.folder, 'Folder unavailable', 'a folder removed outside P9 says so after the window\'s focus');
   const l = n('macros', 'p'); card.turnEnded(chats.a); card.view(chats.a); await tick();
   assert.equal(n('macros', 'p'), l + 1, 'a turn\'s end reads the macros again');
   chats.a.mruns = [{ id: 'r7', macro: 'gone', name: 'Old deploy', state: 'running', started: Date.now() }];
