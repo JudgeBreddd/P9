@@ -1900,7 +1900,8 @@ folder.
   remote named with a leading `-` is refused (409 `bad-remote`). Push goes only where the branch fetches from: a
   `branch.<b>.pushRemote` or `remote.pushDefault` naming another remote, or push URLs that differ from the fetch URLs
   (a `pushurl`, or a `pushInsteadOf` rule), are refused (409 `push-elsewhere`, "push it from a terminal"), and a remote
-  with more than one URL is refused (409 `many-urls`); so the remote-tracking ref, its ahead count and the URL shown
+  with more than one URL is refused (409 `many-urls`), as is a URL with a `<transport>::` prefix (409
+  `odd-url`: git drops the prefix before matching the redirect setting P9 passes for the URL, below); so the remote-tracking ref, its ahead count and the URL shown
   all describe the place the push reaches. The status read runs the same checks, so the card shows Push off with the
   reason before any click; no refusal carries a push remote's name or URL. It runs `git push --porcelain --no-follow-tags --recurse-submodules=no --
   <remote> <that commit>:refs/heads/<branch>`: the source is the commit, never whatever HEAD is by then, the destination
@@ -1911,8 +1912,9 @@ folder.
   (`-c core.hooksPath=<it>`, removed after) that refuses unless the URL git is about to send to (the hook's second
   argument) is the confirmed one, then runs the repository's own pre-push hook as git would; the repository's
   reference-transaction hook is passed through the same way. The push also carries `-c hook.pre-push.enabled=true` and
-  `-c http.followRedirects=false` (again as `http.<confirmed URL>.followRedirects`, which ties any repository key
-  for that URL and so wins, being read last) on the command line, which no config file read later overrides: a repository setting
+  `-c http.followRedirects=false` on the command line, and again as `http.<confirmed URL>.followRedirects=false` through
+  `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (the same scope as `-c`, which would split a URL at an `=`),
+  which ties any repository key for that URL and so wins, being read last. No config file read later overrides these: a repository setting
   cannot turn the pre-push event off, and an HTTP redirect is refused rather than followed to a server the confirmation
   and the hook never saw. A config edit between P9's check and the push therefore sends nothing to a URL but the
   confirmed one (when a second push URL is added in that moment, git may push to the confirmed URL first and then be

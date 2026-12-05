@@ -69,6 +69,7 @@ export const GIT_WHY = {
   'no-remote': 'This repository has no remote to push to.',
   'up-to-date': 'Everything is pushed.',
   'many-urls': 'This remote has more than one URL. Push it from a terminal.',
+  'odd-url': 'P9 cannot hold a push to this URL to the address you confirm (it starts with a transport prefix). Push it from a terminal.',
   'hook-unavailable': 'P9 could not run its push check (the temporary folder does not allow running files), so nothing was sent. Push it from a terminal.',
   'push-elsewhere': 'This branch pushes somewhere other than where it pulls from (a fork, or a separate push URL). Push it from a terminal.',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',

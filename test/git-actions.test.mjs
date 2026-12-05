@@ -399,6 +399,14 @@ test('Git actions: push asks every time and sends the commit the card saw only t
       g(repo, 'config', k, 'true'); r = await yes(st); g(repo, 'config', '--unset', k);
       assert.equal(r.error, 'step-failed', JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect: ' + k);
     }
+    // With the repository turning redirects on for the URL: a transport prefix (git drops it before matching P9's key)
+    // is not pushed; an '=' in the URL (where -c would split) is pushed, and the redirect still not followed.
+    for (const [v, want] of [[`http::${u}`, 'odd-url'], [u.replace('/r.git', '/r=1.git'), 'step-failed']]) {
+      g(repo, 'config', `http.${v.replace('http::', '')}.followRedirects`, 'true');
+      g(repo, 'remote', 'set-url', 'origin', v); r = await push(st); if (r.error === 'confirm-push') r = await push(st, { confirm: r.token });
+      assert.equal(r.error, want, JSON.stringify(r)); assert.equal(hits, 0, 'git followed the redirect: ' + v);
+      g(repo, 'config', '--unset', `http.${v.replace('http::', '')}.followRedirects`);
+    }
   } finally { await Promise.all([to, from].map(v => new Promise(ok => v.close(ok)))); }
   g(repo, 'remote', 'set-url', 'origin', 'https://github.com/example/repo.git');
   // Somewhere other than where the branch pulls from (a separate push URL, one a pushInsteadOf rule makes, a pushRemote

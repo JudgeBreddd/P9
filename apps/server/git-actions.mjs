@@ -22,7 +22,8 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
   const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: x.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: x.GIT_NO_LAZY_FETCH,
     GIT_ALLOW_PROTOCOL: x.GIT_ALLOW_PROTOCOL, GIT_DIR: x.GIT_DIR, GIT_COMMON_DIR: x.GIT_COMMON_DIR, GIT_WORK_TREE: x.GIT_WORK_TREE,
     GIT_CONFIG_GLOBAL: x.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: x.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: x.GIT_INDEX_FILE,
-    GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK };
+    GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
+    GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0 };
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
@@ -184,6 +185,9 @@ export function createGit({ link }) {
     if (pu.stdout !== fu.stdout) return { error: 'push-elsewhere', remote };
     const urls = pu.stdout.replace(/\n$/, '').split('\n'); // records as git wrote them: nothing trimmed
     if (urls.length !== 1) return { error: 'many-urls', remote };
+    // The push turns redirects off for this exact URL (http.<url>.followRedirects, below); git matches that key to a URL
+    // with a transport prefix only after dropping the prefix, so such a URL is not pushed.
+    if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(urls[0])) return { error: 'odd-url', remote };
     return { remote, ref, url: urls[0] };
   }
 
@@ -380,8 +384,9 @@ export function createGit({ link }) {
         await writeFile(path.join(hooks, 'reference-transaction'), '#!/bin/sh\n' + pass('reference-transaction'), { mode: 0o755 });
         // Git skips a hook it cannot run (a temp folder mounted noexec): then no push, not an unchecked one.
         if (!(await access(path.join(hooks, 'pre-push'), constants.X_OK).then(() => true, () => false))) return refuse(409, 'hook-unavailable');
-        const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
-        const p = await run('git', ['-c', 'core.hooksPath=' + hooks, '-c', 'hook.pre-push.enabled=true', '-c', 'http.followRedirects=false', '-c', `http.${url}.followRedirects=false`, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
+        // The URL's own key goes in the environment, not -c, which splits at the first '=' (a URL may hold one).
+        const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `http.${url}.followRedirects`, GIT_CONFIG_VALUE_0: 'false' };
+        const p = await run('git', ['-c', 'core.hooksPath=' + hooks, '-c', 'hook.pre-push.enabled=true', '-c', 'http.followRedirects=false', 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${b.head}:refs/heads/${ref}`], { cwd, timeout: LIMITS.actionMs, env });
         if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: p.out, done: [] } };
       } finally { await rm(hooks, { recursive: true, force: true }).catch(() => {}); } // a leftover folder never hides the push's result
       // A first push makes the branch the upstream.
