@@ -1465,7 +1465,11 @@ async function submitFromBox(event: Event) {
   if (waiting) { // after Stop (O262 round 3): a send with no answer never takes Stop away
     if (art !== null) { note('Your last message has no answer yet. Send it again or take it back first.'); return false; }
     if (waiting.expired) { note(EXPIRED); return false; }
-    return post(id, waiting);
+    // The tap went to that earlier message, not the words in the box: said, or the tap looks dead (the earlier one has often
+    // arrived already and only its answer was lost, so nothing new shows in the chat).
+    const went = await post(id, waiting);
+    if (went === true && id === openId && (input.value.trim() || boxFiles(id).length)) note('Sent your earlier message first. Tap Send again for the one in the box.');
+    return went;
   }
   if (art === null && id && adding.has(id)) { note('Still attaching a file. Send again in a moment.'); return false; }
   const text = quoted(qs, typed);
