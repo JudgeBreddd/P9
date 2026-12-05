@@ -114,8 +114,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
-  // making: the create out, { op, agent, def: its saved defaults }, until its chat took them.
-  let newSay = null, newBusy = false, newWait = null, ready = false, making = null;
+  // making: the create out, { op, agent, def: its saved defaults, id once claimed }, until its chat took them; starts: the last
+  // good read of the saved New chats defaults.
+  let newSay = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const pause = ms => new Promise(res => setTimeout(res, ms));
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
@@ -270,9 +271,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     if (ev.type === 'created') {
       const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
-      if (creating && !c) hidden.add(ev.conversation);
+      // An agent change's create hides the rows that come in meanwhile; New chat's own row (its op) is never one of them.
+      if (creating && !c && !(making && d.op === making.op)) hidden.add(ev.conversation);
       if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created']) if (d[k] !== undefined) c[k] = st[k];
-      if (making && d.op === making.op) claim(ev.conversation);
+      if (making && d.op === making.op) claim(making, ev.conversation);
       return;
     }
     const s = chats.get(ev.conversation); if (!s) return;
@@ -513,23 +515,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // before or after its answer, and whichever comes first applies them, so the row is never sendable without them.
     return call('newChatDefaults', {}).then(d => {
       if (stopped) { newBusy = false; return null; }
-      const op = crypto.randomUUID(); making = { op, agent, def: d?.status === 200 ? d.body?.[agent] : null };
+      // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
+      if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
+      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null };
       return call('create', { op, provider: agent, ...(project && { project }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
         if (stopped) return null;
         if (!id) { newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
-        if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
-        if (making) claim(id);
+        // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
+        // delete); the answer never draws it again.
+        if (m.id) { if (!chats.has(id)) return null; } else {
+          if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
+          claim(m, id);
+        }
         show(id); return id;
       });
     });
   };
   // The chat this New chat made takes the saved defaults its agent offers, once (the old screen's claimFresh and startDefaults);
   // a pick made in the chat after is never overwritten.
-  const claim = id => {
-    const s = chats.get(id), { agent, def } = making; making = null;
+  const claim = (m, id) => {
+    const s = chats.get(id), { agent, def } = m; m.id = id; if (making === m) making = null;
     if (!s || !def) return;
     const eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
     if (def.model && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;

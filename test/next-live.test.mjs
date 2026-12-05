@@ -2137,11 +2137,11 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) } });
   t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
   const at = Date.now(), effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'medium', options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] };
-  let next = 20, made = [D, E, F], hold = null, refuse = null;
+  let next = 20, made = [D, E, F], hold = null, refuse = null, noDefaults = false;
   const b = bridge({ lists: () => ({ claude: { state: 'ok', at, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [effort] } }),
     act: async (action, body) => {
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
-      if (action === 'newChatDefaults') return { status: 200, body: { claude: { model: 'quick', effort: 'high' }, codex: {} } };
+      if (action === 'newChatDefaults') return noDefaults ? { status: 500, body: { error: 'down' } } : { status: 200, body: { claude: { model: 'quick', effort: 'high' }, codex: {} } };
       if (action === 'create') {
         if (refuse) return { status: 400, body: { error: refuse } };
         // The daemon sends 'created' (with the create's op) before it answers.
@@ -2156,6 +2156,7 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   // A press before the daemon answered is kept, said, and made once it answers (one chat, in the project asked).
   b.fail.add('list');
   let release; hold = new Promise(r => { release = r; });
+  t.after(() => release());
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   const early = store.addChat({ projectId: 'p1' });
@@ -2189,4 +2190,58 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   refuse = 'folder-unavailable';
   assert.equal(await store.addChat({ projectId: 'p1' }), null);
   assert.equal(store.getState().live.error, 'This project\'s folder is not there now. Check where the project points before starting a chat in it.');
+  // A defaults read that fails keeps the last good one.
+  refuse = null; noDefaults = true; kept.set('p9-agent-last', 'claude');
+  assert.equal(await store.addChat({ projectId: null }), F);
+  await store.sendMessage(F, 'more words');
+  const sentF = b.calls.find(([a, x]) => a === 'prompt' && x.id === F)[1];
+  assert.deepEqual([sentF.model, sentF.config?.effort], ['quick', 'high'], 'the last good defaults are kept through a failed read');
+});
+
+test('New chat beside an agent change: its row shows while the change is out, and a late answer does not bring back a chat the change deleted', async (t) => {
+  const D = '66666666-6666-4666-8666-666666666666', S = '99999999-9999-4999-8999-999999999999', R = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', N = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', at = Date.now();
+  // plan: the creates' chats in order, each with a promise its answer waits on (the 'created' event goes first).
+  let next = 20; const plan = [], held = [];
+  const hold = id => { let go; const p = new Promise(r => { go = r; }); held.push(go); plan.push({ id, p }); return go; };
+  const b = bridge({ lists: () => ({ claude: { state: 'ok', at, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] }, pickers: [] }, codex: { state: 'ok', at, model: { current: 'fresh', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } }),
+    act: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'deleteChat') { b.push(ev(next++, body.id, 'deleted')); return { status: 200, body: {} }; }
+      if (action === 'create') {
+        const { id, p } = plan.shift();
+        b.push(ev(next++, id, 'created', { provider: body.provider, folder: '/w', op: body.op }));
+        await p; return { status: 201, body: { conversation: id } };
+      }
+      return null;
+    } });
+  t.after(() => held.forEach(go => go()));
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId);
+  // New chat's row comes in and is opened before the create is answered; an agent change replaces it (its own create answered at once).
+  const lateD = hold(D);
+  const madeD = store.addChat({ projectId: null });
+  await until(store, s => s.chats.some(c => c.id === D));
+  store.selectChat(D);
+  await until(store, s => s.activeChatId === D && s.agents.length === 2);
+  hold(S)();
+  store.setModelConfig({ modelId: 'codex\nfresh', agentId: 'codex' });
+  await until(store, s => s.activeChatId === S && !s.chats.some(c => c.id === D));
+  lateD();
+  assert.equal(await madeD, null, 'the late answer opens nothing');
+  let st = store.getState();
+  assert.equal(st.activeChatId, S);
+  assert.ok(!st.chats.some(c => c.id === D), 'the deleted chat does not come back');
+  // An agent change on the empty chat S, its create held: New chat's own row shows and is opened meanwhile.
+  const swap = hold(R);
+  store.setModelConfig({ modelId: 'claude\ndeep', agentId: 'claude' });
+  await waitFor(() => b.calls.filter(([a]) => a === 'create').length === 3, 'the change\'s create');
+  hold(N)();
+  assert.equal(await store.addChat({ projectId: null }), N);
+  st = store.getState();
+  assert.equal(st.activeChatId, N, 'New chat opens its chat while the change is out');
+  assert.ok(st.chats.some(c => c.id === N), 'its row is in the list');
+  swap();
+  await until(store, s => s.chats.some(c => c.id === R));
 });
