@@ -921,7 +921,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await card.getByRole('button', { name: 'Dev' }).click();
   await card.getByRole('button', { name: 'Beta' }).click();
   await card.getByRole('textbox', { name: 'Note' }).fill('after lunch');
-  assert.match(await card.innerText(), /Sending a message declines this question and sends the message instead\./);
+  assert.match(await card.innerText(), /Sending a message declines this question and sends the message instead, unless a message is already waiting\./);
   await page.getByText('Old chat', { exact: true }).click();
   await card.waitFor({ state: 'detached' });
   await page.getByText('Deploy check', { exact: true }).first().click();

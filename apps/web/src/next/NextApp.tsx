@@ -1224,7 +1224,7 @@ export default function NextApp() {
                             >
                               {isLive && !msg.ask.sending && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
-                                  Sending a message declines this and sends the message instead.
+                                  Sending a message declines this and sends the message instead, unless a message is already waiting.
                                 </p>
                               )}
                             </AskCard>
