@@ -2111,3 +2111,14 @@ removed (an A/B run; logs in the private phase 12 folder).
 | A remote device cannot fill the disk with operation IDs | auth-races "cold-read M2" | 600 new operation IDs an hour per device, then 429 `operation-quota`; the desktop and other devices are unaffected. Rows are never deleted, so a device held at the cap adds about 0.8 GB a year at worst |
 | The 10 minutes to finish enrolling count from the desktop's approval; an unapproved request still lapses at 10 (v0.1.3 F1) | auth-races "Phase 10: the 10 minutes to finish enrolling count from the approval" | Approved at 9 minutes, registered 9 minutes later; an unapproved request is 404 at 11 minutes; fails (403) when the clock starts at the request |
 | A phone learns a chat’s starting path only through the chat folder view; health and setup still hide the workspace path (F2, row 24) | "PASS F2" in `test/phone.test.mjs` "Phase 11: malformed and stale usage" (not in `gate:12`; run on its own) | TCP `/health` has no workspace, TCP `/setup` is 404, a refused New idea names no path; fails with the old routes |
+
+## Usage ping
+
+Off unless you say yes. The setup wizard asks once, on its You step; Settings → Privacy changes it later. Yes makes a
+random ID for this install (kept in `p9-ping.json` in the app's user data folder, 0600). At startup, at most once a
+day, the desktop app sends one HTTPS POST with exactly three things: that ID, the P9 version, and the system (linux,
+windows, mac or other). No chats, files, paths, names, account or machine details. One try, 5 s; a failure is retried
+only at the next start. No turns it off and forgets the ID, so a later yes counts as a new install. The address is not
+in the source code: a release build writes it into its resources folder (`resources/ping/url`) from the release's
+secret, and only an `https:` address counts. A build without one, such as a source checkout, has no ping and shows no
+switch. Only the desktop window can read or change the answer (the same sender check as Settings). The phone has none.

@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   look: (look) => ipcRenderer.invoke('p9:look', look),
   getSettings: () => ipcRenderer.invoke('p9:settings'),
   setSettings: (settings) => ipcRenderer.invoke('p9:settings', settings),
+  ping: (on) => (on === undefined ? ipcRenderer.invoke('p9:ping') : ipcRenderer.invoke('p9:ping', on)),
   openDocs: (section) => ipcRenderer.invoke('p9:open-docs', ...(section === undefined ? [] : [section])),
   openUpdates: () => ipcRenderer.invoke('p9:open-updates'),
   whatsNew: () => ipcRenderer.invoke('p9:whats-new'),

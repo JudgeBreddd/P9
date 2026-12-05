@@ -172,6 +172,10 @@
         "to": "licenses"
       },
       {
+        "from": ".build/ping",
+        "to": "ping"
+      },
+      {
         "from": "packages",
         "to": "daemon/packages"
       },

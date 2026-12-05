@@ -463,6 +463,7 @@ function renderSettings() {
     // O205: the list itself is devices-view.mjs, loaded below when Settings draws (not in the startup bundle).
     + (window.p9?.chat ? `<fieldset class="set-group" id="setDevices"><legend>Devices ${info('Phones that asked to use this P9 over the network, and the ones signed in. Only this window approves or removes one; a phone cannot.', 'remote-connect-send-to-remote-and-send-files')}</legend><div id="setDevicesList"><p class="muted sm">Loading…</p></div></fieldset>` : '')
     + (window.p9?.xferPlan && outer.settings.xfer ? `<fieldset class="set-group"><legend>Send files ${info('Limits on one Send files to remote (the files panel\'s button): a send past one is refused before anything is copied, and the refusal names the limit.', 'send-files')}</legend>${Object.entries(outer.XFER_SETTINGS).map(([k, [label, unit, max]]) => `<label class="set-row"><span><strong>${label}</strong><span class="muted sm">${unit}, 1 to ${max.toLocaleString()}</span></span><span class="spacer"></span><input data-slot="input" type="number" min="1" max="${max}" step="1" id="setXfer-${k}" data-xfer-limit="${k}" value="${outer.settings.xfer[k]}" style="width:9em"></label>`).join('')}</fieldset>` : '')
+    + (outer.ping?.address ? `<fieldset class="set-group" id="setPrivacy"><legend>Privacy</legend>${box('setPing', 'Send a usage ping', outer.ping.on, PING_NOTE)}</fieldset>` : '')
     + maintenanceGroup(outer.updates);
   settingsPages();
   const devices = outer.$('#setDevicesList'), loadDevices = () => import('./devices-view.mjs').then(m => m.drawDevices(devices, outer.serverInfo?.host)).catch(() => {
@@ -531,6 +532,7 @@ function renderSettings() {
   const asked = async ask => { outer.updates = await window.p9.updates(ask).catch(() => outer.updates); renderSettings(); };
   if (outer.$('#mtUpdCheck')) outer.$('#mtUpdCheck').onclick = () => asked({ check: true });
   if (outer.$('#mtUpdInstall')) outer.$('#mtUpdInstall').onclick = () => asked({ install: true });
+  if (outer.$('#setPing')) outer.$('#setPing').onchange = async e => { outer.ping = await window.p9.ping(e.target.checked).catch(() => outer.ping); renderSettings(); };
   if (outer.$('#mtUpdNightly')) outer.$('#mtUpdNightly').onchange = e => asked({ nightly: e.target.checked });
   if (outer.$('#mtUpdOpen')) outer.$('#mtUpdOpen').onclick = () => window.p9.openUpdates();
   clearTimeout(outer.updatesTimer); // a check or download in progress: show its next state while Settings is open
@@ -565,6 +567,8 @@ const wizPicked = () => W.picked || AGENTS_PICK().filter(({ id }) => W.s?.[id + 
 const wizReady = () => { const on = wizPicked(); return on.length > 0 && on.every(a => W.s?.[a + 'Cli']); };
 // The admin screen's name for each system item /setup can report missing (deps.mjs wizardDependencies).
 const ADMIN_NAMES = { tmux: 'tmux', ssh: 'SSH client' };
+// The usage ping's one sentence, in Settings and in the wizard's You step (SECURITY.md § Usage ping).
+const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID.';
 const STEP_NAMES = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Mission Control files', terminal: 'terminal' };
 async function checkSetup() {
   const s = await loadSetup();
@@ -600,8 +604,9 @@ async function welcome(at, agent, stale) {
   if (!W.close) { W.close = () => { clearInterval(W.timer); W.timer = 0; checkSetup(); const then = W.then; W.then = null; then?.(); }; outer.$('#welDlg').addEventListener('close', W.close); }
   // The wizard's own screens and dialog wiring (setup-wizard.mjs) load here, on first use, out of the shell's
   // startup JS — once (W.load holds it); a failed load says so in words, in the dialog, and the next open tries again.
-  try { await (W.load ??= import('./setup-wizard.mjs').then(m => m.install(outer, { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths }))); } catch { W.load = null; return wizMissing(at, agent, stale); }
+  try { await (W.load ??= import('./setup-wizard.mjs').then(m => m.install(outer, { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths, PING_NOTE }))); } catch { W.load = null; return wizMissing(at, agent, stale); }
   W.s = await loadSetup();
+  if (window.p9?.ping) outer.ping = await window.p9.ping().catch(() => outer.ping);
   await wizAgents();
   if (agent) W.picked = [...new Set([...wizPicked(), agent])];
   const d = W.s && setupDone(W.s);
