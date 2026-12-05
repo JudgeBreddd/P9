@@ -1056,7 +1056,7 @@ export default function NextApp() {
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
-                      {msg.text && (
+                      {msg.text && !msg.ask && (
                         <QuoteBox
                           onAdd={(c) => addQuote(msg.id, msg.text ?? "", c)}
                           trigger={
@@ -1067,7 +1067,7 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
+                    <div data-reply={msg.ask ? undefined : msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
                       {msg.text}
                     </div>
                     {msg.ask && (
@@ -1199,18 +1199,20 @@ export default function NextApp() {
                           onRemove={() => patchDraft((d) => ({ ...d, quotes: (d.quotes ?? []).filter((x) => x.key !== q.key) }))}
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
-                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="h-auto max-w-56 truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
+                          <span className="flex min-w-0 items-center">
+                          <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
                           <QuoteBox
                             start={q.comment}
                             onAdd={(c) => editQuote(q.key, c)}
                             trigger={
-                              <Button type="button" variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 text-muted-foreground hover:text-foreground">
+                              <Button type="button" variant="ghost" size="icon-xs" aria-label="Edit the comment" className="ml-0.5 size-5 shrink-0 text-muted-foreground hover:text-foreground">
                                 <PencilIcon className="size-3" />
                               </Button>
                             }
                           />
+                          </span>
                         </Tag>
                       ))}
                       {chips.map((chip) => (

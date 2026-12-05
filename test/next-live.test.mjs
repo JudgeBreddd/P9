@@ -384,8 +384,8 @@ test('live store: a held send\'s files come back with its text in one piece, aft
   let gate = null;
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
     if (a !== 'prompt') return null;
-    if (body.text === 'late') await new Promise(r => { gate = r; });
-    return { status: 202, body: { held: body.text === 'late' ? 'h2' : 'h1' } };
+    if (body.text === 'late' || body.text === 'quoted') await new Promise(r => { gate = r; });
+    return { status: 202, body: { held: { late: 'h2', quoted: 'h3' }[body.text] ?? 'h1' } };
   } });
   const store = await opened(b), back = [];
   const kept = [], k1 = { quotes: 1 };
@@ -412,6 +412,17 @@ test('live store: a held send\'s files come back with its text in one piece, aft
   b.push(ev(34, A, 'user', { text: 'sent', held: ['h9'] }));
   await b.polled(34);
   assert.equal(back.length, 3, 'nothing more');
+  // A keep with no files waits for its 202 the same way, so a message handed back early still brings what the screen gave.
+  gate = null;
+  const k3 = { quotes: 3 }, quoted = store.sendMessage(A, 'quoted', 'user', { keep: k3 });
+  await waitFor(() => gate, 'the keep send asked');
+  b.push(ev(35, A, 'unheld', { id: 'h3', text: 'quoted', why: 'cancelled' }));
+  await b.polled(35);
+  assert.equal(back.length, 3, 'nothing back before its 202');
+  gate();
+  await quoted;
+  assert.deepEqual(back.slice(3), [[A, 'quoted', []]]);
+  assert.equal(kept[3], k3, 'with its keep');
 });
 
 // Review #718 r1c: a held send whose files are known waits behind one handed back before it while a send with files is
@@ -1672,9 +1683,13 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
       if (action === 'prompt') return body.text.includes('refuse') ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
+  }, { LIST, HISTORY: [...HISTORY, ev(9, A, 'approval', { request: 'r1', toolCall: { title: 'Edit a.ts', content: [{ type: 'diff', path: 'a.ts', oldText: 'old', newText: 'new' }] }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })] });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  // An approval's text goes once it is answered, so it offers no Quote and no Comment over a selection.
+  await page.getByText('+ new').first().waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Quote this reply' }).count(), 2, 'the two replies only');
+  assert.equal(await page.locator('[data-reply]').evaluateAll(a => a.filter(e => e.textContent.includes('+ new')).length), 0);
   const chips = () => page.locator('[data-slot="quote-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
   const boxIn = page.locator('[data-slot="quote-box"] textarea');
   // A closed box fades out before it leaves the page; the next one opens only after, so the box is always one.
@@ -1779,6 +1794,13 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await boxIn.press('Enter');
   await gone();
   assert.deepEqual(await chips(), ['“Reading it now.” · a', '“Live commit is 4b33af2a.” · b', '“Reading it now.” · c2'], 'the edit lands on its own chip');
+  // A long comment cuts the chip's words, never its pencil: a real click on it opens the comment.
+  const long = 'a much longer comment that runs past the width of a chip';
+  await quote(1, long);
+  await page.getByRole('button', { name: 'Edit the comment' }).last().click({ timeout: 3000 });
+  assert.equal(await boxIn.inputValue(), long);
+  await boxIn.press('Escape');
+  await gone();
   assert.deepEqual(errors, []);
 });
 

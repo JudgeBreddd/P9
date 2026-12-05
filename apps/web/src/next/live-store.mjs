@@ -94,10 +94,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
   // on its way; a new message with that picture starts over, and the older read's answer is dropped.
   const imgs = new Map(), tries = new Map(), gone = new Set(), reads = new Map();
-  // A held send's files wait with it (carry: held ID -> files) until the daemon sends it or hands it back. One handed back
+  // A held send's files and keep wait with it (carry: held ID -> { files, keep }) until the daemon sends it or hands it back. One handed back
   // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
   // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
-  const carry = new Map(), taken = new Map(), keeps = new Map(); // keeps: a held message's keep, by its held ID
+  const carry = new Map(), taken = new Map();
   // A message handed back while a send with files still waits for its answer may be that send: its text waits (parked:
   // held ID -> chat and text) so text and files go back in one piece, never text alone to be sent again without them.
   // filing: chat -> sends with files not yet answered. Unclaimed once they all answered, the text goes back alone.
@@ -261,14 +261,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
-      const h = ev.data.id, text = ev.data.text ?? '', keep = keeps.get(h);
-      keeps.delete(h);
+      const h = ev.data.id, text = ev.data.text ?? '', c = carry.get(h);
       // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
-      if (carry.has(h)) { parked.set(h, { chat: ev.conversation, text, files: carry.get(h), keep }); flush(ev.conversation, false); }
-      else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text, keep }); else back(ev.conversation, text, [], keep); }
+      if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
+      else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
     }
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
-    if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) { if (h) keeps.delete(h); if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0); }
+    if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
     // rest of this poll's events go to the read's buffer), not kept from the live events.
@@ -449,21 +448,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
     s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
-    if (files.length) filing.set(id, (filing.get(id) ?? 0) + 1);
+    // cargo: files or a keep, which go back with the message's text if the daemon hands it back.
+    const cargo = files.length || keep !== undefined;
+    if (cargo) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       const body = async () => ({ id, text, ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
       const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
-      // ponytail: a keep goes with a held message once its 202 is here; one taken back before that comes back as its text.
-      if (r.status === 202 && keep !== undefined && r.body?.held) keeps.set(r.body.held, keep);
-      if (r.status === 202 && files.length && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, files); }
+      if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}). It is back in the box.`;
     };
     const mine = (lines.get(id) ?? Promise.resolve()).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
-      if (files.length && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
+      if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
       if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped) back(id, text, files, keep); }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
       const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
