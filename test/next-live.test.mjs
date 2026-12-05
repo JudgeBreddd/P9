@@ -37,7 +37,7 @@ const LIST = [
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
 // with more as the daemon sends it, and a tail over the daemon's TAIL_MAX is refused as the daemon and the bridge refuse it.
 // lists(): the agents' model lists the list reply carries. act(action, body): the answer to anything else (prompt, cancel, answer), or none for a 404.
-function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
+function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST, lists = null, seen = () => 0, projects = [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Gone', archived: true }] } = {}) {
   const waiting = [], calls = [], fail = new Set();
   let queued = [];
   const bridge = async (action, body) => {
@@ -57,7 +57,7 @@ function bridge({ act = null, history = HISTORY, slowHistory = null, list = LIST
       if (!queued.length) await new Promise(res => waiting.push(res));
       // Only what is after the asked cursor, as the daemon answers: a test cannot hand the store events it already has.
       const events = queued.filter(e => e.cursor > body.after); queued = [];
-      return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)), projects: seen() } };
     }
     return (act && await act(action, body)) || { status: 404, body: { error: 'not-found' } };
   };
@@ -420,6 +420,23 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   assert.equal(s.chats.find(c => c.id === A).messages.at(-1).divider, 'You chose: Allow');
   b.push(ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
+});
+
+test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
+  let names = 'first', count = 3;
+  const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.projects[0]?.name === 'first' && s.chats.find(c => c.id === A)?.messages.length);
+  // polls(n): the store sent its nth live poll, so every reply before it was applied (a read it asked for is already sent).
+  const polls = n => waitFor(() => b.calls.filter(([a, x]) => a === 'events' && !x.only).length >= n, 'poll ' + n);
+  await polls(1); b.push(); await polls(2); // the first reply sets the count (and reads once)
+  const reads = () => b.calls.filter(([a]) => a === 'projects').length, before = reads();
+  b.push(); await polls(3);
+  assert.equal(reads(), before, 'the same count reads nothing');
+  names = 'second'; count = 4;
+  b.push();
+  await until(store, s => s.projects[0]?.name === 'second' && s.chats.find(c => c.id === A).projectName === 'second');
 });
 
 test('live store: deleting the open chat opens the next one not archived; projects follow project events; a failed poll says so', async (t) => {
