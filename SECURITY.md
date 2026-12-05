@@ -1948,7 +1948,9 @@ folder.
   another host, never shows. The repository name comes from a GitHub URL P9 parses (`owner/name`, never starting with
   `-`), and every value goes to `gh` as its own argument. The GitHub calls share one 30 second budget from the request's
   arrival; the local git reads before them run on their own status limit each; all inside the desktop's 60 second wait. `gh` runs with the same allow-listed environment (its login is the
-  person's, from their home folder); not installed, signed out, or another host is said as such and changes nothing.
+  person's, from their home folder); not installed, signed out, or another host is said as such and changes nothing; a
+  remote with more than one push URL (git pushes to each) asks GitHub nothing and says so. Once GitHub has answered the
+  status is read again: a folder, remote or branch switched meanwhile gets no answer (409 `branch-moved`).
   The answer names the folder, remote, tracked branch and checked-out branch it answers; the menu shows it only while
   its status still names the same four and no newer read is out, and View PR asks again on the click and opens that
   answer's page only when it is the PR clicked and the checkout is still the folder, remote and branch on screen, through the desktop's link opener, which takes `http(s)` URLs only.
