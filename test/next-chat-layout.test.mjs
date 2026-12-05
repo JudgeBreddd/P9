@@ -735,6 +735,7 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   await live.goto(page.url());
   const liveCard = live.locator('[data-slot="workspace-panel"]');
   await liveCard.waitFor();
+  assert.equal(await liveCard.locator('[data-slot="workspace-git-empty"]').innerText(), 'Loading…', 'the git line is the card\'s, not "No git repository", while the chat loads');
   assert.equal(await liveCard.locator('[data-slot="workspace-scripts"]').count(), 0, 'no scripts section on a live chat');
   await liveCard.click({ button: 'right', position: { x: 40, y: 20 } });
   const liveMenu = live.locator('[data-slot="card-sections-menu"]');

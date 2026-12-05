@@ -154,7 +154,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
-  const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: 'No git repository', scripts: [] } };
+  const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: 'Loading…', scripts: [] } }; // before the open chat has loaded
   const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? NO_CARD), chats: order().map(thread), activeChatId: active, projects, live: { error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
