@@ -5,7 +5,8 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createFakeStore, createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { storeContract } from './next-store-contract.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const distDir = path.join(root, 'apps/web/dist');
@@ -141,4 +142,9 @@ test('shared controller contract passes against both controller.mjs and fake-con
     assert.equal(cleaned, true, 'fake mountShell cleanup detaches cleanly');
     await context.close();
   }
+});
+
+test('store contract: the fake store keeps what every /next store promises the page', async () => {
+  const store = createSeededFakeStore();
+  await storeContract(store, { until: async fn => { const s = store.getState(); assert.ok(fn(s), 'the fake store answers at once'); return s; } });
 });

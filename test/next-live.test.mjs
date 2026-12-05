@@ -11,6 +11,7 @@ import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-stor
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
+import { storeContract } from './next-store-contract.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
 const T0 = Date.UTC(2026, 11, 3, 15, 0);
@@ -1577,6 +1578,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
   assert.match(main, /action === 'deleteChat' && payload\?\.empty !== true/, 'from /next a delete must say empty: the page drops only a chat with no message');
+  assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op'\)/, 'from /next the New chats defaults are only read, never saved');
 });
 
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
@@ -2084,4 +2086,162 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
+});
+
+// The daemon's answers for the contract: its agents, a create (201, then its 'created' event), and a prompt (taken, then its
+// 'user' event). Also New chat's own rules: the agent last sent to, no project for All projects, a refusal in the old words.
+test('store contract: a live store keeps what every /next store promises the page; New chat makes a daemon chat', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  let next = 20, made = [D, E], refuse = false;
+  // The agent last sent to is kept where the browser keeps it (node has no localStorage): a Map in its place for this test.
+  const kept = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) } });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
+  const b = bridge({ act: (action, body) => {
+    if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+    if (action === 'create') {
+      if (refuse) return { status: 409, body: { error: 'project-archived' } };
+      const id = made.shift(); b.push(ev(next++, id, 'created', { provider: body.provider, ...(body.project && { project: body.project }), folder: '/w' }));
+      return { status: 201, body: { conversation: id } };
+    }
+    if (action === 'prompt') { b.push(ev(next++, body.id, 'user', { text: body.text })); return { status: 200, body: {} }; }
+    return null;
+  } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await storeContract(store, { until: fn => until(store, fn) });
+  const created = b.calls.filter(([a]) => a === 'create').map(([, x]) => x);
+  assert.deepEqual(created.map(x => [x.provider, x.project]), [['claude', 'p1']], 'the first New chat: the first agent, in the project asked for');
+  // The send to D was on claude; a send to B (codex) makes codex the agent last sent to.
+  store.selectChat(B); await until(store, s => s.activeChatId === B && !s.chats.find(c => c.id === B).loading);
+  await store.sendMessage(B, 'to codex');
+  await until(store, s => s.chats.find(c => c.id === B)?.messages.some(m => m.text === 'to codex'));
+  await store.addChat({ projectId: null });
+  const s = await until(store, s => s.activeChatId === E);
+  assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.project]).at(-1), ['codex', undefined], 'All projects: no project, the agent last sent to');
+  assert.equal(s.chats.find(c => c.id === E).projectId, null);
+  assert.equal(kept.get('p9-agent-last'), 'codex', 'kept under the old screen\'s key');
+  // Two clicks while one is out make one chat; a refusal says why where the daemon's word goes, until a chat is opened.
+  refuse = true; const n = b.calls.filter(([a]) => a === 'create').length;
+  const one = store.addChat({ projectId: 'p1' }), two = store.addChat({ projectId: 'p1' });
+  assert.equal(await two, null); await one;
+  assert.equal(b.calls.filter(([a]) => a === 'create').length, n + 1, 'a second click while one is out makes nothing');
+  assert.equal((await until(store, s => s.live.error)).live.error, 'This project is archived. Unarchive it before starting a chat.', 'a refused New chat says why, in the old screen\'s words');
+  store.selectChat(A);
+  await until(store, s => s.activeChatId === A && !s.live.error);
+});
+
+test('New chat on a live chat: a press while connecting waits, saved defaults, a gone project, a missing folder, a late create', async (t) => {
+  const D = '66666666-6666-4666-8666-666666666666', E = '77777777-7777-4777-8777-777777777777', F = '88888888-8888-4888-8888-888888888888';
+  const kept = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) } });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
+  const at = Date.now(), effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'medium', options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] };
+  let next = 20, made = [D, E, F], hold = null, refuse = null, noDefaults = false;
+  const b = bridge({ lists: () => ({ claude: { state: 'ok', at, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [effort] } }),
+    act: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+      if (action === 'newChatDefaults') return noDefaults ? { status: 500, body: { error: 'down' } } : { status: 200, body: { claude: { model: 'quick', effort: 'high' }, codex: {} } };
+      if (action === 'create') {
+        if (refuse) return { status: 400, body: { error: refuse } };
+        // The daemon sends 'created' (with the create's op) before it answers.
+        const id = made.shift(); b.push(ev(next++, id, 'created', { provider: body.provider, ...(body.project && { project: body.project }), folder: '/w', op: body.op }));
+        if (hold) await hold;
+        return { status: 201, body: { conversation: id } };
+      }
+      if (action === 'prompt') { b.push(ev(next++, body.id, 'user', { text: body.text })); return { status: 200, body: {} }; }
+      return null;
+    } });
+  const creates = () => b.calls.filter(([a]) => a === 'create').map(([, x]) => x);
+  // A press before the daemon answered is kept, said, and made once it answers (one chat, in the project asked).
+  b.fail.add('list');
+  let release; hold = new Promise(r => { release = r; });
+  t.after(() => release());
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const early = store.addChat({ projectId: 'p1' });
+  await waitFor(() => b.calls.some(([a]) => a === 'list'), 'the first list read');
+  assert.equal(creates().length, 0, 'nothing is made before the daemon answers');
+  b.fail.delete('list');
+  // Its row is in (from 'created') before the create is answered: a send made then carries the saved New chats model and effort.
+  await until(store, s => s.chats.some(c => c.id === D));
+  await store.sendMessage(D, 'first words');
+  const sent = b.calls.find(([a, x]) => a === 'prompt' && x.id === D)[1];
+  assert.deepEqual([sent.model, sent.config?.effort], ['quick', 'high'], 'the saved defaults go with the first send');
+  release(); hold = null;
+  assert.equal(await early, D, 'the kept press makes its chat once the daemon answers');
+  assert.deepEqual(creates().map(x => [x.provider, x.project]), [['claude', 'p1']]);
+  assert.equal((await until(store, s => s.activeChatId === D && !s.live.error)).activeChatId, D);
+  // A create answered after a send to another agent does not undo that send's agent.
+  hold = new Promise(r => { release = r; });
+  const late = store.addChat({ projectId: null });
+  await waitFor(() => creates().length === 2, 'the second create');
+  store.selectChat(B); await until(store, s => s.activeChatId === B && !s.chats.find(c => c.id === B).loading);
+  await store.sendMessage(B, 'to codex');
+  assert.equal(kept.get('p9-agent-last'), 'codex');
+  release(); hold = null;
+  assert.equal(await late, E);
+  assert.equal(kept.get('p9-agent-last'), 'codex', 'the late create left the agent last sent to');
+  // A project gone from the list still goes to the daemon, which refuses it; the words say so.
+  refuse = 'request-refused';
+  assert.equal(await store.addChat({ projectId: 'gone' }), null);
+  assert.equal(creates().at(-1).project, 'gone', 'never made without its project');
+  assert.equal(store.getState().live.error, 'This project is gone from P9. Pick a project in the list again.');
+  refuse = 'folder-unavailable';
+  assert.equal(await store.addChat({ projectId: 'p1' }), null);
+  assert.equal(store.getState().live.error, 'This project\'s folder is not there now. Check where the project points before starting a chat in it.');
+  // A defaults read that fails keeps the last good one.
+  refuse = null; noDefaults = true; kept.set('p9-agent-last', 'claude');
+  assert.equal(await store.addChat({ projectId: null }), F);
+  await store.sendMessage(F, 'more words');
+  const sentF = b.calls.find(([a, x]) => a === 'prompt' && x.id === F)[1];
+  assert.deepEqual([sentF.model, sentF.config?.effort], ['quick', 'high'], 'the last good defaults are kept through a failed read');
+});
+
+test('New chat beside an agent change: its row shows while the change is out, and a late answer does not bring back a chat the change deleted', async (t) => {
+  const D = '66666666-6666-4666-8666-666666666666', S = '99999999-9999-4999-8999-999999999999', R = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', N = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', at = Date.now();
+  // plan: the creates' chats in order, each with a promise its answer waits on (the 'created' event goes first).
+  let next = 20; const plan = [], held = [];
+  const hold = id => { let go; const p = new Promise(r => { go = r; }); held.push(go); plan.push({ id, p }); return go; };
+  const b = bridge({ lists: () => ({ claude: { state: 'ok', at, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] }, pickers: [] }, codex: { state: 'ok', at, model: { current: 'fresh', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } }),
+    act: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'deleteChat') { b.push(ev(next++, body.id, 'deleted')); return { status: 200, body: {} }; }
+      if (action === 'create') {
+        const { id, p } = plan.shift();
+        b.push(ev(next++, id, 'created', { provider: body.provider, folder: '/w', op: body.op }));
+        await p; return { status: 201, body: { conversation: id } };
+      }
+      return null;
+    } });
+  t.after(() => held.forEach(go => go()));
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId);
+  // New chat's row comes in and is opened before the create is answered; an agent change replaces it (its own create answered at once).
+  const lateD = hold(D);
+  const madeD = store.addChat({ projectId: null });
+  await until(store, s => s.chats.some(c => c.id === D));
+  store.selectChat(D);
+  await until(store, s => s.activeChatId === D && s.agents.length === 2);
+  hold(S)();
+  store.setModelConfig({ modelId: 'codex\nfresh', agentId: 'codex' });
+  await until(store, s => s.activeChatId === S && !s.chats.some(c => c.id === D));
+  lateD();
+  assert.equal(await madeD, null, 'the late answer opens nothing');
+  let st = store.getState();
+  assert.equal(st.activeChatId, S);
+  assert.ok(!st.chats.some(c => c.id === D), 'the deleted chat does not come back');
+  // An agent change on the empty chat S, its create held: New chat's own row shows and is opened meanwhile.
+  const swap = hold(R);
+  store.setModelConfig({ modelId: 'claude\ndeep', agentId: 'claude' });
+  await waitFor(() => b.calls.filter(([a]) => a === 'create').length === 3, 'the change\'s create');
+  hold(N)();
+  assert.equal(await store.addChat({ projectId: null }), N);
+  st = store.getState();
+  assert.equal(st.activeChatId, N, 'New chat opens its chat while the change is out');
+  assert.ok(st.chats.some(c => c.id === N), 'its row is in the list');
+  swap();
+  await until(store, s => s.chats.some(c => c.id === R));
 });

@@ -341,7 +341,7 @@ export default function NextApp() {
   const chats = snap.chats as ChatThread[]
   // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
-  // Live: chats come from the daemon, and what is not wired to it yet (New chat, Add project) is not offered.
+  // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   const messageCount = activeChat?.messages.length ?? 0
@@ -694,30 +694,31 @@ export default function NextApp() {
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
-      {!isLive && (
-        <Button
-          type="button"
-          variant="default"
-          size="sm"
-          onClick={() => {
-            const targetProject =
-              snap.selectedProjectId === "all"
-                ? snap.projects[0]
-                : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        onClick={() => {
+          const targetProject =
+            snap.selectedProjectId === "all"
+              ? snap.projects[0]
+              : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
+          // Live: the daemon makes it, in the picked project (none for All projects, as the old New button).
+          if (isLive) store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId })
+          else
             store.addChat({
               title: "New chat",
               projectId: targetProject?.id ?? "proj-p9",
               projectName: targetProject?.name ?? "P9 · Event Horizon",
             })
-            setPage(null)
-            setMobileDrawer(null)
-          }}
-          className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-        >
-          <PlusIcon className="size-4" />
-          New chat
-        </Button>
-      )}
+          setPage(null)
+          setMobileDrawer(null)
+        }}
+        className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+      >
+        <PlusIcon className="size-4" />
+        New chat
+      </Button>
 
       <ProjectSwitcher
         value={snap.selectedProjectId}
