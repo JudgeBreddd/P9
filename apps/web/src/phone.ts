@@ -1051,7 +1051,7 @@ const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet (#650 r1 5, 6): a reply acts only while this opening is still the open sheet. Its runs
 // are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
 // events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean; ops: Record<string, string> };
+type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean };
 let macroSheet: MacroSheet | null = null;
 const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen;
 // #806 r1 3: a catch-up (jump) replaces the history, maybe without changing the count, so its era is part of what was seen.
@@ -1062,7 +1062,7 @@ const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'ru
   : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
 function openMacros(chat: string, project: string) {
   openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, ops: {} });
+  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {} });
 }
 async function readMacros(o: MacroSheet) {
   const n = ++o.reads, seen = macroEvents(o.chat);
@@ -1106,28 +1106,20 @@ const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since 
   running: 'It is already running.', starting: 'It is starting.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
 async function macroPress(button: HTMLButtonElement) {
   const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!) + (run ? '/run' : '/stop');
-  // #806 r1 1, 2: the sheet keeps this press's operation ID until P9 answers it (a retry is the same operation), never past
-  // it: a kept ID would replay the old answer to the next deliberate Run. Not in p9-pending: it ends with this opening.
-  const body = run ? { rev: button.dataset.rev } : { run: button.dataset.run }, key = path + '\n' + JSON.stringify(body), op = o.ops[key] ??= crypto.randomUUID();
+  // #806 redesign (rule 6 cut, the desktop card's model): every press is its own operation, never kept, so no old answer is
+  // replayed to a later deliberate Run. A press after a lost answer is guarded by P9 itself (already running or starting).
+  const body = run ? { rev: button.dataset.rev } : { run: button.dataset.run };
   button.disabled = true;
   let result: { status: number; body: Json } | null = null, error = '';
-  try { result = await mutate(path, body, SEND_DEADLINE, op); }
+  try { result = await mutate(path, body, SEND_DEADLINE, crypto.randomUUID()); }
   catch (failure) { error = (failure as Error).message; }
-  // Sent, then no answer (#650 r1 wording): P9 may have acted, so it is asked what became of this ID.
-  if (!result && !['offline', 'login-required'].includes(error)) {
-    const found: Json | null = await request('/operation/' + encodeURIComponent(op), deadline(SEND_DEADLINE)).catch((e) => e?.status === 404 ? { state: 'unknown' } : null);
-    if (found?.state === 'done') { let answer: Json = {}; try { answer = JSON.parse(String(found.body ?? '{}')) ?? {}; } catch {} result = { status: Number(found.status), body: answer }; }
-    else if (found?.state === 'running') result = { status: 409, body: { error: 'outcome-unknown' } };
-    else if (found) delete o.ops[key]; // never arrived (or forgotten): the next press is a new one
-  }
-  const said = result?.body.error === 'outcome-unknown' ? 'working' : result ? '' : error && ['offline', 'login-required'].includes(error) ? error : 'lost';
-  if (result && said !== 'working') delete o.ops[key];
+  // Sent, then no answer (#650 r1 wording): P9 may have acted, so the list is read again to show it.
+  const said = result ? '' : error && ['offline', 'login-required'].includes(error) ? error : 'lost';
   if (!macroShown(o)) return; // a late reply leaves alone the sheet opened since
   const ran = result && result.status < 400 ? (result.body.run as Json | undefined) ?? null : null;
   if (ran) o.runs = mergeRun(o.runs, ran);
-  const why = result && result.status >= 400 ? String(result.body.error ?? result.status) : said === 'lost' || said === 'working' ? '' : said;
-  o.said = said === 'working' ? 'P9 is still working on this ' + (run ? 'Run' : 'Stop') + '; the list below shows it when it is done.'
-    : said === 'lost' ? 'No answer from P9; the list below is read again to show whether it ' + (run ? 'started.' : 'stopped.')
+  const why = result && result.status >= 400 ? String(result.body.error ?? result.status) : said === 'lost' ? '' : said;
+  o.said = said === 'lost' ? 'No answer from P9; the list below is read again to show whether it ' + (run ? 'started.' : 'stopped.')
     : why ? (run ? 'Not run. ' : 'Not stopped. ') + (MACRO_SAID[why] ?? why) : '';
   drawMacros(o);
   await readMacros(o);

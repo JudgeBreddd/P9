@@ -40,22 +40,21 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   // The runs: answered here. The list is the daemon's as read above; another project's is empty.
   // Holds (#650 r1): one read of the runs, or one run press, waits on a gate the test frees.
   const sent = [], started = Date.now();
-  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, opFound = null, runState = 'running';
+  let runs = [], n = 0, holdRuns = null, holdRun = null, runAnswer = null, failRuns = 0, hangRuns = 0, dropRun = 0, dropAfter = 0, cutList = 0, runState = 'running';
   const opsSent = [];
   let list = () => listed;
   const hold = () => { const g = held(); let reached; const at = new Promise((resolve) => { reached = resolve; }); return { ...g, at, reached }; };
   const waitOn = (h) => { h.reached(); return h.gate; };
   await page.route('**/chat/*/macro-runs', async (route) => { if (hangRuns > 0) { hangRuns--; return; /* never answered */ } if (failRuns > 0) { failRuns--; return route.abort(); } const snap = runs; if (holdRuns) { const h = holdRuns; holdRuns = null; await waitOn(h); } return json(route, 200, { runs: snap }); });
   await page.route('**/projects/*/macros', (route) => { if (cutList > 0) { cutList--; return route.fulfill({ status: 200, contentType: 'application/json', body: '{"macros":[' }); } return json(route, 200, route.request().url().includes(project) ? list() : { macros: [] }); });
-  // #806 r1 1, 2: what the daemon says of an operation ID (null: the real daemon's answer, a 404 for an ID it never saw).
-  await page.route('**/operation/*', (route) => (opFound ? json(route, 200, opFound) : route.continue()));
+  const looked = []; await page.route('**/operation/*', (route) => { looked.push(route.request().url()); return route.continue(); });
   await page.route('**/chat/*/macros/*/run', async (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['run', mid, route.request().postDataJSON()]); opsSent.push(route.request().headers()['x-p9-op']);
     if (holdRun) { const h = holdRun; holdRun = null; await waitOn(h); }
     if (dropRun > 0) { dropRun--; return route.abort(); } // sent, and the answer lost
     if (runAnswer) return json(route, ...runAnswer);
     const run = { id: 'run-' + ++n, macro: mid, state: runState, trigger: 'phone', started: started + n, ...(runState === 'exited' && { code: 0, ended: started + n }) };
     runs = [...runs.filter((r) => r.macro !== mid), run];
-    if (dropAfter > 0) { dropAfter--; opFound = { state: 'done', status: 201, body: JSON.stringify({ run }) }; return route.abort(); } // it ran, and the answer was lost
+    if (dropAfter > 0) { dropAfter--; return route.abort(); } // it ran, and the answer was lost
     return json(route, 201, { run }); });
   await page.route('**/chat/*/macros/*/stop', (route) => { const mid = route.request().url().split('/').at(-2); sent.push(['stop', mid, route.request().postDataJSON()]);
     const run = { ...runs.find((r) => r.macro === mid), state: 'stopped', ended: Date.now() }; runs = runs.map((r) => (r.macro === mid ? run : r)); return json(route, 200, { run }); });
@@ -237,26 +236,17 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     assert.match((await rows())[0][2], /^Finished · /);
   });
 
-  await t.test('#806 r1 1: a Run whose answer was lost and that finished is settled by its ID: the next Run is a new one and runs', async () => {
-    await fresh(); runState = 'exited'; dropAfter = 1; opsSent.length = 0;
+  await t.test('#806 redesign: a Run whose answer was lost and that finished shows Finished; the next Run is a new operation and runs', async () => {
+    await fresh(); runState = 'exited'; dropAfter = 1; opsSent.length = 0; looked.length = 0;
     await page.click(`#sheetBody [data-macro-run="${lint}"]`);
     for (const end = Date.now() + 15000; Date.now() < end && !/^Finished · /.test((await rows())[1]?.[2] ?? '');) await page.waitForTimeout(100);
-    assert.match((await rows())[1][2], /^Finished · /); assert.equal(await page.locator('#sheetBody .macro-said').count(), 0, 'P9\'s kept answer, not "no answer"');
-    opFound = null; const before = n;
+    assert.match((await rows())[1][2], /^Finished · /); assert.match(await said(), /^No answer from P9; the list below is read again/);
+    const before = n;
     await page.click(`#sheetBody [data-macro-run="${lint}"]:not([disabled])`);
     for (const end = Date.now() + 15000; Date.now() < end && n === before;) await page.waitForTimeout(100);
     assert.equal(n, before + 1, 'the second Run ran'); assert.equal(opsSent.length, 2); assert.notEqual(opsSent[1], opsSent[0], 'under a new operation ID');
+    assert.deepEqual(looked, [], 'no operation is looked up or kept');
     runState = 'running';
-  });
-  await t.test('#806 r1 2: a lost Run P9 is still working on says so, and the retry keeps its operation ID', async () => {
-    await fresh(); dropRun = 1; opFound = { state: 'running' }; opsSent.length = 0;
-    await page.click(`#sheetBody [data-macro-run="${lint}"]`);
-    await page.waitForSelector('#sheetBody .macro-said');
-    assert.equal(await said(), 'P9 is still working on this Run; the list below shows it when it is done.');
-    opFound = null;
-    await page.click(`#sheetBody [data-macro-run="${lint}"]:not([disabled])`);
-    for (const end = Date.now() + 15000; Date.now() < end && opsSent.length < 2;) await page.waitForTimeout(100);
-    assert.equal(opsSent[1], opsSent[0], 'the same operation: the daemon replays it rather than run it twice');
   });
   await t.test('#806 r1 4: a list cut off mid-body is a failed read, tried again, never "no command macros"', async () => {
     if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
