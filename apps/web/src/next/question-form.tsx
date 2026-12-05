@@ -36,7 +36,7 @@ function rule(f: QuestionField) {
   if (f.kind === "multi") return between(f.min, f.max, "") && `Pick ${between(f.min, f.max, "")}.`
   if (f.type === "number" || f.type === "integer")
     return (f.type === "integer" ? "A whole number" : "A number") + (between(f.min, f.max, "") ? `, ${between(f.min, f.max, "")}.` : ".")
-  const len = between(f.min, f.max, " characters")
+  const len = between(f.min, f.max, (f.max ?? f.min) === 1 ? " character" : " characters")
   return len && `${len[0].toUpperCase()}${len.slice(1)}.`
 }
 // What the daemon would refuse in the reply answerContent shapes, by its own rules (chat.mjs validAnswer and fieldOk:

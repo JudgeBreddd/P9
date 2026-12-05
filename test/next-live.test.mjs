@@ -901,6 +901,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await card.getByRole('button', { name: 'Submit answer' }).and(page.locator(':enabled')).waitFor();
   assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'a failed answer\'s text is there to send again');
   assert.equal(await card.getByRole('textbox', { name: 'How many' }).inputValue(), '3');
+  assert.ok(await card.getByText('At most 1 character.', { exact: true }).isVisible(), 'one, not "1 characters"');
   await card.getByRole('button', { name: 'Submit answer' }).click();
   await page.waitForFunction(() => window.answers.length === 2);
   await page.evaluate(() => window.release({ status: 200, body: {} }));
