@@ -532,7 +532,7 @@ test('live store: a send goes once under one operation ID, and the daemon\'s use
   assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
 });
 
-test('live store: during a run sends queue one at a time; /next offers no Stop yet (PR 3d)', async (t) => {
+test('live store: during a run sends queue one at a time', async (t) => {
   let release; const first = new Promise(r => { release = r; });
   // A's run is still going: listed as a turn, its history before the turn ended.
   const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : null });
@@ -547,8 +547,95 @@ test('live store: during a run sends queue one at a time; /next offers no Stop y
   assert.equal(await one, null);
   assert.equal(await two, null);
   assert.deepEqual(sends(b).map(x => [x.text, x.when]), [['one', 'queue'], ['two', 'queue']], 'in order, each queued');
-  assert.equal(store.toggleThreadState(A), false, 'no Stop from /next until PR 3d (the old screen\'s still works)');
-  assert.ok(!b.calls.some(([a]) => a === 'cancel'), 'nothing cancelled');
+});
+
+// Stop (MIGRATION-PLAN Part 2 PR 3d): on the turn the daemon confirmed, even while a send of ours is on its way; a send made
+// during the Stop waits for its turn-end, so none is refused for it.
+test('live store: Stop cancels a running turn while a send is on its way; a send made during it waits for the turn-end', async (t) => {
+  let release; const first = new Promise(r => { release = r; });
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'one' ? first : { status: 202, body: {} }) : a === 'cancel' ? { status: 200, body: { ok: true } } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === A);
+  const one = store.sendMessage(A, 'one');
+  await waitFor(() => sends(b).length === 1, 'the first send');
+  assert.equal(chat().canStop, true, 'Stop stays on with a send of ours on its way');
+  assert.equal(store.toggleThreadState(A), true);
+  await waitFor(() => b.calls.some(([a]) => a === 'cancel'), 'the cancel');
+  assert.equal(store.toggleThreadState(A), true, 'a second press while it goes');
+  assert.equal(b.calls.filter(([a]) => a === 'cancel').length, 1, 'cancels once');
+  assert.equal(chat().stopping, true);
+  const two = store.sendMessage(A, 'two');
+  release({ status: 202, body: {} });
+  assert.equal(await one, null);
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(sends(b).map(x => x.text), ['one'], 'the send made during the Stop waits');
+  b.push(ev(30, A, 'turn-end', { stopReason: 'cancelled' }));
+  assert.equal(await two, null);
+  assert.deepEqual(sends(b).map(x => x.text), ['one', 'two'], 'it goes once the turn ended');
+  assert.equal(chat().stopping, false);
+});
+
+// A send that left before the Stop and got there after it is refused turn-stopping; the messages of ours the daemon held
+// before it come back at the turn's end. Its text goes in the box behind them, whichever answer comes first.
+test('live store: a send refused by a Stop goes back after the held messages the Stop hands back', async (t) => {
+  let release; const late = new Promise(r => { release = r; });
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'late' ? late : { status: 202, body: { held: 'h1' } }) : a === 'cancel' ? { status: 200, body: { ok: true } } : null });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push(text));
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(await store.sendMessage(A, 'held one'), null);
+  const sent = store.sendMessage(A, 'late');
+  await waitFor(() => sends(b).length === 2, 'the late send asked');
+  store.toggleThreadState(A);
+  release({ status: 409, body: { error: 'turn-stopping' } });
+  assert.ok(await sent, 'refused');
+  assert.deepEqual(back, [], 'not before the held one');
+  b.push(ev(30, A, 'turn-end', { stopReason: 'cancelled' }), ev(31, A, 'unheld', { id: 'h1', text: 'held one', why: 'cancelled' }));
+  await waitFor(() => back.length === 2, 'both back');
+  assert.deepEqual(back, ['held one', 'late'], 'in send order');
+});
+
+test('live store: a send refused by a Stop waits behind a held text parked for a send with a file still out', async (t) => {
+  let release, out; const late = new Promise(r => { release = r; }), third = new Promise(r => { out = r; });
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => a === 'prompt' ? (body.text === 'late' ? late : body.text === 'third' ? third : { status: 202, body: { held: 'h1' } }) : a === 'cancel' ? { status: 200, body: { ok: true } } : null });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text) => back.push(text));
+  t.after(() => { store.stop(); b.push(); });
+  assert.equal(await store.sendMessage(A, 'held one'), null);
+  const sent = store.sendMessage(A, 'late');
+  await waitFor(() => sends(b).length === 2, 'the late send asked');
+  store.toggleThreadState(A);
+  release({ status: 409, body: { error: 'turn-stopping' } });
+  assert.ok(await sent, 'refused');
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' };
+  const done = store.sendMessage(A, 'third', 'user', { files: [pic] });
+  b.push(ev(30, A, 'turn-end', { stopReason: 'cancelled' }));
+  await waitFor(() => sends(b).length === 3, 'the file send goes after the turn-end');
+  b.push(ev(31, A, 'unheld', { id: 'h1', text: 'held one', why: 'cancelled' }));
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(back, [], 'the held text waits for the file send; the late one waits behind it');
+  out({ status: 202, body: {} });
+  await done;
+  await waitFor(() => back.length === 2, 'both back');
+  assert.deepEqual(back, ['held one', 'late'], 'in send order');
+});
+
+test('live store: a Stop with no answer says the turn may still be running; one that finds no turn ends it', async (t) => {
+  let answer = { status: 503, body: { error: 'daemon-unavailable' } };
+  const b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async a => a === 'cancel' ? answer : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === A);
+  store.toggleThreadState(A);
+  await until(store, s => /may still be running/.test(s.chats.find(c => c.id === A).sendError ?? ''));
+  assert.equal(chat().stopping, false, 'a failed Stop holds no send');
+  assert.equal(chat().state, 'running');
+  answer = { status: 409, body: { error: 'no-turn' } };
+  store.toggleThreadState(A);
+  await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
+  assert.equal(chat().sendError, null);
+  assert.equal(store.toggleThreadState(A), false, 'no Stop on an idle chat');
 });
 
 test('live store: a send while the agent\'s question or approval is open goes bare, so the daemon steers it in and declines the ask', async (t) => {
@@ -899,6 +986,40 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   const label = page.getByText(long, { exact: true });
   await label.waitFor();
   assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
+// Stop during needs-review, by a click on the page: the composer's Stop shows for an open approval, and its click cancels.
+test('/next: Stop with an approval open is a click on the page, and it cancels the turn', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [ev(1, A, 'user', { text: 'Clean up' }), ev(2, A, 'approval', { request: 'r1', toolCall: { title: 'Run rm -rf build' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.cancels = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'cancel') { window.cancels.push(body.id); return { status: 200, body: { ok: true } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Run rm -rf build').first().waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.waitForFunction(() => window.cancels.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.cancels), [A]);
+  assert.equal(await page.getByRole('button', { name: 'Stop', exact: true }).count(), 0, 'no second Stop while it goes');
+  await page.getByText('Stopping…').waitFor();
   assert.deepEqual(errors, []);
 });
 

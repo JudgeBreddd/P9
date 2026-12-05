@@ -175,6 +175,8 @@ type ChatThread = {
   pages?: number
   sending?: boolean
   sendError?: string | null
+  canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
+  stopping?: boolean
   commands?: string[]
   pickNote?: string | null
 }
@@ -1284,9 +1286,9 @@ export default function NextApp() {
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending) && (
+              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : "Sending…")}
+                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
                 </div>
               )}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
@@ -1300,7 +1302,7 @@ export default function NextApp() {
                 onValueChange={setDraft}
                 onSubmit={handleSend}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
-                running={!isLive && activeChat?.state === "running"}
+                running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
                 placeholder={
                   isDesktop

@@ -136,7 +136,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // filing: chat -> sends with files not yet answered. Unclaimed once they all answered, the text goes back alone.
   // They go back in the order the daemon handed them back: one claimed by its 202 waits behind an earlier one still parked.
   const parked = new Map(), filing = new Map();
-  const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } };
+  // A Stop (stops: chat -> { done, end }) lasts from its cancel to that chat's turn-end, or STOP_WAIT for one that never comes;
+  // sends made meanwhile wait behind it in the chat's line. ours: chat -> IDs of our sends the daemon holds (their 202), until
+  // sent or handed back. A send refused turn-stopping left after them (sends go one at a time), so its text waits (later:
+  // chat -> put-backs) until they are all sent or handed back, and any of theirs parked has gone back, then goes in the box
+  // behind them; STOP_WAIT for one never handed back.
+  const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000;
+  const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
+  const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen;
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
@@ -186,6 +193,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
+    canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
     commands: s.commands?.map(c => c.name), // the agent's slash commands: one goes without the box's quotes
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
@@ -324,7 +332,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
-    if (ev.type === 'turn-end') card.turnEnded(s);
+    if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); }
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
@@ -335,6 +343,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
+    if (ev.type === 'unheld' || ev.type === 'user') { for (const h of ev.data?.held || [ev.data?.id]) ours.get(ev.conversation)?.delete(h); behind(ev.conversation); }
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
     // rest of this poll's events go to the read's buffer), not kept from the live events.
@@ -535,15 +544,22 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       const body = async () => ({ id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
       const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
+      code = r.body?.error;
+      if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
     };
-    const mine = (lines.get(id) ?? Promise.resolve()).then(go);
+    let code; const stop = stops.get(id)?.done;
+    const mine = (lines.get(id) ?? Promise.resolve()).then(() => stop).then(go);
     lines.set(id, mine);
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1);
       if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
-      if (why) { refused.set(id, why); failedAnswer.delete(id); if (!stopped && !macro) back(id, text, files, keep); }
+      if (why) {
+        refused.set(id, why); failedAnswer.delete(id);
+        const put = () => back(id, text, files, keep);
+        if (!stopped && !macro) if (code === 'turn-stopping' && ours.get(id)?.size) { const l = later.get(id) ?? { backs: [], t: setTimeout(() => { ours.delete(id); behind(id, true); }, STOP_WAIT) }; l.backs.push(put); later.set(id, l); } else put();
+      }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
       const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
       if (!stopped) emit();
@@ -618,9 +634,24 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call('image', { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); if (r?.status === 200 && r.body?.data) { imgs.set(hash, `data:${r.body.mimeType};base64,${r.body.data}`); emit(); } else if (r?.status === 404) gone.add(hash); else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
       return imgs.get(hash);
     },
-    // ponytail: no Stop from /next yet (MIGRATION-PLAN Part 2 PR 3d): a Stop beside our own sends can race them, so it
-    // needs its own design. The old screen's Stop still works.
-    toggleThreadState: () => false,
+    // Stop: only a turn the daemon confirmed (working, or an ask open), never one our send only may start, so a send still on
+    // its way never hides it. One per chat at a time. No turn (409 no-turn): it already ended, as the old screen reads it.
+    // No answer or an error says so under the box: the turn may still be running.
+    toggleThreadState(chatId) {
+      const s = chats.get(chatId);
+      if (!s?.loaded || !(s.working || s.pending)) return false;
+      if (stops.has(chatId)) return true;
+      let end; const st = { done: new Promise(r => { end = r; }) };
+      st.end = () => { if (stops.get(chatId) !== st) return; stops.delete(chatId); clearTimeout(st.t); end(); if (!stopped) emit(); };
+      stops.set(chatId, st); refused.delete(chatId); emit();
+      call('cancel', { id: chatId }).then(r => {
+        if (r?.status === 200) { if (stops.get(chatId) === st) st.t = setTimeout(st.end, STOP_WAIT); return; }
+        if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.pending = null; } }
+        else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');
+        st.end();
+      });
+      return true;
+    },
     // A macro row's button on the open chat (macro-card.mjs's runMacro and stopMacro): a running one stops (the run the card
     // shows), a prompt macro is sent as a message, a command macro starts a run. A refusal says why under the box. One
     // request per macro at a time (the old card disabled its button), so a double click never starts or stops twice.
