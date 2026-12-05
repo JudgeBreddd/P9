@@ -58,12 +58,12 @@ const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(
 // front and keeps the events it has, so an id there, a quote's link to its reply, does not move.
 const eventIds = new WeakMap();
 let eventNo = 0;
+const idOf = (s, e) => { if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`); return eventIds.get(e); };
 export function toMessages(s, titleOf = () => null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   let steps = null;
   s.events.forEach(e => {
-    if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
-    const id = eventIds.get(e);
+    const id = idOf(s, e);
     if (e.t === 'tool') {
       const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
@@ -148,7 +148,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const pause = ms => new Promise(res => setTimeout(res, ms));
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
   const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
-  const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
+  const card = liveCard({ call, usage, idOf, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
   const onFocus = () => card.refresh();
   globalThis.addEventListener?.('focus', onFocus);
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));

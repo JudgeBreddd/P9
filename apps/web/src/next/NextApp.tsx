@@ -330,7 +330,8 @@ export default function NextApp() {
 
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
-  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => ({
+  // The preview's sample chips; a live chat never holds text chips (its artifact rows add quotes: quoteArtifact).
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => "live" in store.getState() ? {} : ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
 
@@ -669,9 +670,8 @@ export default function NextApp() {
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
-    // ponytail: a live chat's text chips (plan.md · L14-19) are not sent yet; they stay in the box rather than vanish unsent.
     setAttachSay(null)
-    patchDraft((d) => ({ text: "", chips: isLive ? d.chips : [], files: [], quotes: bare ? d.quotes : [] }))
+    patchDraft((d) => ({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [] }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -690,6 +690,13 @@ export default function NextApp() {
 
   const handleAttachChip = (label: string) => {
     setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
+  }
+  // A live chat's artifact goes in the box as a quote of its name, as the old screen puts a file in (chat-view.mjs toChat):
+  // sent as a '> ' line with the box's words, handed back on a refusal, its chip leading to the reply that carries it.
+  // The same artifact twice is one chip.
+  const quoteArtifact = (art: { msg: string; title: string; kind: string }) => {
+    const text = `${art.kind}: ${art.title}`
+    if (!quotes.some((q) => q.msg === art.msg && q.text === text)) addQuote(art.msg, text, "")
   }
 
   const renderSidebarContent = () => (
@@ -961,10 +968,10 @@ export default function NextApp() {
               className={panelClass}
             >
               <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
-                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
+                {snap.artifacts.map((art: { id: string; msg: string; title: string; kind: string; detail: string }) => (
                   <PanelRow
                     key={art.id}
-                    onClick={() => handleAttachChip(art.title)}
+                    onClick={() => (isLive ? quoteArtifact(art) : handleAttachChip(art.title))}
                     className="items-center justify-between gap-2 py-1.5"
                   >
                     <span className="flex min-w-0 items-center gap-2">
