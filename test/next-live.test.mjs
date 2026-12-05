@@ -237,7 +237,7 @@ test('live card: a failed re-read stays due until one lands, a missing folder sa
   assert.equal(n('chatFolder', 'c'), f0, 'a missing folder is an answer, not a failure to retry');
   assert.equal(card.view(chats.c).workspace.folder, 'Folder unavailable', 'and the card says so, not the saved path');
   card.refresh(); card.view(chats.c); await tick();
-  assert.equal(n('chatFolder', 'c'), f0 + 1, 'the window\'s focus asks again for a folder that was unavailable');
+  assert.equal(n('chatFolder', 'c'), f0, 'the window\'s focus does not read a folder again (the old screen\'s rule; its folder event does)');
   timers.length = 0;
   const unwatch = card.watch(); assert.equal(reads, 1);
   card.usage(); answer(); await tick();
@@ -252,26 +252,37 @@ test('live card: a failed re-read stays due until one lands, a missing folder sa
   unwatch();
 });
 
-test('live card: a folder lost by an event is asked again on focus, a folder removed while shown says so after focus, a turn\'s end reads the macros again, a removed macro\'s run keeps its row', async () => {
+test('live card: a folder is read once, again on a project change during its read, again after a daemon that did not answer, newest answer shown; a turn\'s end reads the macros again, a removed macro\'s run keeps its row', async () => {
   const calls = [], tick = () => new Promise(r => setTimeout(r, 0));
-  let gone = false, at = 1; // the daemon's newest 'folder' event: its cursor; once the checkout is removed, no folder
+  // held: folder reads waiting for the test to answer them, in the order they went out.
+  let held = null, folder = { status: 200, body: { folder: '/w', cursor: 1 } };
   const call = (action, { id }) => {
     calls.push([action, id]);
+    if (action === 'chatFolder' && held) return new Promise(r => held.push(r));
     return Promise.resolve({ macros: { status: 200, body: { macros: [{ id: 'm1', name: 'Tests', kind: 'command' }] } },
-      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: gone ? { status: 404, body: { error: 'folder-unavailable', cursor: 5 } } : { status: 200, body: { folder: '/w', cursor: at } } }[action]);
+      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: folder }[action]);
   };
   const chats = Object.fromEntries(['a'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
-  const card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: () => 0 });
+  const timers = [], card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: fn => timers.push(fn) });
   const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
   card.view(chats.a);
   await tick();
   assert.equal(card.view(chats.a).workspace.folder, '/w');
-  chats.a.cwd = 'Folder unavailable'; // the daemon's folder event (chat-events.mjs), not a read
-  at = 3; card.refresh(); card.view(chats.a); await tick();
-  assert.equal(n('chatFolder', 'a'), 2, 'the window\'s focus asks again for a folder an event said was gone');
-  assert.equal(card.view(chats.a).workspace.folder, '/w', 'and shows it again once it is back');
-  gone = true; card.refresh(); card.view(chats.a); await tick();
-  assert.equal(card.view(chats.a).workspace.folder, 'Folder unavailable', 'a folder removed outside P9 says so after the window\'s focus');
+  card.refresh(); card.view(chats.a); await tick();
+  assert.equal(n('chatFolder', 'a'), 1, 'the window\'s focus does not read the folder again');
+  // Two project changes (applyEvent clears folderAsked), the second while the first one's read is out.
+  held = []; chats.a.folderAsked = false; card.view(chats.a); chats.a.folderAsked = false; card.view(chats.a);
+  assert.equal(n('chatFolder', 'a'), 3, 'a project change during a folder read reads it again');
+  const [first, second] = held; held = null;
+  second({ status: 404, body: { error: 'folder-unavailable', cursor: 4 } }); await tick();
+  first({ status: 200, body: { folder: '/x', cursor: 3 } }); await tick();
+  assert.equal(card.view(chats.a).workspace.folder, 'Folder unavailable', 'the newer answer shows, whichever lands last');
+  assert.equal(n('chatFolder', 'a'), 3, 'and the folder is not read again once answered');
+  folder = { status: 503, body: { error: 'daemon-unavailable' } }; chats.a.folderAsked = false; card.view(chats.a); await tick();
+  card.view(chats.a); await tick();
+  assert.equal(n('chatFolder', 'a'), 4, 'a daemon that did not answer is not asked again at once');
+  folder = { status: 200, body: { folder: '/y', cursor: 6 } }; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
+  assert.equal(card.view(chats.a).workspace.folder, '/y', 'and is asked again after the wait');
   const l = n('macros', 'p'); card.turnEnded(chats.a); card.view(chats.a); await tick();
   assert.equal(n('macros', 'p'), l + 1, 'a turn\'s end reads the macros again');
   chats.a.mruns = [{ id: 'r7', macro: 'gone', name: 'Old deploy', state: 'running', started: Date.now() }];
