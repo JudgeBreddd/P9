@@ -57,12 +57,21 @@ export function viewPr(st, p) {
   return { action: 'view-pr', label: on ? `View PR #${pr.pr.number}` : 'View PR', disabled: !!why, why, ...(on ? { url: pr.pr.url, title: pr.pr.title } : {}) };
 }
 
+// Open PR: off while the branch has an open PR (View PR has it). Whether GitHub has this commit is the daemon's answer to
+// the click (a clone's tracking ref can be behind a push from elsewhere), so the menu does not guess it.
+export function openPr(st, p) {
+  const pr = prFor(st, p), v = viewPr(st, p);
+  const why = !v.disabled ? `This branch already has pull request #${pr.pr.number}.` : !pr || pr.gh !== 'ok' ? v.why
+    : pr.head !== st.head ? 'Looking for a pull request…' : '';
+  return { action: 'open-pr', label: 'Open PR…', disabled: !!why, why };
+}
+
 // The menu's steps, each with the reason it is off. p: the card's PR read.
 export function menuItems(st, pr) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
     : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
   const p = st ? pushWhy(st) : 'Reading git status';
-  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }, viewPr(st, pr)];
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }, viewPr(st, pr), openPr(st, pr)];
 }
 
 // The daemon's refusals, as the toast says them.
@@ -81,6 +90,14 @@ export const GIT_WHY = {
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
+  unpushed: 'GitHub does not show this branch at this commit. Push it first, or check that gh can read this repository.',
+  'pr-same-branch': 'This branch is the repository\'s default branch, which a pull request goes into.',
+  'gh-missing': 'Install the GitHub CLI (gh) to open a pull request.',
+  'gh-signed-out': 'Sign in to GitHub in a terminal (gh auth login) to open a pull request.',
+  'gh-not-github': 'This repository\'s remote is not on GitHub.',
+  'gh-error': 'GitHub did not answer. Nothing was opened; try again.',
+  'ref-unread': 'GitHub did not show P9 this branch (a token without read access to the code, or no answer). Try again, or open the pull request on GitHub.',
+  'pr-unknown': 'GitHub did not say whether the pull request was opened. Look with View PR before you try again.',
   'index-locked': 'Another git command is running in this folder (its index.lock is there). Try again when it ends.',
   unmerged: 'Some files still have conflicts: resolve them first.',
   'staging-changed': 'The staged changes in this folder changed after the dialog opened (another git command ran). Look at them and commit again.',

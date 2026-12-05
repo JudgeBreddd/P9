@@ -11,7 +11,7 @@ const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><
 const COMMIT = ico('<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>');
 const PUSH = ico('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
 const PR = ico('<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8"/><path d="M18 16V9a2 2 0 0 0-2-2h-4"/><path d="m14 5-2 2 2 2"/>');
-const ICON = { commit: COMMIT, push: PUSH, 'view-pr': PR };
+const ICON = { commit: COMMIT, push: PUSH, 'view-pr': PR, 'open-pr': PR };
 
 export function installGit(outer, { renderChats }) {
   const G = new Map(); // chat id -> { st, hidden, loaded, run: the action running, was: the turn running at the last draw }
@@ -40,7 +40,7 @@ export function installGit(outer, { renderChats }) {
     // A daemon that did not answer (503) is read again in 15 s, so a short drop does not hide the rows for good.
     if (r.status === 503) outer.setTimeout(() => refresh(s), 15000);
     renderChats(); refillMenu(s);
-    if (ok && (g.prWanted || !prFor(g.st, g.pr))) { g.prWanted = false; readPr(s); }
+    if (ok && (g.prWanted || !prFor(g.st, g.pr) || g.pr.head !== g.st.head)) { g.prWanted = false; readPr(s); }
   }
 
   // The branch's open PR, read apart from the status (gh asks GitHub; the rows never wait on it): when the folder,
@@ -55,7 +55,7 @@ export function installGit(outer, { renderChats }) {
     if (r.status === 200 && r.body?.root) g.pr = r.body;
     // The checkout moved while GitHub answered: no answer holds; the status is read again, and with it the PR.
     else if (r.status === 409 && r.body?.error === 'branch-moved') { g.pr = null; g.prMoved = true; if (!g.prAgain) refresh(s); }
-    else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, gh: 'error', pr: null };
+    else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
     if (g.prAgain) return readPr(s);
     refillMenu(s);
     return g.pr;
@@ -87,6 +87,7 @@ export function installGit(outer, { renderChats }) {
     if (action === 'commit') return commitDialog(s);
     if (action === 'push') return send(s, { action: 'push', root: st.root, branch: st.branch, head: st.head });
     if (action === 'view-pr') return viewPull(s);
+    if (action === 'open-pr') return send(s, { action: 'open-pr', root: st.root, branch: st.branch, head: st.head });
   }
   // View PR asks GitHub again and opens only that answer's PR, so a remote repointed since the menu drew never opens
   // the old repository's PR.
@@ -104,10 +105,23 @@ export function installGit(outer, { renderChats }) {
   }
 
   async function send(s, act) {
-    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : 'Committing…';
+    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : act.action === 'open-pr' ? (act.confirm ? 'Opening PR…' : 'Asking GitHub…') : 'Committing…';
     renderChats();
     const r = await call('gitAct', { id: s.id, act });
     g.run = null;
+    if (act.action === 'open-pr') {
+      if (r.status === 200) {
+        const p = r.body.pr;
+        outer.toast({ kind: 'git', txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? ' as a draft' : ''}. View PR opens it.`, level: 'ok' }, true);
+        // This branch's kept fields only, by the key the dialog kept them under (the daemon names the pushed source and
+        // branch, which a local branch name need not match); other branches keep theirs.
+        prDrafts.delete(draftKey(s, r.body));
+        g.pr = null; // the menu reads it again
+      } else if (r.body?.error === 'confirm-pr') { renderChats(); prDialog(s, act, r.body); return r; }
+      else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      refresh(s);
+      return r;
+    }
     if (act.action === 'push') {
       if (r.status === 200) {
         g.st = r.body.git ?? g.st;
@@ -133,13 +147,13 @@ export function installGit(outer, { renderChats }) {
     const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
     return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
       : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
-      : b.step === 'push' ? 'The push failed: ' + said : `The ${b.step} step failed: ${said}`);
+      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
   // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
   // this clone last saw it), and the daemon pushes only to exactly that.
   function pushConfirm(s, act, c) {
-    const dlg = dialog();
+    const dlg = dialog(); if (!dlg) return busyDialog('Push');
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Push to ${esc(c.ref)}?</h2>
       <p class="body2">${c.isDefault ? `<b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : c.isDefault === null ? `P9 cannot tell whether <b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : `This sends <b>${esc(c.ref)}</b> to <b>${esc(c.remote)}</b>.`} The push goes to <code class="git-root" title="${esc(c.label)}">${esc(c.label)}</code>.</p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc('Push to ' + c.ref)}</button></div></form>`;
@@ -148,7 +162,40 @@ export function installGit(outer, { renderChats }) {
     dlg.showModal(); dlg.querySelector('[data-git-ok]').focus();
   }
 
-  const dialog = () => { const d = document.getElementById('gitDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'gitDlg', className: 'pj-dlg git-dlg' })); d.setAttribute('aria-labelledby', 'gitT'); d.returnValue = ''; return d; };
+  // Open PR: names where it goes (the source and base repositories and branches, as GitHub has them), with the title and
+  // description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the person says.
+  // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
+  // source repository and branch only, never on another branch's PR.
+  // Kept per chat, source repository and branch, so one branch's PR never clears another's.
+  const prDrafts = new Map(), draftKey = (s, x) => [s.id, x.source, x.branch].join('\0');
+  function prDialog(s, act, c) {
+    const dlg = dialog(); if (!dlg) return busyDialog('Open PR');
+    const was = prDrafts.get(draftKey(s, c));
+    dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
+      <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
+      <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
+      <label>Description<textarea data-slot="textarea" name="body" rows="5" maxlength="60000">${esc(was?.body ?? c.text)}</textarea></label>
+      <label class="git-check"><input type="checkbox" name="draft"${was?.draft === false ? '' : ' checked'}> Open as a draft</label>
+      <p class="git-err" role="alert" hidden></p>
+      <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>Open pull request</button></div></form>`;
+    const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err');
+    dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    f.onsubmit = e => {
+      e.preventDefault();
+      // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
+      const no = !f.title.value.trim() ? 'Write a title.' : f.title.value.length > 256 ? `The title is ${f.title.value.length} characters; shorten it to 256.`
+        : f.body.value.length > 60000 ? `The description is ${f.body.value.length} characters; shorten it to 60,000.` : '';
+      if (no) { err.hidden = false; err.textContent = no; return; }
+      const pr = { title: f.title.value, body: f.body.value, draft: f.draft.checked };
+      prDrafts.set(draftKey(s, c), pr); dlg.close(); send(s, { ...act, confirm: c.token, ...pr });
+    };
+    dlg.showModal(); f.title.focus();
+  }
+
+  // The one git dialog, or null while it is open: an answer arriving late (another chat's Push or Open PR) never takes
+  // over a dialog the person is filling in.
+  const dialog = () => { const d = document.getElementById('gitDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'gitDlg', className: 'pj-dlg git-dlg' })); if (d.open) return null; d.setAttribute('aria-labelledby', 'gitT'); d.returnValue = ''; return d; };
+  const busyDialog = (what) => outer.toast({ kind: 'git', txt: `${what} did not open its dialog while another one is open. Close it, then choose ${what} again.`, level: 'warn' });
 
   // The commit dialog: the files (all ticked; untick to leave one out), the message, Commit, Cancel. On the default
   // branch, or one P9 cannot tell is not it, it says so and the button names the branch.
@@ -156,6 +203,7 @@ export function installGit(outer, { renderChats }) {
   const drafts = new Map();
   function commitDialog(s) {
     const st = one(s.id).st, dlg = dialog(), label = 'Commit', was = drafts.get(s.id);
+    if (!dlg) return busyDialog('Commit');
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Commit</h2>
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
@@ -213,7 +261,7 @@ export function installGit(outer, { renderChats }) {
   function commands(chatAt) {
     const row = (label, action) => [label, e => { const s = chatAt(e); if (s) go(s, action); }, { hint: 'Git', when: e => { const s = chatAt(e), st = s && one(s.id).st; if (!st || one(s.id).run) return false;
       return !menuItems(st, prShown(one(s.id))).find(i => i.action === action)?.disabled; } }];
-    outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: View pull request', 'view-pr')]);
+    outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
   }
 
   return { section, wire, refresh, commands, state: id => G.get(id) };
