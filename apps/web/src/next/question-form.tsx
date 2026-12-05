@@ -94,7 +94,11 @@ function QuestionForm({
               }
             >
               {(f.options ?? []).map(opt).map(([v, l]) => (
-                <ToggleGroupItem key={v} value={v} className="text-[12.5px]">
+                <ToggleGroupItem
+                  key={v}
+                  value={v}
+                  className="text-[12.5px] text-muted-foreground data-[pressed]:border-primary/70 data-[pressed]:bg-accent data-[pressed]:text-foreground"
+                >
                   {l}
                 </ToggleGroupItem>
               ))}
