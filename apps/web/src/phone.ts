@@ -1120,8 +1120,10 @@ async function macroPress(button: HTMLButtonElement) {
   catch (failure) { error = (failure as Error).message; }
   if (!macroShown(o)) return; // a late reply leaves alone the sheet opened since
   o.pending[key] = o.reads; // released by the next read that lands, which starts after this answer
-  // A refusal is P9's own (it names why); any other error status (a gateway's 502 or 504) may come after P9 acted.
-  if (result && result.status >= 400 && (typeof result.body.error !== 'string' || result.body.error === 'outcome-unknown')) result = null;
+  // A refusal is P9's own: a code of lowercase words joined by '-', never with 502 or 504, which only a gateway in front
+  // answers. Anything else (a gateway's page or its own JSON error) may come after P9 acted, so it is no answer.
+  const code = result?.body.error;
+  if (result && result.status >= 400 && (typeof code !== 'string' || !/^[a-z]+(-[a-z]+)*$/.test(code) || code === 'outcome-unknown' || [502, 504].includes(result.status))) result = null;
   // Sent, then no answer: P9 may have acted, so the list is read again to show it.
   const said = result ? '' : error && ['offline', 'login-required'].includes(error) ? error : 'lost';
   const ran = result && result.status < 400 ? (result.body.run as Json | undefined) ?? null : null;
