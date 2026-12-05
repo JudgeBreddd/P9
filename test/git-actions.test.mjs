@@ -370,9 +370,23 @@ test('Git actions: push sends the commit the card saw to one checked URL, asks f
   g(repo, 'remote', 'set-url', '--add', '--push', 'origin', other);
   await writeFile(path.join(repo, 'f.txt'), 'f6\n'); g(repo, 'commit', '-qam', 'f6'); st = await git.status(id);
   r = await push(st); assert.equal(r.error, 'many-urls'); assert.notEqual(remoteHead('feat'), st.head);
+  // A push URL a pushInsteadOf rule would rewrite again when handed to git: refused, nothing pushed to either place.
+  g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'remote', 'set-url', '--push', 'origin', other);
+  g(repo, 'config', `url.${bare}.pushInsteadOf`, other);
+  r = await push(st); assert.equal(r.error, 'rewritten-url');
+  assert.notEqual(remoteHead('feat'), st.head); assert.throws(() => g(other, 'rev-parse', '--verify', 'refs/heads/feat'));
+  g(repo, 'config', '--unset', `url.${bare}.pushInsteadOf`);
+  // A push URL apart from the fetch URL: pushed there, and origin/feat (which follows the fetch URL) is left as it was.
+  const tracked0 = g(repo, 'rev-parse', 'refs/remotes/origin/feat').trim();
+  r = await push(st); assert.equal(r.error, 'confirm-push'); r = await push(st, { confirm: r.token }); assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal(g(other, 'rev-parse', 'refs/heads/feat').trim(), st.head); assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/feat').trim(), tracked0);
   // A password in the push URL never reaches the card.
   g(repo, 'config', '--unset-all', 'remote.origin.pushurl'); g(repo, 'remote', 'set-url', '--push', 'origin', 'https://u:secret@example.invalid/r.git');
   r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, 'https://example.invalid/r.git'); assert.doesNotMatch(JSON.stringify(r), /secret/);
+  // Nor a token in its query: not in the confirmation, nor in git's message when the push fails (it names the URL).
+  g(repo, 'remote', 'set-url', '--push', 'origin', 'https://example.invalid/r.git?token=secret2#x');
+  r = await push(st); assert.equal(r.error, 'confirm-push'); assert.equal(r.label, 'https://example.invalid/r.git'); assert.doesNotMatch(JSON.stringify(r), /secret2/);
+  r = await push(st, { confirm: r.token }); assert.equal(r.error, 'step-failed'); assert.match(r.output, /example\.invalid/); assert.doesNotMatch(JSON.stringify(r), /secret2/);
   g(repo, 'config', '--unset-all', 'remote.origin.pushurl');
   // An upstream branch deleted on the remote: the card offers Push, and the push makes it again.
   g(bare, 'branch', '-D', 'feat'); g(repo, 'fetch', '-q', '--prune', 'origin');

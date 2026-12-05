@@ -37,9 +37,9 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
-// A URL as the card may show it: any user name or password in it left out.
-export const urlLabel = (url) => url.replace(/^([a-z][\w+.-]*:\/\/)[^@/]*@/i, '$1');
-const redact = (text) => text.replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1');
+// A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
+export const urlLabel = (url) => url.replace(/^([a-z][\w+.-]*:\/\/)[^@/]*@/i, '$1').replace(/^([a-z][\w+.-]*:\/\/[^?#]*)[?#].*$/is, '$1');
+const redact = (text) => text.replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, '$1');
 
 // The status read (it may compare file contents, where git would run a clean filter) reads a frozen copy of the config
 // holding only the keys below, in a stand-in common git folder beside the real one whose folders are the real ones:
@@ -337,6 +337,11 @@ export function createGit({ link }) {
       if (urls.length !== 1) return refuse(409, urls.length ? 'many-urls' : 'no-remote', { remote });
       const url = urls[0];
       if (url.startsWith('-')) return refuse(409, 'bad-remote');
+      // Git rewrites a URL given to it by any insteadOf or pushInsteadOf rule it matches; the URL read is the URL used, or
+      // the check, the confirmation and the push could each reach a different place.
+      const rw = await look(cwd, ['config', '-z', '--get-regexp', '^url\\..*\\.(push)?insteadof$']);
+      if (rw.stdout.split('\0').some(e => { const v = e.slice(e.indexOf('\n') + 1); return e.includes('\n') && v && url.startsWith(v); }))
+        return refuse(409, 'rewritten-url', { remote });
       const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }, end = Date.now() + LIMITS.actionMs;
       // The destination's own default branch, asked of it (a local origin/HEAD can be stale); unknown asks too.
       const h = await run('git', ['ls-remote', '--symref', '--', url, 'HEAD'], { cwd, timeout: LIMITS.statusMs * 3, env });
@@ -347,8 +352,12 @@ export function createGit({ link }) {
         return refuse(409, 'confirm-push', { remote, label: urlLabel(url), ref, isDefault: ref === def, token });
       const p = await run('git', ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', '--', url, `${b.head}:refs/heads/${ref}`], { cwd, timeout: Math.max(1, end - Date.now()), env });
       if (p.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'push', output: redact(p.out), done: [] } };
-      // Pushed to the URL, so git updated no remote-tracking ref: set it, and a first push makes the branch the upstream.
-      await run('git', ['update-ref', `refs/remotes/${remote}/${ref}`, b.head], { cwd });
+      // Pushed to the URL, so git updated no remote-tracking ref: set it when that ref follows the same URL (the remote
+      // fetches from where it pushed, with the usual mapping), so it never claims a commit the fetch side lacks.
+      // A first push makes the branch the upstream either way.
+      const fu = await look(cwd, ['remote', 'get-url', '--all', remote]), fm = await look(cwd, ['config', '--get-all', `remote.${remote}.fetch`]);
+      const maps = fm.stdout.split('\n').map(x => x.trim().replace(/^\+/, '')).includes(`refs/heads/*:refs/remotes/${remote}/*`);
+      if (fu.code === 0 && fu.stdout.trim() === url && maps) await run('git', ['update-ref', `refs/remotes/${remote}/${ref}`, b.head], { cwd });
       let tracked = true;
       if (!st.upRemote) {
         const k = `branch.${st.branch}.`, cfg = (key, v) => run('git', ['config', k + key, v], { cwd });
