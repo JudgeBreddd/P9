@@ -86,7 +86,10 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // A #chat= change names only a chat the phone already lists, so wait for the new chat before the hash change (CI race).
   await until(() => page.evaluate((id) => [...document.querySelectorAll('#conversation option')].some((o) => o.value === id), plainChat), 'the phone lists the new chat');
   let answer;
-  await page.route(/\/chat\/[^/]+\/folder$/, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
+  // Only plainChat's read: the phone may read another chat's folder first, and holding that one let plainChat's read publish
+  // its folder event before gotFolder listens (CI, O339).
+  const plainFolder = (url) => url.pathname === '/chat/' + plainChat + '/folder';
+  await page.route(plainFolder, (route) => { answer = (json) => route.fulfill({ status: 404, json }); }, { times: 1 });
   await page.goto(server.origin + '/phone/#chat=' + plainChat);
   await until(async () => !!answer, 'the phone folder read, held');
   // Every events read from the available event on is held, so the phone has that event and not the newer unavailable one.
@@ -97,7 +100,9 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
     if (after >= from) await eventsAsleep;
     await route.continue().catch(() => {});
   });
-  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && (await r.text().catch(() => '')).includes('"type":"folder"'), { timeout: 30000 });
+  // plainChat's folder event only: another chat's unheld read publishes its own folder event (#777 r1).
+  const plainFolderEvent = (text) => { try { return (JSON.parse(text).events ?? []).some((e) => e.type === 'folder' && JSON.stringify(e).includes(plainChat)); } catch { return false; } };
+  const gotFolder = page.waitForResponse(async (r) => eventReads(r.url()) && plainFolderEvent(await r.text().catch(() => '')), { timeout: 30000 });
   const available = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(available.status, 200); holdFrom = available.cursor; known(holdFrom);
   await gotFolder;
@@ -105,7 +110,7 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   const gone = await call(server, '/chat/' + plainChat + '/folder');
   assert.equal(gone.error, 'folder-unavailable'); assert.ok(gone.cursor > holdFrom, 'the 404 is the newer event');
   // The read's 5 s retry is held too, so nothing below depends on how fast the runner is (cut r1, O293).
-  let retry; await page.route(/\/chat\/[^/]+\/folder$/, (route) => { retry = route; }, { times: 1 });
+  let retry; await page.route(plainFolder, (route) => { retry = route; }, { times: 1 });
   await answer({ error: 'folder-unavailable', cursor: gone.cursor });
   await page.locator('#events .empty', { hasText: 'Folder unavailable' }).waitFor({ timeout: 5000 });
   assert.match(await page.locator('#events .empty').innerText(), /Folder unavailable/, 'the 404 newer than the event the phone has wins');
@@ -126,8 +131,10 @@ test('phone: an empty chat shows and changes its starting folder', { timeout: 18
   // #617 r1: a folder read that fails shows as unavailable and is asked again by itself, with nothing else drawn meanwhile.
   // O293 batch 5: the retry read is held; until it answers, the line still says unavailable (the 5 s timer deleted the
   // answer, so the line showed the older folder event meanwhile and a slow runner's check could land there).
-  let retried; await page.route(/\/chat\/[^/]+\/folder$/, (route) => { retried = route; }, { times: 1 });
-  await page.route(/\/chat\/[^/]+\/folder$/, (route) => route.abort(), { times: 1 }); // the newer route answers first
+  // Only original's reads, kept narrow like plainFolder so a chat added later cannot take the hold (O339).
+  const originalFolder = (url) => url.pathname === '/chat/' + original + '/folder';
+  let retried; await page.route(originalFolder, (route) => { retried = route; }, { times: 1 });
+  await page.route(originalFolder, (route) => route.abort(), { times: 1 }); // the newer route answers first
   await page.locator(`[data-chat="${original}"]`).click();
   await page.locator('#events', { hasText: 'Folder unavailable' }).waitFor({ timeout: 15000 });
   await until(async () => !!retried, 'the retry read, held', 15000);
