@@ -754,6 +754,21 @@ test('#817 r1: a message sent while the turn waits on a question, with a changed
   assert.ok(seen.some(said('ask:' + JSON.stringify({ action: 'cancel' }))), 'the question ended declined');
 });
 
+test('a message sent while the turn waits on a question, with an earlier one already waiting, declines it and both run once, in order', async (t) => {
+  const { chat, id, seen, until } = await setup(t, 'ask-behind');
+  assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
+  await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
+  const first = await chat.prompt(id, { text: 'first', when: 'queue' });
+  assert.ok(first.held, 'the first waits: ' + JSON.stringify(first));
+  const second = await chat.prompt(id, { text: 'second' });
+  assert.ok(second.held, 'the second waits behind it, not steered past it: ' + JSON.stringify(second));
+  await until((e) => e.type === 'answered' && e.data?.answer?.action === 'cancel', 'the question was declined');
+  await until(echoed('second'), 'the second ran');
+  const ran = seen.filter((e) => echoed('first')(e) || echoed('second')(e)).map((e) => e.data.content.text);
+  assert.deepEqual(ran.map((x) => x.includes('first') ? 'first' : 'second'), ['first', 'second'], 'each once, in order: ' + JSON.stringify(ran));
+  assert.ok(!seen.some((e) => e.type === 'unheld'), 'none handed back');
+});
+
 test('#817 r2: a /goal line sent while the turn waits on a question waits for the turn, and leaves the question open', async (t) => {
   const { chat, id, seen, until } = await setup(t, 'pr817-goal');
   assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
