@@ -430,20 +430,23 @@ export function createGit({ link }) {
     // The status this answers: the branch's name on the remote, its upstream's unless that upstream is a local branch.
     const key = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch };
     if (!st.remote || !st.branch) return { status: 200, body: { ...key, repo: null, gh: 'ok', pr: null } };
-    let src = st.remote, branch = key.branch;
-    const p = await look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push)', 'refs/heads/' + st.branch]);
-    const [pushRemote, pushRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
-    if (pushRemote && pushRef?.startsWith(`refs/remotes/${pushRemote}/`)) { src = pushRemote; branch = pushRef.slice(`refs/remotes/${pushRemote}/`.length); }
-    // push.default simple pushing to another remote than the upstream's: git pushes the same name but leaves %(push)
-    // empty (it resolves simple as if the remotes were one).
-    else if (pushRemote && !pushRef && pushRemote !== st.upRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0) { src = pushRemote; branch = st.branch; }
+    // The source: the remote git pushes the branch to, and the branch's name there, by git's own rule: a push refspec's
+    // remote ref; else push.default upstream, or simple to the upstream's own remote, pushes to the upstream's branch;
+    // else (current, matching, simple to another remote) the same name. Never read off a tracking ref, whose prefix the
+    // fetch refspec chooses.
+    const [p, pd] = await Promise.all([look(st.root, ['for-each-ref', '--format=%(push:remotename)%00%(push:remoteref)', 'refs/heads/' + st.branch]), look(st.root, ['config', '--get', 'push.default'])]);
+    const [pushRemote, remoteRef] = p.code === 0 ? p.stdout.trim().split('\0') : [];
+    const src = pushRemote && (await look(st.root, ['remote', 'get-url', pushRemote])).code === 0 ? pushRemote : st.remote;
+    const mode = pd.stdout.trim() || 'simple', toUp = st.upBranch && !st.upLocal && (mode === 'upstream' || mode === 'tracking' || (mode === 'simple' && src === st.upRemote));
+    const branch = remoteRef?.startsWith('refs/heads/') ? remoteRef.slice(11) : toUp ? st.upBranch : st.branch;
     // The URL as git uses it (insteadOf applied), else as written (a rewrite to a mirror still names the GitHub repository).
     const [u, w] = await Promise.all([look(st.root, ['remote', 'get-url', '--push', src]), look(st.root, ['config', '--get', `remote.${src}.url`])]);
     const repo = (u.code === 0 && githubRepo(u.stdout)) || (w.code === 0 && githubRepo(w.stdout)) || null;
     if (!repo) return { status: 200, body: { ...key, repo: null, gh: 'not-github', pr: null } };
-    const owner = repo.split('/')[0], lc = (x) => String(x ?? '').toLowerCase();
+    const lc = (x) => String(x ?? '').toLowerCase();
     const api = (args) => run('gh', ['api', '--hostname', 'github.com', ...args], { cwd: st.root, timeout: left() });
     const why = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+    let owner;
     const open = async (base) => {
       const r = await api(['--method', 'GET', `repos/${base}/pulls`, '-f', 'state=open', '-f', `head=${owner}:${branch}`, '-f', 'per_page=30']);
       if (r.code !== 0) return { gh: why(r) };
@@ -453,13 +456,16 @@ export function createGit({ link }) {
         return { gh: 'ok', pr: x ? { number: x.number, title: String(x.title ?? ''), url: x.html_url, isDraft: !!x.draft, head: x.head?.sha ?? null, repo: base } : null };
       } catch { return { gh: 'error' }; }
     };
-    let found = await open(repo);
-    if (found.gh === 'ok' && !found.pr) {
-      const v = await api([`repos/${repo}`, '--jq', '.parent.full_name // ""']);
-      const parent = v.code === 0 ? githubRepo('https://github.com/' + v.stdout.trim()) : null;
-      if (v.code !== 0) found = { gh: why(v) }; else if (parent) found = await open(parent);
-    }
-    return { status: 200, body: { ...key, repo, gh: found.gh, pr: found.pr ?? null } };
+    // GitHub's own name for the repository and its parent: after a rename or an owner's rename the remote's old name
+    // still answers (redirected), but PRs carry the new one.
+    const v = await api([`repos/${repo}`, '--jq', '.full_name + " " + (.parent.full_name // "")']);
+    if (v.code !== 0) return { status: 200, body: { ...key, repo, gh: why(v), pr: null } };
+    const [name, par] = v.stdout.trim().split(' '), canon = githubRepo('https://github.com/' + name), parent = par ? githubRepo('https://github.com/' + par) : null;
+    if (!canon) return { status: 200, body: { ...key, repo, gh: 'error', pr: null } };
+    owner = canon.split('/')[0];
+    let found = await open(canon);
+    if (found.gh === 'ok' && !found.pr && parent) found = await open(parent);
+    return { status: 200, body: { ...key, repo: canon, gh: found.gh, pr: found.pr ?? null } };
   }
 
   // As server.mjs's reply() takes it: { status, ...body }.

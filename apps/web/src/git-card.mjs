@@ -88,8 +88,11 @@ export function installGit(outer, { renderChats }) {
   }
   // View PR asks GitHub again and opens only that answer's PR, so a remote repointed since the menu drew never opens
   // the old repository's PR.
+  const prKey = (st) => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
+  // The click is bound to the folder, remote and branch on screen: a checkout switched while GitHub answers opens nothing.
   async function viewPull(s) {
-    const g = one(s.id); await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
+    const g = one(s.id), was = prKey(g.st); await readPr(s); while (g.prReading) await new Promise(r => outer.setTimeout(r, 100));
+    if (prKey(g.st) !== was) return outer.toast({ kind: 'git', txt: 'The branch changed while GitHub answered. Nothing was opened; look again.', level: 'warn' });
     const v = viewPr(g.st, g.pr);
     if (v.disabled) return outer.toast({ kind: 'git', txt: v.why, level: 'warn' });
     window.p9?.openLink?.(v.url).catch(() => outer.toast({ kind: 'git', txt: 'The pull request did not open.', level: 'warn' }, true));
