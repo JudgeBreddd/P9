@@ -3038,7 +3038,7 @@ one<HTMLButtonElement>('#loadDisk').onclick = async () => {
 // ---- c18: the theme picker, Settings and Rebuild + reload, as on the desktop ----
 // The Chats list's page-level actions, as the desktop's top bar has them: New chat, Theme and Settings (its icons, its ids).
 function chatsBar(): BarOptions {
-  return { title: 'Chats', acts: [{ id: 'newChat', label: 'New chat', icon: ICON.plus },
+  return { title: 'Chats', acts: [{ id: 'refreshChats', label: 'Refresh', icon: ICON.refresh }, { id: 'newChat', label: 'New chat', icon: ICON.plus },
     { id: 'themeBtn', label: 'Theme', icon: desktopIcons.palette }, { id: 'setBtn', label: 'Settings', icon: desktopIcons.gear }] };
 }
 // The look is DUWOP's, saved on this phone (localStorage p9-look) the way the desktop saves its own, so each keeps its pick.
@@ -3138,8 +3138,10 @@ async function rebuildUi(button: HTMLButtonElement) {
   one('#mtRebuildNote').textContent = 'Could not rebuild P9 (' + String(result.body.error ?? 'no-answer') + (result.body.detail ? ': ' + String(result.body.detail) : '') + ')';
 }
 one('[data-bar="chat"]').addEventListener('click', (event) => {
-  const id = (event.target as Element).closest('button')?.id;
+  const button = (event.target as Element).closest('button'), id = button?.id;
   if (id === 'themeBtn') openTheme(); else if (id === 'setBtn') void openSettings();
+  // The list and every chat's new events read again now, and the live read starts over (as on coming back to the app).
+  else if (id === 'refreshChats') { wake.abort(new Error('woken')); wake = new AbortController(); void refreshing(button!, loadChat); }
 });
 
 addEventListener('offline', online);
