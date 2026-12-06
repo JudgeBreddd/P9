@@ -146,11 +146,13 @@ export async function readRollback(share = shareRoot()) {
 export const markShown = (share, record) => writeState(path.join(share, 'rollback.json'), { ...record, shown: true });
 
 const tail = (text, lines) => text.split(/\r?\n/).filter(Boolean).slice(-lines).join('\n');
-// #807: a start that was not healthy writes why, while its own daemon's log is still the newest, so the report the
+// #807: a start that was not healthy writes why, while its own daemon's and installer's logs are still the newest, so the report the
 // restored version files says it without anyone reading files on the machine. daemonLog: that log's text.
-export async function failedStart({ share = shareRoot(), version, seen, daemonLog = '' }) {
+// installLog: the installer's service-install.log (Windows), which the rollback's own install overwrites.
+export async function failedStart({ share = shareRoot(), version, seen, daemonLog = '', installLog = '' }) {
   const why = `start of ${version} not healthy: window ${seen.ready ? 'ready' : 'never ready'}, daemon ${seen.daemon ?? 'never asked'}`;
-  await writeFile(path.join(share, 'failed-start.log'), why + '\ndaemon log (end):\n' + tail(daemonLog, 40) + '\n').catch(() => {});
+  await writeFile(path.join(share, 'failed-start.log'), why + '\ndaemon log (end):\n' + tail(daemonLog, 40)
+    + (installLog ? '\nservice-install.log (end):\n' + tail(installLog, 25) : '') + '\n').catch(() => {});
 }
 // What the dialog shows and the report carries, before sanitize().
 export async function rollbackLog({ share = shareRoot(), profile }) {

@@ -450,7 +450,9 @@ export async function createDesktop({ state, open } = {}) {
     window.on('session-end', quitting);
     const ready = new Promise(resolve => window.once('ready-to-show', resolve));
     const seen = {};
-    startHealthy({ version, ready, health: () => health(state), seen }).then(async ok => {
+    // This computer's daemon, the one the update replaced: in Server mode state is the remote's forward, and a remote on
+    // an older P9 failed every update's start (#807, beta.27 on a Server mode desktop asked a beta.22 server, 2026-12-05).
+    startHealthy({ version, ready, health: () => health(localState), seen }).then(async ok => {
       const start = readState(startFile);
       if (ok) {
         healthy(start, version);
@@ -460,9 +462,10 @@ export async function createDesktop({ state, open } = {}) {
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
       // #807: the daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
-      const daemonLog = process.platform === 'win32' ? await readFile(path.join(state, '..', 'daemon.log'), 'utf8').catch(() => '')
-        : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(state), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
-      await failedStart({ share, version, seen, daemonLog });
+      const daemonLog = process.platform === 'win32' ? await readFile(path.join(localState, '..', 'daemon.log'), 'utf8').catch(() => '')
+        : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
+      const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '') : '';
+      await failedStart({ share, version, seen, daemonLog, installLog });
       const to = timedOut(start, version);
       if (to) return goBack(start, to);
       writeState(startFile, start);

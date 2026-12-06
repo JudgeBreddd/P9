@@ -193,10 +193,22 @@ test('a start that is not healthy says why, and the rollback report carries it f
   assert.equal(await startHealthy({ version: '1.1.0', ready: new Promise(() => {}), health: async () => { throw new Error('ECONNREFUSED'); }, ms: 200, every: 10, seen: none }), false);
   assert.deepEqual(none, { ready: false, daemon: 'did not answer (ECONNREFUSED)' });
   const share = await temp(), profile = await temp();
-  await failedStart({ share, version: '1.1.0', seen: old, daemonLog: Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n') });
+  await failedStart({ share, version: '1.1.0', seen: old, daemonLog: Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n'), installLog: 'stopped the daemon 4242\ntask started' });
   const log = await rollbackLog({ share, profile });
   assert.match(log, /^failed-start\.log: start of 1\.1\.0 not healthy: window ready, daemon answered version 1\.0\.0\ndaemon log \(end\):\nline 20\n/);
-  assert.match(log, /line 59\nrollback\.json: /);
+  assert.match(log, /line 59\nservice-install\.log \(end\):\nstopped the daemon 4242\ntask started\nrollback\.json: /);
   assert.doesNotMatch(log, /line 19\n/);
   assert.match(await rollbackLog({ share: await temp(), profile }), /^failed-start\.log: \(none\)\n/);
+});
+
+// #807 (beta.27 on a desktop in Server mode, 2026-12-05): the start check asked the connected server, on beta.22, which
+// never answered beta.27, so every update rolled back. It asks this computer's daemon, the one the update replaced, and
+// reads that daemon's log. ponytail: a text check of main.mjs's wiring; the check only runs in a packaged build.
+test('the start check asks this computer\'s daemon, never the Server mode remote', async () => {
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const watch = main.slice(main.indexOf('startHealthy({'), main.indexOf('await failedStart('));
+  assert.match(watch, /health: \(\) => health\(localState\)/);
+  assert.match(watch, /path\.join\(localState, '\.\.', 'daemon\.log'\)/);
+  assert.match(watch, /unitFor\(localState\)/);
+  assert.doesNotMatch(watch, /\b(health|unitFor)\(state\)|path\.join\(state,/);
 });
