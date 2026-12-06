@@ -94,7 +94,7 @@ export function computer({ state, from = 'the default', platform = process.platf
       { windowsHide: true, timeout: 10000 }, (error, stdout) => resolve(!error && stdout.includes('P9 Event Horizon.exe')))),
     fixes: {
       restart: () => (platform === 'win32' ? restartWindowsTask(state) : restartLinuxService(state)),
-      repair: () => (platform === 'win32' ? repairWindowsTask(resources).then((ok) => (ok ? {} : { error: 'repair-failed' })) : repairLinuxService(state)),
+      repair: () => (platform === 'win32' ? repairWindowsTask(resources, undefined, unitOf(state)).then((ok) => (ok ? {} : { error: 'repair-failed' })) : repairLinuxService(state)),
       // The launcher the app uses for its own rollback (apps/desktop/rollback.mjs), started the same way; it waits for this
       // process to exit, runs the kept installer of `to` and starts the app. Windows only: on Linux the launcher needs
       // the AppImage's path, which only the running app knows.

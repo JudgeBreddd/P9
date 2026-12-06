@@ -160,9 +160,12 @@ if ($Node -eq $bundled) {
   if (-not $dev) {
     try {
       $bin = Join-Path $root 'bin'
+      # P9_APP: the daemon copy has no Electron, so plain p9, p9 edit and p9 diff open the installed app (scripts/p9.mjs).
+      # This script is resources\daemon\scripts; the exe is beside resources, the same folder every update.
+      $exe = Full (Join-Path $PSScriptRoot '..\..\..\p9-event-horizon.exe') 'app'
       New-Item -ItemType Directory -Force -Path $bin | Out-Null
       [IO.File]::WriteAllText((Join-Path $bin 'p9.cmd'), ("@echo off`r`nrem Written by P9's installer: p9 doctor and P9's other commands. P9's uninstall removes it.`r`n" +
-        "setlocal`r`nset `"s=%LOCALAPPDATA%\P9`"`r`nset /p v=<`"%s%\daemon\current`"`r`n`"%s%\daemon\%v%\node.exe`" `"%s%\daemon\%v%\scripts\p9.mjs`" %*`r`n"))
+        "setlocal`r`nset `"s=%LOCALAPPDATA%\P9`"`r`nset /p v=<`"%s%\daemon\current`"`r`nset `"P9_APP=" + $exe + "`"`r`n`"%s%\daemon\%v%\node.exe`" `"%s%\daemon\%v%\scripts\p9.mjs`" %*`r`n"))
       # Read and written unexpanded, so a %USERPROFILE% entry stays one; an entry already there is not added again.
       $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
       $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)

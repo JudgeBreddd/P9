@@ -224,6 +224,8 @@ test('p9 command on Windows: p9.cmd, the PATH entry added once and unexpanded, a
   assert.match(block, /DoNotExpandEnvironmentNames/); assert.match(block, /RegistryValueKind\]::ExpandString/);
   assert.match(block, /-notcontains \$bin\) \{/, 'added only when not already there');
   assert.match(block, /daemon\\current.*`n.*daemon\\%v%\\node\.exe/);
+  assert.match(block, /daemon\\current.*`nset `"P9_APP=" \+ \$exe \+ "`"`r`n`.*daemon\\%v%\\node\.exe/, 'P9_APP names the installed exe');
+  assert.match(block, /\$exe = Full \(Join-Path \$PSScriptRoot '\.\.\\\.\.\\\.\.\\p9-event-horizon\.exe'\)/);
   const uninstall = nsh.slice(nsh.indexOf('!macro customUnInstall'), nsh.indexOf('!macroend', nsh.indexOf('!macro customUnInstall')));
   assert.ok(uninstall.indexOf("'\\P9\\bin'") > uninstall.indexOf('${ifNot} ${isUpdated}'), 'only a real uninstall, not an update');
   assert.match(uninstall, /TrimEnd\('\\'\) -ne \$\$b/); assert.match(uninstall, /RMDir \/r "\$LOCALAPPDATA\\P9\\bin"/);
