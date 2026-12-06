@@ -1690,6 +1690,11 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   `macros-file-invalid`) rather than drop what it could not read. Fields are type-checked, never coerced.
 - **Who changes them (S10).** The list is on both listeners; saving and deleting one are desktop-only (403 on the phone
   listener). A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
+- **The phone (S10, PR6c).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
+  macros with their whole command and runs or stops them through the same run and stop routes (the rev and the run it
+  showed). Saving and deleting stay desktop-only; prompt macros are not offered there. The sheet's reads and presses end
+  at the phone's 30 s send deadline. A live run whose macro was deleted keeps a row with Stop; a chat moved to another
+  project closes the old project's sheet; a press whose answer is lost says P9 may have acted and reads the list again.
 - **A file changed outside P9 (S3).** P9 keeps each entry's hash (its `rev`, a SHA-256 of the entry) as P9 last saved
   it in its database (`prefs`, `macros-hash:<project>`, a map of macro id to hash), not in the file, so an agent's file
   tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
