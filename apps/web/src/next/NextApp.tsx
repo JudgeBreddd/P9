@@ -658,7 +658,7 @@ export default function NextApp() {
   // Bound to the chat it was opened from: nothing is taken once another chat shows.
   const openDrafts = () => {
     const id = activeId, at = document.querySelector('[data-slot="drafts-button"]') ?? document.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
-    if (!at || !activeChat) return
+    if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
     draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
       // left, so the menu starts at it: its width (shell.css .drafts-menu) past the button's left edge.
