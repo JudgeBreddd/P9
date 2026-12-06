@@ -247,7 +247,9 @@ async function readChat() {
     const [list] = await Promise.all([request('/chat?lists=fresh'), loadPhoneProjects(request)]); state.conversations = list.conversations ?? []; agentLists = list.lists ?? agentLists;
     await fetchEvents(); // the first read relists (PH3), so the picker is filled after it
     fillPicker();
-    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); } else render();
+    // A cold link whose chat misses this first list waits for a later one, as a changed link does (hashchange).
+    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); }
+    else { if (!linked) { linked = true; linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } render(); }
     drawn = true; retryWait = 0;
   } catch (error) {
     const out = (error as { status?: number })?.status === 401; // signed out: the login page takes over, nothing is tried again

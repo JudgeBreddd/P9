@@ -352,6 +352,26 @@ test('O269: a failed first read of the chats says why and tries again until the 
 });
 
 // O269 review 3: a chat left while its read was on its way, and reopened inside the 5 s after it failed, still reads again.
+test('a cold link to a chat its first list lacks opens once a later list has it', { timeout: 120000 }, async (t) => {
+  const { page, server } = await phoneOn(t);
+  const fresh = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  let hide = true; // every chat list leaves the fresh chat out until this turns off
+  await page.route((url) => new URL(url).pathname.endsWith('/chat') , async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.continue();
+    const answer = await route.fetch(); const body = await answer.json();
+    await route.fulfill({ response: answer, json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
+  });
+  await page.goto(server.origin + '/phone#chat=' + fresh);
+  await page.waitForSelector('#conversation option', { state: 'attached' });
+  await page.waitForTimeout(500);
+  assert.notEqual(await page.inputValue('#conversation'), fresh, 'not in the first list, so not open yet');
+  hide = false;
+  await call(server, '/chat', { provider: 'claude' }); // its 'created' event makes the phone list again
+  await until(async () => (await page.inputValue('#conversation')) === fresh, 'the cold link opens once a list has its chat');
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'chat');
+  console.log('PASS O308 cold link: a /phone#chat= link whose chat missed the first list opened from a later list');
+});
+
 test('O269: a chat reopened while its failed read waits for its retry reads again without another redraw', { timeout: 120000 }, async (t) => {
   const { page } = await phoneOn(t);
   const send = async (text) => { await page.fill('#prompt', text); await page.click('#composer button'); };
