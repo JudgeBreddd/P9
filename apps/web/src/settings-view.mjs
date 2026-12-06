@@ -353,34 +353,8 @@ function bindDelegation() {
     drawDelegation();
   }; });
 }
-// Settings > Git: who writes a commit message or a PR's title and body when Write it is pressed in a chat's git card. The
-// daemon keeps it (chat.mjs gitWriter), one choice for all of P9; null until it answers. Provider empty: the chat's own agent.
-let gitWriter = null, gitNote = '';
-function gitGroup() {
-  if (!window.p9?.chat || !outer.liveChat?.on) return '';
-  const g = gitWriter, off = g ? '' : ' disabled';
-  const p = runnerPicks(outer, { agent: g?.provider ?? '', model: g?.model ?? '', effort: g?.effort ?? '' }, { first: ['', 'The chat\'s own agent'], attr: k => `data-gw-${k}`, aria: k => `Git writer ${k}`, off });
-  return `<fieldset class="set-group" id="setGit"><legend>Git ${info('Write it, in a chat\'s git card, fills the commit message or the PR\'s title and body for you to read and change before you commit or open the PR.', 'settings')}</legend>`
-    + '<p class="muted sm">The writer is started on its own for each Write it, in its read-only mode with no tools from P9: it sees only the changes and this page\'s instructions, not the chat. Nothing is committed or opened until you press Commit or Open PR.</p>'
-    + `<div class="set-row set-dg"><span><strong>Who writes it</strong>${p.empty ? `<span class="muted sm">Start one ${esc(outer.names[p.a])} chat first: its models and efforts are listed here after that.</span>` : `<span class="muted sm" data-gw-who>${g?.provider ? `${esc(outer.names[g.provider] ?? g.provider)}, for every chat's Write it.` : 'The chat\'s own agent: the agent, model and effort the chat is on.'}</span>`}</span><span class="spacer"></span>${p.html}</div>`
-    + `<label class="set-row"><span><strong>How to write it</strong><span class="muted sm">Your own words, for example "Conventional commits, present tense". Empty: a short first line, then why if it helps.</span></span><span class="spacer"></span><textarea data-slot="input" id="setGitStyle" rows="3" maxlength="2000" style="width:22em"${off}>${esc(g?.style ?? '')}</textarea></label>`
-    + (gitNote ? `<p class="sm" role="alert" style="color:var(--destructive)">${esc(gitNote)}</p>` : '') + '</fieldset>';
-}
-function drawGit() { const el = outer.$('#setGit'); if (el) { el.outerHTML = gitGroup(); bindGit(); } }
-function bindGit() {
-  const el = outer.$('#setGit'); if (!el) return;
-  if (!gitWriter && !el.dataset.asked) { el.dataset.asked = '1'; window.p9.chat('gitWriter', {}).then(r => { if (r?.status === 200) { gitWriter = r.body; drawGit(); } }).catch(() => {}); }
-  const v = q => el.querySelector(q)?.value ?? '';
-  const save = async (changed) => {
-    const provider = v('[data-gw-agent]') || null, fresh = changed === 'agent';
-    const want = { provider, model: provider ? (fresh ? profileModel(outer, provider) : v('[data-gw-model]')) || null : null, effort: provider && !fresh ? v('[data-gw-effort]') || null : null, style: v('#setGitStyle') };
-    const r = await window.p9.chat('gitWriter', want).catch(() => null);
-    if (r?.status === 200) { gitWriter = r.body; gitNote = ''; } else gitNote = 'Not saved: P9 did not take it. Try again in a moment.';
-    drawGit();
-  };
-  el.querySelectorAll('select').forEach(x => { x.onchange = () => save(x.hasAttribute('data-gw-agent') ? 'agent' : ''); });
-  const t = el.querySelector('#setGitStyle'); if (t) t.onchange = () => save('');
-}
+// Settings > Git (who writes Write it's text) is drawn by git-write.mjs, loaded with its first draw so startup pays nothing.
+const drawGit = () => { if (outer.$('#setGit')) import('./git-write.mjs').then(m => m.drawGit(outer)).catch(() => {}); };
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
   const secret = { key: 'Key saved', command: 'Key from a command', none: 'No key yet' };
@@ -483,7 +457,7 @@ function renderSettings() {
     + `<fieldset class="set-group" id="setStartsIn"><legend>New chats start in ${info('The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don\'t show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins.', 'settings')}</legend>${Object.keys(modes).map(defaultsRow).join('')}</fieldset>`
     + archiveGroup()
     + profilesGroup()
-    + delegationGroup() + sprintGroup() + noticesGroup() + gitGroup()
+    + delegationGroup() + sprintGroup() + noticesGroup() + (window.p9?.chat && outer.liveChat?.on ? '<fieldset class="set-group" id="setGit"><legend>Git</legend></fieldset>' : '')
     + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and Mission Control, plus Bento, a widget board of Mission Control\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
     + (outer.pets ? petSettings() : '')
     + securityGroup(box)
@@ -517,7 +491,7 @@ function renderSettings() {
     b.checked = outer.usage.telemetryTab !== false; b.disabled = false; b.closest('label').querySelector('.muted.sm').textContent = tabNote();
   };
   if (outer.$('#setGreeting')) outer.$('#setGreeting').onchange = async e => { const r = await window.p9.terminal('greeting', { show: e.target.checked }).catch(() => null); outer.termGreeting = r?.status === 200 ? r.body.show : null; renderSettings(); };
-  bindDefaults(); bindProfiles(); bindDelegation(); bindGit(); bindNotices(); bindArchive();
+  bindDefaults(); bindProfiles(); bindDelegation(); drawGit(); bindNotices(); bindArchive();
   // 0.1.8: Open P9 on, kept by main in p9-server.json (openOn) and read the next time P9 starts.
   if (outer.$('#setOpenOn')) outer.$('#setOpenOn').onchange = async e => { const v = e.target.value, r = await window.p9.remotes('open-on', v === 'last' ? null : v === 'local' ? '' : v).catch(() => null); if (r) outer.serverInfo.openOn = r.openOn;
     else outer.toast({ kind: 'settings', txt: 'Not saved. P9 will open where it did before.', level: 'bad' }, true);

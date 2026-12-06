@@ -219,16 +219,8 @@ export function installGit(outer, { renderChats }) {
   // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
   // source repository and branch only, never on another branch's PR.
   // Kept per chat, source repository and branch, so one branch's PR never clears another's.
-  // Write it (Settings > Git): the daemon has the agent picked there write the text; it only fills the fields, and only
-  // fields still as they were at the press (typing meanwhile wins). The button says Writing… until it answers.
-  async function writeInto(s, b, act, fill) {
-    const was = b.textContent; b.disabled = true; b.textContent = 'Writing…';
-    const r = await call('gitAct', { id: s.id, act: { action: 'write', ...act } });
-    b.disabled = false; b.textContent = was;
-    if (!b.isConnected) return;
-    if (r.status === 200) return fill(r.body);
-    outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
-  }
+  // Write it (Settings > Git) loads on its first press (git-write.mjs).
+  const writeInto = (...a) => import('./git-write.mjs').then(m => m.writeInto(outer, call, failText, ...a));
   const prDrafts = new Map(), draftKey = (s, x) => [s.id, x.source, x.branch].join('\0');
   function prDialog(s, act, c) {
     const dlg = dialog(); if (!dlg) return busyDialog('Open PR');
