@@ -95,6 +95,30 @@ export function prMark(p) {
   return { number: x.number, url: x.url, state: x.detail?.state ?? 'OPEN', draft: !!x.isDraft, checks: x.detail?.checks ?? null, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
 }
 
+// The card's PR row: the open PR's checks, and its one action by what holds it: conflicts -> Resolve, a draft -> Ready,
+// failing checks -> Fix (both put a task in the chat's box), checks still running -> none, else Merge. null: no row
+// (no open PR, or GitHub's state not read yet). p: the card's PR read for this status (prFor).
+export const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
+export function prRow(st, p) {
+  const pr = prFor(st, p), x = pr?.gh === 'ok' ? pr.pr : null, d = x?.detail;
+  if (!d || d.state !== 'OPEN') return null;
+  const checks = x.checksWord ?? 'No checks';
+  const act = d.mergeable === 'CONFLICTING' ? ACT('Resolve', 'pr-resolve', { tip: 'Ask the agent to resolve the conflicts with ' + d.base })
+    : d.isDraft ? ACT('Ready', 'pr-ready', { tip: 'Mark the pull request ready for review' })
+    : d.checks === 'FAILURE' || d.checks === 'ERROR' ? ACT('Fix', 'pr-fix', { tip: 'Ask the agent to fix the failing checks' })
+    : d.checks === 'PENDING' || d.checks === 'EXPECTED' ? null
+    : d.mergeable === 'UNKNOWN' ? OFF('Merge', 'GitHub is still checking for conflicts')
+    : !d.methods?.length ? OFF('Merge', 'This repository allows no merge method P9 can use.')
+    : ACT(METHOD[d.methods[0]] ?? 'Merge', 'pr-merge', { tip: `Merge into ${d.base} on GitHub (asks first)` });
+  return { number: x.number, url: x.url, title: x.title, checks, running: d.checks === 'PENDING' || d.checks === 'EXPECTED', act };
+}
+// The task Fix and Resolve put in the chat's box: what is wrong, by name, with the links GitHub gave.
+export function prTask(row, d, kind) {
+  if (kind === 'pr-resolve') return `Pull request #${row.number} (${row.title}) has merge conflicts with ${d.base}. Bring ${d.base} into this branch, resolve the conflicts, run the tests that cover them, and push.`;
+  const list = (d.failing ?? []).map(f => `- ${f.name}${f.url ? ' ' + f.url : ''}`).join('\n') || '- (GitHub named none; look at the PR\'s checks)';
+  return `Pull request #${row.number} (${row.title}) has failing checks:\n${list}\nFind why each fails, fix it, and push.`;
+}
+
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
@@ -136,6 +160,13 @@ export const GIT_WHY = {
   'push-elsewhere': 'This branch pushes somewhere other than where it pulls from (a fork, or a separate push URL). Push it from a terminal.',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
   'bad-confirm': 'The confirmation did not come through. Push again.',
+  'pr-changed': 'This branch\'s pull request changed since the card read it. Nothing was done; look again.',
+  'pr-closed': 'The pull request is no longer open. Nothing was done.',
+  'pr-moved': 'The pull request has new commits since the card showed it. Nothing was merged; look at them first.',
+  'pr-draft': 'The pull request is a draft: mark it ready first.',
+  'pr-conflicts': 'The pull request has conflicts with its base. Nothing was merged.',
+  'no-merge-method': 'This repository allows no merge method P9 can use. Merge it on GitHub.',
+  'merge-unknown': 'GitHub did not say whether the pull request merged. Look at it on GitHub before you try again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };
 // Where the folder is comes from the status read after the switch and the commit's hooks, not from the request.

@@ -10,13 +10,19 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText, prRow, prTask } from '../apps/web/src/git-state.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS, prHover } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
 const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', upRemote: 'origin', head: 'a'.repeat(40), ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
 const one = [{ path: 'a.txt' }];
+// GitHub's answer to the PR state read (GraphQL), as JSON: squash only allowed unless methods says otherwise.
+const GQ = ({ state = 'OPEN', mergeable = 'MERGEABLE', review = 'APPROVED', checks = 'SUCCESS', draft = false, head = 'a'.repeat(40), failing = [], methods = ['squash'], base = 'main' } = {}) => JSON.stringify({ data: { repository: {
+  squashMergeAllowed: methods.includes('squash'), mergeCommitAllowed: methods.includes('merge'), rebaseMergeAllowed: methods.includes('rebase'),
+  pullRequest: { id: 'PR_kw1', state, isDraft: draft, mergeable, reviewDecision: review, headRefOid: head, baseRefName: base,
+    commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks, contexts: { nodes: failing } } : null } }] } } } } });
+const DET = (o = {}) => ({ id: 'PR_kw1', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', review: 'APPROVED', checks: 'SUCCESS', failing: [], headOid: 'a'.repeat(40), base: 'main', methods: ['squash'], ...o });
 
 test('Git actions: the button follows the state, and each off step says why', () => {
   const q = (o) => { const r = quickAction(ST(o)); return r.disabled ? 'off:' + r.label : r.label + '>' + r.action; };
@@ -402,17 +408,17 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { full_name: owner + '/repo', owner: { login: owner } } }, ...extra });
-  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo'); await writeFile(f('detail'), 'OPEN MERGEABLE APPROVED SUCCESS\n');
+  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo'); await writeFile(f('detail'), GQ());
   // A fork's default branch can be a PR's source: on main, the parent's open PR from example:main is found.
   await writeFile(f('up'), JSON.stringify([item(2, 'example', 'main')]));
   let r = await git.pr(id);
   assert.equal(r.status, 200); assert.deepEqual([r.gh, r.branch, r.pr?.number], ['ok', 'main', 2], JSON.stringify(r));
   // A found PR carries its state for the side panel's hover: one GraphQL call, its repository and number as variables.
-  assert.deepEqual(r.pr.detail, { state: 'OPEN', mergeable: 'MERGEABLE', review: 'APPROVED', checks: 'SUCCESS' });
+  assert.deepEqual(r.pr.detail, DET());
   // Every call names github.com (never gh's default host), and GitHub filters by head owner:branch before its page
   // limit, so 30 other owners' PRs from a branch of the same name cannot hide this one. GitHub's own name is asked first.
   let c = await calls(); assert.equal(c.length, 4, c.join('\n'));
-  assert.match(c[3], /^api --hostname github\.com graphql -f query=.* -f o=up -f n=repo -F k=2 --jq /);
+  assert.match(c[3], /^api --hostname github\.com graphql -f query=.* -f o=up -f n=repo -F k=2$/);
   for (const x of c) assert.match(x, /^api --hostname github\.com /);
   assert.match(c[0], /^api --hostname github\.com repos\/example\/repo --jq /);
   assert.match(c[1], /--method GET repos\/example\/repo\/pulls -f state=open -f head=example:main -f per_page=30$/);
@@ -648,6 +654,91 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   const m = prMark({ ...read, pr: { ...bad, hover: prHover(bad) } });
   assert.deepEqual([m.draft, m.checks, m.title], [true, 'FAILURE', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
   assert.deepEqual(prHover({ ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } }), ['#7 T', 'Open · a/b', 'No checks', 'No conflicts']);
+});
+
+test('Git actions: the PR row shows the checks and one action: Resolve, Ready, Fix, none while running, else Merge', () => {
+  const st = ST({ root: '/r', remote: 'origin', upBranch: 'feat' });
+  const read = (d) => ({ root: '/r', remote: 'origin', branch: 'feat', local: 'feat', gh: 'ok', head: st.head, pr: { number: 7, title: 'T', url: 'https://github.com/a/b/pull/7', repo: 'a/b', ...(d ? { detail: DET(d) } : {}) } });
+  const act = (d) => prRow(st, read(d))?.act;
+  // No row without GitHub's state, for a closed or merged PR, or for a read of another status.
+  assert.equal(prRow(st, read(null)), null); assert.equal(prRow(st, read({ state: 'MERGED' })), null);
+  assert.equal(prRow(ST({ root: '/other' }), read({})), null);
+  // One action, by what holds it, in this order.
+  assert.deepEqual([act({ mergeable: 'CONFLICTING', isDraft: true, checks: 'FAILURE' }).action, act({ isDraft: true, checks: 'FAILURE' }).action, act({ checks: 'FAILURE' }).action, act({ checks: 'ERROR' }).action], ['pr-resolve', 'pr-ready', 'pr-fix', 'pr-fix']);
+  assert.equal(act({ checks: 'PENDING' }), null); assert.equal(prRow(st, read({ checks: 'PENDING' })).running, true);
+  assert.deepEqual([act({}).label, act({ methods: ['merge', 'rebase'] }).label, act({ methods: ['rebase'] }).label, act({ checks: null }).action], ['Squash and merge', 'Merge', 'Rebase and merge', 'pr-merge']);
+  assert.deepEqual([act({ methods: [] }).disabled, act({ mergeable: 'UNKNOWN' }).disabled], [true, true]);
+  // The checks' words come from the daemon's read (checksWord); none read says so.
+  const worded = (w) => { const r = read({}); r.pr.checksWord = w; return prRow(st, r).checks; };
+  assert.deepEqual([worded('Checks passed'), prRow(st, read({ checks: null })).checks], ['Checks passed', 'No checks']);
+  // Fix names each failing check with its link; Resolve names the base.
+  const row = prRow(st, read({ checks: 'FAILURE' }));
+  assert.equal(prTask(row, DET({ failing: [{ name: 'lint', url: 'https://x/1' }, { name: 'unit', url: null }] }), 'pr-fix'), 'Pull request #7 (T) has failing checks:\n- lint https://x/1\n- unit\nFind why each fails, fix it, and push.');
+  assert.match(prTask(row, DET(), 'pr-resolve'), /^Pull request #7 \(T\) has merge conflicts with main\. Bring main into this branch/);
+});
+
+test('Git actions: Merge asks first and merges at the head the row showed; Ready marks a draft; a moved, closed or other PR refuses', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
+  g(repo, 'switch', '-q', '-c', 'feat');
+  // gh: the repository read, the open PR list (the prs file), the state read (the detail file), the ready mutation and
+  // the merge (its stdin to merged; the merge-out file, when there, is GitHub's refusal on stderr).
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"markPullRequestReadyForReview"*) echo '{}' ;;\n  *"graphql"*) cat "${f('detail')}" ;;\n  *"--method PUT"*) cat > "${f('merged')}"; [ -f "${f('merge-out')}" ] && { cat "${f('merge-out')}" >&2; exit 1; }; echo '{"merged":true}' ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*) cat "${f('prs')}" ;;\nesac\nexit 0\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const H = 'b'.repeat(40), pr = (n = 7) => JSON.stringify([{ number: n, title: 'Feat', html_url: `https://github.com/example/repo/pull/${n}`, draft: false, head: { ref: 'feat', sha: H, repo: { full_name: 'example/repo' } } }]);
+  await writeFile(f('prs'), pr()); await writeFile(f('detail'), GQ({ head: H }));
+  const base = { root: s.root, branch: 'feat', number: 7, prHead: H }, calls = async () => (await readFile(log, 'utf8')).trim().split('\n');
+  // The row reads it: the card's PR read carries the head, base and methods Merge needs.
+  const r0 = await git.pr(id); assert.deepEqual([r0.pr.detail.headOid, r0.pr.detail.base, r0.pr.detail.methods, r0.pr.checksWord], [H, 'main', ['squash'], 'Checks passed']);
+  // Merge asks first: nothing is sent to GitHub's merge until the token comes back.
+  let r = await git.act(id, { action: 'merge', ...base });
+  assert.equal(r.status, 409); assert.equal(r.error, 'confirm-merge', JSON.stringify(r));
+  assert.deepEqual([r.number, r.title, r.repo, r.base, r.method, r.prHead], [7, 'Feat', 'example/repo', 'main', 'squash', H]);
+  assert.ok(!existsSync(f('merged')));
+  const token = r.token;
+  // New commits on the PR since the row showed it: refused, even with the token.
+  await writeFile(f('detail'), GQ({ head: 'c'.repeat(40) }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.equal(r.error, 'pr-moved'); assert.ok(!existsSync(f('merged')));
+  await writeFile(f('detail'), GQ({ head: H }));
+  // Confirmed: one PUT, pinned to the head, by the repository's allowed method, the fields as JSON on stdin.
+  r = await git.act(id, { action: 'merge', ...base, confirm: token });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.merged, r.number, r.method], [true, 7, 'squash']);
+  assert.deepEqual(JSON.parse(await readFile(f('merged'), 'utf8')), { sha: H, merge_method: 'squash' });
+  assert.match((await calls()).at(-1), /^api --hostname github\.com --method PUT repos\/example\/repo\/pulls\/7\/merge --input -$/);
+  // A token for another method (the repository's settings changed) asks again.
+  await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.method], ['confirm-merge', 'merge']);
+  // A token for another base (the PR retargeted while the question was open) asks again, naming the new base.
+  await writeFile(f('detail'), GQ({ head: H, base: 'release' }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.base], ['confirm-merge', 'release']);
+  await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] })); r = await git.act(id, { action: 'merge', ...base });
+  // GitHub refuses (a required check, a rule): its words come back; a 409 there means the head moved.
+  await writeFile(f('merge-out'), 'gh: Required status check "ci" is expected. (HTTP 405)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: r.token });
+  assert.deepEqual([r.status, r.error, r.step], [409, 'step-failed', 'merge-pr']); assert.match(r.output, /Required status check/);
+  await writeFile(f('merge-out'), 'gh: Head branch was modified. (HTTP 409)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: (await git.act(id, { action: 'merge', ...base })).token }); assert.equal(r.error, 'pr-moved');
+  await writeFile(f('merge-out'), 'gh: Bad gateway (HTTP 502)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: (await git.act(id, { action: 'merge', ...base })).token }); assert.deepEqual([r.status, r.error], [502, 'merge-unknown']);
+  await rm(f('merge-out'));
+  // A draft, conflicts, a closed PR, or another PR for the branch now: refused before any merge.
+  for (const [d, e] of [[{ draft: true }, 'pr-draft'], [{ mergeable: 'CONFLICTING' }, 'pr-conflicts'], [{ state: 'CLOSED' }, 'pr-closed'], [{ methods: [] }, 'no-merge-method']]) {
+    await writeFile(f('detail'), GQ({ head: H, ...d })); assert.equal((await git.act(id, { action: 'merge', ...base })).error, e);
+  }
+  await writeFile(f('detail'), GQ({ head: H })); await writeFile(f('prs'), pr(8));
+  r = await git.act(id, { action: 'merge', ...base }); assert.deepEqual([r.error, r.now], ['pr-changed', 8]);
+  await writeFile(f('prs'), pr());
+  // The checkout switched since the card read it: nothing asked of GitHub.
+  g(repo, 'switch', '-q', '-c', 'other'); assert.equal((await git.act(id, { action: 'merge', ...base })).error, 'branch-moved'); g(repo, 'switch', '-q', 'feat');
+  // Bad input is refused before anything runs.
+  for (const x of [{ number: 0 }, { number: '7' }, { prHead: 'zz' }, { confirm: 5 }]) assert.equal((await git.act(id, { action: 'merge', ...base, ...x })).status, 400);
+  // Ready: a draft is marked ready by its node id, as a variable; a PR already ready is answered as is.
+  await writeFile(f('detail'), GQ({ head: H, draft: true })); await rm(log);
+  r = await git.act(id, { action: 'ready', ...base }); assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.ready, true);
+  assert.match((await calls()).at(-1), /graphql -f query=mutation\(\$i:ID!\)\{markPullRequestReadyForReview.* -f i=PR_kw1$/);
+  await writeFile(f('detail'), GQ({ head: H })); await rm(log);
+  r = await git.act(id, { action: 'ready', ...base }); assert.equal(r.ready, true); assert.ok(!(await calls()).some(c => /mutation/.test(c)));
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
@@ -953,9 +1044,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // A git that counts status reads (each starts with --show-toplevel) and, while the marker file is there, holds that call
   // and the status call each the seconds it names: a slow read, every git call in it under the daemon's 10 s limit.
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-git-bin-')), slow = path.join(bin, 'slow'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--show-toplevel*) echo >> "${bin}/reads" ;; esac\ncase "$*" in *--show-toplevel*|*--porcelain=v2*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep "$(cat "${slow}")"; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], path: bin + path.delimiter + process.env.PATH }));
+  // After hooks run in the order they were added: the stub's folder goes after the daemon (which runs it) has stopped.
+  t.after(() => rm(bin, { recursive: true, force: true }));
   const repo = path.join(instance.workspace, 'repo'), g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
   await mkdir(repo); g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
   await writeFile(path.join(repo, 'base.txt'), 'base\n'); g('add', '.'); g('commit', '-qm', 'base'); g('switch', '-q', '-c', 'feat');
@@ -1092,7 +1184,8 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }];
   // gh: no open PR until one is made; no parent, so the PR goes into this repository's default branch.
   const posted = path.join(bin, 'posted'), postFails = path.join(bin, 'post-fails'), ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"graphql"*) echo 'OPEN MERGEABLE  FAILURE' ;;\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await writeFile(path.join(bin, 'detail'), GQ({ checks: 'FAILURE', review: null, failing: [{ __typename: 'CheckRun', name: 'linux (1)', conclusion: 'FAILURE', detailsUrl: 'https://github.com/example/repo/actions/runs/1' }, { __typename: 'StatusContext', context: 'ok', state: 'SUCCESS', targetUrl: 'https://x' }] }));
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"graphql"*) cat "${bin}/detail" ;;\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
   // Open PR: the menu's step asks first; the dialog names where it goes and starts from the commit.
   await git.locator('[data-git-menu]').click();
   const openItem = page.locator('.git-menu [data-git-item="open-pr"]');
@@ -1144,6 +1237,12 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);
   assert.equal((await readFile(path.join(bin, 'opened'), 'utf8')).trim(), pr.url);
   // The side panel's row for this chat shows the PR's number, its state on hover.
+  // G2: the card's PR row shows the checks and Fix, which puts the failing checks in the box as a task.
+  const prow = page.locator('.pcard [data-git-pr]');
+  await prow.locator('[data-git-checks]', { hasText: 'Checks failing' }).waitFor({ timeout: 15000 });
+  assert.equal(await prow.locator('b').innerText(), '#12'); await shot(page, app, 'git-pr-row');
+  await prow.locator('[data-git-pr-go="pr-fix"]').click();
+  await page.waitForFunction(() => /#12 \(Feat\) has failing checks:\n- linux \(1\) https:\/\/github\.com\/example\/repo\/actions\/runs\/1\n/.test(document.querySelector('.composer textarea')?.value ?? ''), null, { timeout: 15000 });
   const mark = page.locator('.lpanel .row [data-pr-mark="12"]');
   await mark.waitFor({ timeout: 15000 }); assert.equal(await mark.innerText(), '#12'); assert.equal(await mark.getAttribute('data-checks'), 'FAILURE');
   assert.equal(await mark.getAttribute('title'), '#12 Feat\nOpen · example/repo\nChecks failing\nNo conflicts');

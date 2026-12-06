@@ -2005,6 +2005,20 @@ folder.
   decision, whether it merges cleanly) is one more `gh api --hostname github.com graphql` call with the repository and
   number as variables, never pasted into the query; a failed or odd answer leaves it out. The side panel shows the
   number on that chat's row with those words on hover, and never opens anything.
+- **Merge and Ready act on the PR the card showed, at the head it showed.** The same GraphQL read also returns the
+  PR's node id, draft flag, head commit, base branch, the names and links of failing checks (at most 20, `https` links
+  only) and the repository's allowed merge methods; the card's PR row shows the checks and one action. Fix and Resolve
+  only put a task in the chat's box (the person sends it). `POST /chat/:id/git` with `ready` or `merge` carries the
+  folder, branch, PR number and the head commit the row showed; a moved checkout, another action running in the
+  repository, another PR for the branch, a PR no longer open or new commits on it are refused first. Ready is GitHub's
+  `markPullRequestReadyForReview` mutation with the node id as a variable. Merge answers first with the PR, base and
+  method (squash, else merge, else rebase, as the repository allows) and a token over the repository, number, head and
+  method; only a second call with that token merges, by `gh api --hostname github.com --method PUT
+  repos/<base>/pulls/<n>/merge --input -` with `sha` (the confirmed head; GitHub refuses if it moved) and
+  `merge_method` as JSON on stdin. It is GitHub's merge: branch protection and required checks hold, and nothing of
+  the repository's own (merge scripts, hooks) runs. A merge cut off by the time limit or answered with a server error
+  is said as unknown; GitHub's refusal is shown in its words. Checks still running are read again every 30 s while
+  the row is on screen.
 - **Open PR writes to GitHub only after the person confirms the target.** `POST /chat/:id/git` with `open-pr` carries
   the folder, branch and commit the card showed; a moved checkout, a detached HEAD or another action running in the
   repository is refused first. It finds the source and the open PR exactly as View PR does (same host, filter and
