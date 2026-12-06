@@ -282,7 +282,10 @@ export function installPanel(o, { focus, stopChat, busy }) {
     const st = t.closest('[data-stop]'); if (st) { const s = find(st.dataset.stop); return s && stopChat(s); } // keyed to its row, held while pressed
     const more = t.closest('[data-more]');
     if (more) { if (menuFor === more.dataset.more) return closeMenu(); const r = more.getBoundingClientRect(); return chatMenu(more.dataset.more, { x: r.right - 230, y: r.bottom + 4 }, more); }
-    const sub = t.closest('[data-subs]'); if (sub) { if (!sub.disabled) P.subs[sub.dataset.subs] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); } // held: a click on its label is not a toggle
+    // held: a click on its label is not a toggle. Decided from the chats as they are now, not the drawn button: the list's
+    // redraw waits out a press, so a worker opened since can hold the group while its button still looks enabled.
+    const sub = t.closest('[data-subs]'); if (sub) { const id = sub.dataset.subs, f = nested(listedChats(o.S.sessions), P.subs, shown()).find(e => e.fold === id);
+      if (!(f ? f.held : sub.disabled)) P.subs[id] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); }
     const sm = t.closest('[data-showmore]'); if (sm) { P.more[sm.dataset.showmore] = !P.more[sm.dataset.showmore]; return renderPanel(); }
     const tog = t.closest('[data-toggle]'), pr = t.closest('[data-proj]');
     if (tog || (pr && !o.openProject)) { const id = (tog || pr).dataset.toggle || pr.dataset.proj; setOpen(id, !isOpen(id)); return renderPanel(); }
