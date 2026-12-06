@@ -1,17 +1,24 @@
 import * as React from "react"
 import {
+  ArchiveIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileTextIcon,
   FolderIcon,
+  MessageCircleQuestionIcon,
+  MoreHorizontalIcon,
   PanelLeftIcon,
   PanelRightIcon,
   PaperclipIcon,
   PencilIcon,
+  PinIcon,
   QuoteIcon,
   PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  SquareIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react"
 
@@ -188,6 +195,7 @@ type ChatThread = {
   state: "running" | "idle" | "stopped" | "needs-review"
   pinned: boolean
   archived: boolean
+  askable?: boolean // live: other chats in its project may ask it a question
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   messages: ChatMessage[]
   loading?: boolean
@@ -673,8 +681,70 @@ export default function NextApp() {
   // Working: a run going, or an ask waiting for you.
   const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
   const workingThreads = visibleChats.filter((c) => !c.archived && busy(c))
-  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c))
+  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c)).sort((a, b) => Number(b.pinned) - Number(a.pinned)) // pinned first
   const archivedThreads = visibleChats.filter((c) => c.archived)
+
+  // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
+  const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
+  const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
+  const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
+  React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
+  const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
+    const e = await (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction(t.id, what, v)
+    if (e) setRowNote({ text: e === "not-found" ? "That chat is gone." : `That did not work (${e}).` })
+    else if (done) setRowNote(done)
+    return !e
+  }
+  const projectName = (id: string | null) => snap.projects.find((p: { id: string }) => p.id === id)?.name ?? "the project"
+  const moveChat = (t: ChatThread, to: string | null, undo?: boolean) =>
+    chatAct(t, "move", to, undo ? undefined : { text: to ? `Moved to ${projectName(to)}` : `Removed from ${projectName(t.projectId)}`, undo: () => moveChat(t, t.projectId, true) })
+  const archiveChat = (t: ChatThread, on: boolean) =>
+    chatAct(t, "archive", on, on ? { text: `Archived ${t.title}`, undo: () => archiveChat(t, false) } : undefined)
+  const rowMenu = (t: ChatThread) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`More for ${t.title}`}
+            data-slot="thread-more"
+            className="absolute top-1 right-1.5 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 data-[popup-open]:opacity-100 [@media(hover:none)]:opacity-100"
+          />
+        }
+      >
+        <MoreHorizontalIcon className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent data-slot="thread-menu" align="end" className="w-60">
+        {t.canStop && (
+          <>
+            <DropdownMenuItem onClick={() => store.toggleThreadState(t.id)}><SquareIcon />Stop</DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {snap.projects.length > 0 && (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Move to project</DropdownMenuLabel>
+            {snap.projects.map((p: { id: string; name: string }) => (
+              <DropdownMenuItem key={p.id} disabled={t.projectId === p.id} onClick={() => moveChat(t, p.id)}>
+                <FolderIcon /><span className="min-w-0 flex-1 truncate">{p.name}</span>{t.projectId === p.id && <CheckIcon />}
+              </DropdownMenuItem>
+            ))}
+            {t.projectId && <DropdownMenuItem onClick={() => moveChat(t, null)}><XIcon />Remove from project</DropdownMenuItem>}
+          </DropdownMenuGroup>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
+          <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
+        </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={() => setDeleting(t)}><Trash2Icon />Delete…</DropdownMenuItem>
+        {snap.projects.length > 0 && <p className="px-1.5 py-1 text-[11.5px] leading-snug text-muted-foreground">It reads a project's instructions and files from its next message; its folder and files stay where they are.</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
   const replyAuthor = () => {
     const st = store.getState()
@@ -772,6 +842,7 @@ export default function NextApp() {
         settledThreads={settledThreads}
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
+        menu={isLive ? (t) => rowMenu(t as ChatThread) : undefined}
       />
 
       <SidebarFooter
@@ -1550,6 +1621,46 @@ export default function NextApp() {
               </DialogContent>
             </Dialog>
           ) })()}
+        {/* The row menu's Rename and Delete, in the old screen's words. */}
+        <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
+          <DialogContent data-slot="rename-chat" className="sm:max-w-md">
+            <DialogTitle>Rename chat</DialogTitle>
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const r = renaming, t = String(new FormData(e.currentTarget).get("title") ?? "").trim()
+                setRenaming(null)
+                if (r && t && t !== r.title) chatAct(r, "rename", t)
+              }}
+            >
+              <Input name="title" aria-label="Chat name" defaultValue={renaming?.title} autoFocus onFocus={(e) => e.currentTarget.select()} />
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
+                <Button type="submit">Rename</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
+          <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
+            <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
+            <DialogDescription>
+              Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
+              {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
+            </DialogDescription>
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button variant="destructive" onClick={() => { const t = deleting; setDeleting(null); if (t) chatAct(t, "delete", undefined, { text: `Deleted ${t.title}.` }) }}>Delete chat</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        {rowNote && (
+          <div data-slot="row-note" role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2 text-[12.5px] text-popover-foreground shadow-md">
+            <span className="min-w-0 flex-1">{rowNote.text}</span>
+            {rowNote.undo && <Button size="sm" variant="ghost" onClick={() => { const u = rowNote.undo; setRowNote(null); u?.() }}>Undo</Button>}
+          </div>
+        )}
         <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
           <DialogContent
             showCloseButton={false}

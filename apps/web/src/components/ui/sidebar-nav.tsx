@@ -1,6 +1,7 @@
 import * as React from "react"
 import {
   BotIcon,
+  PinIcon,
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -34,6 +35,9 @@ export type SidebarThread = {
   elapsed?: string
   state?: "running" | "idle" | "stopped" | "needs-review"
   archived?: boolean
+  pinned?: boolean
+  askable?: boolean
+  canStop?: boolean
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -51,13 +55,16 @@ function ThreadCard({
   thread,
   active,
   onSelect,
+  menu,
 }: {
   thread: SidebarThread
   active: boolean
   onSelect: (id: string) => void
+  menu?: React.ReactNode // the row's ⋯ menu, beside the card (a button cannot hold a button)
 }) {
   const running = thread.state === "running"
   return (
+    <div data-slot="sidebar-thread" className="group/thread relative">
     <Button
       type="button"
       variant="ghost"
@@ -82,7 +89,7 @@ function ThreadCard({
 
       {/* Line 2: normal-weight chat title + agent icon or running status */}
       <div className="flex w-full items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
+        <span data-slot="thread-title" className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
           {thread.title}
         </span>
         {running ? (
@@ -91,10 +98,15 @@ function ThreadCard({
             <span>Working {thread.elapsed ?? "12s"}</span>
           </span>
         ) : (
-          <AgentIcon agent={thread.agent} />
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {thread.pinned && <PinIcon data-slot="thread-pinned" className="size-3 text-muted-foreground/80" aria-label="Pinned" />}
+            <AgentIcon agent={thread.agent} />
+          </span>
         )}
       </div>
     </Button>
+    {menu}
+    </div>
   )
 }
 
@@ -104,6 +116,7 @@ export function SidebarNav({
   settledThreads,
   archivedThreads,
   onSelect,
+  menu,
   className,
 }: {
   activeId: string
@@ -111,6 +124,7 @@ export function SidebarNav({
   settledThreads: SidebarThread[]
   archivedThreads: SidebarThread[]
   onSelect: (id: string) => void
+  menu?: (thread: SidebarThread) => React.ReactNode
   className?: string
 }) {
   const [settledOpen, setSettledOpen] = React.useState(true)
@@ -165,6 +179,7 @@ export function SidebarNav({
                 thread={t}
                 active={t.id === activeId}
                 onSelect={onSelect}
+              menu={menu?.(t)}
               />
             ))}
           </div>
@@ -213,6 +228,7 @@ export function SidebarNav({
               thread={t}
               active={t.id === activeId}
               onSelect={onSelect}
+            menu={menu?.(t)}
             />
           ))}
           {hiddenSettledCount > 0 && (
@@ -266,6 +282,7 @@ export function SidebarNav({
               thread={t}
               active={t.id === activeId}
               onSelect={onSelect}
+            menu={menu?.(t)}
             />
           ))}
         </CollapsibleContent>
