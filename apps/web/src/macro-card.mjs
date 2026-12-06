@@ -173,9 +173,9 @@ const DEV_WHY = {
   'daemon-outdated': 'the P9 on the server is older than this app. Update it first',
 };
 async function openInDev(s) {
-  const open = globalThis.window?.p9?.devOpenChat;
-  if (!open) return outer.setFocus('dev');
-  const r = await open(s.id).catch(() => ({ error: 'daemon-unavailable' }));
+  const devOpen = globalThis.window?.p9?.devOpenChat;
+  if (!devOpen) return outer.setFocus('dev');
+  const r = await devOpen(s.id).catch(() => ({ error: 'daemon-unavailable' }));
   if (r?.ok) return outer.setFocus('dev');
   if (r?.error) outer.toast({ kind: 'macro', txt: 'Dev Focus did not open this chat\'s folder: ' + (DEV_WHY[r.error] ?? r.error) + '.', level: 'warn' }, true);
 }
