@@ -2307,6 +2307,10 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await put('drop', [{ name: 'proj', type: 'inode/directory', text: '' }]);
   await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor();
   assert.equal(await box.inputValue(), full, 'a folder over the cap adds nothing');
+  await box.fill('look here');
+  await put('drop', [{ name: 'docs', type: 'inode/directory', text: '' }]);
+  await boxHas('look here\nFolder: /data/docs');
+  await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor({ state: 'detached' });
   await box.fill('look here\nFolder: /data/proj');
   // A send made while a folder's path is still being looked up waits for it, like a file still being read.
   const folderSends = (await prompts()).length;

@@ -124,6 +124,7 @@ type Quote = { key: number; msg: string; text: string; comment: string; back?: t
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
+const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
 const FOLDER_SAY: Record<string, string> = {
   remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
   "not-folder": "Not added: that is not a folder.",
@@ -587,14 +588,14 @@ export default function NextApp() {
     if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
     const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
     if (overCap(d0.quotes ?? [], (d0.text + "\n" + line).trim()))
-      return say(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+      return say(FOLDER_CAP)
     const add = (all: Record<string, Draft>) => {
       const d = all[id] ?? { text: "", chips: [] }
       return { ...all, [id]: { ...d, text: d.text + (d.text && !d.text.endsWith("\n") ? "\n" : "") + line } }
     }
     draftsRef.current = add(draftsRef.current) // a chat swap moves draftsRef's box, so the line is there before it moves
     setDrafts(add)
-    say((w) => (w && Object.values(FOLDER_SAY).includes(w) ? null : w))
+    say((w) => (w && (w === FOLDER_CAP || Object.values(FOLDER_SAY).includes(w)) ? null : w))
   }
   const onDropFiles = (e: React.DragEvent) => {
     if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
