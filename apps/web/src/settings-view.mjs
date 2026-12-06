@@ -174,8 +174,8 @@ async function setUnrestricted(on) {
 }
 // Attempt 2 items 6 and 7 (the owner): five pages, picked on the left; every row moves, unchanged, to the page it mainly
 // affects. The wiring below finds rows by id in #setBody, so it does not care which page holds them.
-const SET_PAGES = ['General', 'Chat Focus', 'Dev Focus', 'Mission Control', 'Remote Connect'];
-const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
+const SET_PAGES = ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect'];
+const SET_PAGE_OF = { Git: 'Git', 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
 // Settings opened at one row (Add a machine, a send limit): show the page that holds it, then the row.
 const settingsAt = el => { if (!el) return; outer.$('[data-set-page="' + el.closest('.set-page').dataset.page + '"]').click(); el.scrollIntoView({ block: 'center' }); };
 function settingsPages() {
@@ -353,6 +353,7 @@ function bindDelegation() {
     drawDelegation();
   }; });
 }
+const drawGit = () => outer.$('#setGit') && import('./git-write.mjs').then(m => m.refreshGit(outer), () => {});
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
   const secret = { key: 'Key saved', command: 'Key from a command', none: 'No key yet' };
@@ -433,6 +434,7 @@ function refreshDefaults() {
   outer.$('#setBody').querySelectorAll('.set-defaults').forEach(row => { if (!row.contains(document.activeElement)) row.outerHTML = defaultsRow(row.querySelector('[data-default-mode]').dataset.defaultMode); });
   bindDefaults();
   if (!outer.$('#setDelegation')?.contains(document.activeElement)) drawDelegation();
+  drawGit();
 }
 // The Show Tokens and Cost switch: the last change did not reach the daemon; the value being saved (null: none). Kept
 // here, not on the box, so a Settings reopened mid-save draws it saving too (one change at a time).
@@ -454,7 +456,7 @@ function renderSettings() {
     + `<fieldset class="set-group" id="setStartsIn"><legend>New chats start in ${info('The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don\'t show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins.', 'settings')}</legend>${Object.keys(modes).map(defaultsRow).join('')}</fieldset>`
     + archiveGroup()
     + profilesGroup()
-    + delegationGroup() + sprintGroup() + noticesGroup()
+    + delegationGroup() + sprintGroup() + noticesGroup() + (window.p9?.chat && outer.liveChat?.on ? '<fieldset class="set-group" id="setGit"><legend>Git</legend></fieldset>' : '')
     + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and Mission Control, plus Bento, a widget board of Mission Control\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
     + (outer.pets ? petSettings() : '')
     + securityGroup(box)
@@ -488,7 +490,7 @@ function renderSettings() {
     b.checked = outer.usage.telemetryTab !== false; b.disabled = false; b.closest('label').querySelector('.muted.sm').textContent = tabNote();
   };
   if (outer.$('#setGreeting')) outer.$('#setGreeting').onchange = async e => { const r = await window.p9.terminal('greeting', { show: e.target.checked }).catch(() => null); outer.termGreeting = r?.status === 200 ? r.body.show : null; renderSettings(); };
-  bindDefaults(); bindProfiles(); bindDelegation(); bindNotices(); bindArchive();
+  bindDefaults(); bindProfiles(); bindDelegation(); drawGit(); bindNotices(); bindArchive();
   // 0.1.8: Open P9 on, kept by main in p9-server.json (openOn) and read the next time P9 starts.
   if (outer.$('#setOpenOn')) outer.$('#setOpenOn').onchange = async e => { const v = e.target.value, r = await window.p9.remotes('open-on', v === 'last' ? null : v === 'local' ? '' : v).catch(() => null); if (r) outer.serverInfo.openOn = r.openOn;
     else outer.toast({ kind: 'settings', txt: 'Not saved. P9 will open where it did before.', level: 'bad' }, true);

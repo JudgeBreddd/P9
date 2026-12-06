@@ -354,6 +354,7 @@ select option::checkmark{color:var(--primary)}
 .git-dlg [hidden]{display:none!important}
 .git-dlg .git-err{margin:0;font-size:12.5px;color:var(--destructive)}
 .git-dlg form>label.git-check{display:flex;align-items:center;gap:8px;color:var(--foreground)}.git-dlg .git-check>input{margin:0;width:15px;height:15px;accent-color:var(--primary)}
+.git-dlg .git-write{display:flex;justify-content:flex-end;margin-top:-4px}.git-dlg .git-write>button{font-size:12px}
 .pcard .sp-body>:last-child{margin-bottom:6px}
 .pcard .pc-run{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 8px;border-radius:calc(var(--radius) - 2px)}
 .pcard .pc-sch{grid-template-columns:minmax(0,1fr);gap:2px}.pcard .pc-sch-acts{display:flex;justify-content:flex-end;gap:2px}
