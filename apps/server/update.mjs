@@ -77,12 +77,21 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   // The last update asked for, for p9 doctor (scripts/doctor.mjs): the job log keeps only its tail and result.json is the
   // swap's alone, so a try that failed before the swap left its version nowhere.
   const tried = (j = job) => (j && folder ? writeFile(path.join(folder, 'last-try.json'), JSON.stringify({ id: j.id, version: j.version, from: j.from,
-    at: j.started, phase: j.phase, ...(j.error ? { error: j.error } : {}) }), { mode: 0o600 }).catch(() => {}) : undefined);
+    at: j.started, phase: j.phase, ...(j.error ? { error: j.error } : {}), ...(j.found !== undefined ? { found: j.found } : {}),
+    ...(j.detail ? { detail: j.detail } : {}) }), { mode: 0o600 }).catch(() => {}) : undefined);
+  // Every failure, at any step: the job says it, its log ends with it, the journal has it, and last-try.json keeps it.
+  async function failed(j, error, extra = {}) {
+    const why = 'failed: ' + error + (extra.found !== undefined ? ' (found ' + extra.found + ')' : '') + (extra.detail ? ' (' + extra.detail + ')' : '');
+    console.error('p9 update to ' + j.version + ' ' + why);
+    if (j === job) await log(why + '\n'); // before the phase, so a status that reads failed has the line too
+    Object.assign(j, { phase: 'failed', error, ...extra });
+    await tried(j);
+  }
   async function log(text) { if (job) { job.log = (job.log + text).slice(-LOG_TAIL); await writeFile(path.join(folder, job.id + '.log'), job.log, { mode: 0o600 }).catch(() => {}); } }
   // names: child-env.mjs's TOOL_NAMES, or INSTALL_NAMES for the pnpm install alone.
   function run(command, args, cwd, timeout = BUILD_MS, names = TOOL_NAMES) {
     return new Promise((resolve) => execFile(command, args, { cwd, timeout, maxBuffer: 64 * 1024 * 1024, env: { ...childEnv(process.env, process.platform, names), PATH: toolPath(), CI: '1' } },
-      async (error, stdout, stderr) => { await log('$ ' + [command, ...args].join(' ') + '\n' + stdout + stderr); resolve({ ok: !error, stdout }); }));
+      async (error, stdout, stderr) => { await log('$ ' + [command, ...args].join(' ') + '\n' + stdout + stderr + '-> exit ' + (error ? error.code ?? error.signal ?? 'error' : 0) + '\n'); resolve({ ok: !error, stdout }); }));
   }
 
   // Unpack, check, build, check dependencies, wait for turns, hand over to the swap. Any failure before the swap removes
@@ -92,8 +101,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     const fail = async (error, extra) => {
       lifecycle.release?.('updating');
       await rm(next, { recursive: true, force: true }).catch(() => {});
-      Object.assign(job, { phase: 'failed', error, ...extra });
-      await tried();
+      await failed(job, error, extra);
     };
     try {
       job.phase = 'building';
@@ -152,7 +160,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       for (const end = Date.now() + 30 * 60_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 1000))) {
         const result = await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
         if (result?.id !== current.id) continue;
-        if (!result.ok) { lifecycle.release?.('updating'); Object.assign(current, { phase: 'failed', error: String(result.reason ?? 'swap-failed').slice(0, 100) }); await tried(current); }
+        if (!result.ok) { lifecycle.release?.('updating'); await failed(current, String(result.reason ?? 'swap-failed').slice(0, 100)); }
         return;
       }
     } catch (error) { await fail('update-failed', { detail: String(error?.message ?? error).slice(0, 300) }); }
@@ -181,7 +189,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       // The job exists before the hash read, as fetch's does: a second commit meanwhile gets update-running, not a second build.
       job = { id, phase: 'checking', version: body.version, from: version, turns: 0, missing: [], log: '', started: Date.now() };
       await tried();
-      if (!await checkStaged(staged(id), body.bytes, body.sha256)) { Object.assign(job, { phase: 'failed', error: 'incomplete' }); await tried(); return refused(409, 'incomplete'); }
+      if (!await checkStaged(staged(id), body.bytes, body.sha256)) { await failed(job, 'incomplete'); return refused(409, 'incomplete'); }
       return start(id, body.version, body.commit, staged(id));
     },
     // A packaged app (answer 7): it has no checkout to push, so this daemon downloads its version's source archive.
@@ -195,7 +203,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       (async () => {
         let response;
         try { response = await fetch(archive + 'v' + body.version + '.tar.gz', { signal: AbortSignal.timeout(5 * 60_000) }); } catch {}
-        if (!response?.ok) { Object.assign(job, { phase: 'failed', error: 'download-failed', detail: response ? 'HTTP ' + response.status : 'unreachable' }); return tried(); }
+        if (!response?.ok) return failed(job, 'download-failed', { detail: response ? 'HTTP ' + response.status : 'unreachable' });
         let size = 0;
         const out = createWriteStream(file, { mode: 0o600 });
         try {
@@ -206,8 +214,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
           await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())));
         } catch (error) {
           out.destroy(); await rm(file, { force: true });
-          Object.assign(job, { phase: 'failed', error: 'download-failed', detail: String(error.message).slice(0, 200) });
-          return tried();
+          return failed(job, 'download-failed', { detail: String(error.message).slice(0, 200) });
         }
         start(id, body.version, undefined, file);
       })();

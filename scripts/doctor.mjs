@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { health, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
+import { health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName } from '../apps/server/windows.mjs';
@@ -73,6 +73,8 @@ export function computer({ state, from = 'the default', platform = process.platf
       .then((files) => files.filter(Boolean)),
     exists: (file) => access(file).then(() => true, () => false),
     health: () => health(state),
+    // The update this server holds in memory (update.mjs status()): a server older than last-try.json keeps only this.
+    updateJob: () => daemonRequest(state, 'GET', '/update/status', undefined, undefined, 5000).then((r) => r.body?.job ?? null, () => null),
     service: async () => {
       if (platform === 'win32') {
         const task = await windowsTask(state);
@@ -111,6 +113,26 @@ export function computer({ state, from = 'the default', platform = process.platf
       },
     },
   };
+}
+
+// A failed update in plain words: what happened, the fix, and how to confirm it. Most failures are cleared by a restart (the
+// server keeps a failed try in memory and the app does not send that version again until it is cleared), then a connect.
+// A release whose files name another version is that release's fault: nothing here fixes it, so it is a note, not a ✗.
+export function updateFailure(t, running) {
+  const asked = `The update to P9 ${t.version}, asked on ${when(t.at)},`, retry = 'Restart P9 on this server (it forgets the failed try), then connect from the app again.';
+  const confirm = `Confirm: p9 doctor shows "The server answers: P9 ${t.version}."`;
+  if (t.error === 'version-mismatch') return { ok: true, mark: '!', text: `${asked} was refused: its files say they are P9 ${t.found ?? '(no readable version)'}. `
+    + `That release was built wrong; this computer is fine and keeps running P9 ${running}.`, fix: `Nothing to do here. Connect from an app newer than ${t.version} once one is out; it updates this server.` };
+  const said = {
+    'download-failed': `could not download that version (${t.detail ?? 'no reason given'}).`,
+    incomplete: 'arrived incomplete from the app.', 'unpack-failed': 'arrived as an archive that does not unpack.',
+    'build-failed': 'did not build; the log shows the step that broke.',
+    'dependency-check-failed': 'stopped: the check for the programs that version needs did not run.',
+    'turn-never-ended': 'gave up waiting for a chat\'s turn to end.', 'restart-not-started': 'built, but the switch to it could not be started.',
+    'update-failed': `stopped on an error (${t.detail ?? 'no detail'}).`,
+  }[t.error] ?? (t.error ? `failed while switching to it (${t.error}).` : `stopped while ${t.phase} and said nothing more.`);
+  const before = t.error === 'download-failed' ? 'Check that this server can reach github.com. ' : t.error === 'turn-never-ended' ? 'Stop the chat that is still working. ' : '';
+  return { ok: false, text: `This server runs P9 ${running}. ${asked} ${said}`, act: 'restart', fix: before + retry + ' ' + confirm };
 }
 
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
@@ -155,21 +177,22 @@ export async function diagnose(c) {
       fix: 'Restart it, so it runs the installed version.' });
   } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` });
 
-  // A server older than the apps connecting to it: the last update an app asked for (last-try.json, update.mjs) did not
-  // finish. Before last-try.json, a job log newer than the swap's result.json is the only trace, with no version.
+  // A server older than the apps connecting to it: the last update an app asked for did not finish. The record is the job
+  // the server holds in memory, else last-try.json (update.mjs); before both, a job log newer than the swap's result.json.
   if (mine && c.platform !== 'win32') {
     const folder = path.join(mine.ownership ?? path.join(c.home, '.local', 'state', 'p9-foundation'), 'update');
-    const result = json(await c.read(path.join(folder, 'result.json'))), tried = json(await c.read(path.join(folder, 'last-try.json')));
+    const result = json(await c.read(path.join(folder, 'result.json'))), live = answer.error ? null : await c.updateJob?.();
+    const tried = live?.version ? { ...live, at: live.started } : json(await c.read(path.join(folder, 'last-try.json')));
     const running = answer.version ?? (result?.ok ? result.version : null), done = (id) => result?.ok && result.id === id;
     const logs = (await c.list(folder)).filter((f) => f.name.endsWith('.log')).sort((a, b) => b.mtime - a.mtime);
-    const fix = (app) => `Update the server: from ${app}, connect to this server (the app updates it when it connects), or reinstall P9 on this server by hand.`;
     if (tried?.version && !done(tried.id) && !(running && !newer(tried.version, running))) {
+      const log = path.join(folder, tried.id + '.log');
       if (tried.phase !== 'failed' && Date.now() - tried.at < 60 * 60_000) lines.push({ ok: true, text: `An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).` });
-      else lines.push({ ok: false, text: `This server runs P9 ${running ?? '(version unknown)'}, older than the app that asked it on ${when(tried.at)} to update to P9 ${tried.version}; `
-        + `that update did not finish (${tried.error ?? 'it stopped while ' + tried.phase}).`, fix: fix(`a P9 app newer than ${tried.version}`), log: path.join(folder, tried.id + '.log') });
+      else lines.push({ log, ...updateFailure(tried, running ?? '(version unknown)') });
     } else if (logs[0] && !tried && !done(logs[0].name.slice(0, -4)) && logs[0].mtime > (result?.at ?? 0)) {
-      lines.push({ ok: false, text: `An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish; this server runs P9 ${running ?? '(version unknown)'} `
-        + 'and did not record which version was asked for.', fix: fix('a P9 app newer than the one that asked'), log: path.join(folder, logs[0].name) });
+      lines.push({ ok: true, mark: '!', text: `An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish. This server runs P9 ${running ?? '(version unknown)'}, `
+        + 'which does not record the version asked for or why it stopped, and it has restarted since, so that is lost.',
+        fix: 'Nothing to do if P9 works. To try again, connect from the app; the next update records both.', log: path.join(folder, logs[0].name) });
     }
   }
 
@@ -202,7 +225,7 @@ export async function diagnose(c) {
 }
 
 export const format = (lines) => lines.map((line) => `${line.mark ?? (line.ok ? '✓' : '✗')} ${line.text}`.trimStart()
-  + (line.fix ? `\n    Fix: ${line.fix}` : '') + (line.log ? `\n    Log: ${line.log}` : '')).join('\n') + '\n';
+  + (line.fix ? `\n    ${line.mark === '!' ? 'Note' : 'Fix'}: ${line.fix}` : '') + (line.log ? `\n    Log: ${line.log}` : '')).join('\n') + '\n';
 
 // GitHub's prefilled bug form with the doctor's text, names and keys removed (the rollback report's sanitize).
 export const issue = (lines, text, platform = process.platform) => issueLink({ template: 'bug.yml', title: 'p9 doctor: ' + (lines.find((line) => !line.ok)?.text ?? 'a problem'),
@@ -237,7 +260,7 @@ export async function runDoctor({ c, out = (text) => process.stdout.write(text),
     if (result?.error) left.push(line);
     if (line.act === 'rollback' && !result?.error) { out('P9 is going back now; it opens when the install is done.\n'); return 0; }
   }
-  if (!left.length) { out(lines.every((l) => l.ok) ? 'Nothing wrong found.\n' : 'Run p9 doctor again to check.\n'); return lines.every((l) => l.ok) ? 0 : 1; }
+  if (!left.length) { out(lines.every((l) => l.ok) ? (lines.some((l) => l.mark === '!') ? 'Nothing to fix on this computer.\n' : 'Nothing wrong found.\n') : 'Run p9 doctor again to check.\n'); return lines.every((l) => l.ok) ? 0 : 1; }
   out(`\nNot fixed here. ${left.some((l) => l.log) ? 'Read the log named above, or file' : 'File'} an issue (names, addresses and keys are removed; read it before you send):\n${issue(left, text, c.platform)}\n`);
   if (ask && agents.length) {
     const pick = ((await ask(`Fix with an agent? (${agents.join('/')}/n) `)) ?? '').trim().toLowerCase();

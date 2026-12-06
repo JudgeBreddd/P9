@@ -179,6 +179,7 @@ test('update: a failed build removes the new tree, the old checkout runs on, and
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'the build failed');
   assert.equal(failed.error, 'build-failed');
   assert.match(failed.logTail, /build broke/);
+  assert.match(failed.logTail, /-> exit \d+\nfailed: build-failed\n$/, 'the step\'s exit code, then the failure');
   assert.deepEqual(await leftovers(instance), []);
   assert.deepEqual(await lines(instance.log.run), []);
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
@@ -215,7 +216,7 @@ test('update: a missing release fails as download-failed, nothing is built, and 
   assert.deepEqual([failed.error, failed.detail], ['download-failed', 'HTTP 404']);
   assert.deepEqual([await lines(instance.log.pnpm), await leftovers(instance)], [[], []]);
   const tried = JSON.parse(await readFile(path.join(updateFolder(instance), 'last-try.json'), 'utf8'));
-  assert.deepEqual([tried.id, tried.version, tried.from, tried.phase, tried.error, typeof tried.at], [failed.id, NEXT, VERSION, 'failed', 'download-failed', 'number']);
+  assert.deepEqual([tried.id, tried.version, tried.from, tried.phase, tried.error, tried.detail, typeof tried.at], [failed.id, NEXT, VERSION, 'failed', 'download-failed', 'HTTP 404', 'number']);
 });
 
 // The laptop's half (apps/desktop/server-update.mjs) against a real daemon: check() is the tunnel's /health.
@@ -581,6 +582,8 @@ test('update: a pushed package.json that does not parse is version-mismatch, and
   assert.equal(pushed.status, 202, JSON.stringify(pushed));
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'refused');
   assert.deepEqual([failed.error, failed.found], ['version-mismatch', null]);
+  assert.equal(JSON.parse(await readFile(path.join(updateFolder(instance), 'last-try.json'), 'utf8')).found, null, 'last-try.json keeps what was found');
+  assert.match(failed.logTail, /failed: version-mismatch \(found null\)\n$/);
   assert.deepEqual(await lines(instance.log.pnpm), [], 'nothing built');
 });
 

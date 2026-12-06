@@ -16,7 +16,7 @@ const run = promisify(execFile);
 // A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
-  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {} } = {}) {
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -32,7 +32,7 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
     exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
     service: async () => ({ name: 'the service', detail: 'failed', ...service }),
-    health: async () => { if (health instanceof Error) throw health; return health; },
+    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job,
     watch: async () => watch, appRunning: async () => appRunning,
     fixes: Object.fromEntries(['restart', 'repair', 'rollback'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
   };
@@ -171,12 +171,21 @@ test('doctor lines: a server older than the app that asked it to update', async 
   const update = '$home/.local/state/p9-foundation/update/', id = 'a'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12);
   const lineOf = async (options) => (await diagnose((await fake({ health: { version: '0.1.9-beta.22' }, ...options })).c)).find((l) => /update/.test(l.text) && !/answers/.test(l.text));
   const failed = await lineOf({ files: { [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'unpack-failed' }) } });
-  assert.equal(failed.text, 'This server runs P9 0.1.9-beta.22, older than the app that asked it on 2026-12-05 16:41 to update to P9 0.1.9-beta.27; that update did not finish (unpack-failed).');
-  assert.match(failed.fix, /^Update the server: from a P9 app newer than 0\.1\.9-beta\.27, connect to this server/);
+  assert.equal(failed.text, 'This server runs P9 0.1.9-beta.22. The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, arrived as an archive that does not unpack.');
+  assert.equal(failed.act, 'restart');
+  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then connect from the app again\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
   assert.ok(failed.log.endsWith(path.join('update', id + '.log')));
+  // The job the server still holds wins over an older last-try.json: a release whose files name another version is a note.
+  const live = { id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', started: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'version-mismatch', found: '0.1.9-beta.22' };
+  const wrong = await lineOf({ job: live, logs: { [id + '.log']: 5 } });
+  assert.deepEqual([wrong.ok, wrong.mark, wrong.act], [true, '!', undefined]);
+  assert.equal(wrong.text, 'The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, was refused: its files say they are P9 0.1.9-beta.22. That release was built wrong; this computer is fine and keeps running P9 0.1.9-beta.22.');
+  assert.match(format([wrong]), /\n    Note: Nothing to do here\. Connect from an app newer than 0\.1\.9-beta\.27/);
+  assert.match((await lineOf({ job: { ...live, error: 'download-failed', detail: 'HTTP 404' } })).text, /could not download that version \(HTTP 404\)\.$/);
   // Before last-try.json: a job log newer than the last finished update, with no version anywhere.
   const legacy = await lineOf({ logs: { [id + '.log']: Date.parse('2026-12-05T16:41:00'), 'b.log': 1 }, files: { [update + 'result.json']: JSON.stringify({ id: 'b', version: '0.1.9-beta.22', ok: true, at: 2 }) } });
-  assert.match(legacy.text, /^An app asked this server to update on 2026-12-05 16:41 and the update did not finish; this server runs P9 0\.1\.9-beta\.22 and did not record which version/);
+  assert.match(legacy.text, /^An app asked this server to update on 2026-12-05 16:41 and the update did not finish\. This server runs P9 0\.1\.9-beta\.22, which does not record/);
+  assert.deepEqual([legacy.ok, legacy.mark], [true, '!'], 'nothing to fix: a note, not a ✗');
   assert.equal(await lineOf({ logs: { 'b.log': 2 }, files: { [update + 'result.json']: JSON.stringify({ id: 'b', version: '0.1.9-beta.22', ok: true, at: 2 }) } }), undefined, 'the last try finished');
   const tried = (extra) => ({ [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.now(), phase: 'failed', ...extra }) });
   assert.equal(await lineOf({ health: { version: '0.1.9-beta.27' }, files: tried() }), undefined, 'the server caught up since');
