@@ -225,8 +225,8 @@ export const MAX_TEXT = 100_000;
 export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1024;
 export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
-// A quote picked out of a reply carries about one sentence on each side as context (/next, owner 2026-12-05): sent as one
-// line under the quote, the pick written as [quoted part]. The old screen's quotes have no context and send as before.
+// A quote picked out of a reply on /next carries about one sentence on each side as context: sent as one line under the
+// quote, the pick written as [quoted part]. A quote from the old screen has no context.
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
   + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');

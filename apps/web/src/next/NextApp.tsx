@@ -144,17 +144,15 @@ type ChatMessage = {
 // files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
 // a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
-// key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
-// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote), each with its place in
-// the reply's text, the text parts a blank line apart (as the reply reads): what a quote's text, its place and its
-// context are read from, and where its flash is drawn.
-const replyText = (el: Element) => {
+// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote): what a quote's text,
+// its place and its context are read from, and where its flash is drawn.
+const replyNodes = (el: Element) => {
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) })
-  const nodes: { n: Text; at: number }[] = []
-  let full = ""
-  for (let n = w.nextNode(); n; n = w.nextNode()) { if (full) full += "\n\n"; nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data }
-  return { nodes, full }
+  const out: Text[] = []
+  for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n as Text)
+  return out
 }
+// key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
 type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true }
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
@@ -526,15 +524,16 @@ export default function NextApp() {
     const at = document.querySelector(`[data-reply="${CSS.escape(q.msg)}"]`)
     if (!at) return setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
     at.scrollIntoView({ block: "center", behavior: "smooth" })
-    const { nodes, full } = replyText(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
-    const i = nearestAt(full, want, q.at ?? 0)
+    const nodes = replyNodes(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
+    const i = nearestAt(nodes.map((n) => n.data).join("\n\n"), want, q.at ?? 0)
     if (i < 0 || typeof Highlight === "undefined") return
     const range = document.createRange()
-    let started = false
-    for (const { n, at: seen } of nodes) {
+    let seen = 0, started = false
+    for (const n of nodes) {
       const len = n.data.length
       if (!started && i < seen + len) { range.setStart(n, Math.max(0, i - seen)); started = true }
       if (started && i + want.length <= seen + len) { range.setEnd(n, Math.max(0, i + want.length - seen)); break }
+      seen += len + 2 // the blank line between parts, as in readSel
     }
     const mark = new Highlight(range)
     CSS.highlights.set("p9-quote-flash", mark)
@@ -555,14 +554,14 @@ export default function NextApp() {
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
     // The pick's words, where they start in the reply's text, and the sentence around them (helpers.mjs quoteContext).
-    const { nodes, full } = replyText(a)
-    let start = -1, words = ""
-    for (const { n, at: place } of nodes) {
-      if (!r.intersectsNode(n)) continue
-      const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
-      if (start < 0) start = place + from
-      else words += "\n\n"
-      words += n.data.slice(from, to)
+    let full = "", start = -1, words = ""
+    for (const n of replyNodes(a)) {
+      if (full) full += "\n\n" // the text parts a blank line apart, as the reply reads
+      if (r.intersectsNode(n)) {
+        const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
+        if (from < to) { if (start < 0) start = full.length + from; else words += "\n\n"; words += n.data.slice(from, to) }
+      }
+      full += n.data
     }
     if (!words.trim()) return setSel(null)
     setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
