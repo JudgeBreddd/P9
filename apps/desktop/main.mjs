@@ -24,7 +24,7 @@ import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
-import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, launcherCommand, promoteLauncher, readRollback, markShown,
+import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
 import { updatedFrom } from './whats-new.mjs';
@@ -449,7 +449,10 @@ export async function createDesktop({ state, open } = {}) {
   if (watched) {
     window.on('session-end', quitting);
     const ready = new Promise(resolve => window.once('ready-to-show', resolve));
-    startHealthy({ version, ready, health: () => health(state) }).then(ok => {
+    const seen = {};
+    // This computer's daemon, the one the update replaced. In Server mode state is the remote's forward, and a remote on an
+    // older P9 never answers the new version, so asking it would fail every start.
+    startHealthy({ version, ready, health: () => health(localState), seen }).then(async ok => {
       const start = readState(startFile);
       if (ok) {
         healthy(start, version);
@@ -458,10 +461,15 @@ export async function createDesktop({ state, open } = {}) {
         return promoteLauncher(share).then(promoted => promoted && updateLog('launcher promoted'));
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
+      // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
+      const daemonLog = process.platform === 'win32' ? await readFile(path.join(localState, '..', 'daemon.log'), 'utf8').catch(() => '')
+        : await new Promise(resolve => execFile('journalctl', ['--user', '-u', unitFor(localState), '-n', '40', '-o', 'cat', '--no-pager'], { timeout: 10000 }, (error, out) => resolve(error ? '' : out)));
+      const installLog = process.platform === 'win32' ? await readFile(path.join(process.resourcesPath, '..', 'service-install.log'), 'utf8').catch(() => '') : '';
+      await failedStart({ share, version, seen, daemonLog, installLog });
       const to = timedOut(start, version);
       if (to) return goBack(start, to);
       writeState(startFile, start);
-      updateLog(`start of ${version} not healthy in ${START_MS / 1000} s (${start.failed[version] ?? 0} of 2${start.healthy.length ? '' : ', no healthy version to go back to'})`);
+      updateLog(`start of ${version} not healthy in ${START_MS / 1000} s (${start.failed[version] ?? 0} of 2${start.healthy.length ? '' : ', no healthy version to go back to'}): window ${seen.ready ? 'ready' : 'never ready'}, daemon ${seen.daemon ?? 'never asked'}`);
     }).catch(error => updateLog('start check failed: ' + error.message));
     // The restored version, once: what happened, loudly, and the bug report the user files under their own login.
     ready.then(async () => {
