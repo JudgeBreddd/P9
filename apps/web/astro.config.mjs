@@ -9,6 +9,9 @@ export default defineConfig({
   integrations: [react()],
   vite: {
     plugins: [tailwindcss()],
+    // Fonts always ship as files: the desktop app's pages allow fonts only from 'self', so a small subset Vite would
+    // inline as a data: URL (one a chat's symbols load) is blocked and its glyphs fall back.
+    build: { assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined) },
     resolve: {
       alias: {
         cn: fileURLToPath(new URL('./src/lib/utils.ts', import.meta.url)),

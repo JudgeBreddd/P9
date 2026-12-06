@@ -3012,6 +3012,93 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(packaged.url(), 'p9://app/');
 });
 
+// Transcript replay: a stored chat's shape (test/fixtures/replay/codex-short.json, scrubbed by scripts/export-chat.mjs
+// from a real Codex chat: 4 turns cut to 80 updates each, with tools, thoughts, terminal output and a picture) played by
+// test/ledger-replay-agent.mjs through a real daemon and /next in the desktop app, each later turn typed in the box,
+// waits over 300 ms cut. The page logs no error (a font the build inlined as data: was blocked by the app's font-src
+// 'self' until fonts shipped as files), answers within 1 s while a turn streams, and shows no live-status line.
+// The replay fixture is scrubbed (scripts/export-chat.mjs): outside the fields that name a shape, no string holds a
+// letter other than x or a digit other than 0, and no MCP tool name (it names the user's own servers) is left.
+test('/next live: the replay fixture holds no words, only their shape', async () => {
+  const keep = new Set(['sessionUpdate', 'kind', 'status', 'type', 'mimeType', 'toolName', 'stopReason', 'toolCallId', 'messageId', 'role', 'priority', 'provider', 'data']);
+  const left = [];
+  const walk = (v, key) => {
+    if (typeof v === 'string') { if (v.startsWith('mcp__') || (!keep.has(key) && /[\p{L}\p{N}]/u.test(v.replace(/[x0]/g, '')))) left.push(`${key}: ${v.slice(0, 40)}`); }
+    else if (Array.isArray(v)) v.forEach(item => walk(item, key));
+    else if (v && typeof v === 'object') for (const [k, item] of Object.entries(v)) walk(item, k);
+  };
+  walk(JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8')));
+  assert.deepEqual(left, []);
+});
+
+test('/next live: a stored chat replayed through the desktop app draws every turn with no page error', { timeout: 180000 }, async t => {
+  const { _electron } = await import('@playwright/test');
+  const { daemon, http: ask, authenticated } = await import('./helpers.mjs');
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const chat = JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8'));
+  const instance = await daemon(t, undefined, false, async paths => {
+    const launcher = path.join(paths.directory, 'replay-agent.mjs');
+    await writeFile(launcher, `process.env.P9_REPLAY_FIXTURE = 'codex-short';\nawait import(${JSON.stringify(new URL('./ledger-replay-agent.mjs', import.meta.url).href)});\n`);
+    return { args: ['--acp-override', launcher] };
+  });
+  const call = (route, method = 'GET', body) => ask({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body) }).then(r => ({ ...r, body: JSON.parse(r.text) }));
+  let after = 0;
+  const seen = [];
+  const ended = async id => {
+    for (let end = Date.now() + 60000; ; ) {
+      assert.ok(Date.now() < end, `the turn ends; events: ${seen.slice(-10).join(' | ')}`);
+      const r = await call(`/chat/events?after=${after}&wait=2000`);
+      after = r.body.cursor;
+      for (const e of r.body.events) if (e.type !== 'update') seen.push(e.type);
+      if (r.body.events.some(e => e.conversation === id && e.type === 'turn-end')) return;
+    }
+  };
+  const created = await call('/chat', 'POST', { provider: 'codex' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await call(`/chat/${id}/prompt`, 'POST', { text: chat.turns[0].user })).status, 202);
+  await ended(id);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-replay-'));
+  let app;
+  const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
+  t.after(async () => {
+    const proc = app?.process();
+    if (app) await within(app.close().catch(() => {}), 15000);
+    if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
+  const page = await app.firstWindow();
+  const errors = [];
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 300)); });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.waitFor({ timeout: 30000 });
+  let slowest = 0;
+  for (const turn of chat.turns.slice(1)) {
+    await box.fill(turn.user);
+    await box.press('Enter');
+    let done = false;
+    const end = ended(id).finally(() => { done = true; });
+    while (!done) {
+      const t0 = Date.now(); await page.evaluate(() => document.body.childElementCount); slowest = Math.max(slowest, Date.now() - t0);
+      await new Promise(r => setTimeout(r, 250));
+    }
+    await end;
+  }
+  // The box's Stop turns back into Send once the turn has ended (the page hears the end on its own stream).
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached', timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT replay ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+  assert.ok(slowest < 1000, `the page answered within 1 s while a turn streamed (slowest ${slowest} ms)`);
+  assert.equal(await page.getByText(chat.turns.at(-1).user, { exact: true }).count() > 0, true, 'the last typed turn is drawn');
+  assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+});
+
 // The daemon's answers for the contract: its agents, a create (201, then its 'created' event), and a prompt (taken, then its
 // 'user' event). Also New chat's own rules: the agent last sent to, no project for All projects, a refusal in the old words.
 test('store contract: a live store keeps what every /next store promises the page; New chat makes a daemon chat', async (t) => {
