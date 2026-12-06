@@ -2620,7 +2620,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
-  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -2664,6 +2664,26 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
   assert.equal(await page.getByText('Demo page', { exact: true }).count(), 2, 'no chip of it in the box, only its chip in the reply and its row');
+  // A pick across the artifact chips quotes the reply's words only, not a chip's label, and its quote chip flashes it.
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' }).catch(() => {});
+  await page.evaluate(() => {
+    const el = [...document.querySelectorAll('[data-reply]')].find(e => e.textContent.includes('That is all.')), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), ns = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) ns.push(n);
+    const r = document.createRange(), last = ns.findLast(n => n.data.includes('That is all.'));
+    r.setStart(ns.find(n => n.data.includes('Here:')), 0); r.setEnd(last, last.data.indexOf('That') + 4);
+    getSelection().removeAllRanges(); getSelection().addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  await page.locator('[data-slot="quote-box"] textarea').fill('both');
+  await page.locator('[data-slot="quote-box"] textarea').press('Enter');
+  const qchip = page.locator('[data-slot="quote-chip"]');
+  await qchip.waitFor();
+  const said = await qchip.innerText();
+  assert.ok(said.includes('Here:') && !/Demo page|Counter|HTML/.test(said), 'the quote has no chip label: ' + said);
+  await page.getByTitle('Show the quoted reply').click();
+  const lit = await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join());
+  assert.ok(lit.startsWith('Here:') && lit.endsWith('That'), 'the pick flashes: ' + JSON.stringify(lit));
   assert.deepEqual(errors, []);
 });
 

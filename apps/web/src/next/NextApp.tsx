@@ -146,6 +146,14 @@ type ChatMessage = {
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
+// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote): what a quote's text,
+// its place and its context are read from, and where its flash is drawn.
+const replyNodes = (el: Element) => {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) })
+  const out: Text[] = []
+  for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n as Text)
+  return out
+}
 type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true }
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
@@ -516,12 +524,13 @@ export default function NextApp() {
     const at = document.querySelector(`[data-reply="${CSS.escape(q.msg)}"]`)
     if (!at) return setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
     at.scrollIntoView({ block: "center", behavior: "smooth" })
-    const want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text, i = nearestAt(at.textContent ?? "", want, q.at ?? 0)
+    const nodes = replyNodes(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
+    const i = nearestAt(nodes.map((n) => n.data).join(""), want, q.at ?? 0)
     if (i < 0 || typeof Highlight === "undefined") return
-    const range = document.createRange(), walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
     let seen = 0, started = false
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      const len = n.textContent!.length
+    for (const n of nodes) {
+      const len = n.data.length
       if (!started && i < seen + len) { range.setStart(n, i - seen); started = true }
       if (started && i + want.length <= seen + len) { range.setEnd(n, i + want.length - seen); break }
       seen += len
@@ -544,10 +553,18 @@ export default function NextApp() {
     const a = reply(r.startContainer)
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
-    // Where the pick starts in the reply's text, and the sentence around it (helpers.mjs quoteContext).
-    const lead = document.createRange(); lead.setStart(a, 0); lead.setEnd(r.startContainer, r.startOffset)
-    const start = lead.toString().length
-    setSel({ msg: a.getAttribute("data-reply")!, text, top: at.top, left: at.left, at: start, ...quoteContext(a.textContent ?? "", start, text.length) })
+    // The pick's words, where they start in the reply's text, and the sentence around them (helpers.mjs quoteContext).
+    let full = "", start = -1, words = ""
+    for (const n of replyNodes(a)) {
+      if (r.intersectsNode(n)) {
+        const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
+        if (start < 0) start = full.length + from
+        words += n.data.slice(from, to)
+      }
+      full += n.data
+    }
+    if (!words.trim()) return setSel(null)
+    setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
   }
   React.useEffect(() => {
     const off = () => { if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null) }
@@ -773,7 +790,7 @@ export default function NextApp() {
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   const chip = (a: Artifact, key: React.Key) => (
-    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
       <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
