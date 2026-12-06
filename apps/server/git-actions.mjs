@@ -364,7 +364,8 @@ export function createGit({ link }) {
       // says the checkout stayed; the card reads where the folder is from the status read after.
       let switched = null;
       if (nb) {
-        const sw = await git(['switch', '--no-guess', nb], { env: { GIT_EDITOR: ':' } });
+        // -q: git's own lines (the files carried, "Switched to branch") stay out, so a failure is said in the hook's words.
+        const sw = await git(['switch', '-q', '--no-guess', nb], { env: { GIT_EDITOR: ':' } });
         switched = sw.code === 0; if (switched) done.push('switch');
         else switched = String(sw.out ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || false;
       }

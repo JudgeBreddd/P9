@@ -170,7 +170,7 @@ test('Git actions: Commit on a new branch makes it from the seen commit, moves t
   assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/next'));
   // Git refuses the switch: the commit stands on the new branch, the checkout stays on topic and the answer says why.
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *"switch --no-guess"*) echo "fatal: cannot switch here" >&2; exit 128 ;; esac\nexec "${real}" "$@"\n`); await chmod(path.join(s.bin, 'git'), 0o755);
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *"switch "*"--no-guess"*) echo "fatal: cannot switch here" >&2; exit 128 ;; esac\nexec "${real}" "$@"\n`); await chmod(path.join(s.bin, 'git'), 0o755);
   const topic0 = s.head();
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: topic0, branch: 'topic', message: 'add c', files: ['c.txt'], newBranch: 'next' });
   await rm(path.join(s.bin, 'git'));
