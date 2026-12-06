@@ -353,7 +353,6 @@ function bindDelegation() {
     drawDelegation();
   }; });
 }
-// Settings > Git (git-write.mjs) loads with its first draw; it is not redrawn while it has the focus.
 const drawGit = () => outer.$('#setGit') && import('./git-write.mjs').then(m => m.refreshGit(outer), () => {});
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
