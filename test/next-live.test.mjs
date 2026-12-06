@@ -2561,6 +2561,18 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await ask.getByRole('button', { name: 'Delete chat' }).click();
   assert.deepEqual(await sent('deleteChat'), { id: B }, 'a full delete, not only an empty chat');
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor({ state: 'detached' });
+
+  // At phone width the menu is in the modal Chats drawer: an action closes it so the note's Undo can be pressed.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog');
+  await drawer.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).hover();
+  await drawer.getByRole('button', { name: 'More for Deploy check' }).click();
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  assert.deepEqual(await sent('archiveChat', 3), { id: A, archived: true });
+  await drawer.waitFor({ state: 'detached' });
+  await note().getByRole('button', { name: 'Undo' }).click({ timeout: 3000 });
+  assert.deepEqual(await sent('archiveChat', 4), { id: A, archived: false }, 'Undo is reachable on a phone');
   assert.deepEqual(errors, []);
 });
 

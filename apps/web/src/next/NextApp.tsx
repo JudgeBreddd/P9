@@ -691,6 +691,8 @@ export default function NextApp() {
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
     const e = await (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction(t.id, what, v)
+    // A phone's Chats drawer is modal: close it so the note and its Undo are reachable.
+    if (e || done) setMobileDrawer(null)
     if (e) setRowNote({ text: e === "not-found" ? "That chat is gone." : `That did not work (${e}).` })
     else if (done) setRowNote(done)
     return !e
