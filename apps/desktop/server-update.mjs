@@ -69,6 +69,26 @@ export function slimOnce() {
   return (host, old) => tried.get(host) === old ? false : (tried.set(host, old), true);
 }
 
+// A failed update in words for the window's card (here, not in the page, which has a startup size budget): what happened,
+// and what to do. The server keeps a failed try and this app does not send that version again (above), so most failures
+// need P9 restarted there first; an unknown code shows as is.
+export function failureWords({ host, error }) {
+  const retry = 'restart P9 on ' + host + ' (systemctl --user restart p9-foundation there), then connect again';
+  const log = '; if it repeats, its log is in ~/.local/state/p9-foundation/update/ on ' + host + '.';
+  const [why, fix] = {
+    'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'When no chat there is working, ' + retry + '.'],
+    'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer, then connect again.'],
+    'version-mismatch': ['the release\'s files name another version inside', 'The release is at fault, not ' + host + ': nothing to do there. The next release fixes it.'],
+    'download-failed': ['it could not download that version from GitHub Releases', 'Check that ' + host + ' can reach github.com, then ' + retry + '.'],
+    'unpack-failed': ['the downloaded file did not unpack', 'To download it again, ' + retry + log],
+    incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
+    'build-failed': ['the new version did not build', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'dependency-check-failed': ['the check for the programs the new version needs did not run', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'restart-not-started': ['the restart into the new version did not start', 'Run systemctl --user status p9-foundation on ' + host + ', then ' + retry + '.'],
+  }[error] ?? [error, 'To try again, ' + retry + log];
+  return { why, fix };
+}
+
 // tell(event): { phase, ... } for the window. live(): false once this connection is gone or replaced, which ends the follow.
 // check(): the tunnel's health check, which picks up the restarted daemon's new credentials (remote.mjs).
 // deadline: how long the follow waits for the server's end, then says so (timed-out) instead of waiting for ever.
@@ -77,6 +97,8 @@ export function slimOnce() {
 // since the state may already be another server's. Asked before anything changes the server (an update or a slim reinstall),
 // for every build kind; false leaves the server as it is ('declined'). A job the server already runs is followed, not asked.
 export async function updateServer({ state, check, version, checkout, host, tell = () => {}, live = () => true, deadline = FOLLOW_MS, reinstall = null, ask = async () => true }) {
+  const told = tell;
+  tell = (event) => told(event.phase === 'failed' ? { ...event, ...failureWords(event) } : event);
   const health = await check().catch(() => null);
   if (!health?.version) return { phase: 'unknown' };
   if (newer(health.version, version)) return tell({ phase: 'app-older', host, server: health.version, app: version }) ?? { phase: 'app-older' };
