@@ -656,7 +656,7 @@ function liveFileModal(m, body) {
     : `<p>This file is no longer on disk (moved, renamed or deleted elsewhere). Your text is still here: copy it before you close.</p><div class="notes-row"><button data-slot="button" data-size="sm" data-copytext>Copy my text</button></div>`}</div>` : '')
     + outer.editorHtml(key, 'mdlEd');
   if (project || d.before) { outer.edSave = null; body.querySelector('textarea').readOnly = true; outer.$('#mdlFoot').innerHTML = project ? '<span class="muted sm">Read-only</span>'
-    : '<span class="muted sm">Typed for this file in the folder before the change: copy what you need.</span><button data-slot="button" data-size="sm" data-before>Open this folder\'s file</button>';
+    : '<span class="muted sm">Typed for this file in the folder before the change: copy what you need.</span><button data-slot="button" data-variant="outline" data-size="sm" data-before>Open this folder\'s file</button>';
     outer.$('[data-before]')?.addEventListener('click', () => { delete outer.S.docs[key]; m.asked = false; outer.renderModal(); }); return; }
   outer.wireEditor(body, key, () => liveFoot(m), () => saveLive(m));
   body.querySelector('[data-disk]')?.addEventListener('click', () => { Object.assign(d, { text: c.diskContent, saved: c.diskContent, hash: c.diskHash }); m.conflict = null; outer.renderModal(); });
