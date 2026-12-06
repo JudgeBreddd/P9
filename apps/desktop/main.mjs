@@ -127,7 +127,7 @@ export async function createDesktop({ state, open } = {}) {
     get cardsView() { return cardsView; }, set cardsView(v) { cardsView = v; }, get devFolder() { return devFolder; },
     get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; }, get devRoot() { return devRoot; },
     get devToWorkspace() { return devToWorkspace; }, get devView() { return devView; }, get editorHost() { return editorHost; },
-    get fromApp() { return fromApp; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
+    get fromApp() { return fromApp; }, get fromPage() { return fromPage; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
     get openDev() { return openDev; }, get petsFolder() { return petsFolder; }, get queued() { return queued; }, get serve() { return serve; },
     get serverHost() { return serverHost; }, get serverLast() { return serverLast; }, get serverUpdate() { return serverUpdate; },
     get settings() { return settings; }, get sites() { return sites; }, get sshCommand() { return sshCommand; }, get state() { return state; },

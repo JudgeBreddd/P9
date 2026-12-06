@@ -83,9 +83,15 @@ import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import type { RemoteStatus } from "./remote-connect"
+import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
+// Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
+// wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
+const moveBus: MoveBus = { q: [], take: null }
+let moveHeard = false
+const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -546,6 +552,32 @@ export default function NextApp() {
     ask()
     return () => { gone = true; clearTimeout(timer) }
   }, [])
+  // Send to remote: the remote used last (main's p9:server), the loaded move.tsx and the latest press.
+  const moves = store as unknown as Partial<MoveStore>
+  const [lastRemote, setLastRemote] = React.useState("")
+  const [MoveFx, setMoveFx] = React.useState<null | typeof import("./move").default>(null)
+  const [movePress, setMovePress] = React.useState<{ id: string; n: number } | null>(null)
+  const moveLoad = React.useRef<Promise<boolean> | null>(null)
+  const loadMove = () => (moveLoad.current ??= import("./move").then((m) => { setMoveFx(() => m.default); return true }, () => false))
+  type MoveBridge = { sendToServer?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
+  const moveBridge = (window as { p9?: MoveBridge }).p9
+  React.useEffect(() => {
+    if (!isLive || !moveBridge?.sendToServer) return
+    void moveBridge.server?.().then((r) => setLastRemote(r?.last ?? ""), () => {})
+    if (!moveHeard) { moveHeard = true; moveBridge.onMove?.((m) => { if (moveBus.take) moveBus.take(m); else { moveBus.q.push(m); void loadMove() } }) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive])
+  const leftMoving = isLive && !!moveBridge?.sendToServer && chats.some((c) => moves.moveOf?.(c.id)?.state === "moving")
+  React.useEffect(() => {
+    let after = null; try { after = localStorage.getItem("p9-after-move") } catch { /* storage off */ }
+    if (leftMoving || after && isLive) void loadMove()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leftMoving, isLive])
+  const sendAway = (id: string) => {
+    moves.setLeaving?.(id, true) // the button is off while move.tsx loads
+    void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
+  }
+  const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
   const disconnect = () => {
     setLeaving(true)
     const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
@@ -1512,6 +1544,16 @@ export default function NextApp() {
                   Phone
                 </Button>
               )}
+              {moveView?.session && moveView.state !== "moved" && moveView.moves && (
+                <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
+                  disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
+                  title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
+                    : moveView.state === "moving" ? "The move did not finish: press to finish it" : moveView.busy ? "Finish or stop the turn first"
+                    : "Move this chat to " + (lastRemote || "your remote (Settings > Remote Connect)") + " and carry on there: it stops here, and the remote picks it up where it left off"}
+                  className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                  Send to remote
+                </Button>
+              )}
             </div>
 
             {!isDesktop && (
@@ -2151,6 +2193,7 @@ export default function NextApp() {
             title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus} />}
       </footer>
     </div>
     </TooltipProvider>
