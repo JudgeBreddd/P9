@@ -24,7 +24,7 @@ export function checklistHtml(id, r, esc, armed = '') {
     const key = id + '\n' + f.path, marks = r.marks ? Object.entries(r.marks) : [];
     // Review 3 L2: a _private file with File protection on shows, but takes no mark, review or Apply (they would be refused).
     const off = f.readOnly ? ' disabled' : '';
-    return `<div class="ck-file" data-ck-file="${i}"><p class="ck-name"><b>${esc(f.name)}</b>`
+    return `<div class="ck-file" data-key="${esc(f.path)}" data-ck-file="${i}"><p class="ck-name"><b>${esc(f.name)}</b>`
       + (f.readOnly ? '<span class="ck-state" data-ck-readonly>read-only: File protection is on</span>' : '')
       + (f.review !== null || r.review ? `<span class="ck-state" data-ck-review>${f.review === null ? 'review line unclear' : 'review: ' + esc(f.review)}</span>` : '') + '</p>'
       + (r.review ? `<div class="ck-marks" role="group" aria-label="Review ${esc(f.name)}">${r.review.map((w) => `<button type="button" data-ck-word="${esc(w)}" aria-pressed="${f.review === w}"${off}>${esc(w)}</button>`).join('')}</div>` : '')

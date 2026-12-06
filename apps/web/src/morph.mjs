@@ -4,7 +4,7 @@
 // Mission panels, restarting every halo. paint writes only when the HTML changed; callers still re-wire their handlers.
 export const written = new WeakMap();
 // Brings el's children in line with html without rebuilding them (the flashing was still there after the blink fix: every
-// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched by data-key, else by position; kept
+// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched by data-key, else (below) by their attributes, then position; kept
 // ones keep their animations, decoded images and scroll. Form values follow the new markup, as a rebuild did. Pets
 // (canvas.pet, added by tickPets) are left in place.
 export function morph(el, html) { const t = document.createElement('template'); t.innerHTML = html; sync(el, addHalos(t.content)); return el; }
@@ -15,16 +15,21 @@ export function addHalos(root) {
   return root;
 }
 // WALL-SV-MORPH-KEY: a child with data-key is matched to the old child with the same key, so a row drawn above or removed
-// above a focused row leaves the focus (and its state) on the same row; children without one match by position among
-// themselves. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
+// above a focused row leaves the focus (and its state) on the same row; children without one are matched as below. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
+// A child with no data-key is matched first to an old one with the same tag, id and data-* attributes (a row's data-chat,
+// data-macro... names its item, so a row drawn above it does not hand its node, focus or press to the next item), then by
+// position among the old children of its tag that are left.
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
+const sig = n => n.nodeName + (n.nodeType === 1 ? [...n.attributes].filter(x => x.name === 'id' || x.name.startsWith('data-')).map(x => x.name + '=' + x.value).join() : '');
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), free = [];
-  for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push(o); }
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), news = [...b.childNodes], free = [];
+  for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push([o, sig(o)]); }
+  const take = f => { const i = free.findIndex(f); return i < 0 ? null : free.splice(i, 1)[0][0]; };
+  const same = news.map(n => keyOf(n) ? null : (s => take(o => o[1] === s))(sig(n)));
   // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
   // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
-  const pairs = [...b.childNodes].map(n => {
-    const k = keyOf(n), m = k ? byKey.get(k) : free.shift();
+  const pairs = news.map((n, i) => {
+    const k = keyOf(n), m = k ? byKey.get(k) : same[i] || take(o => o[0].nodeName === n.nodeName);
     if (k) byKey.delete(k);
     return [n, m?.nodeName === n.nodeName ? m : null];
   });

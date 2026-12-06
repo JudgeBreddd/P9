@@ -1099,7 +1099,7 @@ function drawMacros(o: MacroSheet) {
   if (!o.list) return;
   const off = o.refused || o.stale ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id), busy = (id: unknown) => o.stale || String(id) in o.pending;
   morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
+    return `<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
       + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' && !busy(m.id) ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${busy(m.id) ? ' disabled' : off}>Run</button>`) + '</div>'; }).join('')
     : '<p class="empty">No command macros in this project.</p>')
     // A macro deleted on the desktop while it runs keeps a row here, so its run can still be stopped.
