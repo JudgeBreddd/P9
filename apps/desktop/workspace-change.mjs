@@ -43,7 +43,7 @@ export async function changeWorkspace(io, { waitMs = 60_000, stepMs = 1000 } = {
     io.hold(true);
     try {
       const ran = await io.repairWindowsTask(io.resources, folder, task);
-      if (ran && await on(folder)) { io.devToWorkspace(); return { workspace: folder }; }
+      if (ran && await on(folder)) { io.devToWorkspace(); return { workspace: folder, changed: true }; }
       await io.repairWindowsTask(io.resources, old, task);
       await on(old);
       return { error: 'workspace-not-started', detail: ran ? 'daemon-not-answering' : 'install-windows.ps1 failed (service-install.log)',
@@ -68,7 +68,7 @@ export async function changeWorkspace(io, { waitMs = 60_000, stepMs = 1000 } = {
   const run = (script, ...more) => new Promise(resolve => io.execFile(node, [path.join(scripts, script), ...more], { env, timeout: 60_000 },
     (error, _stdout, stderr) => { if (error) detail = String(stderr).trim().split('\n').filter(l => /^\w*Error/.test(l)).pop()?.slice(0, 300) ?? 'exit ' + error.code; resolve(!error); }));
   if (!await run('uninstall-service.mjs', '--keep-menu')) await run('uninstall-service.mjs', '--force', '--keep-menu');
-  if (await run('install-service.mjs', folder)) { io.devToWorkspace(); return { workspace: folder }; }
+  if (await run('install-service.mjs', folder)) { io.devToWorkspace(); return { workspace: folder, changed: true }; }
   // install-service.mjs removed its own unit when the daemon did not answer; the old folder again.
   const why = detail;
   await run('install-service.mjs', old);

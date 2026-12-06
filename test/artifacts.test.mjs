@@ -593,7 +593,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   // the owner's way — Settings → Setup, Back to the folder step, the real button — and the dialog closes again before
   // the panel checks click. Main counts the asks, so the wait is on the handler having run, not on a settle guess.
   const change = async ws => {
-    await app.evaluate(({ ipcMain }, ws) => { globalThis.wsAsks = 0; ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => { globalThis.wsAsks = (globalThis.wsAsks || 0) + 1; return typeof ws === 'string' ? { workspace: ws } : ws; }); }, ws);
+    await app.evaluate(({ ipcMain }, ws) => { globalThis.wsAsks = 0; ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => { globalThis.wsAsks = (globalThis.wsAsks || 0) + 1; return typeof ws === 'string' ? { workspace: ws, changed: true } : ws; }); }, ws);
     if (!(await page.locator('#setDlg[open]').count())) await page.click('#setBtn');
     await page.click('[data-set-page="General"]'); // the Setup row is on General; Settings reopens on the page it was left on
     await page.click('#setWel');
@@ -604,21 +604,30 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
     await page.waitForTimeout(400); // the tree, Mission and the files' rows redraw with the change's answer
     await page.keyboard.press('Escape');
   };
-  await change(instance.workspace);
+  const openKept = async () => {
+    if (await page.locator('#files').isHidden()) await page.locator('#chats > .pane').first().locator('[data-tool=files]').click();
+    if (!(await page.locator('#tree [data-lfile="proj/kept.md"]').count())) await page.locator('#tree [data-ldir="proj"]').click({ timeout: 8000 });
+    await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 }); await page.locator('#mdlBody textarea').waitFor({ timeout: 8000 });
+  };
+  // An unsaved draft survives a cancelled change (the daemon answers the old folder, not changed).
+  await openKept(); await page.locator('#mdlBody textarea').fill('old folder draft'); await page.keyboard.press('Escape');
+  await change({ workspace: instance.workspace });
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');
+  await openKept();
+  assert.equal(await page.locator('#mdlBody textarea').inputValue(), 'old folder draft', 'a cancelled change kept the draft');
+  await page.keyboard.press('Escape');
   const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
   await mkdir(path.join(wsB, 'proj'), { recursive: true }); await writeFile(path.join(wsB, 'proj', 'kept.md'), 'another file\n');
-  // An unsaved draft of the old folder's proj/kept.md does not open for the new folder's file of that name.
-  if (await page.locator('#files').isHidden()) await page.locator('#chats > .pane').first().locator('[data-tool=files]').click();
-  if (!(await page.locator('#tree [data-lfile="proj/kept.md"]').count())) await page.locator('#tree [data-ldir="proj"]').click({ timeout: 8000 });
-  await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 });
-  await page.locator('#mdlBody textarea').fill('old folder draft');
-  await page.keyboard.press('Escape');
+  // Changed: the old folder's draft is kept, read-only, never as the new folder's file of that name; set aside, that file opens.
   await change(wsB);
   assert.equal(await dev('kept.md').count(), 0, "changed: the old folder's file has no button, though the new folder has one by that name");
-  await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 });
-  await page.waitForFunction(() => { const v = document.querySelector('#mdlBody textarea')?.value; return v !== undefined && v !== 'old folder draft'; }, null, { timeout: 8000 })
-    .catch(async () => assert.fail('the old folder\'s draft opened: ' + await page.locator('#mdlBody').innerText()));
+  await openKept();
+  assert.deepEqual([await page.locator('#mdlBody textarea').inputValue(), await page.locator('#mdlBody textarea').evaluate(x => x.readOnly)], ['old folder draft', true], 'the draft is kept, read-only');
+  await shot('folder-change-draft-kept');
+  await page.locator('#mdlFoot [data-before]').click();
+  await page.waitForFunction(() => document.querySelector('#mdlBody textarea')?.value === 'another file\n', null, { timeout: 8000 })
+    .catch(async () => assert.fail('the new folder\'s file did not open: ' + await page.locator('#mdlBody').innerText()));
+  assert.equal(await page.locator('#mdlBody textarea').evaluate(x => x.readOnly), false, "this folder's file is editable");
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#side li', { hasText: 'kept.md' }).count(), 1, 'the list stays');
   await change(instance.workspace);

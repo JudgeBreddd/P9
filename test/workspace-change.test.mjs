@@ -48,7 +48,7 @@ const fast = { waitMs: 50, stepMs: 5 };
 
 test('workspace change, Linux: Stop All, the unit\'s own scripts with its PATH, then Dev Focus goes to the new workspace', async t => {
   const w = await world(t, 'linux');
-  assert.deepEqual(await changeWorkspace(w.io, fast), { workspace: w.next });
+  assert.deepEqual(await changeWorkspace(w.io, fast), { workspace: w.next, changed: true });
   assert.deepEqual(w.log, ['pick from old', 'confirm next', 'POST /stop-all', 'uninstall-service.mjs --keep-menu PATH=/opt/p9/bin',
     'install-service.mjs next PATH=/opt/p9/bin', 'dev to workspace']);
 });
@@ -62,7 +62,7 @@ test('workspace change, Linux: a new folder that does not start puts the old one
 
 test('workspace change, Windows: Stop All, then the script with wake() held off, then Dev Focus goes to the new workspace', async t => {
   const w = await world(t, 'win32');
-  assert.deepEqual(await changeWorkspace(w.io, fast), { workspace: w.next });
+  assert.deepEqual(await changeWorkspace(w.io, fast), { workspace: w.next, changed: true });
   assert.deepEqual(w.log, ['pick from old', 'confirm next', 'POST /stop-all', 'hold true', 'repair next p9-foundation held=true', 'dev to workspace', 'hold false']);
 });
 
@@ -92,7 +92,7 @@ test('workspace change: refusals come before any dialog or any stop', async t =>
   assert.equal((await changeWorkspace({ ...winParent.io, pick: async () => sibling(winParent) }, fast)).error, 'workspace-refused',
     "on Windows the state folder's parent (%LOCALAPPDATA%\\P9) too");
   const linuxSibling = await world(t, 'linux');
-  assert.deepEqual(await changeWorkspace({ ...linuxSibling.io, pick: async () => sibling(linuxSibling) }, fast), { workspace: sibling(linuxSibling) }, 'on Linux that folder is allowed');
+  assert.deepEqual(await changeWorkspace({ ...linuxSibling.io, pick: async () => sibling(linuxSibling) }, fast), { workspace: sibling(linuxSibling), changed: true }, 'on Linux that folder is allowed');
   const no = await world(t, 'linux');
   assert.deepEqual(await changeWorkspace({ ...no.io, confirm: async () => false }, fast), { workspace: no.old }, 'Cancel on the confirm');
   assert.deepEqual(no.log, ['pick from old'], 'nothing stopped or run');
