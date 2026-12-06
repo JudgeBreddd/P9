@@ -7,11 +7,11 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-store.mjs';
+import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
-import { MAX_TEXT } from '../apps/web/src/helpers.mjs';
+import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
@@ -96,7 +96,7 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   assert.equal(b.calls.find(([act, body]) => act === 'events' && body.only?.[0] === A)[1].tail, 200, 'loads the newest 200 events');
 });
 
-test('live store: the card shows the open chat\'s macros, plan windows, context, folder and artifacts, and runs its macros', async (t) => {
+test('live store: the card shows the open chat\'s macros, plan windows, context, folder, git and artifacts, and runs its macros', async (t) => {
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
   let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
   // The window's focus (the store listens on globalThis, as in the page).
@@ -107,6 +107,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
     macros: body.id === 'p1' && { status: 200, body: { macros: [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t', key: 'Ctrl+T' }, { id: 'm2', rev: 2, name: 'Summarize', kind: 'prompt', text: 'Sum it up' }, { id: 'm3', rev: 4, name: 'Deploy', kind: 'command', command: 'make ship', trusted: false }] } },
     macroRuns: { status: 200, body: { runs: [{ id: 'r0', macro: 'm1', state: 'exited', started: T0 }] } },
     chatFolder: { status: 200, body: { folder: '/w/p9', branch: 'main', cursor: 8 } },
+    gitStatus: { status: 200, body: { branch: 'next/x', ahead: 2, behind: 0, files: [{ path: 'a', xy: ' M' }, { path: 'b', xy: '??' }] } },
     runMacro: runAnswer, stopMacro: { status: 200, body: { run: { id: 'r1', macro: 'm1', state: 'ending', started: Date.now() } } }, prompt: promptAnswer,
   })[action] || null });
   const left = m => Date.now() + m * 60000;
@@ -114,12 +115,12 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
   store.watchUsage(); // the card's usage section on screen
-  let s = await until(store, s => s.macros.length === 3 && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
+  let s = await until(store, s => s.macros.length === 3 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
   assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
     { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, no key shown (not wired), the last run\'s end and a changed command');
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
-  assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: false, branch: 'main', status: '', scripts: [] }, 'the folder and its branch; git status is not on the live card yet');
+  assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: true, branch: 'next/x', status: '2 changed · ↑2', scripts: [] });
   assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html']]);
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
   b.push(ev(10, A, 'update', { sessionUpdate: 'usage_update', used: 50, size: 200 }));
@@ -157,14 +158,14 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.ok(store.toggleMacro('m1'));
   s = await until(store, s => s.macros[0].running);
   assert.equal(s.chats.find(c => c.id === A).sendError, null, 'a retry that started clears the failed try\'s words');
-  const reads = a => b.calls.filter(([x]) => x === a).length, lists = reads('macros');
+  const reads = a => b.calls.filter(([x]) => x === a).length, git = reads('gitStatus'), lists = reads('macros'), folders = reads('chatFolder');
   win.dispatchEvent(new Event('focus'));
-  await waitFor(() => reads('macros') > lists, 'the window\'s focus reads the macros again');
-  assert.equal(reads('gitStatus'), 0, 'no git read');
+  await waitFor(() => reads('gitStatus') > git && reads('macros') > lists, 'the window\'s focus reads git and the macros again');
+  await waitFor(() => (store.getState(), reads('chatFolder') > folders), 'and the open chat\'s folder again (a checkout removed outside P9)');
   assert.equal(store.toggleMacro('m-tests'), false, 'a macro not in the project does nothing');
 });
 
-test('live store: a changed command runs only after its confirmation, a turn\'s end anywhere reads the macros again, usage is read only while the card shows it', async (t) => {
+test('live store: a changed command runs only after its confirmation, a turn\'s end anywhere reads git and macros again, usage is read only while the card shows it', async (t) => {
   const asked = [], had = globalThis.confirm; let answer = false;
   globalThis.confirm = msg => { asked.push(msg); return answer; };
   t.after(() => { globalThis.confirm = had; });
@@ -173,6 +174,7 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
     prompt: { status: 202, body: {} },
     macroRuns: { status: 200, body: { runs: [] } },
     chatFolder: { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } },
+    gitStatus: { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } },
     runMacro: { status: 201, body: { run: { id: 'r9', macro: 'm3', state: 'running', started: Date.now() } } },
   })[action] || null });
   let reads = 0;
@@ -203,23 +205,26 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   const unwatch = store.watchUsage();
   await waitFor(() => reads === 1, 'showing the usage reads it');
   unwatch();
-  const lists = () => b.calls.filter(([a]) => a === 'macros').length, l0 = lists();
+  const gitA = () => b.calls.filter(([a, x]) => a === 'gitStatus' && x.id === A).length, lists = () => b.calls.filter(([a]) => a === 'macros').length;
+  const [g0, l0] = [gitA(), lists()];
   assert.ok(store.selectChat(B));
   await until(store, s => s.activeChatId === B && s.workspace.branch === 'main');
   b.push(ev(30, A, 'turn-end', { stopReason: 'end_turn' }));
   await new Promise(r => setTimeout(r, 50));
   assert.ok(store.selectChat(A));
-  await waitFor(() => lists() > l0, 'a turn that ended while another chat was open: the macros are read again');
+  await waitFor(() => gitA() > g0 && lists() > l0, 'a turn that ended while another chat was open: git and the macros are read again');
   assert.equal(reads, 1, 'a turn\'s end reads no usage while no card shows it');
+  const g1 = gitA(); b.push(ev(31, A, 'macro', { run: { id: 'r9', macro: 'm1', state: 'done', started: Date.now() - 1000 } }));
+  await waitFor(() => gitA() > g1, 'a macro run that ended reads the open chat\'s git again');
 });
 
-test('live card: a failed re-read stays due until one lands, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
+test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
   const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
   let up = true; const calls = [];
   const call = async (action, { id }) => {
     calls.push([action, id]);
-    if (!up && action === 'macros') return { status: 503, body: { error: 'daemon-unavailable' } };
-    return { macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
+    if (!up && (action === 'gitStatus' || action === 'macros')) return { status: 503, body: { error: 'daemon-unavailable' } };
+    return { gitStatus: { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
       chatFolder: id === 'c' ? { status: 404, body: { error: 'no-folder' } } : { status: 200, body: { folder: '/w', cursor: 1 } } }[action];
   };
   let reads = 0, answer = null;
@@ -229,17 +234,18 @@ test('live card: a failed re-read stays due until one lands, a missing folder sa
   const n = (action, id) => calls.filter(c => c[0] === action && c[1] === id).length;
   for (const id of ['a', 'b', 'c']) card.view(chats[id]);
   await tick();
+  card.turnEnded(chats.a); card.view(chats.b); await tick();
+  assert.equal(n('gitStatus', 'b'), 2, 'a turn that ended in a: b (maybe the same checkout) reads git again when shown');
   up = false; card.refresh(); card.view(chats.a); await tick();
-  const l = n('macros', 'p');
+  const [g, l] = [n('gitStatus', 'a'), n('macros', 'p')];
   up = true; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
-  assert.ok(n('macros', 'p') > l, 'the daemon back after a failed re-read: the macros are read again');
-  assert.equal(calls.filter(c => c[0] === 'gitStatus').length, 0, 'no git read');
+  assert.ok(n('gitStatus', 'a') > g && n('macros', 'p') > l, 'the daemon back after a failed re-read: git and the macros are read again');
   card.view(chats.c); await tick(); const f0 = n('chatFolder', 'c');
   card.view(chats.c); timers.splice(0).forEach(f => f()); card.view(chats.c); await tick();
   assert.equal(n('chatFolder', 'c'), f0, 'a missing folder is an answer, not a failure to retry');
   assert.equal(card.view(chats.c).workspace.folder, 'Folder unavailable', 'and the card says so, not the saved path');
   card.refresh(); card.view(chats.c); await tick();
-  assert.equal(n('chatFolder', 'c'), f0, 'the window\'s focus does not read a folder again (the old screen\'s rule; its folder event does)');
+  assert.equal(n('chatFolder', 'c'), f0, 'the card\'s refresh alone does not read a folder again (the store\'s focus marks it due)');
   timers.length = 0;
   const unwatch = card.watch(); assert.equal(reads, 1);
   card.usage(); answer(); await tick();
@@ -271,7 +277,7 @@ test('live card: a folder is read once, again on a project change during its rea
   await tick();
   assert.equal(card.view(chats.a).workspace.folder, '/w');
   card.refresh(); card.view(chats.a); await tick();
-  assert.equal(n('chatFolder', 'a'), 1, 'the window\'s focus does not read the folder again');
+  assert.equal(n('chatFolder', 'a'), 1, 'the card\'s refresh alone does not read the folder again');
   // Two project changes (applyEvent clears folderAsked), the second while the first one's read is out.
   held = []; chats.a.folderAsked = false; card.view(chats.a); chats.a.folderAsked = false; card.view(chats.a);
   assert.equal(n('chatFolder', 'a'), 3, 'a project change during a folder read reads it again');
@@ -295,6 +301,43 @@ test('live card: a folder is read once, again on a project change during its rea
   assert.deepEqual(rows.map(m => [m.id, m.title, m.running]), [['m1', 'Tests', false], ['gone', 'Old deploy', true]], 'a run whose macro was removed keeps its row');
   assert.equal(card.run(chats.a, 'gone')?.id, 'r7', 'and its Stop finds the run');
   assert.equal(rows[1].elapsed, '<1 min', 'a run 45 s old reads under a minute, as on the old card (not rounded up)');
+});
+
+test('live card: git says reading, failed, not a repository and folder gone apart; a failed read drops the old status; a read out when a turn ends is read again; git saying the folder is gone reads the folder again; no chat open is not loading', async () => {
+  const calls = [], held = new Map(), tick = () => new Promise(r => setTimeout(r, 0));
+  const GIT = { e: { status: 409, body: { error: 'not-a-repo' } }, f: { status: 409, body: { error: 'status-failed' } }, g: { status: 409, body: { error: 'folder-unavailable' } } };
+  let a = { status: 200, body: { branch: 'main', ahead: 0, behind: 1, files: [{ path: 'x', xy: ' M' }] } };
+  const call = (action, { id }) => {
+    calls.push([action, id]);
+    if (action === 'gitStatus' && id === 'd' && !held.has(id)) return new Promise(r => held.set(id, () => r({ status: 200, body: { branch: 'main', files: [] } })));
+    return Promise.resolve({ gitStatus: id === 'a' ? a : GIT[id] ?? { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [] } },
+      macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action]);
+  };
+  const chats = Object.fromEntries(['a', 'd', 'e', 'f', 'g'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
+  const timers = [], card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: fn => timers.push(fn) });
+  const n = (act, id) => calls.filter(c => c[0] === act && c[1] === id).length, status = id => card.view(chats[id]).workspace.status;
+  for (const id of ['a', 'e', 'f', 'g']) card.view(chats[id]);
+  assert.equal(status('d'), 'Reading git…', 'a git read not back yet says so');
+  await tick();
+  assert.equal(status('a'), '1 changed · ↓1');
+  assert.equal(status('e'), 'No git repository', 'only not-a-repo says no repository');
+  assert.equal(status('f'), 'Git status unavailable', 'a failed git command is not "no repository"');
+  assert.equal(status('g'), 'Folder unavailable');
+  assert.equal(n('chatFolder', 'g'), 2, 'git saying the folder is gone reads the folder again');
+  card.turnEnded(chats.e); held.get('d')(); await tick(); card.view(chats.d); await tick();
+  assert.equal(n('gitStatus', 'd'), 2, 'a turn that ended while d\'s first read was out: d reads again');
+  a = { status: 503, body: { error: 'daemon-unavailable' } }; card.view(chats.a); await tick();
+  assert.deepEqual([card.view(chats.a).workspace.hasGit, status('a')], [false, 'Could not read git status'], 'a read with no answer drops the old status and says so');
+  a = { status: 409, body: { error: 'outcome-unknown' } }; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
+  assert.equal(status('a'), 'Could not read git status', 'outcome-unknown is no answer too');
+  a = { status: 200, body: { branch: null, files: [] } }; timers.splice(0).forEach(f => f()); card.view(chats.a); await tick();
+  assert.deepEqual([card.view(chats.a).workspace.branch, status('a')], ['Detached HEAD', 'Clean working tree'], 'read again after the wait');
+  card.stop();
+  const store = createLiveStore(createSeededFakeStore(), bridge({ list: [] }).bridge);
+  assert.equal(store.getState().workspace.status, 'Loading…', 'before the list is read');
+  store.start(); const s = await until(store, s => s.workspace.status !== 'Loading…');
+  assert.equal(s.workspace.status, 'No chat open', 'a daemon with no chats is not loading');
+  store.stop();
 });
 
 test('live store: live events apply to the open chat, new chats come in, a deleted one goes, an unopened one keeps its title', async (t) => {
@@ -2427,6 +2470,109 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.deepEqual(errors, []);
 });
 
+test('quote context: the sentence around a pick, the nearest match, and the line it sends', () => {
+  const f = 'First one here. The second has the pick inside it, see. Third comes after.\nA new line.';
+  const at = (w) => f.indexOf(w);
+  assert.deepEqual(quoteContext(f, at('the pick'), 8), { before: 'The second has ', after: ' inside it, see.' });
+  // A pick that starts or ends a sentence takes the whole one next to it on that side.
+  assert.deepEqual(quoteContext(f, at('Third'), 5), { before: 'The second has the pick inside it, see. ', after: ' comes after.' });
+  assert.deepEqual(quoteContext(f, at('see.'), 4), { before: 'The second has the pick inside it, ', after: ' Third comes after.' });
+  assert.deepEqual(quoteContext(f, 0, f.length), {}, 'the whole reply has no context');
+  assert.equal(quoteContext('x'.repeat(900) + 'pick', 900, 4).before.length, 300, 'a side is at most 300 characters');
+  assert.equal(nearestAt('ab ab ab', 'ab', 4), 3);
+  assert.equal(nearestAt('ab ab ab', 'ab', 7), 6);
+  assert.equal(nearestAt('changed', 'gone', 0), -1);
+  assert.equal(quoted([{ text: 'the pick', before: 'The second has ', after: ' inside it.', comment: 'why?' }], 'go'), '> the pick\n\nContext: "The second has [quoted part] inside it."\n\nwhy?\n\ngo');
+  assert.equal(quoted([{ text: 'all of it', comment: '' }], 'go'), '> all of it\n\ngo', 'a quote with no context sends as before');
+});
+
+// A reply is drawn as Markdown (helpers.mjs mdReply, as the old screen draws it): bold, a list, a table, a coloured code
+// block with Copy, a link that opens through main with its host shown, and raw HTML as text. A pick across the bold word
+// reads as drawn ("Here is bold text."), not as the separate pieces the page holds.
+test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes the words as they read', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const reply = 'Here is **bold** text.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\nSee [the docs](https://example.com/docs) <img src=x onerror="window.__pwned=1">';
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, reply), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, history }) => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { (window.__copied ||= []).push(s); } } });
+    window.p9 = {
+      openLink: async (url) => { (window.__opened ||= []).push(url); },
+      chat: async (action, body) => {
+        (window.__calls ||= []).push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'prompt') return { status: 202, body: {} };
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const md = page.locator('[data-reply] [data-md]');
+  await md.locator('strong').waitFor({ timeout: 15000 });
+  assert.equal(await md.locator('strong').innerText(), 'bold');
+  assert.deepEqual(await md.locator('li').allInnerTexts(), ['one', 'two']);
+  assert.deepEqual(await md.locator('td').allInnerTexts(), ['1', '2']);
+  await md.locator('pre code [class^="cc-"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await md.locator('a.link').getAttribute('href'), 'https://example.com/docs');
+  assert.equal(await md.locator('.link-host').innerText(), '(example.com)');
+  assert.equal(await page.locator('[data-reply] img').count(), 0, 'raw HTML is not drawn');
+  assert.match(await md.innerText(), /<img src=x onerror=/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT markdown ' + (await page.locator('[data-reply]').screenshot()).toString('base64'));
+  // Copy copies the block and says so; the link asks first, showing the whole address, then opens through main.
+  await md.locator('[data-copycode]').click();
+  await page.waitForFunction(() => window.__copied?.length === 1);
+  assert.equal((await page.evaluate(() => window.__copied[0])).trimEnd(), 'const x = 1');
+  await md.getByText('Copied', { exact: true }).waitFor();
+  const ask = page.locator('[data-slot="link-ask"]');
+  await md.locator('a.link').click();
+  await ask.getByText('https://example.com/docs', { exact: true }).waitFor();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__opened?.length ?? 0), 0, 'Cancel opens nothing');
+  await md.locator('a.link').click();
+  await ask.getByRole('button', { name: "Open, don't ask again" }).click();
+  await page.waitForFunction(() => window.__opened?.length === 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-link-ok')), '1');
+  await md.locator('a.link').click();
+  await page.waitForFunction(() => window.__opened?.length === 2);
+  assert.equal(await ask.count(), 0, 'no question once told not to ask');
+  assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs', 'https://example.com/docs']);
+  // A pick from "Here" to "text." spans three text nodes; the chip and the sent quote read it as one sentence.
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-reply]'), w = document.createTreeWalker(el.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
+    const r = document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes.at(-1), nodes.at(-1).data.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  await boxIn.fill('why bold?');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').first().waitFor();
+  assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“Here is bold text.” · why bold?');
+  await page.getByTitle('Show the quoted reply').click();
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Here is bold text.', 'the flash covers the words as drawn');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('go');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  assert.match(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text), /^> Here is bold text\.\n\n/);
+  assert.equal(await page.evaluate(() => window.__pwned), undefined);
+  assert.deepEqual(errors, []);
+});
+
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -2471,7 +2617,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
   // Part of a reply selected: a Comment button over it, which opens the same box; Esc closes it adding nothing.
   const pick = () => page.evaluate(() => {
-    const el = document.querySelector('[data-reply]'), node = el.firstChild, r = document.createRange();
+    const el = document.querySelector('[data-reply]'), node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange();
     r.setStart(node, 0); r.setEnd(node, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
@@ -2543,6 +2689,19 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 3);
   assert.equal((await prompts())[2], '> Reading it now.\n\nwhy now?\n\ngo on');
   assert.deepEqual(await chips(), [], 'the chips went with the message');
+  // A part picked out of a reply carries the sentence around it as context; its chip flashes that part in the reply.
+  await pick();
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('this one');
+  await boxIn.press('Enter');
+  await gone();
+  await page.getByTitle('Show the quoted reply').first().click();
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Reading', 'the picked part flashes');
+  await page.waitForFunction(() => !CSS.highlights.has('p9-quote-flash'), null, { timeout: 3000 });
+  await box.fill('and');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 4);
+  assert.equal((await prompts())[3], '> Reading\n\nContext: "[quoted part] it now."\n\nthis one\n\nand');
   // Two quoted sends refused late, while a newer chip of the same reply is being edited: the words come back in order,
   // the chips in send order ahead of the newer one, and the open pencil still saves the chip it was opened on.
   const quote = async (n, c) => { await page.getByRole('button', { name: 'Quote this reply' }).nth(n).click(); await boxIn.fill(c); await boxIn.press('Enter'); await gone(); };
@@ -2591,7 +2750,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
-  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -2635,6 +2794,30 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
   assert.equal(await page.getByText('Demo page', { exact: true }).count(), 2, 'no chip of it in the box, only its chip in the reply and its row');
+  // A pick across the artifact chips quotes the reply's words only, not a chip's label, and its quote chip flashes it.
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' }).catch(() => {});
+  await page.evaluate(() => {
+    const el = [...document.querySelectorAll('[data-reply]')].find(e => e.textContent.includes('That is all.')), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), ns = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) ns.push(n);
+    const r = document.createRange(), last = ns.findLast(n => n.data.includes('That is all.'));
+    r.setStart(ns.find(n => n.data.includes('Here:')), 0); r.setEnd(last, last.data.indexOf('That') + 4);
+    getSelection().removeAllRanges(); getSelection().addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  await page.locator('[data-slot="quote-box"] textarea').fill('both');
+  await page.locator('[data-slot="quote-box"] textarea').press('Enter');
+  const qchip = page.locator('[data-slot="quote-chip"]');
+  await qchip.waitFor();
+  const said = await qchip.innerText();
+  assert.ok(said.includes('Here:') && !/Demo page|Counter|HTML/.test(said), 'the quote has no chip label: ' + said);
+  await page.getByTitle('Show the quoted reply').click();
+  const lit = await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join());
+  assert.ok(lit.startsWith('Here:') && lit.endsWith('That'), 'the pick flashes: ' + JSON.stringify(lit));
+  await page.locator('[data-slot="chat-dock"] textarea').first().fill('quoted');
+  await page.locator('[data-slot="chat-dock"] textarea').first().press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  assert.match(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt')[1][1].text), /^> Here:\n> \n> That\n/, 'the parts a blank line apart, as the reply reads');
   assert.deepEqual(errors, []);
 });
 
@@ -2878,6 +3061,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+  // Row 181: the status bar asks main for the daemon's state, and main answers /next as it does the old screen.
+  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 15000 });
   // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('second from next');
@@ -2914,6 +3099,95 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
+});
+
+// Transcript replay: a stored chat's shape (test/fixtures/replay/codex-short.json, scrubbed by scripts/export-chat.mjs
+// from a real Codex chat: 4 turns cut to 80 updates each, with tools, thoughts, terminal output and a picture) played by
+// test/ledger-replay-agent.mjs through a real daemon and /next in the desktop app, each later turn typed in the box,
+// waits over 300 ms cut. The page logs no error (a font the build inlined as data: was blocked by the app's font-src
+// 'self' until fonts shipped as files), answers within 1 s while a turn streams, and shows no live-status line.
+// The replay fixture is scrubbed (scripts/export-chat.mjs): outside the fields that name a shape, no string holds a
+// letter other than x or a digit other than 0, and no MCP tool name (it names the user's own servers) is left.
+test('/next live: the replay fixture holds no words, only their shape', async () => {
+  const keep = new Set(['sessionUpdate', 'kind', 'status', 'type', 'mimeType', 'toolName', 'stopReason', 'toolCallId', 'messageId', 'role', 'priority', 'provider']);
+  const left = [];
+  const words = (v) => /[\p{L}\p{N}]/u.test(v.replace(/[x0]/g, ''));
+  // A key is a plain field name or scrubbed like a value; data is the one-pixel picture, only inside an image.
+  const walk = (v, key, image) => {
+    if (typeof v === 'string') { if (v.startsWith('mcp__') || (!keep.has(key) && !(key === 'data' && image) && words(v))) left.push(`${key}: ${v.slice(0, 40)}`); }
+    else if (Array.isArray(v)) v.forEach(item => walk(item, key));
+    else if (v && typeof v === 'object') for (const [k, item] of Object.entries(v)) { if (!/^\w+$/.test(k) && words(k)) left.push(`key ${k.slice(0, 40)}`); walk(item, k, v.type === 'image') }
+  };
+  walk(JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8')));
+  assert.deepEqual(left, []);
+});
+
+test('/next live: a stored chat replayed through the desktop app draws every turn with no page error', { timeout: 180000 }, async t => {
+  const { _electron } = await import('@playwright/test');
+  const { daemon, http: ask, authenticated } = await import('./helpers.mjs');
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const chat = JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8'));
+  const instance = await daemon(t, undefined, false, async paths => {
+    const launcher = path.join(paths.directory, 'replay-agent.mjs');
+    await writeFile(launcher, `process.env.P9_REPLAY_FIXTURE = 'codex-short';\nawait import(${JSON.stringify(new URL('./ledger-replay-agent.mjs', import.meta.url).href)});\n`);
+    return { args: ['--acp-override', launcher] };
+  });
+  const call = (route, method = 'GET', body) => ask({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body) }).then(r => ({ ...r, body: JSON.parse(r.text) }));
+  let after = 0;
+  const seen = [];
+  const ended = async id => {
+    for (let end = Date.now() + 60000; ; ) {
+      assert.ok(Date.now() < end, `the turn ends; events: ${seen.slice(-10).join(' | ')}`);
+      const r = await call(`/chat/events?after=${after}&wait=2000`);
+      after = r.body.cursor;
+      for (const e of r.body.events) if (e.type !== 'update') seen.push(e.type);
+      if (r.body.events.some(e => e.conversation === id && e.type === 'turn-end')) return;
+    }
+  };
+  const created = await call('/chat', 'POST', { provider: 'codex' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await call(`/chat/${id}/prompt`, 'POST', { text: chat.turns[0].user })).status, 202);
+  await ended(id);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-replay-'));
+  let app;
+  const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
+  t.after(async () => {
+    const proc = app?.process();
+    if (app) await within(app.close().catch(() => {}), 15000);
+    if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
+  const page = await app.firstWindow();
+  const errors = [];
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 300)); });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.waitFor({ timeout: 30000 });
+  let slowest = 0;
+  for (const turn of chat.turns.slice(1)) {
+    await box.fill(turn.user);
+    await box.press('Enter');
+    let done = false;
+    const end = ended(id).finally(() => { done = true; });
+    while (!done) {
+      const t0 = Date.now(); await page.evaluate(() => document.body.childElementCount); slowest = Math.max(slowest, Date.now() - t0);
+      await new Promise(r => setTimeout(r, 250));
+    }
+    await end;
+  }
+  // The box's Stop turns back into Send once the turn has ended (the page hears the end on its own stream).
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached', timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT replay ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+  assert.ok(slowest < 1000, `the page answered within 1 s while a turn streamed (slowest ${slowest} ms)`);
+  assert.equal(await page.getByText(chat.turns.at(-1).user, { exact: true }).count() > 0, true, 'the last typed turn is drawn');
+  assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
 });
 
 // The daemon's answers for the contract: its agents, a create (201, then its 'created' event), and a prompt (taken, then its
@@ -3072,4 +3346,305 @@ test('New chat beside an agent change: its row shows while the change is out, an
   assert.ok(st.chats.some(c => c.id === N), 'its row is in the list');
   swap();
   await until(store, s => s.chats.some(c => c.id === R));
+});
+
+test('/next live: comments on an artifact: picked text, several comments, sent as one message to its chat; kept on reopen, cleared by Cancel or another artifact', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>the big title</p>\n```\n\n```html artifact Other\n<p>y</p>\n```\n' }, messageId: 'm3' });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'prompt') return { status: 202, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY: [...HISTORY, art] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const view = page.locator('[data-slot="artifact-view"]'), notes = view.locator('[data-slot="artifact-notes"]');
+  const comment = view.getByRole('textbox', { name: 'Comment' }), items = notes.locator('li');
+  const send = n => view.getByRole('button', { name: n > 1 ? `Send ${n} comments` : 'Send comments' });
+  const open = async name => {
+    await page.getByRole('button', { name: `Open the artifact ${name}` }).click();
+    await view.waitFor();
+    await page.frameLocator('[data-slot="artifact-view"] iframe').locator('p').waitFor({ timeout: 15000 });
+  };
+  const close = async () => { await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); };
+  await open('Demo page');
+  assert.equal(await send(1).isDisabled(), true, 'nothing to send yet');
+  // A pick in the frame (its page tells the window what is selected) shows above the comment box.
+  const frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes('/frame/'));
+  await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').getByText('the big title', { exact: true }).waitFor({ timeout: 5000 });
+  await comment.fill('make it bigger');
+  await comment.press('Enter');
+  await items.first().waitFor();
+  assert.equal(await view.locator('[data-slot="artifact-pick"]').count(), 0, 'the pick goes with its comment');
+  assert.equal(await comment.inputValue(), '', 'the box clears');
+  await comment.fill('and blue');
+  await view.getByRole('button', { name: 'Add comment' }).click();
+  await comment.fill('drop this one');
+  await comment.press('Enter');
+  assert.equal(await items.count(), 3);
+  await items.nth(2).getByRole('button', { name: 'Remove this comment' }).click();
+  assert.deepEqual(await items.locator('p').allTextContents(), ['make it bigger', 'and blue']);
+  await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT artifact-comments ' + (await view.screenshot({ type: 'png' })).toString('base64'));
+  // Closed and opened again (from its panel row): the comments are still there.
+  await close();
+  await page.getByRole('button', { name: 'Artifacts (2)' }).click();
+  await page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true }).click();
+  await view.waitFor();
+  assert.equal(await items.count(), 2, 'kept while the dialog was closed');
+  await send(2).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  const prompts = await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1]));
+  assert.deepEqual(prompts.map(b => [b.id, b.text]), [[A, 'Comments on "Demo page":\n\n> the big title\n\nmake it bigger\n\nand blue']], 'one message to the artifact\'s chat, each comment under its quote');
+  await items.first().waitFor({ state: 'detached' });
+  assert.equal(await send(1).isDisabled(), true, 'sent: the list clears');
+  assert.equal(await view.getByRole('status').filter({ hasText: 'Sent to the chat.' }).count(), 1, 'and it says the comments went');
+  // Cancel clears; another artifact starts with none.
+  await comment.fill('one more');
+  await comment.press('Enter');
+  // Over what one message holds: not sent, the comments stay, and it says why.
+  for (let i = 0; i < 26; i++) { await comment.fill('w'.repeat(4000)); await comment.press('Enter'); }
+  await send(27).click();
+  await view.getByRole('alert').getByText(/^Not sent: over the 100,000 characters/).waitFor();
+  assert.equal(await items.count(), 27, 'nothing dropped');
+  await view.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await items.count(), 0, 'Cancel clears them');
+  await comment.fill('not this one');
+  await comment.press('Enter');
+  await close();
+  await open('Other');
+  assert.equal(await items.count(), 0, 'another artifact has its own (empty) list');
+  await close();
+  assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '', 'the chat\'s own box is untouched');
+  assert.equal((await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length)), 1, 'nothing else was sent');
+  assert.deepEqual(errors, []);
+});
+
+test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or deletes it, on the old screen\'s list', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    // One saved by the old screen, in its shape: words, a quote's text and comment, no reply link.
+    localStorage.setItem('p9-drafts', JSON.stringify([{ id: 'old1', text: 'from the old screen', at: Date.now() - 120000, quotes: [{ text: 'Some quoted', comment: 'note', file: 'a.ts' }] }]));
+    const into = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.textContent); return into.call(this, o); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), btn = page.locator('[data-slot="drafts-button"]');
+  const chips = () => page.locator('[data-slot="quote-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-drafts')).map(d => [d.text, (d.quotes || []).map(q => q.text + '|' + q.comment)]));
+  const rows = () => page.locator('.drafts-menu .draft-take').allInnerTexts();
+  assert.equal((await btn.innerText()).trim(), 'Drafts 1', 'the old screen\'s draft counts');
+  // Words and a quote chip saved aside with Ctrl+S: the box empties, the list grows, newest first.
+  await page.getByRole('button', { name: 'Quote this reply' }).first().click();
+  await page.locator('[data-slot="quote-box"] textarea').fill('why?');
+  await page.locator('[data-slot="quote-box"] textarea').press('Enter');
+  await page.waitForFunction(() => !document.querySelector('[data-slot="quote-box"]'));
+  await box.fill('first draft');
+  await box.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('[data-slot="drafts-button"]')?.textContent.trim() === 'Drafts 2');
+  assert.equal(await box.inputValue(), '');
+  assert.deepEqual(await chips(), []);
+  assert.deepEqual(await stored(), [['first draft', ['Reading it now.|why?']], ['from the old screen', ['Some quoted|note']]]);
+  // Ctrl+S in the empty box opens the menu; the one picked comes back with its chip, which still finds its reply.
+  await box.press('Control+s');
+  await page.locator('.drafts-menu').waitFor();
+  const r = await rows();
+  assert.equal(r.length, 2);
+  assert.match(r[0], /^1 quote · first draft/);
+  const [m, b] = await Promise.all([page.locator('.drafts-menu').boundingBox(), btn.boundingBox()]);
+  assert.ok(Math.abs(m.x - b.x) < 2 && m.y + m.height <= b.y, 'the menu opens above Drafts, starting at it');
+  await page.locator('.drafts-menu .draft-take').first().click();
+  assert.equal(await page.locator('.drafts-menu').count(), 0, 'the menu closes');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'first draft');
+  assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
+  assert.equal((await btn.innerText()).trim(), 'Drafts 1');
+  await page.getByTitle('Show the quoted reply').first().click();
+  assert.deepEqual(await page.evaluate(() => window.__jumps || []), ['Reading it now.'], 'the chip keeps its reply');
+  // The old screen's draft taken from the Drafts button: the box's own words and quote go on the list in the same write.
+  await btn.click();
+  await page.locator('.drafts-menu .draft-take').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'from the old screen');
+  assert.deepEqual(await chips(), ['“Some quoted” · note']);
+  assert.deepEqual(await stored(), [['first draft', ['Reading it now.|why?']]]);
+  await page.getByTitle('Show the quoted reply').first().click();
+  await page.getByText('The quoted reply is not on screen.', { exact: false }).waitFor();
+  // x deletes: the list is empty, the menu and the button go.
+  await btn.click();
+  await page.locator('.drafts-menu .draft-del').click();
+  await page.waitForFunction(() => !document.querySelector('.drafts-menu') && !document.querySelector('[data-slot="drafts-button"]'));
+  assert.deepEqual(await stored(), []);
+  // Saved again from here, the old screen's file chip keeps its file; then taken back for the next step.
+  await box.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === '');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-drafts'))[0].quotes[0].file), 'a.ts');
+  await box.press('Control+s');
+  await page.locator('.drafts-menu .draft-take').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'from the old screen');
+  assert.deepEqual(await stored(), []);
+  // A full store changes nothing and says so.
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('full'); }; });
+  await box.press('Control+s');
+  await page.getByText('The window storage is full, so the draft stays in the box.', { exact: true }).waitFor();
+  assert.equal(await box.inputValue(), 'from the old screen');
+  assert.deepEqual(await chips(), ['“Some quoted” · note']);
+  assert.deepEqual(errors, []);
+});
+
+// Continue on phone: the old screen's dialog (phone-link.mjs) from the chat's title row: the QR and the link on the daemon's
+// remote address, or how to turn remote logins on when it has none.
+test('/next Continue on phone: the QR and link for this chat, or how to turn remote logins on', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, history }) => {
+    window.__origin = 'https://box.tail1.ts.net';
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'missionFiles') return { status: 200, body: { remoteOrigin: window.__origin } };
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+  const dlg = page.locator('[data-slot="phone-link"]');
+  // The dialog's code fails to load once: it says so, and Try again loads it afresh.
+  let asked = 0;
+  await page.route(/phone-link[^/]*\.js/, r => (asked++ ? r.continue() : r.abort()));
+  await page.locator('[data-slot="phone-button"]').click();
+  await dlg.getByText('Cannot show the phone link right now.', { exact: false }).waitFor();
+  await dlg.getByRole('button', { name: 'Try again' }).click();
+  await dlg.locator('[data-phone-link]').waitFor();
+  assert.equal(asked, 2, 'the code was asked for again');
+  await dlg.getByText('Continue on phone', { exact: true }).waitFor();
+  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `https://box.tail1.ts.net/phone#chat=${A}`);
+  assert.equal(await dlg.locator('.qr svg').count(), 1, 'the QR is drawn here');
+  assert.ok((await dlg.locator('.qr').boundingBox()).width > 100, 'the QR has its size');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  // No remote address: how to turn remote logins on, and no link.
+  await page.evaluate(() => { window.__origin = ''; });
+  await page.locator('[data-slot="phone-button"]').click();
+  await dlg.getByText('Remote logins are off on this computer.', { exact: false }).waitFor();
+  assert.equal(await dlg.locator('[data-phone-link]').count(), 0);
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, ['console: Failed to load resource: net::ERR_FAILED'], 'only the load the test failed');
+});
+
+test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async (status) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ LIST, HISTORY, status }) => {
+      // getStatus answers whatever window.__status holds when asked; every ask is counted.
+      window.__status = status; window.__asks = 0; window.__off = 0;
+      window.p9 = {
+        getStatus: async () => { window.__asks++; return window.__status; },
+        serverOff: async () => { window.__off++; },
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        },
+      };
+    }, { LIST, HISTORY, status });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    return page;
+  };
+  const line = page => page.locator('[data-slot="daemon-status"]');
+  const bar = page => page.locator('[data-slot="status-bar"]');
+
+  // This computer, the daemon not installed: the old bar's words and hover text; asked again every 5 s until it answers.
+  let page = await open({ status: 'unavailable', reason: 'task-missing' });
+  await line(page).getByText('Daemon not installed: reinstall P9', { exact: true }).waitFor();
+  assert.match(await line(page).getAttribute('title'), /^No P9 Foundation task, and P9 could not add it/);
+  assert.match(await bar(page).innerText(), /Chat live\s+0 running/);
+  assert.equal(await page.getByRole('button', { name: 'Disconnect' }).count(), 0);
+  await page.evaluate(() => { window.__status = { status: 'ok' }; });
+  await line(page).getByText('Daemon connected', { exact: true }).waitFor({ timeout: 8000 });
+  const asked = await page.evaluate(() => window.__asks);
+  // A sent message runs: the count follows the live list.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('go'); await box.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-slot="run-count"]')?.textContent === '1 running');
+  await page.waitForTimeout(5500);
+  assert.equal(await page.evaluate(() => window.__asks), asked, 'connected on this computer: not asked again');
+  await page.close();
+
+  // A remote: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
+  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' });
+  await line(page).getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
+  assert.match(await line(page).getAttribute('title'), /^Remote mode: chats, Mission Control and the terminal run on box\./);
+  await page.evaluate(() => { window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
+  await line(page).getByText('Connected to box', { exact: true }).waitFor({ timeout: 3000 });
+  const off = page.getByRole('button', { name: 'Disconnect' });
+  assert.equal(await off.getAttribute('title'), 'Back to this computer, and turns P9 off on box.');
+  const before = await page.evaluate(() => window.__asks);
+  await page.evaluate(() => { window.__status = { status: 'unavailable', mode: 'server', host: 'box', error: 'server-dropped' }; });
+  await page.waitForFunction(n => window.__asks > n, before, { timeout: 8000 });
+  assert.equal(await line(page).innerText(), 'Connected to box', 'a slow poll keeps the line');
+  await off.click();
+  assert.equal(await page.evaluate(() => window.__off), 1);
+  assert.equal(await off.isDisabled(), true);
+  await page.close();
+  assert.deepEqual(errors, []);
 });

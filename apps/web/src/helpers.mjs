@@ -225,7 +225,11 @@ export const MAX_TEXT = 100_000;
 export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1024;
 export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
-export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ') + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
+// A quote picked out of a reply on /next carries about one sentence on each side as context: sent as one line under the
+// quote, the pick written as [quoted part]. A quote from the old screen has no context.
+export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
+  + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
+  + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)

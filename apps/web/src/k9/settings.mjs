@@ -4,6 +4,7 @@
 // The card gets them before its own scripts run (like data-view): window.p9settings (defaults filled in),
 // window.p9kept (its last kept value, or null) and p9keep(value), which posts the value to K9 so the card never
 // touches parent itself. Only folder widgets on the board keep anything; P9 Mission cards and previews don't.
+import { spaceKey } from './layout.mjs';
 export const SET_MAX = 8, OPTIONS_MAX = 20, TEXT_MAX = 200, KEPT_MAX = 4096;
 const TYPES = ['text', 'number', 'choice', 'check'];
 const SID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -79,7 +80,7 @@ export function valuesOf(defs, stored) {
   return out;
 }
 
-export const wsetKey = (space) => 'k9.wset.v1.' + (space || 'main');
+export const wsetKey = (space) => 'k9.wset.v1.' + spaceKey(space);
 export function loadWset(storage, space) {
   try {
     const v = JSON.parse(storage.getItem(wsetKey(space)) || '{}');

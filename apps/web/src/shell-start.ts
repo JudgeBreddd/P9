@@ -1,26 +1,10 @@
 // The desktop shell's startup (list 29): index.astro inlines shell.html and runs this once. Plain DOM code, no React.
 import { mountShell } from './controller.mjs';
+import { REMOTE_WHY, daemonLabel } from './daemon-label.mjs';
 
 declare global {
   interface Window { p9?: { getStatus(): Promise<{ status: 'ok' | 'unavailable'; reason?: 'task-missing' | 'task-stale' | 'not-answering' | 'missing-library'; library?: string; savedWorkspace?: string; workspace?: string; mode?: 'server'; host?: string; error?: string; knownHosts?: { file: string; line: number }; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agents?: Agents }>; remoteKeep?(yes: boolean, remember: boolean): Promise<unknown>; remoteAgents?(names: Agent[] | null): Promise<unknown>; sshAnswer?(answer: string | null): Promise<unknown>; sshKey?(yes: boolean, never: boolean): Promise<{ ok?: boolean; error?: string }>; sshKeySetting?(host: string): Promise<unknown>; remoteAdmin?(password: string): Promise<{ ok?: boolean; error?: string }>; remoteDepsCheck?(): Promise<{ command?: string; error?: string }>; remoteDeps?(password: string): Promise<{ ok?: boolean; error?: string }>; usage(): Promise<unknown>; serverOff?(): Promise<{ ok: boolean; stopped?: 'ok' | 'none' | 'failed' | 'kept' }>; server?(...host: (string | null)[]): Promise<{ host?: string | null; last?: string | null }> } }
 }
-
-// Remote mode (desktop/remote.mjs): why the window is not on the remote yet.
-const REMOTE_WHY: Record<string, string> = {
-  'server-connecting': 'Opening the ssh tunnel and waiting for P9 there to answer.',
-  'server-unreachable': 'The remote is not reachable over ssh: check it is on and that its name or address is right.',
-  'ssh-login-needed': 'ssh needs your password for this remote. Type it in the window that opened.',
-  'ssh-refused': 'The remote did not accept the password. Press Try again to type it again.',
-  'ssh-cancelled': 'Connecting stopped before the password was typed. Press Try again when you are ready.',
-  'ssh-failed': 'ssh could not log in to the remote. Check its name or address, then press Try again.',
-  'ssh-host-key-changed': 'The remote\'s ssh host key has changed, so P9 will not connect or ask for a password.',
-  'ssh-key-needed': 'The remote needs an ssh key from this computer: on Windows, P9 connects with keys only.',
-  'server-no-p9': 'P9 is not running there yet. Setting it up…',
-  'server-not-answering': 'The tunnel opened, but P9 on the remote did not answer.',
-  'server-host-refused': 'ssh refused that host name.',
-  'server-dropped': 'Lost the remote: connecting again.',
-  'ssh-missing': 'This computer has no ssh program, which P9 needs to reach a remote. Install the OpenSSH client (Windows: Settings > System > Optional features; Linux: the openssh-client package; macOS has it), then press Try again.',
-};
 
 // Row 78 (desktop/ssh-login.mjs): the password the waiting ssh login asks for. A new host key is never asked (accept-new).
 // Row 78: a changed host key, said plainly, with the known_hosts line ssh pointed at. P9 never edits known_hosts itself.
@@ -203,8 +187,7 @@ export function startShell() {
         if (ok && waited && !connected) dispatchEvent(new Event('p9:remote-up'));
         if (ok) { connected = true; shown = result.host ?? ''; if (layer?.open) layer.close(); } else waited = true;
         if (label && (ok || !known)) {
-          label.textContent = result.status === 'ok' ? 'Connected to ' + result.host : (REMOTE_WHY[result.error ?? ''] ?? 'Remote unavailable (' + result.error + ')');
-          label.title = 'Remote mode: chats, Mission Control and the terminal run on ' + result.host + '. Disconnect switches back to this computer and turns P9 off there.';
+          [label.textContent, label.title] = daemonLabel(result);
         }
         // U9: Disconnect beside the label goes back to this computer; O8 (the owner's 2026-11-03 decision): it also turns P9 off there, Always
         // on or Temporary (p9:server-off). Switching to another machine leaves it running.
@@ -274,21 +257,7 @@ export function startShell() {
       }
       if (disconnect) disconnect.hidden = true;
       // The saved folder was not there when the daemon started (an unplugged drive, an offline share): it runs on the default.
-      if (label && result.status === 'ok' && result.savedWorkspace) {
-        label.textContent = 'Workspace folder not found: ' + result.savedWorkspace + '. Using ' + result.workspace + ' for now';
-        label.title = 'P9 goes back to ' + result.savedWorkspace + ' the next time its background service starts with that folder there (plug the drive in, then restart P9 or sign in again).';
-      } else if (label && result.note) {
-        [label.textContent, label.title] = result.note; // O135: main.mjs says the daemon is another version
-      } else if (label) {
-        label.textContent = result.status === 'ok' ? 'Daemon connected' : result.reason === 'missing-library' ? 'Daemon cannot start: install ' + result.library
-          : result.reason === 'task-missing' || result.reason === 'task-stale'
-          ? 'Daemon not installed: reinstall P9' : result.reason ? 'Daemon not answering: starting it again' : 'Daemon unavailable';
-        label.title = result.status === 'ok' ? 'Status connected.' : result.reason === 'missing-library'
-          ? "P9's background service needs the system library " + result.library + '. Install it (on Ubuntu: sudo apt install ' + result.library + '), then open P9 again.' : result.reason === 'task-missing'
-          ? 'No P9 Foundation task, and P9 could not add it (service-install.log in the install folder). Run the P9 installer again.' : result.reason === 'task-stale'
-          ? 'The P9 Foundation task is from an older P9, and P9 could not replace it (service-install.log in the install folder). Run the P9 installer again.' : result.reason
-          ? 'Log: %LOCALAPPDATA%\\P9\\daemon.log' : 'Optional for this preview. Start the daemon and launch with --state to connect.';
-      }
+      if (label) [label.textContent, label.title] = daemonLabel(result);
       if (result.status !== 'ok') timer = setTimeout(ask, 5000);
     });
   // The machine menu's AI agents (controller.mjs): ask now, not at the next 5 s poll.

@@ -33,6 +33,11 @@ async function turn(id, params) {
     await new Promise((resolve) => cancels.set(sessionId, resolve));
     return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'cancelled', _meta: { quota: { token_count: null } } });
   }
+  // "bgkeep" leaves a command running in the background, "bgdone" ends it: codex-acp lists them on each state.
+  if (said.endsWith('bgkeep') || said.endsWith('bgdone')) {
+    chunk('bg');
+    return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage, background: said.endsWith('bgkeep') ? [{ type: 'terminal', terminalId: 'exec-bg' }] : [] });
+  }
   if (said.endsWith('compactecho')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' }); // O215
   if (said.endsWith('echo') || said.includes('[p9] ')) { chunk('said:' + said); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('mcp')) { chunk('mcp:' + JSON.stringify(mcp)); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }

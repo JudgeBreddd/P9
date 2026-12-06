@@ -160,7 +160,8 @@ const checks = {
     assert.match(await page.locator(`[data-chat="${working}"] small`).textContent(), /Working/);
     assert.equal(await page.locator(`[data-chat="${needs}"] small`).textContent(), 'Needs you');
     assert.equal(await page.locator(`[data-chat="${SEED}"]`).getAttribute('data-run'), 'needs', 'an unanswered approval is waiting on you');
-    const height = await page.locator(`[data-chat="${needs}"]`).evaluate((node) => node.getBoundingClientRect().height);
+    // Measured once the list has laid out: a re-render in flight reads the row at 0.
+    const height = await (await page.waitForFunction((sel) => document.querySelector(sel)?.getBoundingClientRect().height || null, `[data-chat="${needs}"]`, { timeout: 10000 })).jsonValue();
     assert.ok(height >= 56 && height <= 64, 'a row is about 60 px: ' + height);
     if (shots) await shot(page, 'c1-chats-list');
   },

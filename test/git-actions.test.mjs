@@ -3,7 +3,7 @@
 // remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -80,6 +80,17 @@ async function setup() {
   const head = () => g(repo, 'rev-parse', 'HEAD').trim();
   return { top, repo, root, bare, bin, id, git, g, head };
 }
+
+test('Git actions: a status read the checkout\'s removal overtakes does not make the folder again', async (t) => {
+  const { top, repo, bin, id, git } = await setup(); t.after(() => rm(top, { recursive: true, force: true }));
+  // A git that moves the checkout away just after it names the git folders, while the read is still out.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; c=$?\ncase "$*" in *--git-common-dir*) mv "${repo}" "${repo}-gone" ;; esac\nexit $c\n`, { mode: 0o755 });
+  const had = process.env.PATH; process.env.PATH = bin + path.delimiter + had; t.after(() => { process.env.PATH = had; });
+  const st = await git.status(id);
+  assert.equal(existsSync(repo), false, 'the removed checkout stays removed');
+  assert.equal(st.error, 'status-failed', JSON.stringify(st));
+});
 
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
@@ -1289,5 +1300,13 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(g('branch', '--show-current').trim(), 'topic'); assert.equal(g('rev-parse', 'other').trim(), other0);
   assert.equal(g('show', '--name-only', '--format=%s', 'topic').trim(), 'add n\n\nn.txt');
   await git.locator('.pc-gitrow b', { hasText: /^topic$/ }).waitFor({ timeout: 10000 });
+  // The checkout removed outside P9 while the chat sits idle: the window's focus reads the folder again, and the line says
+  // so; put back, the next focus shows the path again.
+  const line = page.locator('.chat-folder, .chat-folder-readonly').first();
+  assert.match(await line.innerText(), /repo$/);
+  await rename(repo, repo + '-gone'); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: 'Folder unavailable' }).first().waitFor({ timeout: 15000 });
+  await rename(repo + '-gone', repo); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: /repo$/ }).first().waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

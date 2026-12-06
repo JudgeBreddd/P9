@@ -38,6 +38,8 @@ const ART = { state: null, mode: 'panel', pins: new Set() }; // pins: chat id + 
 const pinKey = art => art.sid + '\n' + art.title;
 // The chats on screen in Chat Focus: the pane (two in Split) and a chat modal (an artifact goes with its chat: O28, item 19).
 const chatsInView = () => [...(outer.S.split ? outer.S.open.slice(0, 2) : outer.S.open.slice(0, 1)), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id];
+// Focus: folders due again (a checkout changed outside P9); the page's focus redraw, added later, reads them.
+addEventListener('focus', () => { for (const s of outer.S.sessions) s.folderAsked = false; });
 const artSession = () => outer.S.sessions.find(s => s.id === ART.state?.sid);
 function artSend(text) {
   const s = artSession();

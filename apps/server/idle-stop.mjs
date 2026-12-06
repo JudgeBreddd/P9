@@ -10,9 +10,8 @@
 // An archived chat is done with: it counts as unused whatever the setting (Never too), so it stops as soon as it is idle,
 // when archived or at its turn's end (chat.archived), else at the next check; a busy one is never stopped mid-work.
 // ponytail: an archived chat under a lead still in use keeps running with its family, as any worker does.
-// ponytail: only agents with taskMarks in agents.mjs (Claude for now). codex-acp sends background-task marks too, but over ACP v2 as _async_task_*, which P9 has
-// not been shown to read (chat.mjs marked); until a test shows it, a Codex chat with a background terminal would look idle.
-// Codex memory is the shared-process change's job.
+// Only agents with taskMarks in agents.mjs: Claude marks each background task, Codex lists its background terminals with
+// each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
 import { TASK_MARKS } from './agents.mjs';
 

@@ -42,11 +42,12 @@ export function previewSock(file, allowed, connect = net.connect) {
     client.on('error', () => {});
     const first = await firstLine(client), m = LINE.exec(first?.line ?? ''), port = m && Number(m[2]);
     if (!first) return client.destroy();
-    let gone = false, size = first.rest.length;
+    // destroyed, not the close event: the server stops counting a destroyed socket at once, its close comes a turn later.
+    let size = first.rest.length;
     const held = [first.rest], hold = (chunk) => { held.push(chunk); if ((size += chunk.length) > 1 << 20) client.destroy(); };
-    client.on('data', hold).once('close', () => { gone = true; }).resume();
-    if (!m || port > 65535 || !await allowed(m[1], port).catch(() => false)) return gone || client.end('refused\n');
-    if (gone) return;
+    client.on('data', hold).resume();
+    if (!m || port > 65535 || !await allowed(m[1], port).catch(() => false)) return client.destroyed || client.end('refused\n');
+    if (client.destroyed) return;
     const far = connect(port, m[1]), cut = () => far.destroy();
     client.once('close', cut);
     far.once('error', () => client.end('down\n'));

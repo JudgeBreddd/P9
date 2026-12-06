@@ -243,3 +243,36 @@ body {
   background-color: color-mix(in srgb, var(--destructive) 85%, white);
   color: var(--ink-pure);
 }
+
+/* A quote chip clicked: its text in the reply flashes for about a second (NextApp jumpTo, CSS highlights). */
+::highlight(p9-quote-flash) {
+  background-color: color-mix(in srgb, var(--ring) 45%, transparent);
+}
+
+/* A reply drawn as Markdown (NextApp Markdown): blocks a line apart, lists indented, tables and code blocks framed with the
+   design tokens. Colours for code come from code-colours.css. */
+[data-md] > * + *, [data-md] :is(li, blockquote) > * + * { margin-top: .6em; }
+[data-md] :is(ul, ol) { padding-left: 1.4em; }
+[data-md] ul { list-style: disc; }
+[data-md] ol { list-style: decimal; }
+[data-md] :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+[data-md] h1 { font-size: 1.25em; } [data-md] h2 { font-size: 1.15em; } [data-md] h3 { font-size: 1.05em; }
+[data-md] blockquote { border-left: 2px solid var(--border); padding-left: .75em; color: var(--muted-foreground); }
+[data-md] :not(pre) > code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .9em; background: var(--muted); border-radius: 4px; padding: .1em .3em; }
+[data-md] pre { position: relative; overflow-x: auto; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: .6em .8em; font-size: 12.5px; line-height: 1.5; }
+[data-md] pre code { font-family: var(--font-mono, ui-monospace, monospace); white-space: pre; }
+[data-md] pre [data-copycode] { position: absolute; top: .3em; right: .3em; font-size: 11px; padding: .1em .5em; border-radius: 4px; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border); cursor: pointer; }
+[data-md] table { border-collapse: collapse; display: block; overflow-x: auto; }
+[data-md] :is(th, td) { border: 1px solid var(--border); padding: .25em .6em; text-align: left; }
+[data-md] th { font-weight: 600; background: var(--muted); }
+[data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }
+[data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
+[data-md] hr { border-color: var(--border); }
+/* The saved drafts menu (drafts.mjs), as the old screen draws it. */
+.drafts-menu{position:fixed;z-index:60;display:grid;gap:2px;width:min(360px,calc(100vw - 16px));max-height:min(320px,60vh);overflow:auto;padding:4px;border:1px solid var(--border);border-radius:9px;background:var(--popover);color:var(--foreground);box-shadow:0 12px 32px rgb(0 0 0/.45)}.drafts-menu .draft{display:flex;align-items:center;gap:2px}.drafts-menu button{border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer}.drafts-menu .draft-take{flex:1;min-width:0;display:flex;gap:8px;align-items:center;padding:6px 8px;text-align:left}.drafts-menu .draft-age{flex:none;margin-left:auto;color:var(--muted-foreground);font-size:11px}.drafts-menu .draft-del{width:24px;height:24px;color:var(--muted-foreground)}.drafts-menu button:hover,.drafts-menu button:focus-visible{background:var(--accent);color:var(--foreground)}
+/* Continue on phone (phone-link.mjs's body), as the old screen draws it. */
+.next-phone .qr{background:#fff;padding:8px;border-radius:8px;width:min(240px,70vw);margin:0 auto}.next-phone .qr svg{display:block;width:100%;height:auto}.next-phone input{width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--foreground);font:12px ui-monospace,monospace}.next-phone .muted{color:var(--muted-foreground)}.next-phone .sm{font-size:12px}.next-phone code{font-family:ui-monospace,monospace;font-size:.9em}
+
+/* The status bar under /next (the old bar's look, shell.css .statusbar). */
+.next-status { display: flex; height: 24px; flex-shrink: 0; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); min-width: 0; white-space: nowrap; }
+.next-status [data-slot="button"] { height: 20px; padding: 0 6px; font-size: 11px; }

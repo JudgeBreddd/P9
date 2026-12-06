@@ -88,7 +88,8 @@ async function frozen(cwd) {
   const [gitDir, rel] = d.stdout.trim().split('\n'), common = path.resolve(cwd, rel ?? '');
   const dir = path.join(common, `p9-status-${randomUUID()}`), done = () => rm(dir, { recursive: true, force: true });
   try {
-    await mkdir(path.join(dir, 'info'), { recursive: true });
+    // Not recursive: a checkout removed during the read stops it here instead of being made again.
+    await mkdir(dir); await mkdir(path.join(dir, 'info'));
     await writeFile(path.join(dir, 'config'), frozenConfig(c.stdout));
     for (const e of await readdir(common, { withFileTypes: true })) {
       const from = path.join(common, e.name), to = path.join(dir, e.name);

@@ -76,9 +76,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
-import { createLiveStore } from "./live-store.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
-import { mountFrame, KIND_NAMES } from "../artifact.mjs"
+import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
+import { readDrafts, draftsMenu } from "../drafts.mjs"
+import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
+import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { daemonLabel } from "../daemon-label.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -98,15 +101,17 @@ type Artifact = { kind: string; lang: string; mode: string; title: string; src: 
 
 // An artifact in the old screen's sandboxed frame (artifact.mjs mountFrame: scripts only, no same-origin, its own page:
 // p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
-function ArtifactFrame({ artifact }: { artifact: Artifact }) {
+function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
+  const pick = React.useRef(onSelection)
+  pick.current = onSelection
   const [error, setError] = React.useState("")
   React.useEffect(() => {
     const el = box.current
     if (!el) return
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: undefined, onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
+    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
     frame.className = "h-full w-full rounded-md border border-border bg-background"
     return () => frame.remove()
   }, [artifact])
@@ -115,6 +120,57 @@ function ArtifactFrame({ artifact }: { artifact: Artifact }) {
       <div ref={box} className="min-h-0 flex-1" />
       {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
     </div>
+  )
+}
+
+// Comments on an artifact, as the old screen's artifact view takes them: select text in the frame, write a comment, Add;
+// collect several; Send comments sends them as one ordinary message to the artifact's chat, each under its quote. Cancel
+// clears them. They stay while the dialog is closed and opened again, until sent or cancelled, or another artifact opens.
+type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string; sent?: boolean }
+function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: ArtNotes) => ArtNotes) => void; onSend: () => void }) {
+  const field = React.useRef<HTMLTextAreaElement>(null)
+  const add = () => {
+    const text = notes.draft.trim()
+    if (!text) return field.current?.focus()
+    set((n) => ({ ...n, comments: [...n.comments, { quote: n.sel, text }], sel: "", draft: "", say: "" }))
+  }
+  const count = notes.comments.length
+  return (
+    <form data-slot="artifact-notes" className="flex shrink-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
+      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-[12px] whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
+      <Textarea
+        ref={field}
+        rows={2}
+        value={notes.draft}
+        aria-label="Comment"
+        placeholder="Select text above, then comment on it"
+        onChange={(e) => { const draft = e.target.value; set((n) => ({ ...n, draft })) }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+        className="min-h-0 resize-none text-[13px]"
+      />
+      <div className="flex items-center gap-2">
+        <Button type="submit" variant="secondary" size="sm">Add comment</Button>
+        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
+        <span className="flex-1" />
+        <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
+        <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
+      </div>
+      {count > 0 && (
+        <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
+          {notes.comments.map((c, i) => (
+            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-[12.5px]">
+              <div className="min-w-0 flex-1">
+                {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
+                <p className="whitespace-pre-wrap">{c.text}</p>
+              </div>
+              <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
+                <XIcon />
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </form>
   )
 }
 
@@ -144,8 +200,42 @@ type ChatMessage = {
 // files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
 // a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
+// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote), each with its place in
+// full, the reply's text with its parts a blank line apart (as it reads): what a quote's text, its place and its context
+// are read from, and where its flash is drawn.
+// A reply is drawn as Markdown, so one sentence can be several text nodes (a bold word): nodes in the same block run on,
+// a line break is one newline, and a new block (paragraph, list item, cell, code block) starts after a blank line. The
+// newlines the renderer puts between tags are not words.
+const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,[data-part]"
+const replyNodes = (el: Element) => {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (n) => (n.nodeType === 1 ? ((n as Element).closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : (n as Element).tagName === "BR" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : n.parentElement?.closest("[data-no-quote]") || (/^\s*\n\s*$/.test((n as Text).data) && !n.parentElement?.closest("pre")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  })
+  const nodes: { n: Text; at: number }[] = []
+  let full = "", block: Element | null = null
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n.nodeType === 1) { full += "\n"; continue }
+    const b = n.parentElement?.closest(BLOCK) ?? el
+    if (full && b !== block && !full.endsWith("\n\n")) full += full.endsWith("\n") ? "\n" : "\n\n"
+    block = b
+    nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data
+  }
+  return { nodes, full }
+}
+// A reply's text as Markdown (helpers.mjs mdReply: escaped text, raw HTML shown as text, links only plain http(s)), drawn
+// again when a late code colour or the path marks arrive. Parsed once per text, so a streaming reply re-parses only the
+// part that changed.
+const colourSubs = new Set<() => void>()
+onCodeColours(() => colourSubs.forEach((f) => f()))
+const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
+function Markdown({ text }: { text: string }) {
+  const v = React.useSyncExternalStore(subscribeColours, codeColoursVersion)
+  const html = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, v])
+  return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
+}
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
-type Quote = { key: number; msg: string; text: string; comment: string; back?: true }
+// at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
+type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
@@ -157,6 +247,10 @@ const FOLDER_SAY: Record<string, string> = {
   missing: "Not added: that folder is not there any more.",
   "no-path": "Not added: P9 could not read where that folder is.",
 }
+// A saved draft as the old screen stores it (chat-view.mjs DRAFTS): one list for both screens.
+type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
+const DRAFTS = "p9-drafts"
+const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
 type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
@@ -272,7 +366,7 @@ const CARD_SECTIONS = [
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
-const CARD_SOON: CardSection[] = ["tasks", "scripts", "session", "git"]
+const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -416,6 +510,36 @@ export default function NextApp() {
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
+  // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
+  // already shown connected keeps its line through a slow poll, as main reconnects on its own. No bridge (the browser
+  // build): no line.
+  type Status = { status: string; mode?: string; host?: string; error?: string; background?: boolean }
+  const [daemon, setDaemon] = React.useState<{ text: string; title: string; remote?: string; background?: boolean } | null>(null)
+  const [leaving, setLeaving] = React.useState(false)
+  React.useEffect(() => {
+    const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
+    if (!bridge?.getStatus) return
+    let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
+    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
+      if (gone) return
+      const ok = r.status === "ok", remote = r.mode === "server"
+      if (!remote || ok || shown !== r.host) {
+        const [text, title] = daemonLabel(r)
+        setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
+      }
+      if (remote && ok) shown = r.host ?? ""
+      if (remote) timer = setTimeout(ask, ok ? 5000 : 1000)
+      else if (!ok) timer = setTimeout(ask, 5000)
+    })
+    ask()
+    return () => { gone = true; clearTimeout(timer) }
+  }, [])
+  const disconnect = () => {
+    setLeaving(true)
+    const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
+    void (p9?.serverOff ? p9.serverOff() : p9?.server?.(null))
+  }
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showWorkspace
@@ -453,6 +577,40 @@ export default function NextApp() {
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   React.useEffect(() => setAttachSay(null), [activeId])
+  // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
+  // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
+  // no preload follows it. A code block's Copy copies the block and says so on the button.
+  const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
+  const openLink = (href: string) => Promise.resolve().then(() => (window as any).p9.openLink(href)).catch(() => setAttachSay("Link not opened."))
+  const answerLink = (a: "no" | "yes" | "never") => {
+    const href = linkAsk
+    setLinkAsk(null)
+    if (!href || a === "no") return
+    if (a === "never") localStorage.setItem("p9-link-ok", "1")
+    openLink(href)
+  }
+  React.useEffect(() => {
+    const click = (e: MouseEvent) => {
+      const t = e.target as Element | null
+      const btn = t?.closest?.("[data-md] [data-copycode]") as HTMLElement | null
+      if (btn) return void copy(btn.parentElement?.querySelector("code")?.textContent ?? "", btn)
+      const a = t?.closest?.("[data-md] a.link[href]") as HTMLAnchorElement | null
+      if (!a || !(window as any).p9?.openLink) return
+      e.preventDefault()
+      if (localStorage.getItem("p9-link-ok")) openLink(a.href)
+      else setLinkAsk(a.href)
+    }
+    document.addEventListener("click", click)
+    return () => document.removeEventListener("click", click)
+  }, [])
+  // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
+  // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
+  const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
+  const openPhone = async (id: string) => {
+    const r = await Promise.resolve().then(() => (window as any).p9.chat("missionFiles", {})).catch(() => null)
+    const mod = await import("../phone-link.mjs").catch(() => null)
+    setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
+  }
   const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
@@ -486,13 +644,13 @@ export default function NextApp() {
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
   // Quote a reply, or the part of it selected, with a comment: a chip over the box, sent as '> ' lines and the comment
   // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
-  const addQuote = (msg: string, raw: string, comment: string) => {
+  const addQuote = (msg: string, raw: string, comment: string, around?: { at: number; before?: string; after?: string }) => {
     const text = raw.length > 8000 ? `${raw.slice(0, 8000)}…` : raw
-    if (overCap([...quotes, { msg, text, comment }], draft.trim())) {
+    if (overCap([...quotes, { msg, text, comment, ...around }], draft.trim())) {
       setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
       return false
     }
-    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment }] }))
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment, ...around }] }))
     setAttachSay(null)
     window.getSelection()?.removeAllRanges()
     return true
@@ -507,17 +665,91 @@ export default function NextApp() {
     setAttachSay(null)
     return true
   }
+  // Saved drafts, the old screen's menu as it is (drafts.mjs) on the same list, so one saved on either screen is taken back
+  // on the other. Ctrl+S in the box puts its words and quote chips aside and empties it; in an empty box it opens the menu.
+  // Files stay in the box. Which reply each quote came from is kept on this page by draft id (draftLinks); a draft from the
+  // other screen or after a reload comes back with its words and comments only. ponytail: page memory, lost on a reload.
+  const [draftsN, setDraftsN] = React.useState(() => readDrafts(DRAFTS).length)
+  const draftLinks = React.useRef(new Map<string, Quote[]>())
+  React.useEffect(() => {
+    const on = (e: StorageEvent) => { if (e.key === DRAFTS) setDraftsN(readDrafts(DRAFTS).length) } // another window
+    window.addEventListener("storage", on)
+    return () => window.removeEventListener("storage", on)
+  }, [])
+  // The whole list in one write, so a full store changes nothing. false: not written.
+  const putDrafts = (list: Saved[], add?: [string, Quote[] | undefined]) => {
+    const keep = list.slice(0, 20)
+    try { localStorage.setItem(DRAFTS, JSON.stringify(keep)) } catch { return false }
+    if (add?.[1]?.length) draftLinks.current.set(add[0], add[1])
+    const ids = new Set(keep.map((x) => x.id))
+    for (const id of draftLinks.current.keys()) if (!ids.has(id)) draftLinks.current.delete(id)
+    setDraftsN(keep.length)
+    return true
+  }
+  const filesStay = (d: Draft) => (d.files?.length ? "Saved as a draft; the attached files stay in the box." : null)
+  const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
+  const saveAside = () => {
+    const d = draftsRef.current[activeId] ?? { text: "", chips: [] }, nd = asSaved(d)
+    if (!putDrafts([nd, ...readDrafts(DRAFTS)], [nd.id!, d.quotes])) return setAttachSay("The window storage is full, so the draft stays in the box.")
+    patchDraft((x) => ({ ...x, text: "", back: undefined, quotes: [] }))
+    setAttachSay(filesStay(d))
+  }
+  // Bound to the chat it was opened from: nothing is taken once another chat shows.
+  const openDrafts = () => {
+    const id = activeId, at = document.querySelector('[data-slot="drafts-button"]') ?? document.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+    if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
+    draftsMenu({
+      // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
+      // left, so the menu starts at it: its width (shell.css .drafts-menu) past the button's left edge.
+      rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
+      // The box's own words and quotes go on the list in the same write as the pick leaves it.
+      take: (x: Saved, rest: Saved[]) => {
+        const links = draftLinks.current.get(x.id ?? ""), d = draftsRef.current[id] ?? { text: "", chips: [] }
+        const cur = d.text.trim() || d.quotes?.length ? asSaved(d) : null
+        if (!putDrafts(cur ? [cur, ...rest] : rest, cur ? [cur.id!, d.quotes] : undefined)) {
+          setAttachSay("The window storage is full, so nothing changed: the box and the drafts are as they were.")
+          return false
+        }
+        const quotes = (x.quotes ?? []).map((q, i): Quote => ({ ...(links?.[i] ?? { msg: "" }), text: q.text, comment: q.comment, ...(q.file ? { file: q.file } : {}), key: ++quoteNo.current, back: undefined }))
+        setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), text: x.text, back: undefined, quotes } }))
+        setAttachSay(cur && filesStay(d))
+        requestAnimationFrame(() => { const b = composerBox(); b?.focus(); b?.setSelectionRange(x.text.length, x.text.length) })
+        return true
+      },
+      remove: (rest: Saved[]) => {
+        if (putDrafts(rest)) return true
+        setAttachSay("The window storage is full, so the draft was not deleted.")
+        return false
+      },
+      back: () => composerBox()?.focus(),
+    })
+  }
   // A reply keeps its id through Show earlier (live-store.mjs toMessages); one not drawn now (above what is loaded, or the
   // chat read again) says so instead.
+  // The quoted text flashes for about a second (the page's own highlight, nothing added to the reply), at the match nearest
+  // where it was picked; a reply changed since so the text is gone just scrolls into view.
   const jumpTo = (q: Quote) => {
     const at = document.querySelector(`[data-reply="${CSS.escape(q.msg)}"]`)
-    if (at) at.scrollIntoView({ block: "center", behavior: "smooth" })
-    else setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
+    if (!at) return setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
+    at.scrollIntoView({ block: "center", behavior: "smooth" })
+    const { nodes, full } = replyNodes(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
+    const i = nearestAt(full, want, q.at ?? 0)
+    if (i < 0 || typeof Highlight === "undefined") return
+    const range = document.createRange()
+    let started = false
+    for (const { n, at: seen } of nodes) {
+      const len = n.data.length
+      if (!started && i < seen + len) { range.setStart(n, Math.max(0, i - seen)); started = true }
+      if (started && i + want.length <= seen + len) { range.setEnd(n, Math.max(0, i + want.length - seen)); break }
+    }
+    const mark = new Highlight(range)
+    CSS.highlights.set("p9-quote-flash", mark)
+    setTimeout(() => { if (CSS.highlights.get("p9-quote-flash") === mark) CSS.highlights.delete("p9-quote-flash") }, 1100)
   }
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
   // button is pressed, so Copy still works; it goes when the selection does, or the history scrolls.
-  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number } | null>(null)
+  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string } | null>(null)
   const boxOpenRef = React.useRef(false)
   const readSel = () => {
     if (boxOpenRef.current) return
@@ -528,7 +760,19 @@ export default function NextApp() {
     const a = reply(r.startContainer)
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
-    setSel({ msg: a.getAttribute("data-reply")!, text, top: at.top, left: at.left })
+    // The pick's words, where they start in the reply's text, and the sentence around them (live-store.mjs quoteContext).
+    const { nodes, full } = replyNodes(a)
+    // Cut from full, so the words read as drawn (a bold word runs on, a new block is a blank line away).
+    let start = -1, end = -1
+    for (const { n, at: place } of nodes) {
+      if (r.intersectsNode(n)) {
+        const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
+        if (from < to) { if (start < 0) start = place + from; end = place + to }
+      }
+    }
+    const words = start < 0 ? "" : full.slice(start, end)
+    if (!words.trim()) return setSel(null)
+    setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
   }
   React.useEffect(() => {
     const off = () => { if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null) }
@@ -587,6 +831,11 @@ export default function NextApp() {
   const plainPaste = React.useRef(false)
   const onDockKey = (e: React.KeyboardEvent) => {
     plainPaste.current = e.type === "keydown" && !e.nativeEvent.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === "KeyV"
+    // Ctrl+S in the box: words or quotes are saved aside; an empty box opens the saved drafts.
+    if (e.type === "keydown" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS" && e.target === composerBox()) {
+      e.preventDefault()
+      if (activeChat) void (draft.trim() || quotes.length ? saveAside() : openDrafts())
+    }
   }
   const onPasteFiles = (e: React.ClipboardEvent) => {
     const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
@@ -750,11 +999,27 @@ export default function NextApp() {
   // A sent picture shown full size; its address stays while the dialog fades out.
   const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  const [artifact, setArtifact] = React.useState<{ a: Artifact; open: boolean } | null>(null)
+  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean } | null>(null)
+  // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
+  const [notes, setNotes] = React.useState<ArtNotes | null>(null)
+  const openArtifact = (a: Artifact) => {
+    const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
+    setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
+    setArtifact({ a, chat, open: true })
+  }
+  const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
+  // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
+  const sendNotes = () => {
+    if (!artifact || !notes?.comments.length) return
+    const text = commentsText(artifact.a.title, notes.comments)
+    if (text.length > MAX_TEXT) return setNote((n) => ({ ...n, say: `Not sent: over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`, sent: false }))
+    const sent = store.sendMessage(artifact.chat, text)
+    setNote((n) => (sent ? { ...n, comments: [], sel: "", say: "Sent to the chat.", sent: true } : { ...n, say: "Not sent: that chat takes no messages now.", sent: false }))
+  }
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   const chip = (a: Artifact, key: React.Key) => (
-    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+    <Button key={key} type="button" variant="outline" size="sm" onClick={() => openArtifact(a)} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
       <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
@@ -1165,7 +1430,7 @@ export default function NextApp() {
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
-                    onClick={() => (art.open ? setArtifact({ a: art.open, open: true }) : handleAttachChip(art.title))}
+                    onClick={() => (art.open ? openArtifact(art.open) : handleAttachChip(art.title))}
                     className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -1229,6 +1494,11 @@ export default function NextApp() {
                   className="h-7 shrink-0 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
                 >
                   Resume
+                </Button>
+              )}
+              {isLive && activeChat && (
+                <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                  Phone
                 </Button>
               )}
             </div>
@@ -1388,8 +1658,8 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.ask ? undefined : msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
-                      {msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <div key={k}>{p.text}</div>)) : msg.text}
+                    <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} />)) : <Markdown text={msg.text ?? ""} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
@@ -1451,7 +1721,7 @@ export default function NextApp() {
           <div className="fixed z-40" style={{ top: Math.max(8, sel.top - 34), left: sel.left }}>
             <QuoteBox
               key={`${sel.msg}:${sel.top}:${sel.left}`}
-              onAdd={(c) => addQuote(sel.msg, sel.text, c)}
+              onAdd={(c) => addQuote(sel.msg, sel.text, c, { at: sel.at, before: sel.before, after: sel.after })}
               onOpenChange={(o) => { boxOpenRef.current = o; if (!o) setSel(null) }}
               trigger={
                 <Button
@@ -1601,6 +1871,7 @@ export default function NextApp() {
                   ) : undefined
                 }
                 leading={
+                  <>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1616,6 +1887,12 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
+                  {draftsN > 0 && (
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                      Drafts {draftsN}
+                    </Button>
+                  )}
+                  </>
                 }
               />
 
@@ -1745,6 +2022,34 @@ export default function NextApp() {
               </DialogContent>
             </Dialog>
           ) })()}
+        <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
+          <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
+            <DialogTitle>Open this link in your browser?</DialogTitle>
+            <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{linkAsk}</DialogDescription>
+            <p className="text-[12px] text-muted-foreground">An agent wrote it. Check the address before you open it.</p>
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
+              <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
+              <Button onClick={() => answerLink("yes")}>Open</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
+          <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
+            <DialogTitle>Continue on phone</DialogTitle>
+            {phone?.html != null ? (
+              <div className="next-phone grid gap-3 text-[13px]" dangerouslySetInnerHTML={{ __html: phone.html }} />
+            ) : (
+              <p role="status" className="flex items-center gap-2 text-[13px]">
+                Cannot show the phone link right now.
+                <Button variant="outline" size="xs" onClick={() => phone && openPhone(phone.id)}>Try again</Button>
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => setPhone(null)}>Close</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {/* A sent picture full size, as the old screen opens it: a click anywhere or Esc closes it. */}
         <Dialog open={!!picture?.open} onOpenChange={(open) => { if (!open) setPicture((p) => p && { ...p, open: false }) }}>
           <DialogContent data-slot="picture-view" showCloseButton={false} onClick={() => setPicture((p) => p && { ...p, open: false })} className="w-auto max-w-[96vw] bg-transparent p-0 ring-0 sm:max-w-[96vw]">
@@ -1756,8 +2061,9 @@ export default function NextApp() {
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
             <DialogTitle ref={artifactTitle} tabIndex={-1} className="truncate pr-8 outline-none">{artifact?.a.title}</DialogTitle>
-            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame.</DialogDescription>
-            {artifact && <ArtifactFrame artifact={artifact.a} />}
+            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
+            {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}
+            {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
           </DialogContent>
         </Dialog>
         {/* The row menu's Rename and Delete, in the old screen's words. */}
@@ -1823,6 +2129,17 @@ export default function NextApp() {
           </DialogContent>
         </Dialog>
       </div>
+      {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. */}
+      <footer data-slot="status-bar" className="next-status">
+        <span>{isLive ? "Chat live" : "Sample data"}</span>
+        <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
+        <span className="flex-1" />
+        {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
+        {daemon?.remote && (
+          <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
+            title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+        )}
+      </footer>
     </div>
     </TooltipProvider>
   )
