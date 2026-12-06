@@ -3061,6 +3061,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+  // Row 181: the status bar asks main for the daemon's state, and main answers /next as it does the old screen.
+  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 15000 });
   // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('second from next');
