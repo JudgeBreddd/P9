@@ -2050,8 +2050,9 @@ folder.
   from its own lists, or none, the chat's own agent, model and effort; and the person's own words on how to write it, at
   most 2,000 characters. The daemon reads, on the frozen config as the status does (no filter, textconv or external diff
   runs): for a commit, the picked files' `git diff` against `HEAD` (a new file against the null device, a rename with its
-  old name), at most 60,000 characters; for a PR, the commits past the remote's default branch, their diff, and a PR
-  template from `HEAD`'s tree. These go, marked as data and not instructions, to one hidden session (chat.mjs
+  old name), at most 60,000 characters; for a PR, the commits past the branch the Open PR dialog targets (a
+  fork's parent, else the source's default; this clone's copy under the remote with that repository's URL, refused when
+  there is none), their diff, and a PR template from `HEAD`'s tree. These go, marked as data and not instructions, to one hidden session (chat.mjs
   `writeOnce`): started in the agent's no-write mode, refused if the agent does not confirm it; no MCP server; every
   permission refused and every question cancelled; ended after its one answer or 3 minutes; refused while the agent lock
   is on. A profile runs with its own key, as its chats do. The answer only fills the dialog's fields (the commit box only

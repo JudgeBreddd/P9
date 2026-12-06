@@ -1384,6 +1384,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     try { proc = launchTree(command(provider), workspace, { instance, scope: true, env }); } finally { release(); }
     writers.add(proc);
     let timer, out = '';
+    const heard = { provider }; // repeated(): the adapter's copy of a reply it already streamed is not written twice
     try {
       proc.child.stderr.resume();
       const gone = new Promise((_, no) => {
@@ -1392,7 +1393,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       });
       gone.catch(() => {});
       const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), {
-        sessionUpdate: async ({ update }) => { if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') out = (out + update.content.text).slice(0, WRITE_MAX); },
+        sessionUpdate: async ({ update }) => { if (!repeated(heard, update) && update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') out = (out + update.content.text).slice(0, WRITE_MAX); },
         requestPermission: async (request) => reject(request), createElicitation: async () => ({ action: 'cancel' }) });
       const hello = (protocolVersion) => agent.initialize({ protocolVersion, clientCapabilities, clientInfo: { name: 'p9', version: '0' } });
       const ask = acpAsk(provider);
