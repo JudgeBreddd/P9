@@ -284,6 +284,7 @@ const connection = acp.connectAgent(stream, {
     // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
     if (/^Write (a git commit message|a pull request title)/.test(text)) {
       if (existsSync(path.join(folder, 'writer-silent'))) return { stopReason: 'end_turn' };
+      if (existsSync(path.join(folder, 'writer-slow'))) await new Promise(() => {});
       const files = [...text.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
       await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');

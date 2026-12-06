@@ -423,13 +423,16 @@ export function createGit({ link, writer = null }) {
       const fz = await frozen(st.root); if (!fz) return refuse(409, 'status-failed');
       let facts;
       try {
-        const g = (args) => look(st.root, args, fz.env).then(r => (r.code === 0 || r.code === 1 ? r.stdout : ''));
+        // Literal paths, as the commit takes them: a picked "[id].txt" is that file, not a glob matching others.
+        const g = (args) => look(st.root, args, { ...fz.env, GIT_LITERAL_PATHSPECS: '1' }).then(r => (r.code === 0 || r.code === 1 ? r.stdout : ''));
         const D = ['diff', '--no-ext-diff', '--no-textconv', '--no-color'];
         if (b.kind === 'commit') {
           const listed = new Map(st.files.map(x => [x.path, x]));
           // A rename's old name goes with it, so the diff shows a move, not a delete and a new file.
           const fresh = b.files.filter(p => listed.get(p)?.xy === '??'), tracked = b.files.filter(p => listed.get(p)?.xy !== '??').flatMap(p => listed.get(p)?.from ? [p, listed.get(p).from] : [p]);
-          let diff = tracked.length ? await g([...D, st.head ? 'HEAD' : '--cached', '--', ...tracked]) : '';
+          // No commit yet: against the empty tree, so the writer sees the working files the commit will take, not the staged copy.
+          const from = st.head ? 'HEAD' : (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], fz.env, '')).stdout.trim();
+          let diff = tracked.length ? await g([...D, from, '--', ...tracked]) : '';
           for (const p of fresh) { if (diff.length > DIFF_MAX) break; diff += await g([...D, '--no-index', '--', devNull, p]); }
           if (!diff.trim()) return refuse(409, 'nothing-to-write');
           facts = `Branch: ${st.branch ?? '(detached)'}\n\nThe changes (git diff):\n${cut(diff, DIFF_MAX)}`;

@@ -70,6 +70,27 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   assert.equal(g('status', '--porcelain=v2', '-z'), before); assert.equal(g('rev-parse', 'HEAD'), head);
 });
 
+// A first commit's message reads the working files the commit takes, not an older staged copy; a picked name is that file,
+// never a glob over others.
+test('Git write: a first commit reads the working files, and picked names are literal paths', async (t) => {
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-gitw-')), repo = path.join(top, 'repo');
+  t.after(() => rm(top, { recursive: true, force: true }));
+  await mkdir(repo);
+  const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', env }), id = randomUUID(), asked = [];
+  g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
+  const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo },
+    writer: { who: () => ({ provider: 'claude' }), write: async (w, prompt) => { asked.push(prompt); return { text: 'm' }; } } });
+  await writeFile(path.join(repo, 'a.txt'), 'STAGED-COPY\n'); g('add', 'a.txt'); await writeFile(path.join(repo, 'a.txt'), 'WORKING-COPY\n');
+  let r = await git.act(id, { action: 'write', kind: 'commit', files: ['a.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.match(asked.at(-1), /\+WORKING-COPY/); assert.doesNotMatch(asked.at(-1), /STAGED-COPY/);
+  await writeFile(path.join(repo, '[id].txt'), 'x\n'); await writeFile(path.join(repo, 'i.txt'), 'y\n'); g('add', '-A'); g('commit', '-qm', 'first');
+  await writeFile(path.join(repo, '[id].txt'), 'x2\n'); await writeFile(path.join(repo, 'i.txt'), 'NOT-PICKED\n');
+  r = await git.act(id, { action: 'write', kind: 'commit', files: ['[id].txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.deepEqual([...asked.at(-1).matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]), ['[id].txt']); assert.doesNotMatch(asked.at(-1), /NOT-PICKED/);
+});
+
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
@@ -116,6 +137,13 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   await call(instance, '/agent-lock', 'POST', { on: false });
   // Nothing was committed.
   assert.equal(g('log', '--format=%s', '-1').trim(), 'b');
+  // Stop All while a writer is still answering: it ends the writer at once instead of waiting out its three minutes.
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'writer-silent\nwriter-slow\n'); await writeFile(path.join(repo, 'writer-slow'), '');
+  const pending = write('commit', ['new.txt']);
+  await new Promise((go) => setTimeout(go, 3000));
+  const t0 = Date.now(), stopped = await call(instance, '/stop-all', 'POST', {});
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body)); assert.ok(Date.now() - t0 < 20000, `Stop All took ${Date.now() - t0} ms`);
+  assert.equal((await pending).error, 'writer-failed');
 });
 
 // Settings > Git in the window: picking a provider, a model and a style saves them to the daemon; "The chat's own agent"

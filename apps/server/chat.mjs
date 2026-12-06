@@ -1368,18 +1368,21 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // agent does not confirm ends it), with no MCP server, every permission refused and every question cancelled; ended after
   // its one answer or WRITE_MS. who: { provider, model, effort } from Settings > Git, or the chat's own (ownWriter). A
   // profile (profile:<id>) runs Claude with that profile's model and key, as its chats do. Not while the agent lock is on.
-  const WRITE_MS = 180_000, WRITE_MAX = 20_000;
+  const WRITE_MS = 180_000, WRITE_MAX = 20_000, writers = new Set();
   async function writeOnce(who, text, cwd) {
     const pid = typeof who?.provider === 'string' && who.provider.startsWith('profile:') ? who.provider.slice(8) : null;
     const provider = pid ? PROFILE_AGENT : who?.provider;
     if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
     if (locked) return { error: 'agent-lock-on' };
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };
+    // Stop All waits only for the launch; after it the writer is in the set chat.stopAll() ends, so it never holds Stop All.
     const release = lifecycle.begin();
     if (!release) return { error: 'stopping' };
     const model = pid ? profiles.get(pid).models.find((m) => m === who.model) ?? profiles.get(pid).models[0] : who.model;
     const env = { ...ENV[provider], ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }) };
-    const proc = launchTree(command(provider), workspace, { instance, scope: true, env });
+    let proc;
+    try { proc = launchTree(command(provider), workspace, { instance, scope: true, env }); } finally { release(); }
+    writers.add(proc);
     let timer, out = '';
     try {
       proc.child.stderr.resume();
@@ -1409,7 +1412,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
     } catch (error) {
       return { error: error?.message === 'timeout' ? 'writer-timeout' : 'writer-failed' };
-    } finally { clearTimeout(timer); await endTree(proc).catch(() => {}); release(); }
+    } finally { clearTimeout(timer); writers.delete(proc); await endTree(proc).catch(() => {}); }
   }
   // The chat's own agent, model and effort as its pickers last showed them (the "chat's own agent" choice in Settings > Git).
   const ownWriter = (id) => {
@@ -1806,6 +1809,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
+    await Promise.all([...writers].map((p) => endTree(p).catch(() => {})));
     const results = await Promise.all([...new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale])].map(stopConversation));
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
