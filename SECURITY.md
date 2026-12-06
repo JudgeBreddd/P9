@@ -850,7 +850,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   chat's own mode, sent by P9: a paused sprint keeps it for Resume, and a stopped worker it would wake takes a place
   under Workers per chat (none free: it is not sent). The agent lock or an archived chat stops it. Each due prompt
   is read again just before it goes, so one changed, paused or removed meanwhile goes as it is now, or not at all.
-  A restart keeps them; runs missed while P9 was down go once.
+  A restart keeps them; runs missed while P9 was down go once. The person schedules their own on the chat's Macro
+  card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in): one goes to
+  that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
+  archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
+  lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
 - **The agent lock.** `open_chat`, `send_chat`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt` and `remove_schedule` are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
