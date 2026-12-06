@@ -49,6 +49,20 @@ const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?
 function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
 export const urlLabel = (url) => redact(url);
 
+// A PR's hover lines for the side panel (git-state.mjs prMark): title, state, checks, review, merge. Written here, not in
+// the window, so the words cost the shell page nothing (test/shell-bundle.test.mjs).
+const WORDS = {
+  state: { OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' },
+  checks: { SUCCESS: 'Checks passed', FAILURE: 'Checks failing', ERROR: 'Checks failing', PENDING: 'Checks running', EXPECTED: 'Checks waiting' },
+  review: { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review required' },
+  mergeable: { MERGEABLE: 'No conflicts', CONFLICTING: 'Has conflicts', UNKNOWN: 'GitHub is still checking for conflicts' },
+};
+export function prHover(x) {
+  const d = x.detail ?? {}, w = (k) => WORDS[k][d[k]] ?? null;
+  const state = (w('state') ?? 'Open') + (x.isDraft && d.state !== 'MERGED' && d.state !== 'CLOSED' ? ', draft' : '');
+  return [`#${x.number} ${x.title}`, `${state} · ${x.repo}`, w('checks') ?? (x.detail ? 'No checks' : null), w('review'), w('mergeable')].filter(Boolean);
+}
+
 // A GitHub remote URL -> 'owner/name', or null (another host, or not a URL P9 reads).
 export function githubRepo(url) {
   // ssh.github.com:443 is GitHub's SSH over the HTTPS port, for networks that block port 22.
@@ -504,6 +518,16 @@ export function createGit({ link }) {
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
     const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
+    // A found PR's state for the sidebar's hover, in one GraphQL call by variables: open/closed/merged, the head's checks,
+    // the review decision and whether it merges cleanly. A failed call leaves it out (the PR still shows).
+    if (r.pr) {
+      const [o, n] = r.pr.repo.split('/');
+      const det = await r.api(['graphql', '-f', 'query=query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){pullRequest(number:$k){state mergeable reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}',
+        '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`, '--jq', '.data.repository.pullRequest | [.state, .mergeable, (.reviewDecision // ""), (.commits.nodes[0].commit.statusCheckRollup.state // "")] | join(" ")']);
+      const [state, mergeable, review, checks] = det.code === 0 ? det.stdout.trim().split(' ') : [];
+      if (/^(OPEN|CLOSED|MERGED)$/.test(state ?? '')) r.pr.detail = { state, mergeable: mergeable || null, review: review || null, checks: checks || null };
+      r.pr.hover = prHover(r.pr);
+    }
     // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).

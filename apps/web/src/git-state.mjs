@@ -89,6 +89,12 @@ export function menuItems(st, pr) {
     { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
 }
 
+// The side panel row's PR: its number, and the hover's lines the daemon wrote (git-actions.mjs prHover). p: prFor's answer or null.
+export function prMark(p) {
+  const x = p?.gh === 'ok' ? p.pr : null; if (!x) return null;
+  return { number: x.number, url: x.url, state: x.detail?.state ?? 'OPEN', draft: !!x.isDraft, checks: x.detail?.checks ?? null, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
+}
+
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
