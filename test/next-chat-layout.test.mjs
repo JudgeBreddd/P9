@@ -735,17 +735,17 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   await live.goto(page.url());
   const liveCard = live.locator('[data-slot="workspace-panel"]');
   await liveCard.waitFor();
-  assert.equal(await liveCard.locator('[data-slot="workspace-git-empty"], [data-slot="workspace-git-status"]').count(), 0, 'no git section on a live chat');
+  assert.equal(await liveCard.locator('[data-slot="workspace-git-empty"]').innerText(), 'Loading…', 'the git line is the card\'s, not "No git repository", while the chat loads');
   assert.equal(await liveCard.locator('[data-slot="workspace-scripts"]').count(), 0, 'no scripts section on a live chat');
   await liveCard.click({ button: 'right', position: { x: 40, y: 20 } });
   const liveMenu = live.locator('[data-slot="card-sections-menu"]');
   await liveMenu.waitFor();
-  for (const name of ['Background tasks', 'Project scripts', 'Session', 'Git']) {
+  for (const name of ['Background tasks', 'Project scripts', 'Session']) {
     const row = liveMenu.locator('[data-slot="context-menu-checkbox-item"]', { hasText: name });
     assert.equal(await row.getAttribute('data-disabled'), '', `${name} is greyed`);
     assert.match(await row.textContent(), /Coming soon/, `${name} says Coming soon`);
   }
-  assert.equal(await liveMenu.getByText('Coming soon').count(), 4, 'only those four');
+  assert.equal(await liveMenu.getByText('Coming soon').count(), 3, 'only those three');
 });
 
 test('Workspace card: its text stays selectable, and the header button opens the same checklist from the keyboard', { timeout: 30000 }, async (t) => {
