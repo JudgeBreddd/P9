@@ -46,9 +46,7 @@ const dist = path.join(root, 'apps/web/dist');
 // 474335: the goal line opens in place while it has focus (CSS, tabindex only), paid for by the Drafts button using the
 // shared ghost-button attributes (-70 on 474405; measured on this branch).
 // 476049: path links in replies (+650 on 475399, the owner's approved size for them; the rest loads with the first reply).
-// 476101: the connecting layer's words shared with /next from daemon-label.mjs (+52 on 476049: one export and one import
-// entry per name, measured by CI on PR #873 merged with main; a raise under the 2-trim rule, owner 2026-12-06).
-const BUDGET = 476101;
+const BUDGET = 476049;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

@@ -70,12 +70,15 @@ export const installWhy = (host, i) => ({
 /** @returns {[string, string] | null} the line and its button's words ('' for none) */
 export const keepLine = (host, background, k, slim) => {
   if (k?.phase === 'full' && background) return ['Installing the full P9 on ' + host + ' for Always on…', ''];
-  if (k?.phase === 'running') return [k.action === 'keep' ? 'Making P9 always on on ' + host + '…' : 'Making P9 on ' + host + ' temporary…', ''];
-  if (k?.phase === 'refused') return ['Always on for ' + host + ' needs an admin password', 'Use admin password'];
-  if (k?.phase === 'wrong-password') return ['That admin password did not work on ' + host, 'Use admin password'];
-  if (k?.phase === 'not-allowed') return ['Your account on ' + host + ' cannot make P9 always on; someone who administers it can allow it', ''];
-  if (k?.phase === 'no-start') return ['P9 on ' + host + ' was installed before this choice existed, so it cannot switch', ''];
-  if (k?.phase === 'failed') return ['Could not change how P9 runs on ' + host, 'Try again'];
+  const said = k && {
+    running: [k.action === 'keep' ? 'Making P9 always on on ' + host + '…' : 'Making P9 on ' + host + ' temporary…', ''],
+    refused: ['Always on for ' + host + ' needs an admin password', 'Use admin password'],
+    'wrong-password': ['That admin password did not work on ' + host, 'Use admin password'],
+    'not-allowed': ['Your account on ' + host + ' cannot make P9 always on; someone who administers it can allow it', ''],
+    'no-start': ['P9 on ' + host + ' was installed before this choice existed, so it cannot switch', ''],
+    failed: ['Could not change how P9 runs on ' + host, 'Try again'],
+  }[k.phase];
+  if (said) return /** @type {[string, string]} */ (said);
   return background ? ['P9 on ' + host + ' is temporary' + (slim ? ' (no Mission Control)' : '') + ': it stops when you disconnect', 'Make it always on'] : null;
 };
 
