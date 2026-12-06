@@ -16,7 +16,10 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 // Windows PowerShell's -Command ends with 1 when the last command was a native one that failed, whatever its own code,
 // so the last statement's result decides here: success 0, a native command's own code, else 1. A command's own exit
 // ends it before this line.
-export const powershellLine = (command) => '[Console]::OutputEncoding = [Text.Encoding]::UTF8\n' + command
+// inputs: a macro's input values, read by the command as $args. They come through the environment (P9_INPUT_1..),
+// never through the command text.
+export const powershellLine = (command, inputs = 0) => '[Console]::OutputEncoding = [Text.Encoding]::UTF8\n'
+  + (inputs ? '$args = @(' + Array.from({ length: inputs }, (_, i) => '$env:P9_INPUT_' + (i + 1)).join(', ') + ')\n' : '') + command
   + '\n$p9ok = $?; if ($p9ok) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }';
 
 export function createProcessRunner({ platform = process.platform, shell = childEnv().SHELL || '/bin/sh', start = launchTree, end = endTree } = {}) {
@@ -24,11 +27,13 @@ export function createProcessRunner({ platform = process.platform, shell = child
   let next = 0;
   const windows = platform === 'win32';
   // Resolves with the pane id once the process has started; rejects when it could not (a folder gone, no shell).
-  const launch = ({ session, cwd, env, command }) => new Promise((resolve, reject) => {
+  // inputs: the run's input values, each its own argument ($1.. and "$@" in sh, $argv in fish, $args in PowerShell).
+  const launch = ({ session, cwd, env, command, inputs = [] }) => new Promise((resolve, reject) => {
     // PowerShell by its full path: a bare name would be looked for in the chat's folder first. -InputFormat None: it never
     // waits on the standard input it inherits through the host (else a run stays running with no output).
-    const argv = windows ? [system32('WindowsPowerShell\\v1.0\\powershell.exe', childEnv()), '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', powershellLine(command)]
-      : [shell, '-c', command];
+    const argv = windows ? [system32('WindowsPowerShell\\v1.0\\powershell.exe', childEnv()), '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', powershellLine(command, inputs.length)]
+      : [shell, '-c', command, ...(/(^|\/)fish$/.test(shell) ? [] : [shell]), ...inputs];
+    if (windows) env = { ...env, ...Object.fromEntries(inputs.map((v, i) => ['P9_INPUT_' + (i + 1), v])) };
     let tree;
     try { tree = start(argv, cwd, { stdio: ['ignore', 'pipe', 'pipe'], env }); } catch (error) { reject(error); return; }
     const { child } = tree;

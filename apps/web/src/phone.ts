@@ -1054,7 +1054,7 @@ const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet: a reply acts only while this opening is still the open sheet. Its runs
 // are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
 // events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean; pending: Record<string, number>; stale?: boolean };
+type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; ins: Record<string, string[]>; damaged?: boolean; pending: Record<string, number>; stale?: boolean };
 let macroSheet: MacroSheet | null = null;
 const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen && o.chat === openId;
 // A catch-up (jump) replaces the history, maybe without changing the count, so its era is part of what was seen.
@@ -1065,7 +1065,7 @@ const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'ru
   : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
 function openMacros(chat: string, project: string) {
   openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, pending: {} });
+  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, ins: {}, pending: {} });
 }
 async function readMacros(o: MacroSheet) {
   const n = ++o.reads, seen = macroEvents(o.chat);
@@ -1100,7 +1100,7 @@ function drawMacros(o: MacroSheet) {
   if (!o.list) return;
   const off = o.refused || o.stale ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id), busy = (id: unknown) => o.stale || String(id) in o.pending;
   morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
+    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
       + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' && !busy(m.id) ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${busy(m.id) ? ' disabled' : off}>Run</button>`) + '</div>'; }).join('')
     : '<p class="empty">No command macros in this project.</p>')
     // A macro deleted on the desktop while it runs keeps a row here, so its run can still be stopped.
@@ -1109,20 +1109,38 @@ function drawMacros(o: MacroSheet) {
     + (o.stale ? '<p class="macro-stale" role="status">This list could not be read again and may be out of date. <button type="button" class="quiet" data-macro-reread>Read again</button></p>' : '')
     + `<p class="muted">${o.damaged ? '<em class="macro-mark warn">The macros file has entries P9 cannot read</em>; the ones listed still run. ' : ''}${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
 }
+// A macro's inputs, asked for in its row: kept per macro while the sheet is open, so a redraw keeps what was typed. Each
+// reaches the command as its own argument (the daemon checks them again).
+type MacroArg = string | { label: string; choices: string[] };
+function macroIns(o: MacroSheet, m: Json) {
+  const args = (Array.isArray(m.args) ? m.args : []) as MacroArg[], id = String(m.id);
+  if (!args.length) { delete o.ins[id]; return ''; } // its inputs cleared on the desktop: none are sent
+  // New, or its inputs changed on the desktop: a kept value stays only where its input is still the same kind and a kept
+  // choice is still listed.
+  const was = o.ins[id] ?? [], v = o.ins[id] = args.map((a, i) => typeof a === 'string' ? (typeof was[i] === 'string' ? was[i] : '') : a.choices.includes(was[i]) ? was[i] : a.choices[0]);
+  return '<span class="macro-ins">' + args.map((a, i) => typeof a === 'string'
+    ? `<input aria-label="${escape(a)}" placeholder="${escape(a)}" maxlength="1000" autocomplete="off" data-macro-in="${escape(id)}" data-i="${i}" value="${escape(v[i] ?? '')}">`
+    : `<select aria-label="${escape(a.label)}" data-macro-in="${escape(id)}" data-i="${i}">${a.choices.map((c) => `<option value="${escape(c)}"${c === v[i] ? ' selected' : ''}>${escape(c)}</option>`).join('')}</select>`).join('') + '</span>';
+}
+document.addEventListener('input', (event) => {
+  const box = (event.target as Element).closest<HTMLInputElement | HTMLSelectElement>('[data-macro-in]');
+  if (box && macroShown(macroSheet)) (macroSheet.ins[box.dataset.macroIn!] ??= [])[Number(box.dataset.i)] = box.value;
+});
 // Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
 const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
-  running: 'It is already running.', starting: 'It is starting.', ending: 'It is stopping.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
+  running: 'It is already running.', starting: 'It is starting.', ending: 'It is stopping.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.',
+  'inputs-needed': 'It asks for inputs: fill in its boxes and run it again.', 'bad-input': 'An input is not one line, or not one of its choices.', offline: 'Offline: nothing was sent.' };
 // What P9 itself answers when it did nothing: a 4xx, or 503, with one of these codes. Any other reply (a 500 after a stop
 // began, a gateway's own JSON error, a cut-off 201 read as {}) does not say what happened, so it is no answer.
 const MACRO_REFUSED = new Set(['request-refused', 'unknown-conversation', 'unknown-project', 'unknown-macro', 'unknown-run', 'no-project', 'prompt-macro',
   'macro-changed', 'macros-file-invalid', 'untrusted', 'chat-changed', 'chat-moving', 'folder-unavailable', 'unsafe-folder', 'hook-fired', 'lifecycle-changed', 'running', 'ending',
-  'starting', 'not-running', 'too-many-runs', 'macros-need-tmux', 'shutting-down', 'projects-unavailable']);
+  'starting', 'not-running', 'too-many-runs', 'macros-need-tmux', 'shutting-down', 'projects-unavailable', 'inputs-needed', 'bad-input']);
 const macroRefusal = (r: { status: number; body: Json }) => (r.status < 500 || r.status === 503) && MACRO_REFUSED.has(String(r.body.error));
 async function macroPress(button: HTMLButtonElement) {
   const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!) + (run ? '/run' : '/stop');
   // As on the desktop card, every press is its own operation, never kept, so no old answer is
   // replayed to a later deliberate Run. A press after a lost answer is guarded by P9 itself (already running or starting).
-  const body = run ? { rev: button.dataset.rev } : { run: button.dataset.run }, key = run ?? button.dataset.macroStop!;
+  const ins = run && o.ins[run], body = run ? { rev: button.dataset.rev, ...(ins && { inputs: ins.map((v) => v ?? '') }) } : { run: button.dataset.run }, key = run ?? button.dataset.macroStop!;
   o.pending[key] = Infinity; button.disabled = true;
   let result: { status: number; body: Json } | null = null, error = '';
   try { result = await mutate(path, body, SEND_DEADLINE, crypto.randomUUID()); }
