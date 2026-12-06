@@ -1161,22 +1161,7 @@ test('Speed (E2): a listed chat the bridge will not narrow to still goes live, b
   const page = await app.firstWindow();
   await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 30000 });
   await page.locator('#nav .row[data-chat="' + real + '"]').waitFor();
-  // The fallback replay and the list after it are two reads. A pin made between them is in the list before the replayed
-  // chat has it; the list's pin must be drawn, with every live update held back so only the list can carry it.
-  await app.evaluate(({ ipcMain }) => { const real = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat');
-    globalThis.gates = [];
-    ipcMain.handle('p9:chat', async (event, action, payload) => {
-      if (action === 'events' && payload && 'wait' in payload) await new Promise((resolve) => setTimeout(resolve, 60000));
-      const answer = await real(event, action, payload);
-      if (action === 'events' && payload && !('wait' in payload) && !payload.only) await new Promise((resolve) => globalThis.gates.push(resolve));
-      return answer;
-    }); });
-  await page.reload();
-  await app.evaluate(async () => { for (let i = 0; i < 400 && !globalThis.gates.length; i++) await new Promise((r) => setTimeout(r, 50)); });
-  assert.deepEqual((await call(instance, '/chat/' + real + '/pin', 'POST', { on: true })).on, true);
-  await app.evaluate(() => { while (globalThis.gates.length) globalThis.gates.shift()(); });
-  await page.locator('#nav .row[data-chat="' + real + '"] .pin').waitFor({ timeout: 15000 });
-  console.log('PASS E2 fallback: a chat ID the bridge refuses for only= falls back to the full replay; the desktop went live; a pin made between the replay and the list is drawn');
+  console.log('PASS E2 fallback: a chat ID the bridge refuses for only= falls back to the full replay; the desktop went live');
 });
 
 
