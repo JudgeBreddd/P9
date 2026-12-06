@@ -1194,6 +1194,28 @@ test('live store: the agent\'s and a tool\'s pictures reach the transcript; a pl
   assert.equal(b.calls.filter(([a, x]) => a === 'shot' && x.shot === '44/0').length, 1, 'a gone place is not asked again');
 });
 
+test('live store: an artifact block in a reply is cut out as an artifact, and the Artifacts panel row can open it', async (t) => {
+  const b = bridge();
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  b.push(
+    ev(51, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here it is:\n```html artifact Demo page\n<b>hi</b>' }, messageId: 'ma' }),
+    ev(52, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```\nDone.' }, messageId: 'ma' }),
+    ev(53, A, 'user', { text: 'Again' }),
+    ev(54, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Plain words, and `artifact` in code.' }, messageId: 'mb' }),
+    ev(55, A, 'user', { text: 'Once more' }),
+    ev(56, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Windows lines:\r\n```svg artifact full\r\n<svg/>\r\n```\r\n' }, messageId: 'mc' }));
+  await b.polled(56);
+  const said = store.getState().chats.find(c => c.id === A).messages.filter(m => m.role === 'assistant');
+  const demo = { kind: 'html', lang: 'html', mode: 'panel', title: 'Demo page', src: '<b>hi</b>' };
+  assert.deepEqual(said.find(m => m.text.startsWith('Here')).parts, [{ text: 'Here it is:' }, { artifact: demo }, { text: 'Done.' }], 'the words around it stay, in order');
+  assert.equal(said.find(m => m.text.startsWith('Plain')).parts, undefined, 'a reply with no block is drawn as its text');
+  assert.deepEqual(said.find(m => m.text.startsWith('Windows')).parts, [{ text: 'Windows lines:' }, { artifact: { kind: 'svg', lang: 'svg', mode: 'full', title: 'SVG', src: '<svg/>' } }], 'a block with Windows line ends is still found');
+  const rows = store.getState().artifacts;
+  assert.deepEqual(rows.map(r => r.title), ['Demo page', 'SVG']);
+  assert.deepEqual(rows[0].open, demo, 'the panel row carries what opens it');
+});
+
 // Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.
 test('live store: a picture sent again while its old read is on its way is read again and drawn', async (t) => {
   const h = 'd'.repeat(64);
@@ -2557,7 +2579,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(errors, []);
 });
 
-test('/next live: a chat starts with no sample chips and its artifact rows add none, as no made-up name may reach the agent', { timeout: 60000 }, async (t) => {
+test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -2569,6 +2591,7 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\n' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -2579,23 +2602,39 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
       if (action === 'prompt') return { status: 202, body: {} };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY: [...HISTORY, art] });
+  }, { LIST, HISTORY: [...HISTORY, art, react] });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   // Every chip in the box has a remove button.
   const chipsIn = () => page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Remove/ }).count();
   assert.equal(await chipsIn(), 0, 'a live chat starts with no sample chips');
-  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
-  const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page Coming soon HTML', exact: true });
-  assert.ok(await row.isDisabled(), 'the row is greyed: opening an artifact here is not built yet');
-  await row.click({ force: true });
-  assert.equal(await chipsIn(), 0, 'the greyed row put no chip in the box');
+  await page.getByRole('button', { name: 'Artifacts (2)' }).click();
+  assert.equal(await page.getByText('```html', { exact: false }).count(), 0, 'the block is not shown as raw text');
+  const view = page.locator('[data-slot="artifact-view"]');
+  // Drawn means the frame's own page took the artifact and showed it (a wrong page or runtime address leaves it empty).
+  const opens = async (what, title = 'Demo page', shows = 'x') => {
+    await view.waitFor();
+    assert.equal(await view.getByRole('heading', { name: title }).count(), 1, what + ': titled');
+    assert.equal(await view.locator('iframe').getAttribute('sandbox'), 'allow-scripts', what + ': in the sandboxed frame');
+    await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(shows, { exact: true }).waitFor({ timeout: 15000 });
+    assert.equal(await view.getByRole('alert').count(), 0, what + ': no error under it');
+    await page.keyboard.press('Escape');
+    await view.waitFor({ state: 'detached' });
+  };
+  await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
+  await opens('its chip in the reply');
+  const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
+  await row.click();
+  await opens('its panel row');
+  await page.getByRole('button', { name: 'Open the artifact Counter' }).click();
+  await opens('a React one, its runtimes read through the frame page', 'Counter', 'drawn by react');
+  assert.equal(await chipsIn(), 0, 'opening it put no chip in the box');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('look at this');
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
-  assert.equal(await page.getByText('Demo page', { exact: true }).count(), 1, 'no chip of it in the box, only its row');
+  assert.equal(await page.getByText('Demo page', { exact: true }).count(), 2, 'no chip of it in the box, only its chip in the reply and its row');
   assert.deepEqual(errors, []);
 });
 

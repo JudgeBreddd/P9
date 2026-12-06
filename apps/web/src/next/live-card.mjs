@@ -89,7 +89,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const artifactsOf = s => s.events.filter(e => e.t === 'agent').flatMap(e => {
     const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
     const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
-  }).map((a, i) => ({ id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang }));
+  }).map((a, i) => ({ id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang, open: a }));
   const newest = (s, mid) => (s.mruns || []).find(r => r.macro === mid);
   // An idle row's line: a command changed outside P9 says so and what it runs (it asks before running: live-store's
   // toggleMacro), else how its last run ended.

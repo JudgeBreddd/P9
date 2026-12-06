@@ -78,6 +78,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
+import { mountFrame, KIND_NAMES } from "../artifact.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -93,6 +94,30 @@ type FileNode = {
   children?: FileNode[]
 }
 
+type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
+
+// An artifact in the old screen's sandboxed frame (artifact.mjs mountFrame: scripts only, no same-origin, its own page:
+// p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
+function ArtifactFrame({ artifact }: { artifact: Artifact }) {
+  const box = React.useRef<HTMLDivElement>(null)
+  const [error, setError] = React.useState("")
+  React.useEffect(() => {
+    const el = box.current
+    if (!el) return
+    setError("")
+    const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
+    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: undefined, onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
+    frame.className = "h-full w-full rounded-md border border-border bg-background"
+    return () => frame.remove()
+  }, [artifact])
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div ref={box} className="min-h-0 flex-1" />
+      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
+    </div>
+  )
+}
+
 type ChatMessage = {
   id: string
   role: "user" | "assistant" | "steps"
@@ -101,6 +126,7 @@ type ChatMessage = {
   divider?: string
   text?: string
   attached?: string[]
+  parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   ask?: {
@@ -723,6 +749,17 @@ export default function NextApp() {
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
   // A sent picture shown full size; its address stays while the dialog fades out.
   const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
+  // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
+  const [artifact, setArtifact] = React.useState<{ a: Artifact; open: boolean } | null>(null)
+  // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
+  const artifactTitle = React.useRef<HTMLHeadingElement>(null)
+  const chip = (a: Artifact, key: React.Key) => (
+    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+      <FileTextIcon className="size-3.5 shrink-0 text-ring" />
+      <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
+      <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
+    </Button>
+  )
   // A message's pictures, any sender's: a click opens one full size; one still reading (or gone) is a "picture" tag.
   const pictures = (keys: string[] | undefined, alt: string) => keys && keys.length > 0 && (
     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1124,14 +1161,11 @@ export default function NextApp() {
               className={panelClass}
             >
               <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
-                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string }) => (
-                  // A live chat's row opens nothing yet (the old screen opens the artifact; that comes with its own row):
-                  // greyed, never a chip the agent would get as a made-up name.
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact }) => (
+                  // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
-                    disabled={isLive}
-                    title={isLive ? "Opening an artifact here is coming soon" : undefined}
-                    onClick={() => handleAttachChip(art.title)}
+                    onClick={() => (art.open ? setArtifact({ a: art.open, open: true }) : handleAttachChip(art.title))}
                     className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -1139,7 +1173,6 @@ export default function NextApp() {
                       <span className="truncate text-[12.5px] font-medium">{art.title}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
-                      {isLive && <Tag className="text-[10px]">Coming soon</Tag>}
                       <Tag className="text-[10.5px]">{art.kind}</Tag>
                     </span>
                   </PanelRow>
@@ -1356,7 +1389,7 @@ export default function NextApp() {
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
-                      {msg.text}
+                      {msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <div key={k}>{p.text}</div>)) : msg.text}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
@@ -1717,6 +1750,14 @@ export default function NextApp() {
           <DialogContent data-slot="picture-view" showCloseButton={false} onClick={() => setPicture((p) => p && { ...p, open: false })} className="w-auto max-w-[96vw] bg-transparent p-0 ring-0 sm:max-w-[96vw]">
             <DialogTitle className="sr-only">Sent picture</DialogTitle>
             {picture && <img src={picture.src} alt="Sent picture, full size" className="max-h-[92svh] max-w-[96vw] cursor-zoom-out rounded-md object-contain" />}
+          </DialogContent>
+        </Dialog>
+        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
+        <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
+          <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
+            <DialogTitle ref={artifactTitle} tabIndex={-1} className="truncate pr-8 outline-none">{artifact?.a.title}</DialogTitle>
+            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame.</DialogDescription>
+            {artifact && <ArtifactFrame artifact={artifact.a} />}
           </DialogContent>
         </Dialog>
         {/* The row menu's Rename and Delete, in the old screen's words. */}
