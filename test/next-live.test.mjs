@@ -3236,6 +3236,7 @@ test('/next live: comments on an artifact: picked text, several comments, sent a
   assert.deepEqual(prompts.map(b => [b.id, b.text]), [[A, 'Comments on "Demo page":\n\n> the big title\n\nmake it bigger\n\nand blue']], 'one message to the artifact\'s chat, each comment under its quote');
   await items.first().waitFor({ state: 'detached' });
   assert.equal(await send(1).isDisabled(), true, 'sent: the list clears');
+  assert.equal(await view.getByRole('status').filter({ hasText: 'Sent to the chat.' }).count(), 1, 'and it says the comments went');
   // Cancel clears; another artifact starts with none.
   await comment.fill('one more');
   await comment.press('Enter');

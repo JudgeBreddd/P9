@@ -123,7 +123,7 @@ function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelect
 // Comments on an artifact, as the old screen's artifact view takes them: select text in the frame, write a comment, Add;
 // collect several; Send comments sends them as one ordinary message to the artifact's chat, each under its quote. Cancel
 // clears them. They stay while the dialog is closed and opened again, until sent or cancelled, or another artifact opens.
-type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string }
+type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string; sent?: boolean }
 function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: ArtNotes) => ArtNotes) => void; onSend: () => void }) {
   const field = React.useRef<HTMLTextAreaElement>(null)
   const add = () => {
@@ -147,7 +147,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
       />
       <div className="flex items-center gap-2">
         <Button type="submit" variant="secondary" size="sm">Add comment</Button>
-        {notes.say && <p role="alert" className="min-w-0 truncate text-[12px] text-destructive">{notes.say}</p>}
+        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
         <span className="flex-1" />
         <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
         <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
@@ -852,9 +852,9 @@ export default function NextApp() {
   const sendNotes = () => {
     if (!artifact || !notes?.comments.length) return
     const text = commentsText(artifact.a.title, notes.comments)
-    if (text.length > MAX_TEXT) return setNote((n) => ({ ...n, say: `Not sent: over the ${MAX_TEXT.toLocaleString()} characters one message can hold.` }))
+    if (text.length > MAX_TEXT) return setNote((n) => ({ ...n, say: `Not sent: over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`, sent: false }))
     const sent = store.sendMessage(artifact.chat, text)
-    setNote((n) => (sent ? { ...n, comments: [], sel: "", say: "" } : { ...n, say: "Not sent: that chat takes no messages now." }))
+    setNote((n) => (sent ? { ...n, comments: [], sel: "", say: "Sent to the chat.", sent: true } : { ...n, say: "Not sent: that chat takes no messages now.", sent: false }))
   }
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
