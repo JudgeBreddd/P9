@@ -176,6 +176,9 @@ export function install(outer, api) {
       const r = await run(() => window.p9.workspaceChange().catch(() => ({ error: 'daemon-unavailable' })));
       W.note.workspace = r.error ? r : null;
       if (!r.error) { W.paths = null; files.dirs = {}; renderTree(); loadMission(); } // the tree and Mission show the new folder; paths typed for the old folder are dropped
+      // A workspace file's copy, edited or not, belongs to the old folder: kept, a same-named file there would open it (a
+      // project file's is kept with its project, not the workspace).
+      if (!r.error) for (const key of Object.keys(outer.S.docs)) if (key.startsWith('live:') && !key.startsWith('live::project-files/')) delete outer.S.docs[key];
       wsChanged(r.workspace); // the folder the daemon has now, error or not (the old one on a cancel or refusal)
     }
     if (act === 'pick') {

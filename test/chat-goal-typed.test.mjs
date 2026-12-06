@@ -99,3 +99,37 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   const sentG = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('review this')));
   assert.ok(sentG && sentG[0].includes('Use tabs again.'), 'the goal with a file skipped the project\'s instructions: ' + JSON.stringify(sentG));
 });
+
+test('a held steer edited into a /goal line waits for the turn\'s end and goes as a prompt; edited into /goal status it asks', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const chat = (await agent(t, instance)).conversation;
+  const folder = (await rows(instance)).find((c) => c.id === chat).folder;
+  for (const dir of new Set([instance.workspace, folder ? path.resolve(instance.workspace, folder) : instance.workspace])) fs.writeFileSync(path.join(dir, 'slow-tools'), '');
+  const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  const goalOf = async () => (await rows(instance)).find((c) => c.id === chat).goal;
+  const userOf = async (text, from) => (await until(instance, (e) => e.conversation === chat && e.type === 'user' && e.data?.text === text, from)).hit;
+  const steers = () => { try { return fs.readFileSync(path.join(instance.workspace, 'steers.log'), 'utf8'); } catch { return ''; } };
+  const heldThenEdit = async (was, text) => {
+    const from = await now();
+    assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'tools 1' })).status, 202);
+    await until(instance, (e) => e.conversation === chat && e.type === 'update' && e.data.sessionUpdate === 'tool_call', from);
+    const held = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: was, when: 'steer' });
+    assert.ok(held.body?.held, 'not held for the tool step: ' + JSON.stringify(held.body));
+    const edit = await call(instance, `/chat/${chat}/held-text`, 'POST', { held: held.body.held, text, was });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    return from;
+  };
+  let from = await heldThenEdit('a plain steer', '/goal ship F');
+  const goalUser = await userOf('/goal ship F', from);
+  const ends = (await events(instance, chat)).filter((e) => e.type === 'turn-end' && e.cursor > from && e.cursor < goalUser.cursor);
+  assert.equal(ends.length, 1, 'it went as the next prompt, after the tool turn ended');
+  assert.ok(!steers().includes('/goal'), 'the edited goal was steered into the running turn: ' + steers());
+  for (let i = 0; i < 100 && (await goalOf())?.objective !== 'ship F'; i += 1) await pause(100);
+  assert.equal((await goalOf())?.objective, 'ship F', 'the agent reported the edited goal');
+  await until(instance, (e) => e.conversation === chat && e.type === 'turn-end', goalUser.cursor);
+  from = await heldThenEdit('another steer', '/goal status');
+  await userOf('/goal', from);
+  assert.deepEqual(await goalOf(), { objective: 'ship F', status: 'active' }, '/goal status replaced the goal');
+  console.log('PASS O308 held goal: an edited held steer went as /goal ship F after the turn; /goal status went as a bare /goal');
+});

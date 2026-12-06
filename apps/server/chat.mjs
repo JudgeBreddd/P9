@@ -2637,13 +2637,18 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!editable(item.body)) return refused(409, 'not-editable');
       if (item.body.text !== body.was) return { status: 409, error: 'changed', text: item.body.text };
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
+      // Edited into a /goal line, it is read as prompt() reads a typed one: "/goal status" asks as a bare /goal, and a held
+      // steer waits for the turn's end instead (the adapter takes a goal only from a prompt's first text block).
+      const goal = GOAL_LINE.test(body.text), text = goal && GOAL_ASK.test(body.text) ? '/goal' : body.text;
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
-      item.body.text = body.text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      const steered = goal ? session.held.indexOf(item) : -1;
+      if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }
       wakeAll('held-text', id);
       return { status: 200, ok: true };
     },

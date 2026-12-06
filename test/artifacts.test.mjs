@@ -602,8 +602,18 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');
   const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
   await mkdir(path.join(wsB, 'proj'), { recursive: true }); await writeFile(path.join(wsB, 'proj', 'kept.md'), 'another file\n');
+  // An unsaved draft of the old folder's proj/kept.md does not open for the new folder's file of that name.
+  if (await page.locator('#files').isHidden()) await page.locator('#chats > .pane').first().locator('[data-tool=files]').click();
+  if (!(await page.locator('#tree [data-lfile="proj/kept.md"]').count())) await page.locator('#tree [data-ldir="proj"]').click({ timeout: 8000 });
+  await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 });
+  await page.locator('#mdlBody textarea').fill('old folder draft');
+  await page.keyboard.press('Escape');
   await change(wsB);
   assert.equal(await dev('kept.md').count(), 0, "changed: the old folder's file has no button, though the new folder has one by that name");
+  await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 });
+  await page.waitForFunction(() => { const v = document.querySelector('#mdlBody textarea')?.value; return v !== undefined && v !== 'old folder draft'; }, null, { timeout: 8000 })
+    .catch(async () => assert.fail('the old folder\'s draft opened: ' + await page.locator('#mdlBody').innerText()));
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#side li', { hasText: 'kept.md' }).count(), 1, 'the list stays');
   await change(instance.workspace);
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'back to the first folder: the button at once');
