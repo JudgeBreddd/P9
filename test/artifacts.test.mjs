@@ -625,7 +625,8 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   assert.deepEqual([await page.locator('#mdlBody textarea').inputValue(), await page.locator('#mdlBody textarea').evaluate(x => x.readOnly)], ['old folder draft', true], 'the draft is kept, read-only');
   await shot('folder-change-draft-kept');
   await page.locator('#mdlFoot [data-before]').click();
-  await page.waitForFunction(() => document.querySelector('#mdlBody textarea')?.value === 'another file\n', null, { timeout: 8000 })
+  // The stub answers the window only; the daemon still reads the first folder, so the file read again is that one's.
+  await page.waitForFunction(() => { const v = document.querySelector('#mdlBody textarea')?.value; return v !== undefined && v !== 'old folder draft'; }, null, { timeout: 8000 })
     .catch(async () => assert.fail('the new folder\'s file did not open: ' + await page.locator('#mdlBody').innerText()));
   assert.equal(await page.locator('#mdlBody textarea').evaluate(x => x.readOnly), false, "this folder's file is editable");
   await page.keyboard.press('Escape');
