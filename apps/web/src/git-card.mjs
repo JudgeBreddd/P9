@@ -219,7 +219,7 @@ export function installGit(outer, { renderChats }) {
   // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
   // source repository and branch only, never on another branch's PR.
   // Kept per chat, source repository and branch, so one branch's PR never clears another's.
-  // Write it (Settings > Git) loads on its first press (git-write.mjs).
+  // Write it loads on its first press.
   const writeInto = (...a) => import('./git-write.mjs').then(m => m.writeInto(outer, call, failText, ...a));
   const prDrafts = new Map(), draftKey = (s, x) => [s.id, x.source, x.branch].join('\0');
   function prDialog(s, act, c) {
@@ -227,7 +227,7 @@ export function installGit(outer, { renderChats }) {
     const was = prDrafts.get(draftKey(s, c));
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
       <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
-      <div class="git-write"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-git-write title="The agent in Settings > Git writes the title and description from this branch's commits and changes. You can change them before you open it.">Write it</button></div>
+      <div class="git-write"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-git-write title="Settings > Git's agent writes these from this branch's changes. Edit them before you open it.">Write it</button></div>
       <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
       <label>Description<textarea data-slot="textarea" name="body" rows="5" maxlength="60000">${esc(was?.body ?? c.text)}</textarea></label>
       <label class="git-check"><input type="checkbox" name="draft"${was?.draft === false ? '' : ' checked'}> Open as a draft</label>
@@ -265,7 +265,7 @@ export function installGit(outer, { renderChats }) {
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
-      <div class="git-write"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-git-write title="The agent in Settings > Git writes a message for the ticked files. You can change it before you commit.">Write it</button></div>
+      <div class="git-write"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-git-write title="Settings > Git's agent writes a message for the ticked files. Edit it before you commit.">Write it</button></div>
       <label>New branch <span class="note">(optional: commit there and switch to it; ${esc(st.branch)} stays where it is)</span><input data-slot="input" name="nb" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Leave empty to commit on ${esc(st.branch)}" value="${esc(was?.nb ?? '')}"></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
