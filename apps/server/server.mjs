@@ -268,11 +268,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
   let devRoot = null;
+  const ownProjectFiles = async (root) => {
+    const home = (ownership || state) && path.join(ownership || state, 'projects');
+    const rel = home && path.relative(await realpath(home).catch(() => home), root).split(path.sep);
+    if (rel?.length !== 2 || rel[1] !== 'files' || !/^[0-9a-f-]{36}$/i.test(rel[0])) return false;
+    const own = await chat.projects?.filesStart?.(rel[0])?.catch(() => null);
+    return !!own && await realpath(own).catch(() => null) === root;
+  };
   const devCheck = async (folder) => {
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     const also = [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean);
-    if (!(await stat(root)).isDirectory() || await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
+    if (!(await stat(root)).isDirectory()) return { status: 403, error: 'root-refused' };
+    // An In P9 project's own files/ (F10 a, #825 Codex P1) sits in P9's state, which rootRefused refuses: exactly that
+    // folder, found again from its project id (filesStart: a real folder, no link), is allowed; nothing else inside the state.
+    if (await ownProjectFiles(root)) return { root };
+    if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
     // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
     return { root };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, chmod, readdir, stat, utimes, symlink, link, copyFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, chmod, readdir, stat, utimes, symlink, link, copyFile, rm, realpath } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -668,7 +668,20 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
   assert.deepEqual(await shell.evaluate(() => window.p9.devOpenChat('00000000-0000-4000-8000-000000000000')), { error: 'unknown-conversation', server: false });
   assert.match(await shell.evaluate(() => window.p9.devOpenChat('../x').then(() => 'answered', error => error.message)), /ipc-sender-refused/);
-  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace, a chat\'s folder from the project menu');
+  // #825 Codex P1: an In P9 project's chat opens its own files/ (inside P9's state); its project folder above stays refused.
+  const call = (route, body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const proj = JSON.parse((await call('/projects', { name: 'Own', work: { kind: 'p9' } })).text).project.id;
+  const inP9 = await call('/chat', { provider: 'claude', project: proj });
+  assert.equal(inP9.status, 201, inP9.text);
+  const files = await realpath(path.join(instance.state, 'projects', proj, 'files'));
+  page = nextPage();
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), JSON.parse(inP9.text).conversation), { ok: true });
+  dev = await ready(await page);
+  assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), files, 'an In P9 chat opens its project\'s files/');
+  await pick(path.dirname(files));
+  assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }, 'the project folder above files/ opened');
+  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace, a chat\'s folder from the project menu, an In P9 project\'s own files/ only');
 });
 
 // ---- Chunk 5: D11 (save only on Ctrl+S / Save, white dot while unsaved) ----
