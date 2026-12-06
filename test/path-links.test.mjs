@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { _electron } from '@playwright/test';
+import { daemon, http, authenticated, remoteDaemon, root, watchStartup, waitStartup } from './helpers.mjs';
+import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
+import { guardFolders } from '../packages/files/index.mjs';
+import { kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
+import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
+import { pathLike, pathLinks, pathFound, pathGone } from '../apps/web/src/chat-paths.mjs';
+
+const fake = path.resolve('test/fake-acp-agent.mjs');
+
+test('path links: a written path resolves only where the chat could read it, with its line and kind', async () => {
+  const top = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')));
+  const workspace = path.join(top, 'ws'), outside = path.join(top, 'p9'), state = path.join(top, 'state'), own = path.join(top, 'own');
+  for (const dir of [path.join(workspace, 'app', 'src'), path.join(workspace, 'docs'), outside, state, own]) await mkdir(dir, { recursive: true });
+  for (const [file, text] of [['app/src/a.mjs', 'x'], ['app/run.sh', 'echo'], ['docs/p.pdf', '%PDF'], ['docs/i.png', ''], ['docs/d.svg', '<svg/>'], ['docs/z.zip', ''], ['app/.env', 'K=1'], ['app/Makefile', '']])
+    await writeFile(path.join(workspace, file), text);
+  await writeFile(path.join(outside, 'far.md'), '#'); await writeFile(path.join(state, 'ledger.db'), ''); await writeFile(path.join(own, 'note.md'), '');
+  await symlink(path.join(outside, 'far.md'), path.join(workspace, 'app', 'link.md'));
+  guardFolders(state);
+  let unrestricted = false;
+  const o = { workspace, home: top, loose: () => unrestricted, bases: [path.join(workspace, 'app'), workspace], own: null };
+  const at = async (text, more = {}) => resolvePath(text, { ...o, ...more });
+
+  assert.deepEqual(parsePath('src/a.mjs:12:3'), { file: 'src/a.mjs', line: 12, col: 3 });
+  assert.deepEqual(parsePath('src/a.mjs).'), { file: 'src/a.mjs' }, 'sentence punctuation after it is not part of it');
+  assert.equal(parsePath('https://example.com/a.md'), null, 'a web link is not a path');
+  assert.deepEqual(['a.ts', 'run.sh', 'p.pdf', 'i.PNG', 'd.svg', 'z.zip', 'Makefile'].map((f) => kindOf(f, false)), ['text', 'text', 'pdf', 'image', 'svg', 'other', 'text'], 'a script is text, never run');
+
+  assert.deepEqual(await at('src/a.mjs:4'), { text: 'src/a.mjs:4', real: path.join(workspace, 'app/src/a.mjs'), line: 4, type: 'text', rel: 'app/src/a.mjs' }, 'from the chat folder');
+  assert.equal((await at('docs/p.pdf'))?.rel, 'docs/p.pdf', 'then from the project folder');
+  assert.equal((await at(path.join(workspace, 'docs'))).type, 'dir', 'an absolute path inside the workspace; a folder');
+  assert.equal(await at('missing.md'), null, 'a path that is not there is no link');
+  assert.equal(await at('.env'), null, 'a locked name is no link');
+  assert.equal(await at('../../p9/far.md'), null, 'outside the workspace: not in normal mode');
+  assert.equal(await at('link.md'), null, 'nor through a link that leads out');
+  assert.equal(await at(path.join(state, 'ledger.db')), null, 'P9\'s own folders: never');
+  unrestricted = true;
+  assert.deepEqual(await at('link.md'), { text: 'link.md', real: path.join(outside, 'far.md'), type: 'text' }, 'Unrestricted: outside the workspace, no rel');
+  assert.equal(await at('~/p9/far.md').then((f) => f?.real), path.join(outside, 'far.md'), '~/ is the home folder');
+  assert.equal(await at(path.join(state, 'ledger.db')), null, 'P9\'s own folders: not even Unrestricted');
+  assert.equal(await at(path.join(top, 'ws/app/.env')), null, 'a locked name outside the workspace either');
+  unrestricted = false;
+  guardFolders(own);
+  assert.deepEqual(await at('note.md', { bases: [own], own }), { text: 'note.md', real: path.join(own, 'note.md'), type: 'text', rel: 'note.md', project: true }, 'an In P9 project\'s own files');
+  console.log('PASS path links: chat then project folder, line and kind, nothing locked, guarded or outside unless Unrestricted');
+});
+
+test('path links: POST /chat/:id/paths answers the ones that resolve, and refuses a bad list', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  await mkdir(path.join(instance.workspace, 'pl', 'src'), { recursive: true });
+  await writeFile(path.join(instance.workspace, 'pl', 'src', 'a.mjs'), 'x');
+  const made = await call('/chat', 'POST', { provider: 'claude', folder: 'pl' });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation;
+  const got = await call(`/chat/${id}/paths`, 'POST', { paths: ['src/a.mjs:3', 'src/a.mjs:3', 'missing.txt', '../../../etc/hostname', 'https://x.test/a'] });
+  assert.equal(got.status, 200, got.text);
+  assert.deepEqual(got.body.found.map(({ real, ...rest }) => rest), [{ text: 'src/a.mjs:3', line: 3, type: 'text', rel: 'pl/src/a.mjs' }], 'once each; nothing missing or outside');
+  assert.equal((await call(`/chat/${id}/paths`, 'POST', { paths: Array(MAX_PATHS + 1).fill('a') })).status, 400);
+  assert.equal((await call(`/chat/${id}/paths`, 'POST', { paths: [3] })).status, 400);
+  assert.equal((await call('/chat/00000000-0000-4000-8000-000000000000/paths', 'POST', { paths: ['a'] })).status, 404);
+  console.log('PASS path links route: found once, line kept, bad lists refused');
+});
+
+test('path links: a reply marks path-shaped words, and only the ones the daemon finds become links, asked once', async () => {
+  for (const w of ['main.c', 'src/a.mjs', './a.mjs', '../x/y', '~/p9/notes.md', '/etc/hosts', 'a.mjs:12', 'a.mjs:12:3', 'README.md']) assert.ok(pathLike(w), w);
+  for (const w of ['e.g.', 'e.g', 'i.e', 'U.S.', 'https://x.io/a.md', 'www.x.io/a', 'and/or ', '12/34', 'a b/c', '<x>/y']) assert.ok(!pathLike(w), w);
+  const html = mdReply.parse('Edit `apps/a.mjs:4` and see docs/b.md, or (gone/c.txt). Not e.g. this.\n\n```\nsrc/in-code.mjs\n```');
+  assert.match(html, /<code data-path="apps\/a\.mjs:4">/); assert.match(html, /<span data-path="docs\/b\.md">docs\/b\.md<\/span>,/);
+  assert.match(html, /\(<span data-path="gone\/c\.txt">gone\/c\.txt<\/span>\)\./); assert.doesNotMatch(html, /data-path="e\.g/);
+  assert.doesNotMatch(html, /data-path="src\/in-code/); // a code block is code, not prose
+  const asks = [], draws = [];
+  Object.assign(pathAsk, { ask: async (id, list) => { asks.push([id, list]); return list.filter(t => !t.startsWith('gone')).map(t => ({ text: t, type: t.endsWith('/') ? 'dir' : 'text', rel: t })); },
+    usable: f => f.type === 'text', redraw: id => draws.push(id) });
+  try {
+    assert.equal(pathLinks(html, ''), html); // no live chat: nothing asked
+    const first = pathLinks(html, 'c1');
+    assert.doesNotMatch(first, /data-path-link/); // nothing known yet: plain text until the answer
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(asks, [['c1', ['apps/a.mjs:4', 'docs/b.md', 'gone/c.txt']]]); assert.deepEqual(draws, ['c1']);
+    const second = pathLinks(html, 'c1');
+    assert.match(second, /<code data-path="apps\/a\.mjs:4" data-path-link data-path-chat="c1" role="link" tabindex="0"/);
+    assert.match(second, /<span data-path="docs\/b\.md" data-path-link/); assert.doesNotMatch(second, /gone\/c\.txt" data-path-link/);
+    assert.equal(asks.length, 1); assert.equal(pathFound('c1', 'docs/b.md').rel, 'docs/b.md');
+    pathGone('c1', 'docs/b.md'); // a click found it gone
+    assert.doesNotMatch(pathLinks(html, 'c1'), /docs\/b\.md" data-path-link/); assert.equal(asks.length, 1); assert.deepEqual(draws, ['c1', 'c1']);
+  } finally { Object.assign(pathAsk, { ask: null, usable: () => false, redraw: () => {} }); }
+});
+
+test('path links: on the phone a found path is a link; a file opens in Files, a folder lists there, a missing one stays text', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  await mkdir(path.join(server.workspace, 'docs', 'sub'), { recursive: true });
+  await writeFile(path.join(server.workspace, 'docs', 'sub', 'inner.txt'), 'inner\n');
+  seedChat(server, { running: true });
+  const d = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }), now = Date.now();
+  const event = d.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  event.run(CHAT, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I changed `note.txt:1`, the folder docs/sub and gone/never.txt.' } }), now);
+  event.run(CHAT, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), now);
+  d.close();
+  const { page } = await phone(t, server);
+  await openChat(page, server);
+  await page.waitForSelector('#events [data-path="note.txt:1"][data-path-link]', { timeout: 10000 });
+  await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
+  assert.equal(await page.locator('#events [data-path="gone/never.txt"]').count(), 1);
+  assert.equal(await page.locator('#events [data-path="gone/never.txt"][data-path-link]').count(), 0, 'a path that is not there is no link');
+  await page.click('#events [data-path="note.txt:1"]');
+  await page.waitForSelector('#fileState:text("Loaded")', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
+  assert.match(await page.locator('.cm-content').innerText(), /original/);
+  // An unsaved draft, then back the way a person goes: the Chat tab, the file still open behind it.
+  await page.click('.cm-content'); await page.keyboard.press('End'); await page.keyboard.type(' draft');
+  await page.click('[data-nav="chat"]');
+  await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
+  // A link never replaces the draft: the file stays, asking for a save or a discard.
+  await page.click('#events [data-path="docs/sub"]');
+  await page.waitForSelector('#fileState:text("Save or discard this file first")', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
+  assert.match(await page.locator('.cm-content').innerText(), /draft/, 'the draft is kept');
+  await page.click('#moreFile'); await page.click('#sheetBody [data-file="discard"]');
+  await page.waitForFunction(() => !document.querySelector('.cm-content')?.textContent?.includes('draft'), null, { timeout: 10000 });
+  // Saved or discarded, the folder link closes the file and lists the folder.
+  await page.click('[data-nav="chat"]');
+  await page.click('#events [data-path="docs/sub"]');
+  await page.waitForSelector('#fileList button[data-name="inner.txt"]', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => [document.body.dataset.view, document.querySelector('#browser').hidden, document.querySelector('#fileView').hidden].join()), 'files,false,true');
+  console.log('PASS path links phone: link only where found, file and folder open in Files, a draft is never replaced');
+});
+
+test('path links: in the window a found path is a link; a file opens at its line, a folder opens in Files', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  await mkdir(path.join(instance.workspace, 'pl', 'docs', 'sub'), { recursive: true });
+  const long = Array.from({ length: 80 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
+  await writeFile(path.join(instance.workspace, 'pl', 'long.txt'), long);
+  await writeFile(path.join(instance.workspace, 'pl', 'docs', 'sub', 'in.txt'), 'in\n');
+  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'see `long.txt:60`, the folder docs/sub and gone.txt' });
+  for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), 'profile');
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow(), watch = watchStartup(page);
+  await waitStartup(page, watch, page.locator('#navList .row[data-chat="' + id + '"]'), { what: 'paths row', chat: id, timeout: 15000 });
+  await page.locator('#nav .row[data-chat="' + id + '"]').click();
+  const pane = page.locator('.pane[data-id="' + id + '"]');
+  await pane.locator('.msg.agent [data-path="long.txt:60"][data-path-link]').waitFor({ timeout: 10000 });
+  await pane.locator('.msg.agent [data-path="docs/sub"][data-path-link]').waitFor({ timeout: 10000 });
+  assert.equal(await pane.locator('.msg.agent [data-path="gone.txt"][data-path-link]').count(), 0, 'a path that is not there is no link');
+  assert.equal(await pane.locator('.msg.user [data-path-link]').count(), 0, 'the person\'s own message is not linked');
+  await pane.locator('.msg.agent [data-path="long.txt:60"]').click();
+  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#mdlT').innerText(), 'pl/long.txt');
+  const caret = await page.locator('#mdlEd').evaluate((ta) => ({ at: ta.selectionStart, top: ta.scrollTop }));
+  assert.equal(caret.at, long.indexOf('line 60\n'), 'the caret is at the start of line 60'); assert.ok(caret.top > 0, 'scrolled to the line');
+  await page.keyboard.press('Escape');
+  await pane.locator('.msg.agent [data-path="docs/sub"]').focus(); await page.keyboard.press('Enter');
+  await page.locator('#tree [data-lfile="pl/docs/sub/in.txt"]').waitFor({ timeout: 10000 });
+  console.log('PASS path links window: link only where found, file at its line, folder in Files by Enter');
+});
+

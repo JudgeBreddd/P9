@@ -148,6 +148,8 @@ function editorHtml(name, id) {
 // Keeps the doc, the gutter and the caret in step with the textarea; after() repaints dirty marks.
 function wireEditor(root, name, after, save = () => saveDoc(name)) {
   const d = doc(name), ta = root.querySelector('.ed textarea'), gut = root.querySelector('.ed .gut');
+  // F10 b: opened at a line (a path link's :line), once: that line a third of the way down.
+  if (d.line) { d.top = Math.max(0, (d.line - 1) * (parseFloat(getComputedStyle(ta).lineHeight) || 18) - ta.clientHeight / 3); delete d.line; }
   ta.setSelectionRange(...d.sel); ta.scrollTop = d.top; gut.scrollTop = d.top;
   ta.oninput = () => { const was = dirty(name); d.text = ta.value; fitGut(ta, gut); d.sel = [ta.selectionStart, ta.selectionEnd]; if (was !== dirty(name)) after(); };
   ta.onscroll = () => { d.top = gut.scrollTop = ta.scrollTop; };

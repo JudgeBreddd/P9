@@ -1,12 +1,13 @@
 import './phone-errors';  // O128: first, so it hears errors from everything after it
 import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open Plan sheet follows updates, keeping scroll and focus (O311)
 import type { EditorView } from 'codemirror';
-import { pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, mergeRun } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, mergeRun } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
 import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, projectActive, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
+import { pathLinks, pathFound, pathGone, pathsVersion } from './chat-paths.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode } from './security.mjs';
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
@@ -575,7 +576,7 @@ function whoSent(data?: Json) {
 function blockHtml(block: Block) {
   const kind = block.kind;
   if (kind === 'user') { const who = whoSent(block.who); return `<article data-kind="user" class="msg user"${who ? ' data-from' : ''}>${who ? `<div class="who">${escape(who)}</div>` : ''}${escape(block.text)}${block.files?.length ? `<div class="sent-files">📎 ${escape(block.files.join(', '))}</div>` : ''}${sentImgs(openId, block.sent)}</article>`; }
-  if (kind === 'agent') return `<article data-kind="agent" class="msg md">${copyCode(mdReply.parse(block.text) as string)}${agentImgs(block.images, 'the agent', shotGot)}${block.text ? '<button type="button" class="quote-reply" data-quote-reply aria-label="Quote this reply"></button>' : ''}</article>`;
+  if (kind === 'agent') return `<article data-kind="agent" class="msg md">${copyCode(pathLinks(mdReply.parse(block.text) as string, openId))}${agentImgs(block.images, 'the agent', shotGot)}${block.text ? '<button type="button" class="quote-reply" data-quote-reply aria-label="Quote this reply"></button>' : ''}</article>`;
   if (kind === 'warn') return '<article data-kind="warn">' + warnHtml(block.text) + '</article>';
   if (kind === 'report') return `<article data-kind="report" class="report"${block.pinned ? ' hidden' : ''}><div class="eyebrow">Worker report</div><div class="msg">${md.parse(block.text) as string}</div></article>`;
   if (kind === 'think') return `<article data-kind="think"><details><summary>Thinking</summary><div>${escape(block.text)}</div></details></article>`;
@@ -600,7 +601,7 @@ let itemsKept: { blocks: Block[]; key: string; out: Entry[] } | null = null;
 let sigsKept = new Map<string, { run: Block[]; extra: string; sig: string }>();
 function itemsOf(blocks: Block[]) {
   // O712: a closed report shows its chat row; window-3: so does one whose worker was archived (same blocks, same SHUT), so the pinned one is in the key
-  const key = sentLanded + ':' + codeColoursVersion() + ':' + SHUT.get().size + ':' + blocks.findLastIndex((block) => block.pinned) + ':' + blocks.map((block) => whoSent(block.who) ?? '').join(''); // F4 item 9: a poll that changed no block signs none again
+  const key = sentLanded + ':' + codeColoursVersion() + ':' + pathsVersion + ':' + SHUT.get().size + ':' + blocks.findLastIndex((block) => block.pinned) + ':' + blocks.map((block) => whoSent(block.who) ?? '').join(''); // F4 item 9: a poll that changed no block signs none again
   if (itemsKept?.blocks === blocks && itemsKept.key === key) return itemsKept.out;
   const out: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
   const sign = (key: string, run: Block[], extra: string, make: () => string) => {
@@ -616,7 +617,7 @@ function itemsOf(blocks: Block[]) {
       out.push({ key: 'g' + blocks[i].at, sig: sign('g' + blocks[i].at, run, shotsIn(run), () => JSON.stringify(run) + shotsIn(run)), html: () => `<article data-kind="group" data-status="${run.some((block) => block.status === 'in_progress' || block.status === 'pending') ? 'in_progress' : run.some((block) => block.status === 'failed' || block.exit) ? 'failed' : run.some((block) => block.status === 'ended') ? 'ended' : 'completed'}"><details><summary><span class="st"></span><span class="t">Ran ${run.length} tools</span></summary>${run.map((block) => toolRow(block, false)).join('')}</details>${agentImgs(run.flatMap((block) => block.images ?? []), 'the agent', shotGot)}</article>` });
       i = j;
     } else {
-      const block = blocks[i], extra = (block.sent ?? []).map((hash) => sentCache.get(hash) ? 1 : 0).join('') + shotsIn([block]) + codeColoursVersion() + (whoSent(block.who) ?? '');
+      const block = blocks[i], extra = (block.sent ?? []).map((hash) => sentCache.get(hash) ? 1 : 0).join('') + shotsIn([block]) + codeColoursVersion() + (block.kind === 'agent' ? ':' + pathsVersion : '') + (whoSent(block.who) ?? '');
       out.push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
     }
   }
@@ -2226,6 +2227,27 @@ addEventListener('offline', () => { if (term.close()) termState('Offline: termin
 termState('No terminal open');
 // P19: a code block's Copy, as on the desktop.
 one('#events').addEventListener('click', (event) => { const button = (event.target as Element).closest<HTMLButtonElement>('[data-copycode]'); if (button) void copy(button.nextElementSibling?.textContent ?? '', button); });
+// F10 b: a path in a reply is a link once the daemon finds it (chat-paths.mjs pathLinks). The phone opens a workspace text file,
+// picture or folder in its Files screen; a project's own files and other kinds are not opened here yet.
+type PathFound = { text: string; type: string; rel?: string; project?: boolean };
+Object.assign(pathAsk, {
+  ask: (id: string, paths: string[]) => mutate('/chat/' + id + '/paths', { paths }, 8000).then((r) => (r.status === 200 ? r.body.found : null), () => null),
+  usable: (f: PathFound) => typeof f.rel === 'string' && !f.project && ['text', 'image', 'dir'].includes(f.type),
+  redraw: (id: string) => { if (openId === id) render(); },
+});
+async function openPath(text: string) {
+  const id = openId, was = pathFound(id, text) as PathFound | null, now = await pathAsk.ask!(id, [text]) as PathFound[] | null, f = now?.[0];
+  if (!now) return; // no answer: the link stays, a tap tries again
+  if (!f || !pathAsk.usable(f) || f.type !== was?.type) return pathGone(id, text);
+  // An unsaved draft is never replaced by a link: its file stays open, with its save and discard.
+  if (dirty()) { show('files'); one('#fileState').textContent = 'Save or discard this file first'; return; }
+  if (state.file) toBrowser();
+  place = null; // a path is the workspace's, not the outside folder's
+  if (f.type === 'dir') { await loadFolder(f.rel); show('files'); return; }
+  await loadFolder(f.rel!.split('/').slice(0, -1).join('/'));
+  if (await openFile(f.rel!)) show('files');
+}
+one('#events').addEventListener('click', (event) => { const link = (event.target as Element).closest<HTMLElement>('[data-path-link]'); if (link) void openPath(link.dataset.path!); });
 // P9: a tap on an agent's image opens it full screen; any tap closes it.
 const picture = document.body.appendChild(Object.assign(document.createElement('dialog'), { className: 'picture', onclick: () => picture.close() }));
 addEventListener('click', (event) => {
@@ -2998,7 +3020,9 @@ one('#mission').addEventListener('click', (event) => {
     if (opened) { button.closest('dialog')?.close(); show('files'); } else button.lastElementChild!.textContent = one('#fileState').textContent;
   });
 });
-one<HTMLButtonElement>('#closeFile').onclick = () => { const back = state.file?.root; state.file = null; opening++; /* #580 r2: a load still out is stale now */ showImage(false); one<HTMLElement>('#fileView').hidden = true; one<HTMLElement>('#browser').hidden = false; online(); if (back) show('mission'); else void loadFolder(); };
+// The open file closes and the folder list shows; a load still out is stale now.
+function toBrowser() { state.file = null; opening++; showImage(false); one<HTMLElement>('#fileView').hidden = true; one<HTMLElement>('#browser').hidden = false; online(); }
+one<HTMLButtonElement>('#closeFile').onclick = () => { const back = state.file?.root; toBrowser(); if (back) show('mission'); else void loadFolder(); };
 // A .md file can be read rendered: md shows raw HTML as text and links and images as plain text (threat model row 18).
 const preview = (on: boolean) => {
   one<HTMLElement>('#rendered').hidden = !on; one<HTMLElement>('#editor').hidden = on;

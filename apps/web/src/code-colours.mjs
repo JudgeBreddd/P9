@@ -93,6 +93,8 @@ const listeners = new Set();
 // Bumped when a parser arrives: callers that keep rendered HTML redraw once (controller.mjs mdOf, phone.ts block sig).
 export const codeColoursVersion = () => version;
 export const onCodeColours = fn => listeners.add(fn);
+// A late parser arrived (a language here, or helpers.mjs's path marks): every keeper of rendered HTML draws again.
+export const codeColoursBump = () => { version++; for (const f of listeners) f(); };
 
 // The pieces of one complete block, or null: language off the list, block too big, or parser not here yet (asked for).
 export function codePieces(lang, code) {
@@ -102,7 +104,7 @@ export function codePieces(lang, code) {
   if (!id || code.length > MAX) return null;
   if (!ready.has(id)) {
     ready.set(id, null);
-    LOAD[id]().then(fn => { ready.set(id, fn); version++; for (const f of listeners) f(); }, () => {});
+    LOAD[id]().then(fn => { ready.set(id, fn); codeColoursBump(); }, () => {});
   }
   const fn = ready.get(id);
   if (!fn) return null;

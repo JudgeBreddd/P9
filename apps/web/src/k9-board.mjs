@@ -4,6 +4,7 @@
 import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
+import { openFilesAt } from './chat-paths.mjs';
 import './k9/k9.css';
 
 // Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time.
@@ -41,15 +42,7 @@ export function startBoard(outer, pane) {
   // (P9's own projects view does the same for a project: files.scope, then the files tool button or renderTree).
   const openFolder = (folder) => {
     document.getElementById('brandBtn')?.click();
-    const files = outer.files, parts = String(folder).split('/');
-    files.scope = 'workspace';
-    for (let i = 1; i <= parts.length; i++) files.open.add(parts.slice(0, i).join('/'));
-    files.dirs = {};
-    // The Files tool button only exists while a chat is open; without it, open the pane the way P9's toggleFiles does.
-    const tool = document.querySelector('[data-tool=files]');
-    if (!outer.S.files && tool) return void tool.click();
-    if (!outer.S.files) { outer.S.files = true; const p = document.getElementById('files'); if (p) p.hidden = false; }
-    outer.renderTree();
+    openFilesAt(outer, folder);
   };
   // A card's p9open(path): P9's own file window for that card's folder (the card checks the click; the daemon checks the path).
   const openFile = (id, p) => outer.openModal({ kind: 'hubtext', title: String(p).split('/').pop(), req: { id, path: p }, call: 'folderFile' });

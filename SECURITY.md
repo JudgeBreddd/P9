@@ -1600,6 +1600,16 @@ that chat's own history names that hash; the file name is built from the hash, n
 deletes each of its photos that no other chat's history names; a photo another chat also sent stays. The phone does not
 show sent photos.
 
+## File paths in chat
+
+Since v0.1.9 (F10 b) a file path an agent writes in a chat (`src/a.mjs:12`) can be a link. The window sends the paths it
+sees to `POST /chat/:id/paths` (at most 100 at a time); the daemon looks for each in the chat's folder, then its project's
+folder, takes it to its real path, and answers only the ones that exist where the chat's own reads could reach: inside
+the workspace with no locked name on the way (`_private`, `.git`, `secrets`, `.env*`, `.p9-*` while File protection is
+on), in the chat's In P9 project files, or, only in Unrestricted mode, anywhere else with no locked name. P9's own folders
+(state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
+is not opened. Opening is reading: text, code and scripts open in the editor and never run.
+
 ## Files you send in a chat
 
 Since v0.1.9 (A2 step 1) a file of any type sent with a chat message is saved on your computer, in

@@ -93,7 +93,7 @@ const ALLOW = {
   'apps/web/src/panel.mjs': 20,
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/phone-projects.mjs': 2,
-  'apps/web/src/phone.ts': 122,
+  'apps/web/src/phone.ts': 121,
   'apps/web/src/pinned.mjs': 4,
   'apps/web/src/press-hold.mjs': 1,
   'apps/web/src/projects-view.mjs': 14,

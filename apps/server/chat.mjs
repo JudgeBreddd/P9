@@ -33,6 +33,7 @@ import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
+import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -2144,6 +2145,19 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
       if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
+    },
+    // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
+    // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
+    async paths(id, list) {
+      const conversation = ID.test(id) && row(id);
+      if (!conversation) return refused(404, 'unknown-conversation');
+      if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
+      const start = await startOf(conversation).catch(() => null);
+      const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
+      const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
+      const o = { workspace: await realpath(workspace), home: os.homedir(), loose, bases: [start, project?.root], own };
+      const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
+      return { status: 200, found: found.filter(Boolean) };
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {

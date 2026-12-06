@@ -1,6 +1,6 @@
 import { Marked } from 'marked';
 import { artifactInfo, artifactChip } from './artifact.mjs';
-import { codePieces } from './code-colours.mjs';
+import { codePieces, codeColoursBump } from './code-colours.mjs';
 import { paceOf } from '../../../packages/protocol/index.mjs';
 import { WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines } from './k9/limits.mjs';
 /* Popover helper: toggles [hidden] on a panel anchored under a button; closes on outside click / Esc. */
@@ -170,10 +170,20 @@ const colouredCode = t => {
   return `<pre><code class="language-${esc(lang)}">${pieces.map(([text, c]) => c ? `<span class="${c}">${esc(text)}</span>` : esc(text)).join('')}\n</code></pre>\n`;
 };
 const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode };
+// F10 b: a path in a reply becomes a link (chat-paths.mjs), loaded with the first reply drawn so the startup JS carries
+// none of it; that reply draws again when it arrives (codeColoursVersion). The desktop (chat-view.mjs) or the phone sets
+// ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop
+// also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat).
+/** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any) => string }} */
+export const pathAsk = { ask: null, usable: () => false, redraw: () => {}, links: html => html };
+let pathsAsked;
+/** @param {'text' | 'code'} k */
+const pathHook = k => t => pathAsk[k] ? pathAsk[k](t) : (pathsAsked ??= import('./chat-paths.mjs').then(codeColoursBump, () => {}), false);
 export const md = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText, link: textLink } });
 // Item 19: a fenced block marked as an artifact (artifact.mjs) is a chip that opens it, never the code in place.
 export const mdReply = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText,
   code(t) { const a = artifactInfo(t.lang); return a ? artifactChip(a, t.text) : colouredCode(t); },
+  codespan: pathHook('code'), text: pathHook('text'),
   link(t) {
     const u = webLink(t.href); if (!u) return textLink.call(this, t);
     const same = [t.href, u.href, u.host, u.href.replace(/^https?:\/\//, '')].includes(t.text.trim());
