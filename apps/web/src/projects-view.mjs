@@ -121,7 +121,7 @@ export function installProjects(o, api) {
     return `<p class="instr">${esc(l.slice(0, 3).join('\n'))}${rest.length ? `<span${all ? '' : ' hidden'} data-rest>\n${esc(rest.join('\n'))}</span>` : ''}</p>`
       + (rest.length ? `<button class="instr-all" data-pj="all" aria-expanded="${all}">${all ? 'Show fewer lines' : `Show ${rest.length} more line${rest.length > 1 ? 's' : ''}`}</button>` : ''); };
   const mark = s => { const st = stateOf(s, false); return st ? `<span class="mk mk-${st === 'running' ? 'run' : st}" title="${LABEL[st]}">${st === 'needs' ? I.hand : st === 'failed' ? svg.x : ''}</span>` : ''; };
-  const chatRow = s => `<button class="crow" data-chat="${esc(s.id)}" data-s="${stateOf(s, false)}"><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${esc(s.title)}</span>${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}${mark(s)}<span class="when">${fmt(when(s))}</span></button>`;
+  const chatRow = s => `<button class="crow" data-key="${esc(s.id)}" data-chat="${esc(s.id)}" data-s="${stateOf(s, false)}"><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${esc(s.title)}</span>${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}${mark(s)}<span class="when">${fmt(when(s))}</span></button>`;
   function projectHtml(p) {
     const kids = listedChats(o.S.sessions).filter(s => s.project === p.id), mine = p.work.kind === 'p9', f = p.work.folder;
     // In P9: the daemon gives no path for P9's own folder, so the page names it instead (report: open question 1).
