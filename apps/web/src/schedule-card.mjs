@@ -34,10 +34,10 @@ export function installSchedules(outer, { renderChats }) {
     const meta = [x.paused ? 'Paused' : plan, x.by === 'agent' && 'set by its agent', x.chat !== s.id && 'to another chat'].filter(Boolean).join(' · ');
     const last = x.last ? `<span class="sp-item quiet" title="${esc(x.last)}">Last: ${esc(x.last.replace(/^\S+ /, ''))}</span>` : '';
     const ref = `data-sch="${esc(x.id)}" data-by="${x.by}"`;
-    return `<li class="pc-run pc-sch" data-paused="${x.paused}"><span class="sp-main"><b class="truncate" title="${esc(x.text)}">${esc(x.text)}</b><span class="sp-item">${meta}</span>${last}</span>`
+    return `<li class="pc-run pc-sch" data-paused="${x.paused}"><span class="sp-main"><b class="truncate" title="${esc(x.text)}">${esc(x.text)}</b><span class="sp-item">${meta}</span>${last}</span><span class="pc-sch-acts">`
       + (x.by === 'you' ? `<button type="button" class="pc-act" data-sch-edit ${ref}>Edit</button>` : '')
       + `<button type="button" class="pc-act" data-sch-pause="${!x.paused}" ${ref}>${x.paused ? 'Resume' : 'Pause'}</button>`
-      + `<button type="button" class="pc-act" data-sch-remove ${ref}>Remove</button></li>`;
+      + `<button type="button" class="pc-act" data-sch-remove ${ref}>Remove</button></span></li>`;
   }
   // The card's Scheduled rows; none: nothing (the menu's Schedule a prompt… adds the first).
   function section(s) {

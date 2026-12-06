@@ -620,6 +620,9 @@ test('O140 card: Schedule a prompt… adds a repeat the card lists with its next
   const kept = (await call(instance, `/chat/${chat}/schedules`)).body.schedules;
   assert.deepEqual(kept.map((x) => [x.text, x.everyMinutes, x.by, x.paused]), [['Check the nightly and say what broke', 30, 'you', false]], JSON.stringify(kept));
   assert.match(await row.innerText(), /every 30 min · next \S/);
+  // The prompt and its timing take the card's width, each on one line; the buttons sit on their own line below.
+  const lines = await row.evaluate((li) => [...li.querySelectorAll('.sp-main > *')].map((e) => e.getBoundingClientRect().height < parseFloat(getComputedStyle(e).fontSize) * 2));
+  assert.deepEqual(lines, [true, true], 'one line each for the prompt and its timing');
   await shotAt(page, app, 'o140-scheduled-row');
   await row.locator('[data-sch-pause]').click();
   await row.locator('[data-sch-pause]', { hasText: 'Resume' }).waitFor({ timeout: 10000 });
