@@ -228,7 +228,7 @@ onCodeColours(() => colourSubs.forEach((f) => f()))
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
 function Markdown({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, codeColoursVersion)
-  const html = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode", "data-copycode data-no-quote"), [text, v])
+  const html = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, v])
   return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
