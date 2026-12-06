@@ -18,7 +18,7 @@ import { TASK_MARKS } from './agents.mjs';
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
-// only: just the family of that chat (an archive or an archived chat's turn end), not a whole pass.
+// only: just the families of that chat or those chats (archives or an archived chat's turn end), not a whole pass.
 export function idleStop({ chat, db, now = Date.now(), only }) {
   const minutes = chat.stopAfter();
   const ids = chat.idleLive();
@@ -35,10 +35,11 @@ export function idleStop({ chat, db, now = Date.now(), only }) {
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
     && ((info) => !!info && !unsettled(info))(chat.info(c.id));
+  const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c || done.includes(id) || (only && root(c) !== root(byId.get(only) ?? c))) continue;
+    if (!c || done.includes(id) || (picked && !picked.has(root(c)))) continue;
     const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
     if (family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
     for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id);
