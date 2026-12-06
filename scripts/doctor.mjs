@@ -187,7 +187,8 @@ export async function diagnose(c) {
     const logs = (await c.list(folder)).filter((f) => f.name.endsWith('.log')).sort((a, b) => b.mtime - a.mtime);
     if (tried?.version && !done(tried.id) && !(running && !newer(tried.version, running))) {
       const log = path.join(folder, tried.id + '.log');
-      if (tried.phase !== 'failed' && Date.now() - tried.at < 60 * 60_000) lines.push({ ok: true, text: `An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).` });
+      // A live job is trusted however long it runs (its turn wait lasts up to two hours, update.mjs); the hour is for a record.
+      if (tried.phase !== 'failed' && (live?.version || Date.now() - tried.at < 60 * 60_000)) lines.push({ ok: true, text: `An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).` });
       else lines.push({ log, ...updateFailure(tried, running ?? '(version unknown)') });
     } else if (logs[0] && !tried && !done(logs[0].name.slice(0, -4)) && logs[0].mtime > (result?.at ?? 0)) {
       lines.push({ ok: true, mark: '!', text: `An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish. This server runs P9 ${running ?? '(version unknown)'}, `

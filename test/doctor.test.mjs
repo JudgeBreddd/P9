@@ -191,6 +191,9 @@ test('doctor lines: a server older than the app that asked it to update', async 
   const tried = (extra) => ({ [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.now(), phase: 'failed', ...extra }) });
   assert.equal(await lineOf({ health: { version: '0.1.9-beta.27' }, files: tried() }), undefined, 'the server caught up since');
   assert.equal((await lineOf({ files: tried({ phase: 'building' }) })).ok, true, 'a try under way is not a failure');
+  const old = Date.now() - 90 * 60_000;
+  assert.equal((await lineOf({ job: { ...live, phase: 'waiting-turns', error: undefined, started: old } })).ok, true, 'a live job waiting on a turn past the hour is not a failure');
+  assert.equal((await lineOf({ files: tried({ phase: 'waiting-turns', at: old }) })).ok, false, 'a record past the hour with no live job is');
   assert.equal(await lineOf({ service: { installed: false }, units: [], health: code('ENOENT'), files: tried() }), undefined, 'no service, no update folder of its own');
 });
 
