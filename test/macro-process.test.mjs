@@ -85,6 +85,22 @@ test('macro process: exit 0 ends exited, exit 3 ends failed with its output note
   assert.deepEqual(await proc.sessions(), [], 'every ended run is let go');
 });
 
+test('macro process: inputs arrive as separate arguments with a ; kept as text; a macro without them gets none', async (t) => {
+  const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
+  ender(t, proc);
+  const show = W ? '"n=" + $args.Count; $args | ForEach-Object { "[$_]" }' : 'echo "n=$#"; printf "[%s]\\n" "$@"';
+  const save = (args) => macros.save(s.project, randomUUID(), { name: 'Args', kind: 'command', command: show, ...(args && { args }) }).then((r) => r.macro);
+  const m = await save(['PR', 'Row']), typed = 'a b; echo hacked';
+  const a = await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, [typed, 'two;']);
+  assert.equal(a.status, 201, JSON.stringify(a));
+  const got = await ended(s, macros, a.run.id);
+  assert.match(got.tail, /n=2\r?\n\[a b; echo hacked\]\r?\n\[two;\]/, await said(s, a.run.id));
+  assert.doesNotMatch(got.tail, /^hacked/m);
+  const plain = await save();
+  const b = await macros.run(s.chat, plain.id, 'click', plain.rev);
+  assert.match((await ended(s, macros, b.run.id)).tail, /n=0/);
+});
+
 test('macro process: Stop ends the run and what it started, keeping its output; the daemon stop ends runs; a restart finds a run lost', async (t) => {
   const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
   ender(t, proc);

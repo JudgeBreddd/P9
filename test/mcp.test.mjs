@@ -9,7 +9,7 @@ import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollD
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 import { parseSettings } from '../apps/server/mission.mjs';
-import { createMacroTools } from '../apps/server/macro-tools.mjs';
+import { createMacroTools, MACRO_TOOLS } from '../apps/server/macro-tools.mjs';
 // The real MCP SDK client (a dependency of the Claude adapter), so P9's hand-written server is held to what clients send.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
@@ -1006,6 +1006,16 @@ test('U11 PR6a list_macros unit: runs are metadata only, the output tail and unl
   assert.deepEqual(result.runs, [{ id: 'run1', macro: 'm1', name: 'Deploy', trigger: 'click', state: 'exited', why: 'exit', code: 0, started: 1, ended: 2 }]);
   assert.ok(!JSON.stringify(result).includes('FAKE-SECRET-7f3a91'), 'the output tail is withheld');
   assert.deepEqual(result.macros, [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true }], 'unlisted macro fields are dropped');
+});
+
+test('Macro tool schemas: every description is text, down to each field and each input entry', () => {
+  const input = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+  const walk = (node, where) => {
+    if (!node || typeof node !== 'object') return;
+    if ('description' in node) assert.equal(typeof node.description, 'string', `${where} description`);
+    for (const [k, v] of Object.entries(node)) walk(v, `${where}.${k}`);
+  };
+  for (const [name, text, schema] of MACRO_TOOLS(input)) { assert.equal(typeof text, 'string', name); walk(schema, name); }
 });
 
 // U11 PR6a cut r1: a chat moved to another project while its macros were read gets project-changed, never the old macros.

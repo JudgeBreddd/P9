@@ -106,6 +106,31 @@ test('exit 0 ends exited with no note; exit 3 ends failed with one note of fence
   assert.deepEqual(s.db.prepare("SELECT data FROM said WHERE type = 'macro'").all().map((r) => JSON.parse(r.data).run.state), ['running', 'exited', 'running', 'failed']);
 });
 
+test('inputs: two arrive as separate words with a ; kept as text; a macro without args runs as before and takes none', async (t) => {
+  const s = await setup(t), macros = make(s);
+  const m = await saved(s, macros, { name: 'Merge', command: 'printf "%s\\n" "$#" "$@" > got.txt', args: ['PR', { label: 'Row', choices: ['G2', 'two;'] }] });
+  const typed = 'a b; echo hacked > pwned.txt';
+  assert.deepEqual(await macros.run(s.chat, m.id, 'click', m.rev), { status: 400, error: 'inputs-needed' });
+  assert.deepEqual(await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, [typed]), { status: 400, error: 'inputs-needed' });
+  assert.deepEqual(await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, [typed, 'G3']), { status: 400, error: 'bad-input' }, 'a choice not in the list');
+  assert.deepEqual(await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, ['one\nline', 'G2']), { status: 400, error: 'bad-input' }, 'one line each');
+  assert.deepEqual(await sessions(s), [], 'nothing refused started');
+  // A value ending in ; would end a tmux argument: it reaches the command whole all the same.
+  const started = await macros.run(s.chat, m.id, 'key', m.rev, undefined, undefined, [typed, 'two;']);
+  assert.equal(started.status, 201, JSON.stringify(started));
+  assert.equal((await ended(s, macros, started.run.id)).state, 'exited');
+  assert.deepEqual((await readFile(path.join(s.dir, 'got.txt'), 'utf8')).split('\n'), ['2', typed, 'two;', '']);
+  assert.equal(existsSync(path.join(s.dir, 'pwned.txt')), false, 'the typed ; ran nothing');
+  const plain = await saved(s, macros, { name: 'Plain', command: 'printf "%s\\n" "$#" > plain.txt' });
+  assert.deepEqual(await macros.run(s.chat, plain.id, 'click', plain.rev, undefined, undefined, ['x']), { status: 400, error: 'request-refused' });
+  assert.equal((await ended(s, macros, (await go(s, macros, plain)).run.id)).state, 'exited');
+  assert.equal(await readFile(path.join(s.dir, 'plain.txt'), 'utf8'), '0\n', 'no arguments, as before');
+  assert.equal((await macros.save(s.project, randomUUID(), { name: 'Bad', kind: 'command', command: 'x', args: ['a'], settle: true })).error, 'args-trigger', 'a hook has no one to ask');
+  // An input object always lists its choices; a choice keeps no '|' and no space at either end (the editor's text form).
+  for (const args of [[{ label: 'Row' }], [{ label: 'Row', choices: ['a|b'] }], [{ label: 'Row', choices: [' a'] }]])
+    assert.equal((await macros.save(s.project, randomUUID(), { name: 'Bad', kind: 'command', command: 'x', args })).error, 'request-refused', JSON.stringify(args));
+});
+
 test('test 1: a Locate while the run looks up its folders refuses it (chat-changed), no session', async (t) => {
   const s = await setup(t), { gate, free } = held(), asked = held();
   const macros = make(s, { link: { ...s.link, cwd: async () => { asked.free(); await gate; return s.dir; } } });
