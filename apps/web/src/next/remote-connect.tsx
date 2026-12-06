@@ -84,7 +84,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       if (keepDue) seen.current.keep = true
       if (offer) seen.current.key = r.keyOffer!.id
       if (agents) seen.current.agents = true
-      setBoxes({ remember: false, key: true, agents: AGENTS.filter((n) => r.agentsAsk!.includes(n)) })
+      setBoxes({ remember: false, key: true, agents: AGENTS.filter((n) => !!r.agentsAsk?.includes(n)) })
       setKeep({ host, keep: keepDue, offer, agents })
     }
   }, [r]) // eslint-disable-line react-hooks/exhaustive-deps

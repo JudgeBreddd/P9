@@ -3791,6 +3791,23 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await page.waitForTimeout(5500);
   assert.equal(await keep.count(), 0, 'asked once');
   await page.close();
+  // Each question on its own (a full P9 asks no agents): the key offer alone, then Temporary or Always on alone.
+  ({ page } = await open({ status: 'ok', ...box, background: true, keyOffer: { id: 2 } }));
+  const keyOnly = page.locator('[data-slot="keep-ask"]');
+  await keyOnly.getByText('Connected to box', { exact: true }).waitFor();
+  assert.equal(await keyOnly.getByText('AI agents to download there:').count(), 0);
+  await keyOnly.getByRole('button', { name: 'Done' }).click();
+  await keyOnly.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls(page)).filter(c => c[0] === 'sshKey'), [['sshKey', true, false]]);
+  await page.close();
+  ({ page } = await open({ status: 'ok', ...box, background: true, ask: true }));
+  const keepOnly = page.locator('[data-slot="keep-ask"]');
+  await keepOnly.getByText('How should P9 run on box?', { exact: true }).waitFor();
+  assert.equal(await keepOnly.getByRole('checkbox', { name: 'Log in without a password next time' }).count(), 0);
+  assert.equal(await keepOnly.getByText('AI agents to download there:').count(), 0);
+  await keepOnly.getByRole('button', { name: 'Temporary' }).click();
+  await keepOnly.waitFor({ state: 'detached' });
+  await page.close();
 
   // The Keep note: temporary there, Make it always on; refused, the admin window for it.
   ({ page } = await open({ status: 'ok', ...box, background: true, slim: true }));
