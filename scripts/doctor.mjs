@@ -231,16 +231,16 @@ export function systemLines(m, { unit, headless, user = 'you' } = {}) {
   return lines;
 }
 
-// Memory in plain words (#653, #646, #633: a full cap froze the daemon, idle chats filled swap, chat temp work filled /tmp).
+// Memory in plain words: a full cap freezes the daemon, idle chats fill swap, chat temp work fills /tmp.
 // One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
-// O365: the server's setup answer (GET /setup), in the doctor's words. null (no answer) adds nothing: the server line says why.
+// The server's setup answer (GET /setup), in the doctor's words. null (no answer) adds nothing: the server line says why.
 export function setupLines(s) {
   if (!s) return [];
   const lines = [], confirm = ' Confirm: p9 doctor no longer shows this line.';
   if (!s.writable) lines.push({ ok: false, text: `P9 cannot write to its workspace folder ${s.workspace}.`, fix: 'Give your user write access to that folder, or pick another one in P9\'s setup.' + confirm });
   if (s.settingsInvalid) lines.push({ ok: false, text: `P9's settings file ${s.settingsFile} cannot be read: ${s.settingsError}.`, fix: 'Fix that file (P9\'s setup shows the same error), or move it aside and let setup write a new one.' + confirm });
-  // #572: say where it looked. Missing is a note: the paths are the owner's to set.
+  // Say where it looked. Missing is a note: the person sets these paths.
   for (const [key, what] of [['agentsFile', 'primary'], ['registryFile', 'registry']]) if (s[key] === false && s.proposed?.[what])
     lines.push({ ok: true, mark: '!', text: `P9 looked for its ${what} file at ${path.join(s.workspace, s.proposed[what])} and found nothing there.`, fix: 'If it lives somewhere else, set its path in P9\'s setup (settings.json); P9 can also create a starter one there.' });
   const agents = CATALOG.filter((a) => s.dependencies?.some((d) => d.id === a.id) || a.id in s);
@@ -326,7 +326,7 @@ export async function diagnose(c) {
     unhealthy: 'it answered with an error', dropped: 'the answer broke off' };
   const answer = await c.health().catch((error) => ({ error: WORDS[error.code] ?? WORDS[error.message] ?? error.code ?? error.message }));
   const memory = await c.memory?.().catch(() => null), squeezed = memory && Number.isFinite(memory.some) && memory.some >= 10;
-  // #653: a daemon starved of memory answers late, not never; the restart is still the fix, the memory lines say why.
+  // A daemon starved of memory answers late, not never; the restart is still the fix, the memory lines say why.
   if (answer.error === WORDS.timeout && squeezed) answer.error = `answering slowly: memory pressure ${memory.some.toFixed(0)}%`;
   if (answer.error && !service.installed) lines.push({ ok: true, mark: '–', text: 'The server check is skipped: it needs the service above.' });
   else if (answer.error) {
@@ -375,7 +375,7 @@ export async function diagnose(c) {
         ...(canGoBack ? { act: 'rollback', rollback: { from, to, profile }, fix: `Go back to P9 ${to} now (P9 does it on its own after the second failed start). Quit P9 first. Confirm: p9 doctor shows "The last update started healthy".` }
           : { fix: to ? `P9 goes back to ${to} on its own after the second failed start. Confirm: p9 doctor shows "The last update started healthy".` : 'No earlier version started healthy here, so there is nothing to go back to: reinstall P9. Confirm: p9 doctor shows "The last update started healthy".' }) });
     } else if (start.healthy[0]) lines.push({ ok: true, text: `The last update started healthy (P9 ${start.healthy[0]}).` });
-    // #807: the updater's last state is an error about a release's missing update file (latest.yml and kin): GitHub's side, not this computer.
+    // The updater's last state is an error about a release's missing update file (latest.yml and kin): GitHub's side, not this computer.
     const recent = (await c.read(log)).split(/\r?\n/).slice(-40);
     if (/ state error\b/.test(recent.findLast((l) => / state \w+/.test(l)) ?? '') && recent.some((l) => /latest[\w-]*\.yml/.test(l) && /404|Cannot find/i.test(l)))
       lines.push({ ok: true, mark: '!', text: 'The update channel is broken on GitHub\'s side: the newest release went out without its update file.', fix: 'Nothing to do on this computer. The next release fixes it; P9 keeps running the version it has.', log });
@@ -397,7 +397,7 @@ export async function diagnose(c) {
   for (const line of system.filter((l) => l.journal)) line.tail = await c.journal?.(line.journal);
   lines.push(...system);
   lines.push(...memoryLines(memory, c.platform === 'linux' && !!(await c.workspace?.())));
-  // O365: the server's setup check only when it answers; the database check in full only when it does not (17 s for 2 GB).
+  // The server's setup check only when it answers; the database check in full only when it does not (17 s for 2 GB).
   if (!answer.error) lines.push(...setupLines(await c.setup?.()));
   lines.push(...databaseLines(await c.database?.(Boolean(answer.error)).catch(() => null)));
 
