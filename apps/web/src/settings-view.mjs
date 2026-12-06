@@ -353,7 +353,7 @@ function bindDelegation() {
     drawDelegation();
   }; });
 }
-// Settings > Git (who writes Write it's text) is drawn by git-write.mjs, loaded with its first draw so startup pays nothing.
+// Settings > Git (git-write.mjs) loads with its first draw.
 const drawGit = () => { if (outer.$('#setGit')) import('./git-write.mjs').then(m => m.drawGit(outer)).catch(() => {}); };
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
