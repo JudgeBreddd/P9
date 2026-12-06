@@ -257,7 +257,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'runMacro'), null, { timeout: 5000 });
     assert.deepEqual((await calls('runMacro')).map(b => [b.macro, b.rev, b.inputs]), [[MERGE, 'r5', ['829; touch x', 'G  3']]], 'the choice as listed, its spaces kept');
     // Opened to edit, a list of one reads back as a list, and saving keeps it one.
-    await reset(); await clear(); await openMenu(); await menu.locator(`[data-pc-edit="${MERGE}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 });
+    await clear(); await openMenu(); await menu.locator(`[data-pc-edit="${MERGE}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await dlg.locator('[name=inputs]').inputValue(), 'PR number\nRow: G  3 |');
     await dlg.locator('[type=submit]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
     assert.deepEqual((await calls('saveMacro')).map(b => b.fields.args), [['PR number', { label: 'Row', choices: ['G  3'] }]]);
