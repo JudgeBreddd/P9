@@ -35,12 +35,10 @@ const sizeTo = async (app, w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => 
 // the centred chat column moves with it: a fixed 500 ms after the resize was not enough on a slow runner (#199 linux 1, 1.8 px).
 const settle = (page, w) => page.waitForFunction(w => innerWidth === w && document.querySelector('#nav').hasAttribute('data-collapsed') === (w <= 1000)
   && !document.getAnimations().some(a => a instanceof CSSTransition && a.playState === 'running'), w, { timeout: 10000 });
-// Where the first card sits against its pane and the needs-you cards, as the page lays it out.
+// Where each sprint card sits against its pane, as the page lays it out.
 const geometry = (page) => page.evaluate(() => {
-  const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-  const cards = [...document.querySelectorAll('#cards .card')].map(c => c.getBoundingClientRect());
   return { width: innerWidth, sprints: [...document.querySelectorAll('#chats .pcard')].map(sp => { const b = sp.getBoundingClientRect(), p = sp.closest('.pane').getBoundingClientRect();
-    return { id: sp.closest('.pane').dataset.id, folded: sp.dataset.folded, right: getComputedStyle(sp).right, inside: b.left >= p.left && b.right <= p.right && b.top >= p.top && b.bottom <= p.bottom, apart: !cards.some(c => hit(b, c)), cardsOverPane: cards.some(c => hit(p, c)) }; }) };
+    return { id: sp.closest('.pane').dataset.id, folded: sp.dataset.folded, right: getComputedStyle(sp).right, inside: b.left >= p.left && b.right <= p.right && b.top >= p.top && b.bottom <= p.bottom }; }) };
 });
 
 test('Sprint card: a chat with workers shows one row per worker with its item, status, age and ring; open requests are listed with how long they waited', { timeout: 120000 }, async (t) => {
@@ -71,18 +69,18 @@ test('Sprint card: a chat with workers shows one row per worker with its item, s
   await page.locator('.pcard').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.pcard').getAttribute('data-folded'), 'true', 'the card covers the centered column at this width');
   // The narrowest window P9 allows (720 px): a chat nobody has opened the card on starts folded, the question form stays usable, and
-  // opening the card keeps it inside the pane and apart from the needs-you cards.
+  // opening the card keeps it inside the pane.
   await sizeTo(app, 720, 800); await settle(page, 720);
   let g = await geometry(page);
   assert.equal(g.width, 720, 'the window is not the narrow size');
-  assert.deepEqual(g.sprints.map(x => [x.id, x.folded, x.inside, x.apart]), [[lead, 'true', true, true]], 'fresh chat, narrow: folded, inside its pane, apart from the cards');
+  assert.deepEqual(g.sprints.map(x => [x.id, x.folded, x.inside]), [[lead, 'true', true]], 'fresh chat, narrow: folded, inside its pane');
   const submit = page.locator('.pane[data-id="' + lead + '"] button:has-text("Submit answer")');
   await submit.waitFor({ timeout: 5000 });
   assert.equal(await submit.evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true, 'the form button is covered');
   await shot('sprint-card-narrow-folded');
   await page.click('[data-sprint-fold]');
   g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside, x.apart]), [['false', true, true]], 'opened at 720 px: inside the pane, apart from the cards');
+  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside]), [['false', true]], 'opened at 720 px: inside the pane');
   await shot('sprint-card-narrow-open');
   await sizeTo(app, 1400, 900); await settle(page, 1400);
   // Opened here: it folds by default only in a narrow window.
@@ -95,11 +93,6 @@ test('Sprint card: a chat with workers shows one row per worker with its item, s
   const foldedLeft = await colLeft();
   assert.ok(Math.abs(openedLeft - foldedLeft) < 1, `chat moved from ${foldedLeft} to ${openedLeft}`);
   await page.click('[data-sprint-fold]');
-  const withCards = await colLeft();
-  await page.locator('#cards').evaluate(e => { e.style.visibility = 'hidden'; });
-  await page.waitForTimeout(200);
-  assert.ok(Math.abs((await colLeft()) - withCards) < 1, 'notification cards moved the chat');
-  await page.locator('#cards').evaluate(e => { e.style.visibility = ''; });
   const rows = await page.evaluate(() => [...document.querySelectorAll('.pcard .sp-row')].map(r => [r.dataset.sprintOpen, r.dataset.status, r.querySelector('.sp-item').textContent, r.querySelector('.sp-st time')?.textContent ?? '']));
   assert.deepEqual(rows.map(r => r.slice(0, 3).join('|')), [
     'w-work|working|A1 login form', 'w-idle|idle|A2 test the form', 'w-asked|asked|B1 schema', 'w-ready|ready|B2 api', 'w-passed|passed|C1 docs',
@@ -126,33 +119,30 @@ test('Sprint card: a chat with workers shows one row per worker with its item, s
   assert.equal(await page.locator('.pcard .sp-row').count(), 15);
   const r = await page.locator('.pcard').boundingBox(); assert.ok(r.y + r.height <= 900, 'the long card runs off the window');
   await shot('sprint-card-15-workers');
-  // Split: two leads, each with workers; each card sits in its own pane, and only a pane the cards overlap makes room for them.
+  // Split: two leads, each with workers; each card sits in its own pane at the pane's own edge.
   await page.click('#chats .pane [data-tool="split"]');
   await page.waitForFunction(() => document.querySelectorAll('#chats .pane').length === 2, null, { timeout: 5000 });
   const two = await page.evaluate(() => [...document.querySelectorAll('#chats .pane')].map(p => p.dataset.id));
   await page.evaluate(([a, b]) => window.__sprint.add(...[a, b].flatMap((id, i) => [1, 2].map(n => ({ id: 'sp' + i + n, agent: 'claude', title: 'Split worker ' + i + n, parent: id, state: 'running', pending: null, live: false, model: 'Opus 5.5', mode: 'Manual', effort: 'Medium', queue: [], limits: { h5: 0, d7: 0 }, context: null, cacheMin: null, cwd: '~', events: [], task: { item: 'S' + i + n + ' split item' } })))), two);
   await page.waitForFunction(() => document.querySelectorAll('#chats .pcard').length === 2, null, { timeout: 5000 });
   g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => [x.inside, x.apart]), [[true, true], [true, true]], 'Split: each card inside its own pane and apart from the cards');
-  assert.equal(g.sprints.find(x => !x.cardsOverPane)?.right ?? '18px', '18px', 'a pane the cards do not overlap keeps the card at its own edge');
+  assert.deepEqual(g.sprints.map(x => [x.inside, x.right]), [[true, '18px'], [true, '18px']], 'Split: each card inside its own pane, at its own edge');
   await shot('sprint-card-split');
   await page.locator('#chats .pcard [data-sprint-fold]').last().click();
   g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => [x.inside, x.apart]), [[true, true], [true, true]], 'Split, opened in the narrow pane: still inside it and apart from the cards');
+  assert.deepEqual(g.sprints.map(x => x => x.inside), [true, true], 'Split, opened in the narrow pane: still inside it');
   await shot('sprint-card-split-open');
-  // The narrowest Split (721 px: two panes of about 335 px, the cards stack over the right one): both cards start folded, and opened they
-  // stay inside their pane and apart from the cards, the right one moving below the stack where there is no room beside it.
+  // The narrowest Split (721 px: two panes of about 335 px): folded or opened, both cards stay inside their pane.
   await sizeTo(app, 721, 800); await settle(page, 721);
   g = await geometry(page);
   assert.equal(g.width, 721, 'the window is not the narrowest Split size');
   assert.equal(await page.locator('#chats .pane').count(), 2, 'not a Split at 721 px');
-  assert.ok(g.sprints.some(x => x.cardsOverPane), 'the cards do not reach a pane here');
   const setFold = async (want) => { for (const sp of await page.locator('#chats .pcard').all()) if (await sp.getAttribute('data-folded') !== want) await sp.locator('[data-sprint-fold]').click(); };
   await setFold('true'); g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside, x.apart]), [['true', true, true], ['true', true, true]], '721 px Split, folded: inside the panes and apart from the cards');
+  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside]), [['true', true], ['true', true]], '721 px Split, folded: inside the panes');
   await shot('sprint-card-split-721-folded');
   await setFold('false'); g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside, x.apart]), [['false', true, true], ['false', true, true]], '721 px Split, opened: inside the panes and apart from the cards');
+  assert.deepEqual(g.sprints.map(x => [x.folded, x.inside]), [['false', true], ['false', true]], '721 px Split, opened: inside the panes');
   await shot('sprint-card-split-721-open');
   await sizeTo(app, 1400, 900); await settle(page, 1400);
   await page.click('#chats .pane [data-tool="split"]');
@@ -296,24 +286,6 @@ test('Sprint files button opens the lead\'s sprint page in its project', { timeo
   assert.deepEqual([await page.locator('#projPage [data-sp-page="lead1"]').count(), await page.locator('#projPage [data-sp-title]').innerText(), await page.locator('#projPage').getByText('file29.txt').count()], [1, 'Sprint View', 0], 'the button did not open the sprint\'s own page');
   assert.equal(await section.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }), true);
   await shotAt(page, app, 'sprint-files-section');
-});
-
-test('Sprint card stays open when displaced left of the centered column', { timeout: 60000 }, async (t) => {
-  const { app, page } = await launch(t);
-  await sizeTo(app, 2000, 900);
-  await page.locator('#navList .row[data-chat="s-claude-2"]').click();
-  await page.evaluate(w => window.__sprint.add(w), worker('w-displaced', 'Worker'));
-  await page.locator('.pcard').waitFor({ timeout: 5000 });
-  await page.evaluate(() => {
-    const p = document.querySelector('.pane').getBoundingClientRect();
-    const cards = document.querySelector('#cards');
-    cards.style.position = 'fixed'; cards.style.left = (p.left + 320) + 'px'; cards.style.right = '14px'; cards.style.width = 'auto';
-  });
-  await page.waitForTimeout(500);
-  const geometry = await page.evaluate(() => { const p = document.querySelector('.pane'), sp = p.querySelector('.pcard'), col = p.querySelector('.hist .col'); const r = sp.getBoundingClientRect(), c = col.getBoundingClientRect(); return { folded: sp.dataset.folded, right: r.right, left: c.left }; });
-  assert.equal(geometry.folded, 'false', 'the card has room to the left of the text');
-  assert.ok(geometry.right <= geometry.left, 'the card overlaps the text');
-  await shotAt(page, app, 'sprint-card-displaced');
 });
 
 // Row 722: a worker holding a role works its role's plan items (work, chat.mjs queueOf), so its card row says Work Queue

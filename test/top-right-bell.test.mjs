@@ -37,30 +37,25 @@ test('733 top-right cards go to the bell: a finish, a new waiting item and a que
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
     if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png);
   };
-  const staying = () => page.locator('#cards .card:not([data-key="welcome"])').count();
   const notice = (txt) => page.locator('#toasts .toast', { hasText: txt });
   const bellRows = async () => { await page.click('#rBell'); const rows = await page.locator('#mdlBody .mlist li').allInnerTexts(); await page.keyboard.press('Escape'); return rows.map((r) => r.replace(/\s+/g, ' ').trim()); };
   // The old item is in the bell at start, quietly: no notice, no card.
   await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
   await page.evaluate(() => document.documentElement.style.setProperty('--toast-life', '600s'));
   assert.equal(await page.locator('#toasts .toast').count(), 0, 'no notice for an item already waiting');
-  assert.equal(await staying(), 0);
   // Finished: a turn nobody watches (window in the background, as a finish needs).
   await page.evaluate(() => { document.hasFocus = () => false; window.Notification = class {}; });
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   await page.locator('#nav .row[data-chat="' + id + '"]').waitFor({ timeout: 15000 });
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
   await notice('Claude finished').waitFor({ timeout: 15000 });
-  assert.equal(await staying(), 0, 'a finish makes no staying card');
   // An item that needs you: the chat writes a new file into the waiting folder.
   await writeFile(path.join(instance.workspace, '_tyler/new-question.md'), '# Made by the chat\n\nA.\n');
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'make one' });
   await notice('1 item needs you').waitFor({ timeout: 15000 });
-  assert.equal(await staying(), 0, 'a new waiting item makes no staying card');
   // Asking: the agent asks a question and waits on you.
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'ask' });
   await notice('Claude needs you').waitFor({ timeout: 15000 });
-  assert.equal(await staying(), 0, 'a question makes no staying card');
   assert.equal(await notice('Claude finished').count(), 1, 'one notice per finish, not one per redraw');
   assert.equal(await notice('1 item needs you').count(), 1, 'one notice per new item');
   const box = await page.locator('#toasts').evaluate((b) => { const r = b.getBoundingClientRect(); return [r.right > innerWidth / 2, r.bottom > innerHeight / 2]; });

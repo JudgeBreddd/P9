@@ -351,94 +351,6 @@ test('artifacts: a pinned artifact sits above the black hole; its top right corn
   }
 });
 
-test('artifacts: with an artifact panel open the notification cards sit below its header, so Pin and Full screen are on top', { timeout: 60000 }, async (t) => {
-  const { page, shot, reply } = await launch(t);
-  const cardsTop = () => page.locator('#cards').evaluate(e => Math.round(e.getBoundingClientRect().top));
-  const before = await cardsTop();
-  // '' when the button is the top element at its centre, else what is drawn there.
-  const onTop = names => page.evaluate(names => Object.fromEntries(names.map(n => {
-    const b = [...document.querySelectorAll('#side .art-bar button')].find(x => x.textContent.trim() === n);
-    if (!b) return [n, 'missing'];
-    const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    return [n, b.contains(e) ? '' : (e?.outerHTML ?? 'nothing').slice(0, 160)];
-  })), names);
-  await reply(`${F}html artifact Panel one\n<h1>Panel</h1>\n${F}`);
-  // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
-  await page.evaluate(() => window.__setup({ writable: false }));
-  for (const theme of ['event-horizon-prime', 'daylight']) {
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
-    assert.ok(await page.locator('#cards .card').first().isVisible(), theme + ': the cards show');
-    assert.deepEqual(await onTop(['Pin', 'Full screen']), { Pin: '', 'Full screen': '' }, theme + ': Pin and Full screen are on top');
-    const bar = await page.locator('#side .art-bar').boundingBox();
-    assert.ok(await cardsTop() >= bar.y + bar.height, theme + ': the cards start below the panel header');
-    await shot('a3-cards-below-panel-header-' + theme);
-    await page.locator('#side .art-bar button', { hasText: 'Full screen' }).click();
-    await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'full');
-    assert.deepEqual(await onTop(['Full screen']), { 'Full screen': '' }, theme + ': Full screen (to leave it) is on top in full mode');
-    await page.locator('#side .art-bar button', { hasText: 'Full screen' }).click();
-    await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'panel');
-  }
-  await page.evaluate(() => window.__side.close('artifact'));
-  assert.equal(await cardsTop(), before, 'with no panel the cards are back where they were');
-});
-
-// Chat files (2026-10-30): the button left of a chat's Running label counts the artifacts it posted and the files it
-// wrote; its side panel lists them newest first, and each opens: the artifact as its chip does, the file read-only through
-// GET /files. Real Electron against a real daemon and the fake agent ("edit <name>" writes the file as Claude's adapter
-// reports it; any other prompt comes back as "echo:<text>", so an artifact block comes back as an artifact).
-// A daemon with the fake agent and a chat in proj, and the desktop on it (the chat files tests).
-// The notification cards float over the right end of the side panel's rows (the wider left panel left it narrower), so a row
-// is clicked near its left end, where a user would see it.
-const pick = row => row.click({ position: { x: 24, y: 12 }, timeout: 10000 });
-
-async function chatDesktop(t, prompts, prepare, daemonEnv) {
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
-    await mkdir(path.join(workspace, 'proj'));
-    await prepare?.(path.join(workspace, 'proj'));
-    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], ...(daemonEnv && { env: daemonEnv }) };
-  });
-  const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
-    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body) }).then(r => ({ status: r.status, ...JSON.parse(r.text) }));
-  const said = async (id, text) => {
-    const all = [];
-    for (let after = 0, page; (page = await call('/chat/events?after=' + after + '&only=' + id)).events.length; after = page.cursor) all.push(...page.events);
-    return all.some(e => e.type === 'update' && e.data.content?.text?.startsWith(text));
-  };
-  const until = async (check, what) => { for (const end = Date.now() + 20000; Date.now() < end; await wait(200)) if (await check()) return; assert.fail('timed out: ' + what); };
-  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'proj' })).conversation;
-  const turn = async (text, reply) => { await call('/chat/' + id + '/prompt', 'POST', { text }); await until(() => said(id, reply), reply); };
-  for (const [text, reply] of prompts) await turn(text, reply);
-
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-cf-')), 'profile');
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
-  const shot = async name => {
-    const png = await page.screenshot({ animations: 'disabled' });
-    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64'));
-    if (process.env.P9_SCREENSHOTS) { await mkdir(process.env.P9_SCREENSHOTS, { recursive: true }); await writeFile(path.join(process.env.P9_SCREENSHOTS, name + '.png'), png); }
-  };
-  const show = async () => {
-    await page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]').waitFor({ timeout: 15000 });
-    await page.locator('#nav .row[data-chat="' + id + '"]').click();
-    const pane = page.locator('.pane[data-id="' + id + '"]'), button = pane.locator('.ptool [data-chat-files]');
-    await button.waitFor({ timeout: 15000 });
-    return { pane, button };
-  };
-  const frame = async () => {
-    await page.locator('#side .art[data-rendered]').waitFor({ timeout: 20000 });
-    assert.equal(await page.locator('#side .art').getAttribute('data-rendered'), 'rendered');
-    return (await page.locator('#side .art-frame').elementHandle()).contentFrame();
-  };
-  return { id, turn, page, shot, show, frame, app, instance, call };
-}
-
 test('artifacts: the chat files panel has an Artifacts tab and a Changes tab; an edited file shows its diff, read-only', { timeout: 120000 }, async (t) => {
   const { id, page, shot, show, frame } = await chatDesktop(t, [['edit made.md', 'edited'], ['diff and code', 'Run this'],
     [`Here:\n${F}markdown artifact Release notes\n# Shipped\n\nThe list works.\n${F}`, 'echo:Here']]);
@@ -531,8 +443,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await shot('f10-open-in-dev');
   const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
   // kept.md is on disk: the shell goes to Dev.
-  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel (#608).
-  assert.ok(await page.locator('#cards .card').first().isVisible(), 'a card is showing');
+  // Round 2: plain clicks (they check what is under the pointer).
   await dev('kept.md').click();
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
   await page.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
