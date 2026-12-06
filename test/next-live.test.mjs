@@ -3168,3 +3168,91 @@ test('New chat beside an agent change: its row shows while the change is out, an
   swap();
   await until(store, s => s.chats.some(c => c.id === R));
 });
+
+test('/next live: comments on an artifact: picked text, several comments, sent as one message to its chat; kept on reopen, cleared by Cancel or another artifact', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>the big title</p>\n```\n\n```html artifact Other\n<p>y</p>\n```\n' }, messageId: 'm3' });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'prompt') return { status: 202, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY: [...HISTORY, art] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const view = page.locator('[data-slot="artifact-view"]'), notes = view.locator('[data-slot="artifact-notes"]');
+  const comment = view.getByRole('textbox', { name: 'Comment' }), items = notes.locator('li');
+  const send = n => view.getByRole('button', { name: n > 1 ? `Send ${n} comments` : 'Send comments' });
+  const open = async name => {
+    await page.getByRole('button', { name: `Open the artifact ${name}` }).click();
+    await view.waitFor();
+    await page.frameLocator('[data-slot="artifact-view"] iframe').locator('p').waitFor({ timeout: 15000 });
+  };
+  const close = async () => { await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); };
+  await open('Demo page');
+  assert.equal(await send(1).isDisabled(), true, 'nothing to send yet');
+  // A pick in the frame (its page tells the window what is selected) shows above the comment box.
+  const frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes('/frame/'));
+  await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').getByText('the big title', { exact: true }).waitFor({ timeout: 5000 });
+  await comment.fill('make it bigger');
+  await comment.press('Enter');
+  await items.first().waitFor();
+  assert.equal(await view.locator('[data-slot="artifact-pick"]').count(), 0, 'the pick goes with its comment');
+  assert.equal(await comment.inputValue(), '', 'the box clears');
+  await comment.fill('and blue');
+  await view.getByRole('button', { name: 'Add comment' }).click();
+  await comment.fill('drop this one');
+  await comment.press('Enter');
+  assert.equal(await items.count(), 3);
+  await items.nth(2).getByRole('button', { name: 'Remove this comment' }).click();
+  assert.deepEqual(await items.locator('p').allTextContents(), ['make it bigger', 'and blue']);
+  await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('p')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT artifact-comments ' + (await view.screenshot({ type: 'png' })).toString('base64'));
+  // Closed and opened again (from its panel row): the comments are still there.
+  await close();
+  await page.getByRole('button', { name: 'Artifacts (2)' }).click();
+  await page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true }).click();
+  await view.waitFor();
+  assert.equal(await items.count(), 2, 'kept while the dialog was closed');
+  await send(2).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  const prompts = await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1]));
+  assert.deepEqual(prompts.map(b => [b.id, b.text]), [[A, 'Comments on "Demo page":\n\n> the big title\n\nmake it bigger\n\nand blue']], 'one message to the artifact\'s chat, each comment under its quote');
+  await items.first().waitFor({ state: 'detached' });
+  assert.equal(await send(1).isDisabled(), true, 'sent: the list clears');
+  // Cancel clears; another artifact starts with none.
+  await comment.fill('one more');
+  await comment.press('Enter');
+  // Over what one message holds: not sent, the comments stay, and it says why.
+  for (let i = 0; i < 26; i++) { await comment.fill('w'.repeat(4000)); await comment.press('Enter'); }
+  await send(27).click();
+  await view.getByRole('alert').getByText(/^Not sent: over the 100,000 characters/).waitFor();
+  assert.equal(await items.count(), 27, 'nothing dropped');
+  await view.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await items.count(), 0, 'Cancel clears them');
+  await comment.fill('not this one');
+  await comment.press('Enter');
+  await close();
+  await open('Other');
+  assert.equal(await items.count(), 0, 'another artifact has its own (empty) list');
+  await close();
+  assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '', 'the chat\'s own box is untouched');
+  assert.equal((await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length)), 1, 'nothing else was sent');
+  assert.deepEqual(errors, []);
+});
