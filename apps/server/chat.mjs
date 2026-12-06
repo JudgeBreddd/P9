@@ -325,7 +325,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const stops = new Map(); // conversation -> the Stop in progress
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
-  // O316: a shared agent (SHARED) runs one adapter process for all its chats. provider -> { proc, agent, users: Set(session),
+  // A shared agent (SHARED) runs one adapter process for all its chats. provider -> { proc, agent, users: Set(session),
   // sessions: Map(sessionId -> session), early: Map(sessionId -> [calls]), stderr, init, ready, end }.
   // ponytail: one crash or memory kill of that process stops every chat of the agent, and they share one scope's cap.
   const pools = new Map();
@@ -1556,7 +1556,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
     let tmp = null; try { tmp = tmpRoot ? tmpOf(conversation.id) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
-    // O316: a shared process has no one chat's temp folder in its environment; each chat is told its own (tmpText below).
+    // A shared process has no one chat's temp folder in its environment; each chat is told its own (tmpText below).
     const shared = !profile && share[conversation.provider] === true;
     const env = { ...ENV[conversation.provider], ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
@@ -1784,7 +1784,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.stopping = true;
     live.delete(id);
     for (const pending of session.pending.values()) pending.resolve(null);
-    // O316: in a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
+    // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null)
       await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).catch(() => {}), session.exited, wait(800)]);
