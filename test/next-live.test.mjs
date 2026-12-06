@@ -2521,6 +2521,66 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
 });
 
 // The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
+test('/next live: the agent\'s /command list above the box filters, fills in on Tab, Enter or a click, and a filled command sends alone', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const D = '44444444-4444-4444-8444-444444444444';
+  const CMDS = [ev(0, A, 'update', { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Shrink the chat' }, { name: 'review', description: 'Review a PR' }, { name: 'pr-comments', description: 'Read PR comments' }] }), ...HISTORY];
+  await page.addInitScript(({ LIST, CMDS }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: CMDS.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST: [...LIST, { id: D, provider: 'claude', title: 'Fresh chat', folder: '/w', project: null, created: T0, used: T0 + 1000, state: 'idle' }], CMDS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const box = page.getByLabel('Message composer');
+  const list = page.locator('[data-slot="slash-list"]');
+  const shown = () => list.getByRole('button').evaluateAll(els => els.map(e => e.querySelector('b').textContent));
+  const marked = () => list.locator('[aria-current="true"] b').textContent();
+  await box.fill('/');
+  await list.waitFor();
+  assert.deepEqual(await shown(), ['/compact', '/review', '/pr-comments'], 'the agent\'s own list, in its order');
+  await box.fill('/r');
+  assert.deepEqual(await shown(), ['/review', '/pr-comments'], 'a name starting with it first, then one holding it');
+  assert.equal(await marked(), '/review');
+  await box.press('Tab');
+  assert.equal(await box.inputValue(), '/review ', 'Tab fills in the marked command');
+  await list.waitFor({ state: 'detached' });
+  await box.fill('/pr-c');
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), '/pr-comments ', 'Enter fills it in first');
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length), 0, 'nothing sent yet');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt' && c[1].text === '/pr-comments'));
+  await box.fill('/co');
+  await list.getByRole('button', { name: /^\/compact/ }).click();
+  assert.equal(await box.inputValue(), '/compact ', 'a click fills it in');
+  assert.equal(await box.evaluate(el => el === document.activeElement), true, 'the box keeps the focus');
+  for (const text of ['/zz', 'see /r', '/r x']) { await box.fill(text); assert.equal(await list.count(), 0, `no list for "${text}"`); }
+  await box.fill('/');
+  assert.equal(await list.getByRole('button').first().getAttribute('tabindex'), '-1', 'the rows take no focus: the keys stay in the box');
+  // A chat of the same agent that has not sent its own list gets the last one its agent sent.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Fresh chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea'));
+  await box.fill('/');
+  await list.waitFor();
+  assert.deepEqual(await shown(), ['/compact', '/review', '/pr-comments'], 'the agent\'s last list');
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
