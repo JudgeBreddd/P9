@@ -142,11 +142,12 @@ test('pills: Mode, Model and Effort are menus in the message bar; keyboard and r
   await pane.locator('.bar [data-when="steer"]').waitFor({ timeout: 10000 });
   assert.equal(await pane.locator('.bar [data-pill]').count(), 4);
   // An open menu stays open, with its focus, while the chat streams (a tool step every 300 ms re-renders the pane).
-  await pillOf(pane, 'Effort').click(); await menu.waitFor();
+  // The first tool step is drawn before the menu opens, so the count below can only grow while the work streams.
   const steps = () => pane.locator('.hist details[data-ev]').count();
+  await until(async () => await steps() > 0, 'the long work drew its first step', 10000);
+  await pillOf(pane, 'Effort').click(); await menu.waitFor();
   const before = await steps();
-  await page.waitForTimeout(1500);
-  assert.ok(await steps() > before, 'the chat streamed meanwhile: ' + before + ' -> ' + await steps());
+  await until(async () => await steps() > before, 'the chat streamed while the menu was open', 10000);
   await shot(page, 'menu-effort-streaming');
   assert.deepEqual(await menuState(page), [false, 'Medium (Default)'], 'the menu is open and focused through the streaming');
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
