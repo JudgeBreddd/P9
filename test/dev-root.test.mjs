@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, symlink, realpath, readdir } from 'node:fs/
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { chromium } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
 import { desktopFolders } from '../packages/files/index.mjs';
 
 // Dev Focus's second root (threat model row 41): a folder outside the workspace that only the desktop sets, after the native
@@ -102,6 +102,27 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
 
 // P15 (threat model row 41, changed 2026-10-28): the phone sets its own outside folder, with Dev Focus's checks, and reads
 // and saves there through the guarded writer; it never reaches Dev Focus's folder, and the desktop's is never moved by it.
+test('dev root: an In P9 project\'s own files/ (inside P9\'s state) opens, saves and takes new files; the state around it stays refused', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Own', work: { kind: 'p9' } })).body.project.id;
+  const home = path.join(path.dirname(ledgerPath(instance)), 'projects'); // projects live in P9's ownership folder
+  const files = await realpath(path.join(home, project, 'files'));
+  assert.deepEqual(await call(instance, '/dev/root', 'POST', { path: files }), { status: 200, body: { root: files } });
+  const dev = (method, body) => call(instance, '/files', method, { ...body, root: files });
+  assert.deepEqual((await dev('POST', { path: 'a.txt', content: 'one\n' })).status, 201, 'a new file in the project');
+  assert.equal(await readFile(path.join(files, 'a.txt'), 'utf8'), 'one\n');
+  const saved = await dev('PUT', { path: 'a.txt', hash: hash('one\n'), content: 'two\n' });
+  assert.deepEqual([saved.status, saved.body.kind], [200, 'saved'], JSON.stringify(saved.body));
+  assert.equal(await readFile(path.join(files, 'a.txt'), 'utf8'), 'two\n');
+  assert.equal((await dev('POST', { path: 'sub/b.txt', content: 'x' })).status, 201, 'a new file in a new folder of the project');
+  // The project's folder above files/, another folder in the state, and a made-up project id stay refused.
+  for (const folder of [path.dirname(files), home, path.join(home, '00000000-0000-0000-0000-000000000000', 'files')]) {
+    await mkdir(folder, { recursive: true });
+    assert.deepEqual(await call(instance, '/dev/root', 'POST', { path: folder }), { status: 403, body: { error: 'root-refused' } }, folder);
+  }
+  console.log('PASS dev root: an In P9 project\'s files/ opens in Dev Focus, saves and new files land there, the state around it refused');
+});
+
 test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), reads and saves there, and never touches Dev Focus\'s', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
   const server = await remoteDaemon(t), outside = path.join(server.directory, 'outside'), desk = path.join(server.directory, 'desk');
   await mkdir(outside); await mkdir(desk);

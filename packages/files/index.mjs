@@ -231,12 +231,12 @@ async function preserveDraft(root, recovery, record) {
 // A new file only (Mission's New idea): the name must not exist (O_EXCL / FILE_CREATE), so it never replaces anything,
 // and the parent walk is the same no-symlink walk as resolveSafe. A failed write removes the half-written file.
 // A Buffer is written as it is (Mission's Quick note files: the caller checked its name and size).
-export async function createFile(root, relative, content) {
+export async function createFile(root, relative, content, { privateRoot = false } = {}) {
   if (!Buffer.isBuffer(content)) {
     if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');
     textFrom(Buffer.from(content));
   }
-  const parts = partsFor(relative, root), canonicalRoot = path.resolve(root);
+  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root);
   if (win) {
     // Windows deletes through the handle it created, so the cleanup can only remove its own file.
     const created = await win.createNamed(canonicalRoot, parts);
@@ -376,22 +376,22 @@ function isPathConflict(error) {
 
 // ready (optional): run after any earlier save of the same file finishes and right before this one starts; it throws to
 // cancel, so a caller gone while it waited in line (a revoked device, a dropped agent call) writes nothing.
-export async function guardedSave(root, relative, expectedHash, content, recovery, ready) {
+export async function guardedSave(root, relative, expectedHash, content, recovery, ready, { privateRoot = false } = {}) {
   if (typeof content !== 'string' || typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('invalid-save');
   if (!content.isWellFormed()) throw new Error('invalid-save');
   textFrom(Buffer.from(content));
-  partsFor(relative, root);
+  partsFor(relative, root, locked, privateRoot);
   // The daemon supplies its canonical startup root; do not follow a later root swap.
   const canonicalRoot = path.resolve(root);
   const key = path.join(canonicalRoot, relative);
-  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery); });
+  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery, privateRoot); });
   const settled = operation.catch(() => {});
   pending.set(key, settled);
   try { return await operation; }
   finally { if (pending.get(key) === settled) pending.delete(key); }
 }
 
-async function save(root, relative, expectedHash, content, recovery) {
+async function save(root, relative, expectedHash, content, recovery, privateRoot) {
   let safe;
   let temporary;
   let draft;
@@ -402,7 +402,7 @@ async function save(root, relative, expectedHash, content, recovery) {
     draft = await preserveDraft(root, recovery, { workspace: root, path: relative, expectedHash, content, draftHash: hash(content),
       reason: 'save-pending', createdAt: new Date().toISOString() });
     let current;
-    try { safe = await resolveSafe(root, relative); current = await contents(safe.file); }
+    try { safe = await resolveSafe(root, relative, MAX_BYTES, locked, privateRoot); current = await contents(safe.file); }
     catch (error) {
       if (!isPathConflict(error)) throw error;
       await safe?.close();
@@ -428,7 +428,7 @@ async function save(root, relative, expectedHash, content, recovery) {
       await file.sync();
     } finally { await file.close(); }
     let latest;
-    try { latest = await resolveSafe(root, relative); }
+    try { latest = await resolveSafe(root, relative, MAX_BYTES, locked, privateRoot); }
     catch (error) {
       if (isPathConflict(error)) return await conflict('path-conflict');
       throw error;

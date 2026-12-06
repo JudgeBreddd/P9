@@ -668,7 +668,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
   assert.deepEqual(await shell.evaluate(() => window.p9.devOpenChat('00000000-0000-4000-8000-000000000000')), { error: 'unknown-conversation', server: false });
   assert.match(await shell.evaluate(() => window.p9.devOpenChat('../x').then(() => 'answered', error => error.message)), /ipc-sender-refused/);
-  // #825 Codex P1: an In P9 project's chat opens its own files/ (inside P9's state); its project folder above stays refused.
+  // An In P9 project's chat opens its own files/ (inside P9's state); its project folder above stays refused.
   const call = (route, body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'POST',
     headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const proj = JSON.parse((await call('/projects', { name: 'Own', work: { kind: 'p9' } })).text).project.id;
