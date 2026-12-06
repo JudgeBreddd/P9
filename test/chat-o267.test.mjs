@@ -798,7 +798,7 @@ test('O275 T11: in a locked chat, a message sent while the turn waits on a quest
 });
 
 test('a prompt still reading its project note when shutdown begins starts no agent', { timeout: 60000 }, async (t) => {
-  const { chat, seen, id } = await setup(t, 'o308-shutdown-note', false, { P9_NOTE_MS: '3000' });
+  const { chat, seen, id, dir } = await setup(t, 'o308-shutdown-note', false, { P9_NOTE_MS: '3000' });
   const late = chat.prompt(id, { text: 'sent as P9 shuts down' });
   await pause(500);
   assert.equal(await chat.shutdown(), 'stopped');
@@ -808,5 +808,10 @@ test('a prompt still reading its project note when shutdown begins starts no age
   seen.push(...page.events.filter((e) => e.conversation === id));
   assert.ok(!seen.some((e) => e.type === 'user' && e.data?.text === 'sent as P9 shuts down'), 'the refused message was not recorded');
   assert.equal((await chat.list()).find((c) => c.id === id)?.state, 'idle', 'the chat is back to its state before the prompt');
+  // The next start reads this list to tell a chat that a restart cut its prompt: this one never ran, so it is not on it.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(dir, 'ledger.db'), { readOnly: true });
+  const cut = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'cut-by-shutdown'").get()?.value ?? 'null'); db.close();
+  assert.deepEqual(cut, [], 'shutdown recorded no cut prompt for a prompt that never ran');
   console.log('PASS O308 shutdown: the prompt in its note read got 503 shutting-down; no agent, no user event');
 });

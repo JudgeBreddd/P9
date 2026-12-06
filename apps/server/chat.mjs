@@ -3038,7 +3038,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       await Promise.all(reading.values());
       // A startup sweep still stopping a crashed daemon's scopes finishes before exit.
       await recovered;
-      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id)); // A7: read at the next start
+      // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
+      // (shutting-down), so no turn of it ran: it is not one a restart cut.
+      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id)));
       // Every conversation that may own work: live, mid-Stop (already out of live), or left by a failed cleanup.
       return stopAll();
     },
