@@ -114,12 +114,12 @@ test('Anymouse in the desktop on a refused token: the box explains, keeps the no
   const png = await page.locator('#amDlg').screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT anymouse-refused-token ' + png.toString('base64'));
   await page.locator('#amWeb').click();
-  // GitHub issue #568 (O298): the whole note went to GitHub, so the box closes; the note is kept for a reopen.
+  // The whole note went to GitHub, so the box closes, and the next open starts empty.
   await page.waitForFunction(() => !document.querySelector('#amDlg').open, null, { timeout: 10000 });
   assert.match(await page.locator('#amNote').textContent(), /^Opened GitHub/);
   assert.equal(await page.locator('#amWeb').evaluate((b) => b.hidden), true);
   await page.locator('#amBtn').click();
-  assert.equal(await page.locator('#amText').inputValue(), 'the save button eats my edits');
+  assert.equal(await page.locator('#amText').inputValue(), '', '#678: a note GitHub got whole is not there on the next open');
   let url = '';
   for (let i = 0; i < 50 && !url; i++) { url = await readFile(opened, 'utf8').catch(() => ''); if (!url) await new Promise((r) => setTimeout(r, 100)); }
   assert.ok(url.startsWith(NEW_ISSUE), url);
@@ -148,13 +148,16 @@ test('Anymouse in the desktop: the box sends, and with no token main opens only 
   // The note stays to copy (GitHub issue #4 item 6). The repo is public now, so no "private ... 404" warning.
   assert.match(await page.locator('#amNote').textContent(), /^Opened GitHub in your browser: finish the issue there\. Your note is still here to copy\./);
   assert.doesNotMatch(await page.locator('#amNote').textContent(), /private|404/);
+  assert.equal(await page.locator('#amText').inputValue(), '<img src=x onerror=alert(1)> the save button', 'closed, the note is still there to copy');
   await page.locator('#amBtn').click();
-  assert.equal(await page.locator('#amText').inputValue(), '<img src=x onerror=alert(1)> the save button', 'reopened, the note is still there');
+  assert.equal(await page.locator('#amText').inputValue(), '', '#678: reopened, the box starts empty');
   let url = '';
   for (let i = 0; i < 50 && !url; i++) { url = await readFile(opened, 'utf8').catch(() => ''); if (!url) await new Promise((r) => setTimeout(r, 100)); }
   assert.ok(url.startsWith(NEW_ISSUE), url);
   const q = new URL(url.trim()).searchParams;
   assert.deepEqual([q.get('title'), q.get('labels')], ['Bug: <img src=x onerror=alert(1)> the save button', 'bug']);
+  // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), after the note itself.
+  assert.match(q.get('body'), /^<img src=x onerror=alert\(1\)> the save button\n\n<details><summary>p9 doctor<\/summary>\n\n```\nChecking P9 at .*\n[✓✗] /);
   // Main opens nothing but the P9 new-issue page, whatever the daemon answers.
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents, handler = ipcMain._invokeHandlers.get('p9:anymouse'), frame = { sender, senderFrame: sender.mainFrame };
@@ -221,7 +224,8 @@ test('D13 in the desktop: a long note opens the cut link and the box says how ma
   const [, kept, total] = said.match(/GitHub got only the start \(the first ([\d,]+) of ([\d,]+) characters\); paste the rest from here\./) ?? [];
   assert.ok(kept, said);
   const all = Number(total.replaceAll(',', '')), footer = '\n\n---\nSent with Anymouse from P9.'.length;
-  assert.ok(all >= note.length + footer && all <= note.length + footer + 203, all + ' for a ' + note.length + '-character note');
+  // A bug note also carries p9 doctor's block (main.mjs), a couple of thousand characters at most.
+  assert.ok(all >= note.length + footer && all <= note.length + footer + 203 + 2000, all + ' for a ' + note.length + '-character note');
   assert.ok(Number(kept.replaceAll(',', '')) < all);
   assert.equal(await page.locator('#amText').inputValue(), note, 'the whole note stays in the box');
   assert.equal(await page.locator('#amDlg').evaluate((d) => d.open), true, 'a cut note keeps the box open to paste the rest from (O298)');

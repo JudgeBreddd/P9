@@ -224,6 +224,22 @@ export async function stageDaemon(source, share) {
 // useInstalledDaemon checks again), checkout null when systemd's answer could not be read (O135). Output goes to ~/.local/share/p9/service-install.log, as Windows writes service-install.log.
 // ponytail: tmux missing means no unit (install-service.mjs refuses); the log says so, the page says daemon-unreachable.
 // AU5: the AppImage itself is kept as appimage/<version>.AppImage, with the one before it, for a rollback (p9-launch.sh).
+// p9 on PATH (p9 doctor, scripts/doctor.mjs): ~/.local/bin/p9 runs the staged daemon's scripts/p9.mjs with its own node,
+// whichever version daemon/current names, so an update needs no new file. That copy has no Electron: p9, p9 edit and
+// p9 diff open the AppImage kept for that version (P9_APP, scripts/p9.mjs). install.sh writes a source install's. Another
+// program's p9 there is left alone; uninstall-service.mjs removes P9's.
+export const COMMAND_MARK = '# Written by P9';
+export async function writeCommand(home = os.homedir()) {
+  const file = path.join(home, '.local', 'bin', 'p9');
+  const now = await readFile(file, 'utf8').catch(() => null);
+  if (now !== null && !now.split('\n')[1]?.startsWith(COMMAND_MARK)) return 'left as is: ' + file + ' is not P9\'s';
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file + '.new', '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names; the app from the AppImage kept for it.\n"
+    + 's="$HOME/.local/share/p9"; v="$(cat "$s/daemon/current")"; d="$s/daemon/$v"\nexport P9_APP="$s/appimage/$v.AppImage"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', { mode: 0o755 });
+  await rename(file + '.new', file);
+  return 'written: ' + file;
+}
+
 export async function appImageService(resources, image = process.env.APPIMAGE) {
   const share = path.join(os.homedir(), '.local', 'share', 'p9'), log = path.join(share, 'service-install.log');
   const say = (text) => appendFile(log, new Date().toISOString() + ' ' + text + '\n').catch(() => {});
@@ -241,6 +257,7 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
     const missing = await new Promise((resolve) => execFile(path.join(dir, 'node'), ['--version'], { env, timeout: 30_000 },
       (error, stdout, stderr) => resolve(error ? say('node --version: failed ' + stderr.trim()).then(() => missingLibrary(stderr)) : null)));
     if (missing) { await say('missing library: ' + missing + ' (on Ubuntu: sudo apt install ' + missing + ')'); return { missing }; }
+    await say('p9 command: ' + await writeCommand().catch((error) => 'not written: ' + error.message));
     // K7: the daemon cannot start without tmux. A system tmux wins; with none, the AppImage's pinned copy goes into P9's
     // bin folder first (before the slow copy below and the service), so a machine with no tmux needs no admin password and no network.
     if (!await found('tmux', { env })) await say('tmux from the AppImage: ' + await placeTmux({ from: path.join(resources, 'tmux', 'tmux') }));

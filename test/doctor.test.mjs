@@ -1,0 +1,246 @@
+// p9 doctor (scripts/doctor.mjs): the check lines, the fixes it offers, and the p9 command the installers put on PATH.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, VERSION } from '../scripts/doctor.mjs';
+import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
+import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
+import { root } from './helpers.mjs';
+
+const run = promisify(execFile);
+
+// A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
+// units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
+async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null } = {}) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
+  await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
+  if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
+  const at = (name) => name.replace('$share', share).replace('$profile', profile).replace('$home', home);
+  const all = Object.fromEntries(Object.entries(files).map(([name, text]) => [at(name), text]));
+  const unit = platform === 'win32' ? 'P9 Foundation' : path.basename(unitState) + '.service';
+  const done = [];
+  const c = {
+    platform, share, home, state: unitState, from, unit, profiles: [path.join(home, 'none'), profile], version: VERSION, daemonLog: 'the daemon log',
+    units: async () => units ?? (service.installed === false ? [] : [{ unit }]), workspace: async () => workspace,
+    node: '/opt/p9/node', installer: '/opt/p9/scripts/install-service.mjs',
+    list: async (dir) => Object.entries(logs).filter(() => dir === at('$home/.local/state/p9-foundation/update')).map(([name, mtime]) => ({ name, mtime })),
+    read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
+    exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
+    service: async () => ({ name: 'the service', detail: 'failed', ...service }),
+    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job,
+    watch: async () => watch, appRunning: async () => appRunning,
+    fixes: Object.fromEntries(['restart', 'repair', 'rollback'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
+  };
+  return { c, done, share, profile };
+}
+const code = (name) => Object.assign(new Error(name), { code: name });
+
+test('doctor lines: all well is the header and two checks, no fix', async () => {
+  const { c } = await fake();
+  const lines = await diagnose(c);
+  assert.equal(format(lines), 'Checking P9 at /run/user/1/p9-foundation (service p9-foundation.service, the default).\n'
+    + "✓ P9's background service is running (the service).\n✓ The server answers: P9 " + VERSION + '.\n');
+  assert.match(format(await diagnose((await fake({ unitState: '/tmp/p9-nope', from: 'from --state' })).c)), /^Checking P9 at \/tmp\/p9-nope \(service p9-nope\.service, from --state\)\.\n/);
+});
+
+test('doctor lines: a service not installed, stopped, or a server not answering, each with its fix in plain words', async () => {
+  let lines = (await diagnose((await fake({ service: { installed: false }, health: code('ENOENT') })).c)).slice(1);
+  assert.match(lines[0].text, /not installed/); assert.equal(lines[0].act, undefined, 'Linux: install-service is named, not run');
+  lines = (await diagnose((await fake({ platform: 'win32', service: { installed: false }, health: code('ECONNREFUSED') })).c)).slice(1);
+  assert.equal(lines[0].act, 'repair', 'Windows: the task is registered again');
+  assert.equal(lines[0].log, undefined, 'Windows: no daemon.log yet, no Log line');
+  lines = (await diagnose((await fake({ service: { installed: true, running: false }, health: new Error('timeout') })).c)).slice(1);
+  assert.equal(lines[0].act, 'repair'); assert.match(lines[0].text, /installed but not running \(failed\)/); assert.equal(lines[0].log, 'the daemon log');
+  assert.match(lines[1].text, /no answer in 2 s/); assert.equal(lines[1].fix, 'Fix the service above first.');
+  lines = (await diagnose((await fake({ health: new Error('timeout') })).c)).slice(1);
+  assert.equal(lines[1].act, 'restart', 'a running service that does not answer is restarted');
+  lines = (await diagnose((await fake({ health: { version: '0.0.1' } })).c)).slice(1);
+  assert.deepEqual([lines[1].ok, lines[1].act], [false, 'restart']); assert.match(lines[1].text, /runs P9 0\.0\.1, but P9 .* is installed here/);
+  const { c, share } = await fake({ health: code('ENOENT'), files: { '$share/service-install.log': 'error while loading shared libraries: libnss3.so: cannot open shared object file' } });
+  assert.ok(share);
+  lines = await diagnose(c);
+  assert.ok(lines.some((l) => /library P9 needs is missing/.test(l.text) && /sudo apt install/.test(l.fix)), format(lines));
+});
+
+test('doctor lines: a failed update names the failed start reason; going back is offered only on Windows with the launcher', async () => {
+  const state = { healthy: ['0.1.8'], failed: { '0.1.9': 1 } };
+  const files = { '$share/failed-start.log': 'start of 0.1.9 not healthy: window none, daemon timeout\nmore' };
+  let lines = await diagnose((await fake({ state, files })).c);
+  const update = lines.find((l) => /update/.test(l.text));
+  assert.equal(update.text, 'The update to P9 0.1.9 failed 1 of 2 starts: start of 0.1.9 not healthy: window none, daemon timeout.');
+  assert.equal(update.act, undefined, 'Linux: no rollback offered (the launcher needs the AppImage path)');
+  assert.match(update.fix, /goes back to 0\.1\.8 on its own/);
+  lines = await diagnose((await fake({ platform: 'win32', state, files: { ...files, '$share/launcher/p9-launch.ps1': '' } })).c);
+  const win = lines.find((l) => /update/.test(l.text));
+  assert.equal(win.act, 'rollback'); assert.deepEqual([win.rollback.from, win.rollback.to], ['0.1.9', '0.1.8']);
+  lines = await diagnose((await fake({ platform: 'win32', state: { healthy: [], failed: { '0.1.9': 2 } }, files: { '$share/launcher/p9-launch.ps1': '' } })).c);
+  assert.match(lines.find((l) => /update/.test(l.text)).fix, /nothing to go back to: reinstall P9/);
+  // No failed-start.log (an update before it existed): the update log's last "not healthy" line.
+  const log = '2026-12-01T00:00:00Z start of 0.1.9 not healthy: window blank\n';
+  lines = await diagnose((await fake({ state, files: { '$profile/p9-update.log': log } })).c);
+  assert.match(lines.find((l) => /update/.test(l.text)).text, /2 starts: start of 0\.1\.9 not healthy: window blank\.$/);
+  lines = await diagnose((await fake({ state: { healthy: ['0.1.9'], failed: {} }, files: { '$profile/p9-server.json': '{"host":"box"}' } })).c);
+  assert.ok(lines.some((l) => l.ok && l.text === 'The last update started healthy (P9 0.1.9).'));
+  assert.ok(lines.some((l) => l.ok && /Server mode on box.*Run p9 doctor on box too/.test(l.text)));
+});
+
+test('doctor fixes: asked one by one at a terminal, all with --yes, none when nobody can answer', async () => {
+  let f = await fake({ service: { installed: true, running: false }, health: new Error('timeout'), fix: { repair: {} } });
+  let out = '';
+  const asked = [];
+  let exit = await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } });
+  assert.deepEqual(asked, ['Fix "P9\'s background service is installed but not running (failed)."? y/n ']);
+  assert.deepEqual(f.done, ['repair']); assert.match(out, /Done\./);
+  assert.equal(exit, 1, 'the server line has no fix of its own while the service was down; it goes in the issue');
+  f = await fake({ health: { version: '0.0.1' } }); out = '';
+  exit = await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.deepEqual(f.done, ['restart']); assert.equal(exit, 1); assert.match(out, /Run p9 doctor again to check\./);
+  f = await fake({ health: { version: '0.0.1' } }); out = '';
+  exit = await runDoctor({ c: f.c, out: (t) => { out += t; } });
+  assert.deepEqual(f.done, [], 'no terminal and no --yes: nothing runs');
+  const link = out.match(/https:\S+/)[0];
+  assert.ok(link.startsWith(NEW_ISSUE), link);
+  const q = new URL(link).searchParams;
+  assert.equal(q.get('template'), 'bug.yml'); assert.match(q.get('title'), /^p9 doctor: The server runs P9 0\.0\.1/); assert.match(q.get('doctor'), /✗ The server runs/);
+  f = await fake({ health: { version: '0.0.1' } }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => 'n' });
+  assert.deepEqual(f.done, [], 'n: not fixed');
+  f = await fake({ health: { version: '0.0.1' }, fix: { restart: { error: 'restart-timeout' } } }); out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.match(out, /Not fixed: restart-timeout/); assert.match(out, /File an issue/);
+  f = await fake(); out = '';
+  assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async () => assert.fail('nothing to ask') }), 0);
+  assert.match(out, /Nothing wrong found\./);
+});
+
+test('doctor fixes: going back waits for the app to quit; the agent offer names only the agents found', async () => {
+  const state = { healthy: ['0.1.8'], failed: { '0.1.9': 1 } };
+  let f = await fake({ platform: 'win32', state, files: { '$share/launcher/p9-launch.ps1': '' }, appRunning: true });
+  let out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.deepEqual(f.done, []); assert.match(out, /quit P9 first/);
+  f = await fake({ platform: 'win32', state, files: { '$share/launcher/p9-launch.ps1': '' } }); out = '';
+  assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true }), 0);
+  assert.equal(f.done[0][0], 'rollback'); assert.match(out, /going back now/);
+  f = await fake({ health: { version: '0.0.1' } });
+  const asked = [], launched = [];
+  await runDoctor({ c: f.c, out: () => {}, agents: ['codex'], ask: async (q) => { asked.push(q); return /agent/.test(q) ? 'codex' : 'n'; }, launch: async (a, text) => launched.push([a, text]) });
+  assert.equal(asked.at(-1), 'Fix with an agent? (codex/n) ');
+  assert.equal(launched[0][0], 'codex'); assert.match(launched[0][1], /✗ The server runs P9 0\.0\.1/);
+  const bins = new Set([path.join('/a', 'codex'), path.join('/b', 'agy'), path.join('/w', 'claude.cmd')]);
+  assert.deepEqual(await agentsOnPath({ PATH: ['/a', '/b'].join(path.delimiter) }, 'linux', async (f) => bins.has(f)), ['codex', 'agy']);
+  assert.deepEqual(FIRST_PROMPT.agy, ['-i'], 'agy takes the first prompt of an interactive session after -i');
+  assert.deepEqual(await agentsOnPath({ Path: '/w' }, 'win32', async (f) => bins.has(f)), ['claude']);
+});
+
+// With --state on a folder no service uses: an install fix that would have made a second P9,
+// with a <placeholder> to fill in, a second ✗ for the server and a journal line for a unit that does not exist.
+test('doctor lines: a service not installed under this name names the one installed instead, with no install fix', async () => {
+  const f = await fake({ unitState: '/tmp/p9-nope', from: 'from --state', service: { installed: false }, health: code('ENOENT'),
+    units: [{ unit: 'p9-foundation.service', state: '/run/user/1/p9-foundation' }] });
+  const text = format(await diagnose(f.c));
+  assert.equal(text, 'Checking P9 at /tmp/p9-nope (service p9-nope.service, from --state).\n'
+    + '✗ P9 is installed as p9-foundation.service; the doctor checked p9-nope.service (from --state).\n'
+    + "    Fix: To check it: p9 doctor --state '/run/user/1/p9-foundation'\n"
+    + '– The server check is skipped: it needs the service above.\n');
+  let out = '';
+  assert.equal(await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true }), 1);
+  assert.deepEqual(f.done, [], 'nothing to install or repair');
+  assert.match(out, /Not fixed here\. File an issue/, 'no log was named, so none is pointed to');
+});
+
+test('doctor lines: the install fix pastes as is, with the recorded workspace, or says in words what is not known', async () => {
+  const fixOf = async (options) => (await diagnose((await fake({ service: { installed: false }, health: code('ENOENT'), ...options })).c))[1].fix;
+  assert.equal(await fixOf({ workspace: "/srv/my 'work'" }), "Install it: '/opt/p9/node' '/opt/p9/scripts/install-service.mjs' '/srv/my '\\''work'\\'''");
+  assert.equal(await fixOf({ workspace: '/w', unitState: '/run/user/1/p9-dev' }), "Install it: '/opt/p9/node' '/opt/p9/scripts/install-service.mjs' --unit p9-dev '/w'");
+  const unknown = await fixOf({});
+  assert.match(unknown, /^P9 did not record which workspace folder this install used\. Install it with '\/opt\/p9\/node' '\/opt\/p9\/scripts\/install-service\.mjs' followed by your workspace folder/);
+  assert.equal(await fixOf({ installer: false, workspace: '/w' }), "Run P9's installer again.");
+  for (const fix of [unknown, await fixOf({ workspace: '/w' })]) assert.doesNotMatch(fix, /</);
+  const lines = await diagnose((await fake({ service: { installed: false }, health: code('ENOENT') })).c);
+  assert.deepEqual(lines.slice(1).map((l) => [l.ok, l.log]), [[false, undefined], [true, undefined]], 'one ✗, the server skipped, no journal line');
+  assert.equal(lines[2].text, 'The server check is skipped: it needs the service above.');
+});
+
+// A server an app asked to update to a newer version, where the update stopped: the doctor says the server is behind.
+test('doctor lines: a server older than the app that asked it to update', async () => {
+  const update = '$home/.local/state/p9-foundation/update/', id = 'a'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12);
+  const lineOf = async (options) => (await diagnose((await fake({ health: { version: '0.1.9-beta.22' }, ...options })).c)).find((l) => /update/.test(l.text) && !/answers/.test(l.text));
+  const failed = await lineOf({ files: { [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'unpack-failed' }) } });
+  assert.equal(failed.text, 'This server runs P9 0.1.9-beta.22. The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, arrived as an archive that does not unpack.');
+  assert.equal(failed.act, 'restart');
+  assert.match(failed.fix, /^Restart P9 on this server \(it forgets the failed try\), then connect from the app again\. Confirm: p9 doctor shows "The server answers: P9 0\.1\.9-beta\.27\."$/);
+  assert.ok(failed.log.endsWith(path.join('update', id + '.log')));
+  // The job the server still holds wins over an older last-try.json: a release whose files name another version is a note.
+  const live = { id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', started: Date.parse('2026-12-05T16:41:00'), phase: 'failed', error: 'version-mismatch', found: '0.1.9-beta.22' };
+  const wrong = await lineOf({ job: live, logs: { [id + '.log']: 5 } });
+  assert.deepEqual([wrong.ok, wrong.mark, wrong.act], [true, '!', undefined]);
+  assert.equal(wrong.text, 'The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, was refused: its files say they are P9 0.1.9-beta.22. That release was built wrong; this computer is fine and keeps running P9 0.1.9-beta.22.');
+  assert.match(format([wrong]), /\n    Note: Nothing to do here\. Connect from an app newer than 0\.1\.9-beta\.27/);
+  assert.match((await lineOf({ job: { ...live, error: 'download-failed', detail: 'HTTP 404' } })).text, /could not download that version \(HTTP 404\)\.$/);
+  // Before last-try.json: a job log newer than the last finished update, with no version anywhere.
+  const legacy = await lineOf({ logs: { [id + '.log']: Date.parse('2026-12-05T16:41:00'), 'b.log': 1 }, files: { [update + 'result.json']: JSON.stringify({ id: 'b', version: '0.1.9-beta.22', ok: true, at: 2 }) } });
+  assert.match(legacy.text, /^An app asked this server to update on 2026-12-05 16:41 and the update did not finish\. This server runs P9 0\.1\.9-beta\.22, which does not record/);
+  assert.deepEqual([legacy.ok, legacy.mark], [true, '!'], 'nothing to fix: a note, not a ✗');
+  assert.equal(await lineOf({ logs: { 'b.log': 2 }, files: { [update + 'result.json']: JSON.stringify({ id: 'b', version: '0.1.9-beta.22', ok: true, at: 2 }) } }), undefined, 'the last try finished');
+  const tried = (extra) => ({ [update + 'last-try.json']: JSON.stringify({ id, version: '0.1.9-beta.27', from: '0.1.9-beta.22', at: Date.now(), phase: 'failed', ...extra }) });
+  assert.equal(await lineOf({ health: { version: '0.1.9-beta.27' }, files: tried() }), undefined, 'the server caught up since');
+  assert.equal((await lineOf({ files: tried({ phase: 'building' }) })).ok, true, 'a try under way is not a failure');
+  const old = Date.now() - 90 * 60_000;
+  assert.equal((await lineOf({ job: { ...live, phase: 'waiting-turns', error: undefined, started: old } })).ok, true, 'a live job waiting on a turn past the hour is not a failure');
+  assert.equal((await lineOf({ files: tried({ phase: 'waiting-turns', at: old }) })).ok, false, 'a record past the hour with no live job is');
+  assert.equal(await lineOf({ service: { installed: false }, units: [], health: code('ENOENT'), files: tried() }), undefined, 'no service, no update folder of its own');
+});
+
+test('p9 command: the AppImage and install.sh write it once, the same each time, and leave another program\'s p9 alone', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-command-')), file = path.join(home, '.local', 'bin', 'p9');
+  assert.match(await writeCommand(home), /^written/);
+  const first = await readFile(file, 'utf8');
+  assert.ok(first.split('\n')[1].startsWith(COMMAND_MARK)); assert.match(first, /daemon\/current.*\nexport P9_APP="\$s\/appimage\/\$v\.AppImage"\n.*scripts\/p9\.mjs" "\$@"/);
+  await writeCommand(home);
+  assert.equal(await readFile(file, 'utf8'), first);
+  // install.sh's write_command, run on its own with a fake HOME: the node and the clone's p9.mjs, quoted.
+  const script = 'eval "$(sed -n \'/^q()/p; /^write_command()/,/^}/p\' scripts/install.sh)"; write_command "/opt/my node/node"';
+  const env = { ...process.env, HOME: home, PATH: '/usr/bin:/bin' }; delete env.PWD; // bash then takes the real folder
+  const real = await realpath(root);
+  const { stdout } = await run('bash', ['-c', script], { cwd: root, env });
+  const shim = await readFile(file, 'utf8');
+  assert.equal(shim, "#!/bin/sh\n# Written by P9's install.sh: p9 doctor and P9's other commands. P9's uninstall removes it.\nexec '/opt/my node/node' '" + real + "/scripts/p9.mjs' \"$@\"\n");
+  assert.match(stdout, /add ~\/\.local\/bin to your PATH/);
+  await run('bash', ['-c', script], { cwd: root, env });
+  assert.equal(await readFile(file, 'utf8'), shim, 'a second install writes the same file');
+  await writeFile(file, '#!/bin/sh\necho someone else\n');
+  assert.match((await run('bash', ['-c', script], { cwd: root, env })).stdout, /not P9's; left as is/);
+  assert.match(await writeCommand(home), /^left as is/);
+  assert.equal(await readFile(file, 'utf8'), '#!/bin/sh\necho someone else\n');
+});
+
+test('p9 command on Windows: p9.cmd, the PATH entry added once and unexpanded, and the uninstall takes both away (as text)', async () => {
+  const ps1 = await readFile(path.join(root, 'scripts/install-windows.ps1'), 'utf8'), nsh = await readFile(path.join(root, 'scripts/installer.nsh'), 'utf8');
+  const block = ps1.slice(ps1.indexOf('# p9 on PATH'), ps1.indexOf("catch { Say ('the p9 command was not added"));
+  assert.match(block, /if \(-not \$dev\)/);
+  assert.match(block, /DoNotExpandEnvironmentNames/); assert.match(block, /RegistryValueKind\]::ExpandString/);
+  assert.match(block, /-notcontains \$bin\) \{/, 'added only when not already there');
+  assert.match(block, /daemon\\current.*`n.*daemon\\%v%\\node\.exe/);
+  assert.match(block, /daemon\\current.*`nset `"P9_APP=" \+ \$exe \+ "`"`r`n`.*daemon\\%v%\\node\.exe/, 'P9_APP names the installed exe');
+  assert.match(block, /\$exe = Full \(Join-Path \$PSScriptRoot '\.\.\\\.\.\\\.\.\\p9-event-horizon\.exe'\)/);
+  const uninstall = nsh.slice(nsh.indexOf('!macro customUnInstall'), nsh.indexOf('!macroend', nsh.indexOf('!macro customUnInstall')));
+  assert.ok(uninstall.indexOf("'\\P9\\bin'") > uninstall.indexOf('${ifNot} ${isUpdated}'), 'only a real uninstall, not an update');
+  assert.match(uninstall, /TrimEnd\('\\'\) -ne \$\$b/); assert.match(uninstall, /RMDir \/r "\$LOCALAPPDATA\\P9\\bin"/);
+});
+
+// `p9 doctor --state` with no folder once printed a Node stack trace.
+test('p9 with a typing slip prints what is wrong and the usage line, never a stack trace', async () => {
+  for (const [args, first] of [[['doctor', '--state'], 'p9: --state needs a value'], [['doctor', '--bogus'], 'p9: unknown option --bogus'], [['frob'], 'p9: usage: ']]) {
+    const error = await run(process.execPath, [path.join(root, 'scripts/p9.mjs'), ...args]).then(() => null, e => e);
+    assert.equal(error?.code, 2, args.join(' '));
+    assert.ok(error.stderr.startsWith(first), error.stderr);
+    assert.match(error.stderr, /usage: p9 \| p9 doctor \[--yes\] \[--state <folder>\]/);
+    assert.doesNotMatch(error.stderr, /\n\s+at |ERR_PARSE_ARGS|Node\.js v/);
+  }
+});

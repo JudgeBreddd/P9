@@ -1299,9 +1299,13 @@ if (!window.p9?.mission) M.notifications.forEach((n, i) => setTimeout(() => toas
 // Anymouse: DUWOP's idea / bug / gripe box. The desktop main process sends it; the daemon files it or main opens
 // GitHub's prefilled page. Only textContent here: nothing the note or GitHub returns becomes markup.
 const amDlg = $('#amDlg'), amText = $('#amText'), amNote = $('#amNote'), amSend = $('#amSend'), amCount = $('#amCount'), amWeb = $('#amWeb');
+const en = (x) => x.toLocaleString('en-US'); // ponytail: one formatter for the note's counts, cheaper at startup than five calls
 const AM_MAX = 50000; // the daemon's limit (anymouse.mjs MAX_NOTE); a longer note stays in the box, marked, and does not send
 let amKind = 'idea';
-$('#amBtn').onclick = () => { amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
+// A note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
+// rest is pasted from the box) and anything typed since it went stay.
+let amSent = ''; // the note GitHub got whole; '' clears an empty box, which changes nothing
+$('#amBtn').onclick = () => { if (amText.value === amSent) amText.value = ''; amSent = ''; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
 $('#amClose').onclick = () => amDlg.close();
 amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
   amKind = b.dataset.kind;
@@ -1310,7 +1314,7 @@ amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
 // Live counter; over the limit nothing is cut, the count turns into the message and Send waits.
 const amCheck = () => {
   const n = amText.value.trim().length, over = n > AM_MAX;
-  amCount.textContent = over ? n.toLocaleString('en-US') + ' / 50,000: ' + (n - AM_MAX).toLocaleString('en-US') + ' too many. Your text is kept; shorten it to send.' : n.toLocaleString('en-US') + ' / 50,000';
+  amCount.textContent = over ? en(n) + ' / 50,000: ' + en(n - AM_MAX) + ' too many. Your text is kept; shorten it to send.' : en(n) + ' / 50,000';
   amCount.classList.toggle('over', over); amText.setAttribute('aria-invalid', String(over));
   amSend.disabled = !n || over;
 };
@@ -1327,9 +1331,10 @@ const amSendNote = async (browser) => {
     // Opened in the browser: the note stays to copy until the issue is filed there (GitHub issue #4 item 6).
     // #579 r2: filed by the token, the box empties, unless the note changed while it went (what was typed since stays).
     if (!r.body.opened && amText.value === sent) amText.value = '';
-    amNote.textContent = r.body.opened ? 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy.' + (r.body.cut ? ' It was too long for a link, so GitHub got only the start' + (r.body.kept ? ' (the first ' + r.body.kept.toLocaleString('en-US') + ' of ' + r.body.total.toLocaleString('en-US') + ' characters)' : '') + '; paste the rest from here.' : '') : 'Sent as issue #' + r.body.number + '. Thanks.';
+    amNote.textContent = r.body.opened ? 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy.' + (r.body.cut ? ' It was too long for a link, so GitHub got only the start' + (r.body.kept ? ' (the first ' + en(r.body.kept) + ' of ' + en(r.body.total) + ' characters)' : '') + '; paste the rest from here.' : '') : 'Sent as issue #' + r.body.number + '. Thanks.';
     // GitHub issue #568 (O298): GitHub got the whole note, so the box closes (the text stays for a reopen). A cut note
     // keeps the box open: the rest is pasted from it. #579 r1: so does a note changed while GitHub opened (still being typed).
+    if (!r.body.cut) amSent = sent;
     if (r.body.opened && !r.body.cut && amText.value === sent) amDlg.close();
   } catch (err) { amNote.textContent = err.message; }
   finally { amCheck(); }

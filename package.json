@@ -154,6 +154,7 @@
       "apps/server/anymouse.mjs",
       "packages/protocol/**",
       "scripts/teh.mjs",
+      "scripts/doctor.mjs",
       "apps/server/process-tree.mjs",
       "apps/server/windows.mjs",
       "apps/server/deps.mjs",
