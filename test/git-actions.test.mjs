@@ -81,6 +81,17 @@ async function setup() {
   return { top, repo, root, bare, bin, id, git, g, head };
 }
 
+test('Git actions: a status read the checkout\'s removal overtakes does not make the folder again', async (t) => {
+  const { top, repo, bin, id, git } = await setup(); t.after(() => rm(top, { recursive: true, force: true }));
+  // A git that moves the checkout away just after it names the git folders, while the read is still out.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; c=$?\ncase "$*" in *--git-common-dir*) mv "${repo}" "${repo}-gone" ;; esac\nexit $c\n`, { mode: 0o755 });
+  const had = process.env.PATH; process.env.PATH = bin + path.delimiter + had; t.after(() => { process.env.PATH = had; });
+  const st = await git.status(id);
+  assert.equal(existsSync(repo), false, 'the removed checkout stays removed');
+  assert.equal(st.error, 'status-failed', JSON.stringify(st));
+});
+
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
