@@ -1044,9 +1044,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // A git that counts status reads (each starts with --show-toplevel) and, while the marker file is there, holds that call
   // and the status call each the seconds it names: a slow read, every git call in it under the daemon's 10 s limit.
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-git-bin-')), slow = path.join(bin, 'slow'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--show-toplevel*) echo >> "${bin}/reads" ;; esac\ncase "$*" in *--show-toplevel*|*--porcelain=v2*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep "$(cat "${slow}")"; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], path: bin + path.delimiter + process.env.PATH }));
+  // After hooks run in the order they were added: the stub's folder goes after the daemon (which runs it) has stopped.
+  t.after(() => rm(bin, { recursive: true, force: true }));
   const repo = path.join(instance.workspace, 'repo'), g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
   await mkdir(repo); g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
   await writeFile(path.join(repo, 'base.txt'), 'base\n'); g('add', '.'); g('commit', '-qm', 'base'); g('switch', '-q', '-c', 'feat');
