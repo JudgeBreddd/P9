@@ -87,6 +87,8 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   let w = said(r.message);
   assert.equal(w.mode, NARROW.claude); assert.equal(w.mcp, 0); assert.deepEqual(w.files.sort(), ['base.txt', 'new.txt']); assert.equal(w.style, null);
   // Settings > Git: Codex on a model and effort, with a style.
+  // The fake agent offers model-a only when the workspace lists it.
+  await writeFile(path.join(instance.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'model-a', name: 'Model A' }]));
   const set = { provider: 'codex', model: 'model-a', effort: 'high', style: 'Short and plain.' };
   assert.deepEqual((await call(instance, '/git-writer', 'POST', set)).body, set);
   assert.deepEqual((await call(instance, '/git-writer')).body, set);
