@@ -50,7 +50,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     runsRead.add(id); return true;
   });
   // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
-  // so a project change during it (applyEvent clears folderAsked) reads again; overlapping answers are ordered by their
+  // so a project change or the window's focus during it (both clear folderAsked) reads again; overlapping answers are ordered by their
   // cursors, found or not (folderTakes). The daemon's folder event keeps it current after that. A daemon that did not
   // answer (503, no answer, or liveCall's outcome-unknown at its deadline) is asked again after RETRY; any other answer is
   // final: no folder is 'Folder unavailable'.
@@ -160,8 +160,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       let on = true;
       return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
     },
-    // The window came back: the branch, the files and the macros may have changed outside P9 (the folder follows the
-    // daemon's folder event).
+    // The window came back: the branch, the files and the macros may have changed outside P9 (the store marks the
+    // folders due itself).
     refresh() {
       for (const id of gitSeen) gitStale.add(id);
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();

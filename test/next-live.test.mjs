@@ -158,9 +158,10 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.ok(store.toggleMacro('m1'));
   s = await until(store, s => s.macros[0].running);
   assert.equal(s.chats.find(c => c.id === A).sendError, null, 'a retry that started clears the failed try\'s words');
-  const reads = a => b.calls.filter(([x]) => x === a).length, git = reads('gitStatus'), lists = reads('macros');
+  const reads = a => b.calls.filter(([x]) => x === a).length, git = reads('gitStatus'), lists = reads('macros'), folders = reads('chatFolder');
   win.dispatchEvent(new Event('focus'));
   await waitFor(() => reads('gitStatus') > git && reads('macros') > lists, 'the window\'s focus reads git and the macros again');
+  await waitFor(() => (store.getState(), reads('chatFolder') > folders), 'and the open chat\'s folder again (a checkout removed outside P9)');
   assert.equal(store.toggleMacro('m-tests'), false, 'a macro not in the project does nothing');
 });
 
@@ -244,7 +245,7 @@ test('live card: a failed re-read stays due until one lands, a turn\'s end re-re
   assert.equal(n('chatFolder', 'c'), f0, 'a missing folder is an answer, not a failure to retry');
   assert.equal(card.view(chats.c).workspace.folder, 'Folder unavailable', 'and the card says so, not the saved path');
   card.refresh(); card.view(chats.c); await tick();
-  assert.equal(n('chatFolder', 'c'), f0, 'the window\'s focus does not read a folder again (the old screen\'s rule; its folder event does)');
+  assert.equal(n('chatFolder', 'c'), f0, 'the card\'s refresh alone does not read a folder again (the store\'s focus marks it due)');
   timers.length = 0;
   const unwatch = card.watch(); assert.equal(reads, 1);
   card.usage(); answer(); await tick();
@@ -276,7 +277,7 @@ test('live card: a folder is read once, again on a project change during its rea
   await tick();
   assert.equal(card.view(chats.a).workspace.folder, '/w');
   card.refresh(); card.view(chats.a); await tick();
-  assert.equal(n('chatFolder', 'a'), 1, 'the window\'s focus does not read the folder again');
+  assert.equal(n('chatFolder', 'a'), 1, 'the card\'s refresh alone does not read the folder again');
   // Two project changes (applyEvent clears folderAsked), the second while the first one's read is out.
   held = []; chats.a.folderAsked = false; card.view(chats.a); chats.a.folderAsked = false; card.view(chats.a);
   assert.equal(n('chatFolder', 'a'), 3, 'a project change during a folder read reads it again');
