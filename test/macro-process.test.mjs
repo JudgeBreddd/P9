@@ -88,7 +88,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   const kid = path.join(s.dir, 'kid');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
   // The run starts a second process of its own and records its id, then waits.
-  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
+  const command = W ? `echo starting; $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
     : `trap 'echo stopping-now; exit 0' TERM; sh -c 'echo $$ > "${kid}"; exec sleep 300' & echo started-up; wait`;
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
@@ -129,7 +129,7 @@ test('macro process: a run ends when its shell ends, and so does what it left ru
   ender(t, proc);
   const kid = path.join(s.dir, 'left');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
-  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
+  const command = W ? `echo starting; $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
     : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & while [ ! -s "${kid}" ]; do sleep 0.05; done; echo left-behind`; // the shell ends only once the left process has said its pid
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
