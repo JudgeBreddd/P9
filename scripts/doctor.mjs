@@ -11,7 +11,10 @@ import { fileURLToPath } from 'node:url';
 import { health, daemonRequest, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
-import { unitOf, windowsTaskName } from '../apps/server/windows.mjs';
+import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
+import { SCHEMA } from '../apps/server/ledger.mjs';
+import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer } from '../apps/server/update.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -115,6 +118,23 @@ export function computer({ state, from = 'the default', platform = process.platf
       { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
     // Memory, Linux only: the service's use against its cap, the kernel's pressure, swap, /tmp when it is in RAM, the chats'
     // temp folders, and programs running in the service's own group (outside the 4 GiB space each chat gets).
+    // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
+    setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
+    // Server mode: is a P9 on that host (ssh with keys or an agent only, 8 s at most; remote.mjs's own probe).
+    probe: (host) => probeServer(host),
+    // The chat database: its schema and kept copies always; the whole-file check (17 s for 2 GB) only when deep.
+    database: async (deep) => {
+      const dir = platform === 'win32' ? windowsStateRoot(env) : path.join(home, '.local', 'state', unitOf(state)), file = path.join(dir, 'p9.db');
+      if (!(await access(file).then(() => true, () => false))) return null;
+      const backups = (await readdir(dir).catch(() => [])).filter((name) => /^p9\.db\.v\d+\.bak$/.test(name)).sort((a, b) => /\d+/.exec(a)[0] - /\d+/.exec(b)[0]);
+      const migrating = await access(file + '.migrating').then(() => true, () => false);
+      try {
+        const { DatabaseSync } = await import('node:sqlite');
+        const db = new DatabaseSync(file, { readOnly: true });
+        try { return { file, backups, migrating, version: db.prepare('PRAGMA user_version').get().user_version, check: deep ? db.prepare('PRAGMA quick_check(5)').all().map((r) => r.quick_check).join('; ') : null }; }
+        finally { db.close(); }
+      } catch (error) { return { file, backups, migrating, error: error.message }; }
+    },
     memory: platform !== 'linux' ? async () => null : async () => {
       const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000, maxBuffer: 1 << 22 }, (error, stdout) => resolve(error ? '' : stdout)));
       const unit = Object.fromEntries((await sh('systemctl', ['--user', 'show', unitFor(state), '-p', 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup']))
@@ -210,6 +230,39 @@ export function systemLines(m, { unit, headless, user = 'you' } = {}) {
 // Memory in plain words (#653, #646, #633: a full cap froze the daemon, idle chats filled swap, chat temp work filled /tmp).
 // One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
+// O365: the server's setup answer (GET /setup), in the doctor's words. null (no answer) adds nothing: the server line says why.
+export function setupLines(s) {
+  if (!s) return [];
+  const lines = [], confirm = ' Confirm: p9 doctor no longer shows this line.';
+  if (!s.writable) lines.push({ ok: false, text: `P9 cannot write to its workspace folder ${s.workspace}.`, fix: 'Give your user write access to that folder, or pick another one in P9\'s setup.' + confirm });
+  if (s.settingsInvalid) lines.push({ ok: false, text: `P9's settings file ${s.settingsFile} cannot be read: ${s.settingsError}.`, fix: 'Fix that file (P9\'s setup shows the same error), or move it aside and let setup write a new one.' + confirm });
+  // #572: say where it looked. Missing is a note: the paths are the owner's to set.
+  for (const [key, what] of [['agentsFile', 'primary'], ['registryFile', 'registry']]) if (s[key] === false && s.proposed?.[what])
+    lines.push({ ok: true, mark: '!', text: `P9 looked for its ${what} file at ${path.join(s.workspace, s.proposed[what])} and found nothing there.`, fix: 'If it lives somewhere else, set its path in P9\'s setup (settings.json); P9 can also create a starter one there.' });
+  const agents = CATALOG.filter((a) => s.dependencies?.some((d) => d.id === a.id) || a.id in s);
+  const signed = agents.filter((a) => s[a.id]), not = agents.filter((a) => !s[a.id]);
+  const how = (a) => `${a.name}: ${a.login.command}`;
+  if (agents.length && !signed.length) lines.push({ ok: false, text: 'No agent is signed in on this computer, so no chat can start.', fix: `Sign one in (P9's setup does it too): ${not.map(how).join('; ')}. Confirm: p9 doctor shows "Signed in:".` });
+  else if (signed.length) lines.push({ ok: true, text: `Signed in: ${signed.map((a) => a.name).join(', ')}.` + (not.length ? ` Not signed in: ${not.map(how).join('; ')}.` : '') });
+  // Programs P9 needs that are not part of it (tmux for terminals, ssh...); an agent's own program is in its sign-in above.
+  for (const d of (s.dependencies ?? []).filter((d) => !d.ok && !CATALOG.some((a) => a.id === d.id)))
+    lines.push({ ok: false, text: `Missing: ${d.why}`, fix: (d.command ? `Run: ${d.command}.` : `Install ${d.id}.`) + confirm });
+  return lines;
+}
+
+// The chat database (p9.db): it opens, its schema is one this P9 reads, a cut-off update, a damaged file, and the copy a rollback uses.
+export function databaseLines(d) {
+  if (!d) return [];
+  const kept = d.backups.length ? ` The copy a rollback uses: ${d.backups.at(-1)}.` : '';
+  if (d.error) return [{ ok: false, text: `P9's chat database ${d.file} does not open: ${d.error}.`, fix: 'Do not delete it. File an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' }];
+  const lines = [];
+  if (d.migrating) lines.push({ ok: true, mark: '!', text: 'A database update was cut off part way.', fix: 'Restart P9: on its next start it puts back the copy taken before the update, then updates again.' });
+  if (d.version > SCHEMA) lines.push({ ok: false, text: `P9's chat database is schema ${d.version}; this P9 reads up to ${SCHEMA}: a newer P9 wrote it.`, fix: 'Install the newer P9 again, or roll its database back: node scripts/rollback.mjs. Confirm: p9 doctor shows "P9\'s chat database opens".' });
+  else if (d.check && d.check !== 'ok') lines.push({ ok: false, text: `P9's chat database is damaged: ${d.check.slice(0, 200)}.`, fix: 'Stop P9 and copy p9.db somewhere safe before anything else; then file an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' });
+  else lines.push({ ok: true, text: `P9's chat database opens (schema ${d.version}${d.check ? ', checked in full' : ''}).` + kept });
+  return lines;
+}
+
 export function memoryLines(m, headless) {
   if (!m) return [];
   const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
@@ -317,11 +370,20 @@ export async function diagnose(c) {
         ...(canGoBack ? { act: 'rollback', rollback: { from, to, profile }, fix: `Go back to P9 ${to} now (P9 does it on its own after the second failed start). Quit P9 first. Confirm: p9 doctor shows "The last update started healthy".` }
           : { fix: to ? `P9 goes back to ${to} on its own after the second failed start. Confirm: p9 doctor shows "The last update started healthy".` : 'No earlier version started healthy here, so there is nothing to go back to: reinstall P9. Confirm: p9 doctor shows "The last update started healthy".' }) });
     } else if (start.healthy[0]) lines.push({ ok: true, text: `The last update started healthy (P9 ${start.healthy[0]}).` });
+    // #807: the updater's last state is an error about a release's missing update file (latest.yml and kin): GitHub's side, not this computer.
+    const recent = (await c.read(log)).split(/\r?\n/).slice(-40);
+    if (/ state error\b/.test(recent.findLast((l) => / state \w+/.test(l)) ?? '') && recent.some((l) => /latest[\w-]*\.yml/.test(l) && /404|Cannot find/i.test(l)))
+      lines.push({ ok: true, mark: '!', text: 'The update channel is broken on GitHub\'s side: the newest release went out without its update file.', fix: 'Nothing to do on this computer. The next release fixes it; P9 keeps running the version it has.', log });
     const back = await c.read(path.join(c.share, 'rollback.json'));
     try { const record = JSON.parse(back); lines.push({ ok: true, text: `P9 last went back from ${record.from} to ${record.to} (${record.at}); ${record.from} is skipped.`, log: path.join(c.share, 'rollback.log') }); } catch {}
     try {
       const host = JSON.parse(await c.read(path.join(profile, 'p9-server.json')))?.host;
-      if (typeof host === 'string' && host) lines.push({ ok: true, text: `The app uses Server mode on ${host}: these checks cover this computer only. Run p9 doctor on ${host} too.` });
+      if (typeof host === 'string' && host) {
+        const there = await c.probe?.(host);
+        lines.push(there === 'no-p9' ? { ok: false, text: `The app uses Server mode on ${host}, but ${host} has no P9.`, fix: `Pick the right computer in Settings > Server, or install P9 on ${host}. Confirm: p9 doctor shows "P9 is there".` }
+          : there === 'unreachable' ? { ok: true, mark: '!', text: `The app uses Server mode on ${host}, and this computer could not reach it over ssh without a password.`, fix: `If the app connects fine, ${host} needs a password or a key this check does not have. Run p9 doctor on ${host} too.` }
+          : { ok: true, text: `The app uses Server mode on ${host}${there === 'p9' ? ', and P9 is there' : ''}: these checks cover this computer only. Run p9 doctor on ${host} too.` });
+      }
     } catch {}
     break; // the first profile with an update record is the app's
   }
@@ -330,6 +392,9 @@ export async function diagnose(c) {
   for (const line of system.filter((l) => l.journal)) line.tail = await c.journal?.(line.journal);
   lines.push(...system);
   lines.push(...memoryLines(memory, c.platform === 'linux' && !!(await c.workspace?.())));
+  // O365: the server's setup check only when it answers; the database check in full only when it does not (17 s for 2 GB).
+  if (!answer.error) lines.push(...setupLines(await c.setup?.()));
+  lines.push(...databaseLines(await c.database?.(Boolean(answer.error)).catch(() => null)));
 
   const watches = await c.watch();
   if (watches?.warning) lines.push({ ok: false, text: `The file-watch limit is low (${watches.limit}): a few chats can use it up.`, fix: watches.warning.replace(/^.*?Raise it: /, 'Raise it: ') + ' Confirm: p9 doctor no longer shows this line.' });

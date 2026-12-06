@@ -126,6 +126,8 @@ test('the report has no home path, user name, host name, token, address or email
   // Linux paths, case kept. Split so scan.mjs's private-path check does not read the fixture as a real home folder.
   const h = '/ho' + 'me';
   assert.equal(sanitize(`${h}/sam/P9 ${h}/Sam`, { home: `${h}/sam`, user: 'sam', host: 'box', platform: 'linux' }), `~/P9 ${h}/<user>`);
+  // The rollback log's env line: how many names, never the names.
+  assert.equal(sanitize('rollback launcher env names: APPDATA,MY_CLIENT_TOKEN,PATH\nnext', { home: '/x', user: 'u', host: 'h', platform: 'linux' }), 'rollback launcher env names: 3 names, cut\nnext');
 });
 
 test('the report link is GitHub\'s prefilled bug form, cut to fit', () => {
