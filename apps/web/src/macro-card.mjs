@@ -261,17 +261,12 @@ const ROOM = new WeakMap(); // pane: the room its folded card last needed above 
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
-  const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
-  if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
     const sp = p.querySelector(':scope > .pcard'); if (!sp) continue;
     // Hidden (another page shown), it measures 0: keep the room it had, so the text does not move when it shows again.
     if (!p.getClientRects().length) { p.style.setProperty('--pc-room', ROOM.get(p) ?? '0px'); continue; }
     spObs.observe(p);
-    const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
-    let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
-    // Where the cards leave this pane under 220 px beside them (a 720 px Split, an uneven one), the card goes below the stack instead.
-    if (over && pr.width - right - 10 < 220) { right = 18; top = Math.max(46, Math.round(cr.bottom - pr.top + 10)); }
+    const pr = p.getBoundingClientRect(), right = 18, top = 46;
     const w = Math.max(120, Math.min(296, Math.floor(pr.width - right - 10)));
     sp.style.setProperty('--sp-top', top + 'px'); sp.style.setProperty('--sp-room', Math.max(120, Math.floor(pr.height - top - 10)) + 'px');
     sp.style.setProperty('--sp-right', right + 'px'); sp.style.setProperty('--sp-w', w + 'px');
