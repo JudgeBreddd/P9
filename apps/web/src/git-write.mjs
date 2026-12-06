@@ -38,6 +38,7 @@ function gitGroup(outer) {
     + (gitNote ? `<p class="sm" role="alert" style="color:var(--destructive)">${esc(gitNote)}</p>` : '') + '</fieldset>';
 }
 export function drawGit(outer) { const el = outer.$('#setGit'); if (el) { el.outerHTML = gitGroup(outer); bindGit(outer); } }
+export const refreshGit = (outer) => { if (!outer.$('#setGit')?.contains(document.activeElement)) drawGit(outer); };
 function bindGit(outer) {
   const el = outer.$('#setGit'); if (!el) return;
   if (!gitWriter && !el.dataset.asked) { el.dataset.asked = '1'; window.p9.chat('gitWriter', {}).then(r => { if (r?.status === 200) { gitWriter = r.body; drawGit(outer); } }).catch(() => {}); }
