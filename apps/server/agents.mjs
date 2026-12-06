@@ -36,7 +36,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'auth.json' },
     modes: { 'Read-only': { value: 'read-only', tier: 0 }, 'Workspace access': { value: 'workspace-write', tier: 2 },
       'Auto review': { value: 'agent', tier: 3 }, 'Full access': { value: 'agent-full-access', tier: 4 } },
-    acp: 2, tellStart: true, taskMarks: true, // its background terminals come with each state (acp-v2.mjs)
+    acp: 2, tellStart: true, taskMarks: true, shared: true, // its background terminals come with each state (acp-v2.mjs); one process holds every chat's session
     start: 'agent', auto: 'Auto review', narrow: 'read-only', models: 'session', usage: { reader: 'codex-files', poll: 'codex-app', staleMs: STALE, pool: 'codex', hideSignedOut: true },
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
@@ -87,6 +87,8 @@ export const RESULT_COPY = each((a) => a.resultCopy === true);
 // #646: the agent marks its background tasks so P9 sees them (chat.mjs marked); only these chats are stopped when idle.
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 export const ENV = each((a) => a.env);
+// One adapter process holds every chat of this agent (chat.mjs pools): its sessions are told apart by sessionId.
+export const SHARED = each((a) => a.shared === true);
 // CAT-1i: the agent a binary package belongs to (scripts/agents.mjs fetches only the picked agents'), or null.
 export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder.startsWith(a.native))?.id ?? null;
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
