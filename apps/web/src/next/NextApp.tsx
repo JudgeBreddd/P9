@@ -217,6 +217,7 @@ type ChatThread = {
   stopping?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
+  folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
 }
 
 function readSavedSidebarWidth(): number {
@@ -1269,6 +1270,20 @@ export default function NextApp() {
                   Show earlier
                 </Button>
               )}
+              {/* An empty live chat says where it works, as the old screen does; outside a project the folder is a button. */}
+              {"live" in snap && activeChat && !activeChat.loading && !activeChat.loadError && activeChat.messages.length === 0 && !activeChat.more && (() => {
+                const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
+                return (
+                  <p data-slot="chat-folder" className="self-center text-[12.5px] text-muted-foreground">
+                    Working directory ·{" "}
+                    {activeChat.folderPick ? (
+                      <Button type="button" variant="link" size="xs" title="Click to start this chat in another folder" onClick={() => void (store as { pickFolder?: (id: string) => Promise<void> }).pickFolder?.(activeChat.id)} className="h-auto p-0 text-[12.5px]">
+                        {folder}
+                      </Button>
+                    ) : folder}
+                  </p>
+                )
+              })()}
               {(activeChat?.messages ?? []).map((msg) => {
                 if (msg.role === "steps") {
                   return (

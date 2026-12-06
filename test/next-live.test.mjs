@@ -1896,6 +1896,35 @@ test('live store: an agent change on an empty project chat keeps the chat\'s own
   assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
 });
 
+test('live store: an empty chat outside a project starts again in a picked folder; a refused or server pick says so; a project or started chat has no folder button', async (t) => {
+  const E = 'chat-f1', P = 'chat-f2', S = 'chat-f3';
+  const list = [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
+    { id: P, provider: 'codex', title: 'In a project', folder: '/a', project: 'p1', created: T0, used: T0 + 5000, state: 'idle' },
+    { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const b = swapBridge({ list, history: [ev(1, S, 'user', { text: 'hi' }), ev(2, S, 'turn-end', { stopReason: 'end_turn' })] });
+  const answers = [null, { remote: true }, '/elsewhere']; let asked = 0;
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async () => (asked++, answers.shift())).start();
+  t.after(() => { store.stop(); b.push(); });
+  const chat = id => store.getState().chats.find(c => c.id === id);
+  await until(store, s => s.activeChatId === E && chat(E).loading === false);
+  assert.equal(chat(E).folderPick, true);
+  await store.pickFolder(E);
+  assert.match(chat(E).pickNote, /Choose a folder inside the workspace/, 'refused by the window: its words');
+  await store.pickFolder(E);
+  assert.match(chat(E).pickNote, /on the server is on the old screen/, 'an agent on the server: not here yet, said');
+  assert.ok(!b.calls.some(([a]) => a === 'create'), 'nothing made for either');
+  await store.pickFolder(E);
+  await until(store, s => s.activeChatId === N0 && !s.chats.some(c => c.id === E));
+  const made = b.calls.find(([a]) => a === 'create')[1], del = b.calls.find(([a]) => a === 'deleteChat')[1];
+  assert.deepEqual([made.provider, made.folder, made.project, del.id, del.empty], ['codex', '/elsewhere', undefined, E, true]);
+  store.selectChat(P); await until(store, s => s.activeChatId === P && chat(P).loading === false);
+  assert.equal(chat(P).folderPick, false, 'a project chat keeps its project\'s folder');
+  store.selectChat(S); await until(store, s => s.activeChatId === S && chat(S).loading === false);
+  assert.equal(chat(S).folderPick, false, 'a started chat keeps its folder');
+  await store.pickFolder(P); await store.pickFolder(S);
+  assert.equal(asked, 3, 'no picker for either');
+});
+
 test('live store: an agent change on an empty project chat in the workspace itself keeps that folder', async (t) => {
   const E = 'chat-s14';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '', project: 'p1', created: T0, used: T0, state: 'idle' }] });
