@@ -639,7 +639,7 @@ function liveFileModal(m, body) {
       if (folderOf() !== folder) { m.asked = false; return redraw(m); }
       const ok = r.status === 200, e = r.body?.error, clean = !outer.dirty(key);
       // Another window moved the project (Locate) since this one listed it: list again, once, and read from the new folder.
-      if (e === 'project-moved' && !m.relisted) { m.relisted = true; m.asked = false; return Promise.resolve(outer.loadProjects?.()).then(() => redraw(m)); }
+      if (e === 'project-moved' && !m.re) { m.re = 1; m.asked = false; return (async () => { await outer.loadProjects(); redraw(m); })(); }
       // A link with :line opens with the caret at that line's start.
       const at = m.line && ok ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
       // A clean copy whose file is now unreadable (deleted meanwhile) is dropped, so the 'Not readable' line shows instead.
@@ -655,9 +655,9 @@ function liveFileModal(m, body) {
     ? `<p>Changed on disk since you opened it. Your text is still here.</p><div class="notes-row"><button data-slot="button" data-variant="outline" data-size="sm" data-disk>Load disk version</button><button data-slot="button" data-size="sm" data-mine>Save mine over it</button></div>`
     : `<p>This file is no longer on disk (moved, renamed or deleted elsewhere). Your text is still here: copy it before you close.</p><div class="notes-row"><button data-slot="button" data-size="sm" data-copytext>Copy my text</button></div>`}</div>` : '')
     + outer.editorHtml(key, 'mdlEd');
-  if (project || d.before) { outer.edSave = null; body.querySelector('textarea').readOnly = true; outer.$('#mdlFoot').innerHTML = project ? '<span class="muted sm">Read-only</span>'
-    : '<span class="muted sm">Typed for this file in the folder before the change: copy what you need.</span><button data-slot="button" data-variant="outline" data-size="sm" data-before>Open this folder\'s file</button>';
-    outer.$('[data-before]')?.addEventListener('click', () => { delete outer.S.docs[key]; m.asked = false; outer.renderModal(); }); return; }
+  if (project || d.before) { outer.edSave = null; body.querySelector('textarea').readOnly = true; outer.$('#mdlFoot').innerHTML = '<span class="muted sm">' + (project ? 'Read-only</span>'
+    : 'Typed before the folder changed: copy what you need.</span><button data-slot="button" data-variant="outline" data-size="sm" data-before>Open this folder\'s file</button>');
+    if (!project) outer.$('[data-before]').onclick = () => { delete outer.S.docs[key]; m.asked = false; outer.renderModal(); }; return; }
   outer.wireEditor(body, key, () => liveFoot(m), () => saveLive(m));
   body.querySelector('[data-disk]')?.addEventListener('click', () => { Object.assign(d, { text: c.diskContent, saved: c.diskContent, hash: c.diskHash }); m.conflict = null; outer.renderModal(); });
   body.querySelector('[data-mine]')?.addEventListener('click', () => saveLive(m, c.diskHash));
