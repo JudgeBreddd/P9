@@ -1952,7 +1952,6 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
-  assert.match(main, /action === 'deleteChat' && payload\?\.empty !== true/, 'from /next a delete must say empty: the page drops only a chat with no message');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op'\)/, 'from /next the New chats defaults are only read, never saved');
 });
 
@@ -2506,6 +2505,100 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
   assert.deepEqual(errors, []);
 });
 
+// The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
+test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.__refuse = new Set();
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (window.__refuse.has(action)) return { status: 409, body: { error: 'chat-busy' } };
+      if (action === 'renameChat') return { status: 200, body: { title: body.title } };
+      if (action === 'pinChat' || action === 'askableChat') return { status: 200, body: { on: body.on } };
+      if (['moveChat', 'archiveChat', 'deleteChat'].includes(action)) return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const sent = async (action, n = 1) => { await page.waitForFunction(([a, k]) => window.__calls.filter(c => c[0] === a).length >= k, [action, n]); const { op, ...b } = await page.evaluate(a => window.__calls.filter(c => c[0] === a).at(-1)[1], action); assert.ok(op, action + ' carries an operation ID'); return b; };
+  const rows = () => page.locator('[data-slot="sidebar-thread-card"]').evaluateAll(els => els.map(e => e.querySelector('[data-slot="thread-title"]')?.textContent));
+  const menu = async (title, item) => { await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).hover(); await page.getByRole('button', { name: 'More for ' + title }).click(); await page.getByRole('menuitem', { name: item, exact: true }).click(); };
+  const note = () => page.locator('[data-slot="row-note"]');
+  assert.deepEqual((await rows()).slice(0, 2), ['Deploy check', 'Old chat'], 'newest first before a pin');
+
+  await menu('Old chat', 'Pin');
+  assert.deepEqual(await sent('pinChat'), { id: B, on: true });
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"] [data-slot="thread-pinned"]'));
+  assert.deepEqual((await rows()).slice(0, 2), ['Old chat', 'Deploy check'], 'a pinned chat goes first');
+
+  await menu('Old chat', 'Rename…');
+  const name = page.locator('[data-slot="rename-chat"] input');
+  assert.equal(await name.inputValue(), 'Old chat');
+  await name.fill('Release notes');
+  await name.press('Enter');
+  assert.deepEqual(await sent('renameChat'), { id: B, title: 'Release notes' });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor();
+
+  await menu('Release notes', 'P9 · Event Horizon');
+  assert.deepEqual(await sent('moveChat'), { id: B, project: 'p1' });
+  await note().getByText('Moved to P9 · Event Horizon').waitFor();
+  await note().getByRole('button', { name: 'Undo' }).click();
+  assert.deepEqual(await sent('moveChat', 2), { id: B, project: null }, 'Undo puts it back where it was');
+
+  await menu('Deploy check', 'Archive');
+  assert.deepEqual(await sent('archiveChat'), { id: A, archived: true });
+  await note().getByText('Archived Deploy check').waitFor();
+  await note().getByRole('button', { name: 'Undo' }).click();
+  assert.deepEqual(await sent('archiveChat', 2), { id: A, archived: false });
+
+  await menu('Deploy check', 'Open to questions');
+  assert.deepEqual(await sent('askableChat'), { id: A, on: true });
+  await note().getByText('Deploy check is open to questions from other chats in its project. It answers them read-only.').waitFor();
+
+  await page.evaluate(() => window.__refuse.add('pinChat'));
+  await menu('Deploy check', 'Pin');
+  await note().getByText('That did not work (chat-busy).').waitFor();
+  assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).locator('[data-slot="thread-pinned"]').count(), 0, 'a refused pin shows no pin');
+
+  await menu('Release notes', 'Delete…');
+  const ask = page.locator('[data-slot="delete-chat"]');
+  await ask.getByText('Delete “Release notes”?').waitFor();
+  assert.match(await ask.textContent(), /its files and what it spent stay\. This can't be undone\./);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'deleteChat').length), 0, 'Cancel deletes nothing');
+  await menu('Release notes', 'Delete…');
+  await ask.getByRole('button', { name: 'Delete chat' }).click();
+  assert.deepEqual(await sent('deleteChat'), { id: B }, 'a full delete, not only an empty chat');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor({ state: 'detached' });
+
+  // At phone width the menu is in the modal Chats drawer: an action closes it so the note's Undo can be pressed.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog');
+  await drawer.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).hover();
+  await drawer.getByRole('button', { name: 'More for Deploy check' }).click();
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  assert.deepEqual(await sent('archiveChat', 3), { id: A, archived: true });
+  await drawer.waitFor({ state: 'detached' });
+  await note().getByRole('button', { name: 'Undo' }).click({ timeout: 3000 });
+  assert.deepEqual(await sent('archiveChat', 4), { id: A, archived: false }, 'Undo is reachable on a phone');
+  assert.deepEqual(errors, []);
+});
+
 // Review #698 r1: the desktop window's chat calls were taken only from the shell's own address, so /next in the app got
 // ipc-sender-refused. A source checkout started with P9_NEXT=1 opens /next with a working bridge to a real daemon and
 // draws a real chat's transcript; since PR 3 it also sends and answers (prompt, answer). A packaged build ignores the switch.
@@ -2581,7 +2674,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('delegation', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
-  assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'a delete from /next that does not say empty is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'a full delete from /next reaches the daemon (the page asks first)');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');

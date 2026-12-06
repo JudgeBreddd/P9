@@ -105,7 +105,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
@@ -187,7 +187,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived,
+    updated: ago(s.used ?? s.created), state: state(s), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable,
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
@@ -637,6 +637,22 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Stop: only a turn the daemon confirmed (working, or an ask open), never one our send only may start, so a send still on
     // its way never hides it. One per chat at a time. No turn (409 no-turn): it already ended, as the old screen reads it.
     // No answer or an error says so under the box: the turn may still be running.
+    // The chat row's menu, on the old screen's routes. The answer is applied as it comes; the daemon's event says the same
+    // to every window. Resolves to null when it worked, else the daemon's error word (or the status when it gave none).
+    async chatAction(chatId, what, v) {
+      const s = chats.get(chatId); if (!s) return 'not-found';
+      const id = chatId, r = await ({
+        move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
+        pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
+        askable: () => call('askableChat', { id, on: v }), delete: () => call('deleteChat', { id }),
+      })[what]();
+      if (r?.status !== 200) return r?.body?.error ?? String(r?.status ?? 'no-answer');
+      const b = r.body ?? {};
+      if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
+      else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
+      else if (chats.has(id)) on.deleted(s);
+      if (!stopped) emit(); return null;
+    },
     toggleThreadState(chatId) {
       const s = chats.get(chatId);
       if (!s?.loaded || !(s.working || s.pending)) return false;
