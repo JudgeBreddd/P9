@@ -2505,7 +2505,6 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
   assert.deepEqual(errors, []);
 });
 
-// The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
 test('/next live: a sent picture opens full size, and Esc, a click on it or a click beside it closes it', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -2549,6 +2548,7 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   assert.deepEqual(errors, []);
 });
 
+// The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
