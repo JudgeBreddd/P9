@@ -102,12 +102,12 @@ const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and
 export function prRow(st, p) {
   const pr = prFor(st, p), x = pr?.gh === 'ok' ? pr.pr : null, d = x?.detail;
   if (!d || d.state !== 'OPEN') return null;
-  const checks = WORDS.checks[d.checks] ?? 'No checks';
+  const checks = x.checksWord ?? 'No checks';
   const act = d.mergeable === 'CONFLICTING' ? ACT('Resolve', 'pr-resolve', { tip: 'Ask the agent to resolve the conflicts with ' + d.base })
     : d.isDraft ? ACT('Ready', 'pr-ready', { tip: 'Mark the pull request ready for review' })
     : d.checks === 'FAILURE' || d.checks === 'ERROR' ? ACT('Fix', 'pr-fix', { tip: 'Ask the agent to fix the failing checks' })
     : d.checks === 'PENDING' || d.checks === 'EXPECTED' ? null
-    : d.mergeable === 'UNKNOWN' ? OFF('Merge', WORDS.mergeable.UNKNOWN)
+    : d.mergeable === 'UNKNOWN' ? OFF('Merge', 'GitHub is still checking for conflicts')
     : !d.methods?.length ? OFF('Merge', 'This repository allows no merge method P9 can use.')
     : ACT(METHOD[d.methods[0]] ?? 'Merge', 'pr-merge', { tip: `Merge into ${d.base} on GitHub (asks first)` });
   return { number: x.number, url: x.url, title: x.title, checks, running: d.checks === 'PENDING' || d.checks === 'EXPECTED', act };

@@ -520,7 +520,7 @@ export function createGit({ link }) {
     if (st.error) return refuse(409, st.error);
     const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
     // A found PR's state (the sidebar's hover, the card's PR row): one GraphQL read; a failed read leaves it out.
-    if (r.pr) { const det = await detail(r); if (det) r.pr.detail = det; r.pr.hover = prHover(r.pr); }
+    if (r.pr) { const det = await detail(r); if (det) r.pr.detail = det; r.pr.hover = prHover(r.pr); r.pr.checksWord = WORDS.checks[det?.checks] ?? 'No checks'; }
     // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).
@@ -589,7 +589,7 @@ export function createGit({ link }) {
       if (det.isDraft) return refuse(409, 'pr-draft');
       if (det.mergeable === 'CONFLICTING') return refuse(409, 'pr-conflicts');
       const method = det.methods[0]; if (!method) return refuse(409, 'no-merge-method');
-      const token = createHash('sha256').update([r.pr.repo, b.number, b.prHead, method].join('\0')).digest('hex').slice(0, 32);
+      const token = createHash('sha256').update([r.pr.repo, b.number, b.prHead, det.base, method].join('\0')).digest('hex').slice(0, 32);
       if (b.confirm !== token) return refuse(409, 'confirm-merge', { number: b.number, title: r.pr.title, repo: r.pr.repo, base: det.base, method, prHead: b.prHead, token });
       const c = await r.api(['--method', 'PUT', `repos/${r.pr.repo}/pulls/${b.number}/merge`, '--input', '-'], JSON.stringify({ sha: b.prHead, merge_method: method }), LIMITS.prMs);
       if (c.code === 0) return { status: 200, body: { merged: true, number: b.number, repo: r.pr.repo, method } };

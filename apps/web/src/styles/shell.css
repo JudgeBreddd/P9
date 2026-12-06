@@ -347,7 +347,7 @@ select option::checkmark{color:var(--primary)}
 .pcard .pc-gitrow b{min-width:0;font-weight:600}.pcard .pc-gico{display:flex;color:var(--muted-foreground)}.pcard .pc-gico svg{width:14px;height:14px}
 .pcard .pc-gsync{flex:none;font-size:11.5px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 .pcard .pc-gn{flex:none;margin-left:auto;font-size:11.5px;color:var(--muted-foreground)}
-.pcard .pc-gpr .pc-gpra{flex:none;font-size:11.5px;padding:1px 8px;border-radius:6px;border:1px solid var(--border);background:transparent;color:inherit;cursor:pointer}.pcard .pc-gpr .pc-gpra:disabled{opacity:.5;cursor:default}.pcard .pc-gsplit{justify-self:start}.pcard .pc-gsplit .pc-gmain span{max-width:190px}
+.pcard .pc-gpr .pc-gpra{flex:none;font-size:11.5px;padding:1px 8px;border-radius:calc(var(--radius) - 4px);border:1px solid var(--border);background:transparent;color:inherit;cursor:pointer}.pcard .pc-gpr .pc-gpra:disabled{opacity:.5;cursor:default}.pcard .pc-gsplit{justify-self:start}.pcard .pc-gsplit .pc-gmain span{max-width:190px}
 .git-dlg .git-files{max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);padding:6px 8px!important}
 .git-dlg .git-files label{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 0;font-size:12.5px}
 .git-dlg .git-files code{min-width:0;flex:1}.git-dlg .git-xy{flex:none;font-size:11px;color:var(--muted-foreground)}

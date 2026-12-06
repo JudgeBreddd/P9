@@ -18,9 +18,9 @@ import { daemon, http, authenticated, root, versionSeen, closeApp } from './help
 const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', upRemote: 'origin', head: 'a'.repeat(40), ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
 const one = [{ path: 'a.txt' }];
 // GitHub's answer to the PR state read (GraphQL), as JSON: squash only allowed unless methods says otherwise.
-const GQ = ({ state = 'OPEN', mergeable = 'MERGEABLE', review = 'APPROVED', checks = 'SUCCESS', draft = false, head = 'a'.repeat(40), failing = [], methods = ['squash'] } = {}) => JSON.stringify({ data: { repository: {
+const GQ = ({ state = 'OPEN', mergeable = 'MERGEABLE', review = 'APPROVED', checks = 'SUCCESS', draft = false, head = 'a'.repeat(40), failing = [], methods = ['squash'], base = 'main' } = {}) => JSON.stringify({ data: { repository: {
   squashMergeAllowed: methods.includes('squash'), mergeCommitAllowed: methods.includes('merge'), rebaseMergeAllowed: methods.includes('rebase'),
-  pullRequest: { id: 'PR_kw1', state, isDraft: draft, mergeable, reviewDecision: review, headRefOid: head, baseRefName: 'main',
+  pullRequest: { id: 'PR_kw1', state, isDraft: draft, mergeable, reviewDecision: review, headRefOid: head, baseRefName: base,
     commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks, contexts: { nodes: failing } } : null } }] } } } } });
 const DET = (o = {}) => ({ id: 'PR_kw1', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', review: 'APPROVED', checks: 'SUCCESS', failing: [], headOid: 'a'.repeat(40), base: 'main', methods: ['squash'], ...o });
 
@@ -668,7 +668,9 @@ test('Git actions: the PR row shows the checks and one action: Resolve, Ready, F
   assert.equal(act({ checks: 'PENDING' }), null); assert.equal(prRow(st, read({ checks: 'PENDING' })).running, true);
   assert.deepEqual([act({}).label, act({ methods: ['merge', 'rebase'] }).label, act({ methods: ['rebase'] }).label, act({ checks: null }).action], ['Squash and merge', 'Merge', 'Rebase and merge', 'pr-merge']);
   assert.deepEqual([act({ methods: [] }).disabled, act({ mergeable: 'UNKNOWN' }).disabled], [true, true]);
-  assert.deepEqual([prRow(st, read({})).checks, prRow(st, read({ checks: null })).checks, prRow(st, read({ checks: 'FAILURE' })).checks], ['Checks passed', 'No checks', 'Checks failing']);
+  // The checks' words come from the daemon's read (checksWord); none read says so.
+  const worded = (w) => { const r = read({}); r.pr.checksWord = w; return prRow(st, r).checks; };
+  assert.deepEqual([worded('Checks passed'), prRow(st, read({ checks: null })).checks], ['Checks passed', 'No checks']);
   // Fix names each failing check with its link; Resolve names the base.
   const row = prRow(st, read({ checks: 'FAILURE' }));
   assert.equal(prTask(row, DET({ failing: [{ name: 'lint', url: 'https://x/1' }, { name: 'unit', url: null }] }), 'pr-fix'), 'Pull request #7 (T) has failing checks:\n- lint https://x/1\n- unit\nFind why each fails, fix it, and push.');
@@ -688,7 +690,7 @@ test('Git actions: Merge asks first and merges at the head the row showed; Ready
   await writeFile(f('prs'), pr()); await writeFile(f('detail'), GQ({ head: H }));
   const base = { root: s.root, branch: 'feat', number: 7, prHead: H }, calls = async () => (await readFile(log, 'utf8')).trim().split('\n');
   // The row reads it: the card's PR read carries the head, base and methods Merge needs.
-  const r0 = await git.pr(id); assert.deepEqual([r0.pr.detail.headOid, r0.pr.detail.base, r0.pr.detail.methods], [H, 'main', ['squash']]);
+  const r0 = await git.pr(id); assert.deepEqual([r0.pr.detail.headOid, r0.pr.detail.base, r0.pr.detail.methods, r0.pr.checksWord], [H, 'main', ['squash'], 'Checks passed']);
   // Merge asks first: nothing is sent to GitHub's merge until the token comes back.
   let r = await git.act(id, { action: 'merge', ...base });
   assert.equal(r.status, 409); assert.equal(r.error, 'confirm-merge', JSON.stringify(r));
@@ -707,6 +709,10 @@ test('Git actions: Merge asks first and merges at the head the row showed; Ready
   // A token for another method (the repository's settings changed) asks again.
   await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] }));
   r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.method], ['confirm-merge', 'merge']);
+  // A token for another base (the PR retargeted while the question was open) asks again, naming the new base.
+  await writeFile(f('detail'), GQ({ head: H, base: 'release' }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.base], ['confirm-merge', 'release']);
+  await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] })); r = await git.act(id, { action: 'merge', ...base });
   // GitHub refuses (a required check, a rule): its words come back; a 409 there means the head moved.
   await writeFile(f('merge-out'), 'gh: Required status check "ci" is expected. (HTTP 405)');
   r = await git.act(id, { action: 'merge', ...base, confirm: r.token });
