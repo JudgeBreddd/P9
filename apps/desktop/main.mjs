@@ -11,6 +11,7 @@ import { computer as doctorComputer, diagnose, format as doctorText } from '../.
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
+import { droppedFolder } from './dropped-folder.mjs';
 import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
@@ -1444,6 +1445,12 @@ export async function createDesktop({ state, open } = {}) {
     if (pick.canceled || !pick.filePaths[0]) return undefined;
     // Inside: relative to the workspace; outside: v0.1.6 U4, a new chat (no argument) only, in Unrestricted mode (dev-folder.mjs).
     return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, args.length > 0, looseNow);
+  });
+  // A folder dropped on a chat (preload droppedFolder): one path string, checked by dropped-folder.mjs; refused in Server mode.
+  ipcMain.handle('p9:dropped-folder', async (event, ...args) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
+        || args.length !== 1 || typeof args[0] !== 'string') throw new Error('ipc-sender-refused');
+    return droppedFolder(args[0], !!serverHost);
   });
   // The Obsidian vault folder (threat model row 73): no argument, so the page never sends a path. The native folder dialog, then a
   // native confirm naming what it allows; only then main sends the folder to the daemon over its local socket. Server mode: this
