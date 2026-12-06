@@ -1587,6 +1587,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A chat leaves its shared process; the last one out ends it, as a Stop ends an unshared one.
   async function leavePool(pool, session) {
     pool.users.delete(session);
+    session.unwatch?.(); // its exit and error listeners on the process it shared, which may run on for days
     if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
     if (pool.users.size) return 'stopped';
     return retirePool(pool);
@@ -1641,7 +1642,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       : httpMcp && session.capabilities?.mcpCapabilities?.http ? [{ type: 'http', name: 'p9', url: httpMcp, headers: [{ name: 'x-p9-mcp', value: session.mcpToken }] }]
       : [{ name: 'p9', command: process.execPath, args: [mcpRelay], env: [{ name: 'P9_MCP_SOCKET', value: socketPath }, { name: 'P9_MCP_TOKEN', value: session.mcpToken }] }]);
     session.exited = new Promise((resolve) => {
-      proc.child.once('exit', (code, signal) => {
+      const onExit = (code, signal) => {
         resolve();
         session.solo?.end({ error: 'stopped' });
         if (live.get(conversation.id) !== session) return;
@@ -1655,8 +1656,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.stopping = true;
         setState(conversation.id, 'stopping');
         stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc)).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
-      });
-      proc.child.once('error', () => { if (!proc.child.pid) resolve(); });
+      };
+      const onError = () => { if (!proc.child.pid) resolve(); };
+      proc.child.once('exit', onExit);
+      proc.child.once('error', onError);
+      session.unwatch = () => { proc.child.off('exit', onExit); proc.child.off('error', onError); };
     });
     // signal (P9 MCP approvals only): the tool call was cancelled or its relay went away, so the prompt is withdrawn.
     const ask = (kind) => (request, signal) => new Promise((resolve) => {
@@ -1801,6 +1805,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } else {
         const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.sessionId = created.sessionId;
+        // Stopped while session/new ran: that Stop had no session to close, and the shared process runs on, so the new
+        // session is closed here and never joins it.
+        if (pool && session.stopping) {
+          if (proc.child.exitCode === null) await Promise.race([(session.capabilities?.sessionCapabilities?.close ? session.agent.closeSession({ sessionId: session.sessionId }) : session.agent.cancel({ sessionId: session.sessionId })).catch(() => {}), wait(800)]);
+          throw Object.assign(new Error('stopping'), { status: 409 });
+        }
         if (pool) joinPool(pool, session);
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
@@ -2162,7 +2172,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
     login: loginRoutes,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
-    scopeOf: (id) => live.get(id)?.proc.unit ?? null,
+    // A chat in a shared process has no scope of its own: null, so its use is not counted as the whole process's.
+    scopeOf: (id) => (live.get(id)?.shared ? null : live.get(id)?.proc.unit ?? null),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || Boolean(live.get(id)?.solo), rev: lockRev }),
     // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
