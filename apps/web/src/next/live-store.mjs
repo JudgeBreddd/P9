@@ -115,8 +115,8 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
   : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
-// usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs).
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage) {
+// usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder) {
   const chats = new Map(), listeners = new Set();
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
@@ -202,6 +202,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
+    folderPick: !s.project && fresh(s), // an empty chat outside a project can start again in another folder (pickFolder)
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });
@@ -455,24 +456,27 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (r?.status && r.status < 500 && r.body?.error !== 'outcome-unknown') return; await pause(3000); } };
   // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
   // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
-  // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown.
-  const replace = async (s, agent, model, profile = null) => {
+  // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown. folder: a picked
+  // folder for the new chat (pickFolder), else the old one's.
+  const replace = async (s, agent, model, profile = null, folder = s.folder) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
-    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(typeof s.folder === 'string' && !s.folder.startsWith(':') && { folder: s.folder }), ...(profile && { profile: profile.id, model }) });
+    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
     if (id) { made.add(id); hidden.add(id); }
     if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
     const end = words => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
     if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
-    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder: s.folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
+    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
     // it is still there, stays in the list rather than take the draft with it.
     if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
     const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
+    // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
+    if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
     swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
     if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);
@@ -726,6 +730,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
     onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },
+    // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
+    // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
+    async pickFolder(id) {
+      const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
+      if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
+      const picked = await pickFolder?.().catch(() => undefined);
+      // ponytail: the server folder browser is not on /next yet, so an agent on the server says so instead.
+      const note = picked?.remote ? 'Choosing a folder on the server is on the old screen for now.' : picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
+      if (note) { s.swapNote = note; return emit(); }
+      if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
+    },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
     // the chat itself reported it is on clears the pick. Another agent's model (or another of a profile's) on an empty chat
     // replaces the chat; on a started one it is not offered, and is ignored.
