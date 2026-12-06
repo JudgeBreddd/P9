@@ -99,7 +99,7 @@ const ALLOW = {
   'apps/web/src/projects-view.mjs': 14,
   'apps/web/src/quote.mjs': 9,
   'apps/web/src/settings-view.mjs': 16,
-  'apps/web/src/shell-start.ts': 3,
+  'apps/web/src/shell-start.ts': 2,
   'apps/web/src/shots.mjs': 1,
   'apps/web/src/side.mjs': 3,
   'apps/web/src/sprint-copy-view.mjs': 1,
