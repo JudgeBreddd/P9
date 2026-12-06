@@ -247,7 +247,9 @@ async function readChat() {
     const [list] = await Promise.all([request('/chat?lists=fresh'), loadPhoneProjects(request)]); state.conversations = list.conversations ?? []; agentLists = list.lists ?? agentLists;
     await fetchEvents(); // the first read relists (PH3), so the picker is filled after it
     fillPicker();
-    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); } else render();
+    // A cold link whose chat misses this first list waits for a later one, as a changed link does (hashchange).
+    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); }
+    else { if (!linked) { linked = true; linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } render(); }
     drawn = true; retryWait = 0;
   } catch (error) {
     const out = (error as { status?: number })?.status === 401; // signed out: the login page takes over, nothing is tried again
@@ -769,6 +771,7 @@ const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
   const changed = id !== openId, was = openId;
   if (changed && macroShown(macroSheet)) sheet.close(); // Back (or a link) left the chat its Macros sheet acts on
+  if (changed && sheet.open && pinGen === sheetGen) sheet.close(); // and the Plan sheet: render() returns early on the list or a loading chat
   openId = id;
   if (was) markRead(was); if (id) markRead(id); // O66: what was on screen is read
   if (id) localStorage.setItem('p9-last-chat', id); // item 3: the next open reads this chat's events first
@@ -1345,7 +1348,7 @@ const turn = perChat((events) => {
     else if (['interrupted', 'exited', 'stopped', 'error'].includes(kind)) held.clear();
     else if (kind === 'held') held.set(String(data.id), { text: String(data.text), when: String(data.when), at: Number(event.at) });
     else if (kind === 'unheld') held.delete(String(data.id));
-    else if (kind === 'held-text') { const item = held.get(String(data.id)); if (item) item.text = String(data.text); } // A2 step 3: edited in the window
+    else if (kind === 'held-text') { const item = held.get(String(data.id)); if (item) { item.text = String(data.text); if (data.when) item.when = String(data.when); } } // A2 step 3: edited in the window
   }
   return { held };
 });

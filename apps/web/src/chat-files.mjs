@@ -11,9 +11,11 @@ export const fwd = (p, CF) => (CF?.ws ? WIN.test(CF.ws) : !String(p).startsWith(
 // An agent's file path as a workspace path ('proj/notes.md'), or null outside the workspace (or while its path is not known
 // yet). A relative path is from the chat's folder.
 const ABS = /^(\/|[A-Za-z]:[\\/])/;
-function wsPath(CF, p, folder) {
-  p = fwd(p, CF); const ws = CF.ws && fwd(CF.ws, CF).replace(/\/$/, '');
-  const rel = /^(\/|[A-Za-z]:\/)/.test(p) ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
+// Absolute is ABS on the path as written, as Open in Dev's own test: a chat moved from Windows, shown on a Linux daemon, has
+// drive paths that are outside this workspace (no button), never a relative name under the chat's folder.
+export function wsPath(CF, p, folder) {
+  const abs = ABS.test(p) || WIN.test(p); p = fwd(p, CF); const ws = CF.ws && fwd(CF.ws, CF).replace(/\/$/, '');
+  const rel = abs ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
   const parts = rel?.split('/').filter(x => x && x !== '.');
   return !parts?.length || parts.includes('..') ? null : parts.join('/');
 }

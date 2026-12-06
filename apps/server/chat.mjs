@@ -2364,6 +2364,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       const now = row(id)?.state, mine = claims.get(id) === claim;
       if (mine) claims.delete(id); // checked once; a newer start's token is its own
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
+      // A shutdown that began during the note read has already stopped every session: starting one now would outlive it.
+      if (closing) { setState(id, conversation.state); release(); return refused(503, 'shutting-down'); }
       const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
@@ -2637,13 +2639,18 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!editable(item.body)) return refused(409, 'not-editable');
       if (item.body.text !== body.was) return { status: 409, error: 'changed', text: item.body.text };
       if (!body.text.trim() && !item.images.length) return refused(400, 'request-refused');
+      // Edited into a /goal line, it is read as prompt() reads a typed one: "/goal status" asks as a bare /goal, and a held
+      // steer waits for the turn's end instead (the adapter takes a goal only from a prompt's first text block).
+      const goal = GOAL_LINE.test(body.text), text = goal && GOAL_ASK.test(body.text) ? '/goal' : body.text;
       // O109: the restart copy and the event (windows settle a save and rebuild the queue from it) are written first, in one
       // transaction, so a failure or a crash between them changes nothing; only then the live body (deliver() reads it at send time; the object stays, so what is keyed on it stays).
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text: body.text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text: body.text, ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
-      item.body.text = body.text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      const steered = goal ? session.held.indexOf(item) : -1;
+      if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }
       wakeAll('held-text', id);
       return { status: 200, ok: true };
     },
@@ -3033,7 +3040,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       await Promise.all(reading.values());
       // A startup sweep still stopping a crashed daemon's scopes finishes before exit.
       await recovered;
-      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id)); // A7: read at the next start
+      // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
+      // (shutting-down), so no turn of it ran: it is not one a restart cut.
+      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id)));
       // Every conversation that may own work: live, mid-Stop (already out of live), or left by a failed cleanup.
       return stopAll();
     },

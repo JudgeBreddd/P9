@@ -400,6 +400,19 @@ test('a pinned worker keeps its group and lead in sight, in a closed project too
   await togglePin('worker2');
   await until(async () => !(await hide.isDisabled()), 'unpinned again');
   assert.equal((await shown()).length, 5, 'the group stays open as the owner left it');
+  // A click on Hide that lands before the redraw: the press holds the list's redraw, the worker is pinned meanwhile (by
+  // keys, so the press stays down), and the release clicks the still-enabled Hide. It must write no fold preference.
+  const box = await hide.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+  await zone.locator('[data-more="worker2"]').focus(); await page.keyboard.press('Enter');
+  await page.locator('.lp-menu [data-pjchat=pin]').focus(); await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  assert.equal(await hide.isDisabled(), false, 'the redraw waits out the press, so Hide still looks enabled');
+  await page.mouse.up();
+  await until(async () => hide.isDisabled(), 'after the click the pinned worker holds the group');
+  await togglePin('worker2');
+  await until(async () => !(await hide.isDisabled()), 'unpinned a third time');
+  assert.equal((await shown()).length, 5, 'the click before the redraw left the group as the owner had it');
   assert.deepEqual(errors, []);
 });
 

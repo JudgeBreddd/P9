@@ -351,6 +351,28 @@ test('O269: a failed first read of the chats says why and tries again until the 
   assert.ok(reads[1] - reads[0] >= 4500, `the retry waited for its time, not the redraw (${reads[1] - reads[0]} ms)`);
 });
 
+test('a cold link to a chat its first list lacks opens once a later list has it', { timeout: 120000 }, async (t) => {
+  const { page, server } = await phoneOn(t);
+  const fresh = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
+  let hide = true; // every chat list leaves the fresh chat out until this turns off
+  await page.route((url) => new URL(url).pathname.endsWith('/chat') , async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.continue();
+    // The list comes over the daemon's socket: the dev space cannot resolve the page's host from Node, so no route.fetch.
+    const u = new URL(route.request().url());
+    const body = JSON.parse((await http({ socketPath: server.credentials.socketPath, route: u.pathname + u.search, method: 'GET', headers: authenticated(server.credentials) })).text);
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
+  });
+  await page.goto(server.origin + '/phone#chat=' + fresh);
+  await page.waitForSelector('#conversation option', { state: 'attached' });
+  await page.waitForTimeout(500);
+  assert.notEqual(await page.inputValue('#conversation'), fresh, 'not in the first list, so not open yet');
+  hide = false;
+  await call(server, '/chat', { provider: 'claude' }); // its 'created' event makes the phone list again
+  await until(async () => (await page.inputValue('#conversation')) === fresh, 'the cold link opens once a list has its chat');
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'chat');
+  console.log('PASS O308 cold link: a /phone#chat= link whose chat missed the first list opened from a later list');
+});
+
 // O269 review 3: a chat left while its read was on its way, and reopened inside the 5 s after it failed, still reads again.
 test('O269: a chat reopened while its failed read waits for its retry reads again without another redraw', { timeout: 120000 }, async (t) => {
   const { page } = await phoneOn(t);
@@ -500,6 +522,18 @@ for (const agent of ['claude', 'codex']) {
     assert.equal(await youCount(page, 'hello old chat'), 1);
   });
 }
+
+test('the open Plan sheet closes when the phone leaves its chat for the Chats list', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneOn(t);
+  await newChat(page, 'claude');
+  await page.fill('#prompt', 'plan'); await page.click('#composer button');
+  await page.waitForSelector('#chips .chip', { timeout: 15000 });
+  await page.click('#chips .chip'); await page.waitForSelector('#sheet[open] .plan li');
+  await page.evaluate(() => { location.hash = ''; }); // a link away from the chat: route('') returns before render's check
+  await page.waitForSelector('#chatList', { state: 'visible' });
+  await until(async () => !(await page.evaluate(() => document.querySelector('#sheet').open)), 'the Plan sheet closed with its chat');
+  console.log('PASS O308 plan sheet: back on the Chats list, the Plan sheet is closed');
+});
 
 // PH4: the plan and the cards an agent pins (pin_card, unpin_card) show on the phone, drawn by the desktop's own strip code.
 for (const agent of ['claude', 'codex']) {

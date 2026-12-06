@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, shellReady } from './helpers.mjs';
+import { daemon, http, authenticated, root, shellReady, ledgerPath } from './helpers.mjs';
 import { usedText } from '../apps/web/src/sprint-view.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -429,6 +429,27 @@ test('MC-18: In P9 chat lists and opens its project file', { timeout: 90000 }, a
   assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project: randomUUID(), path: '' }))).status, 404);
 });
 
+test('a reopened clean file whose re-read fails shows Not readable, not its old copy', { timeout: 90000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const p = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).project;
+  assert.equal((await call(instance, '/projects/' + p.id + '/files', 'POST', { name: 'notes.txt', data: Buffer.from('Project note').toString('base64') })).status, 201);
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project: p.id })).conversation;
+  await call(instance, '/chat/' + chat + '/prompt', 'POST', { text: 'title Notes chat' }); await ended(instance, chat);
+  const { page } = await launch(t, instance);
+  await page.locator(`#navList .row[data-chat="${chat}"]`).click({ timeout: 10000 });
+  if (await page.locator('#files').isHidden()) await page.locator('[data-tool=files]').click();
+  await page.locator('#fileScope').selectOption('project');
+  await page.locator('#tree [data-lfile]', { hasText: 'notes.txt' }).click({ timeout: 12000 });
+  assert.equal(await page.locator('#mdlBody textarea').inputValue({ timeout: 10000 }), 'Project note');
+  await page.locator('#mdlX').click();
+  // The file is deleted outside P9 before it is opened again (the tree still lists it): the read fails.
+  await rm(path.join(path.dirname(ledgerPath(instance)), 'projects', p.id, 'files', 'notes.txt'));
+  await page.locator('#tree [data-lfile]', { hasText: 'notes.txt' }).click();
+  await page.locator('#mdlBody', { hasText: 'Not readable' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#mdlBody textarea').count(), 0, 'the old copy is not left to edit');
+  console.log('PASS O308 failed re-read: the reopened file shows Not readable, no stale editor');
+});
+
 // O309: a folder project whose work folder is absolute (Unrestricted) showed "Not readable" in Current project: the tree
 // asked /files/list for a workspace path it refuses. It now reads by project, with a chat start's folder check.
 test('O309: a folder project at an absolute path lists and opens its files in Current project', { timeout: 90000 }, async (t) => {
@@ -485,6 +506,10 @@ test('O309: a folder project at an absolute path lists and opens its files in Cu
   assert.equal(await treeRoot(page), again, 'the tree names the located folder');
   const traversal = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: '../x' }));
   assert.equal(traversal.status, 400, JSON.stringify(traversal));
+  // A window still holding the folder from before the Locate is refused, so its copy is never tagged with the old folder.
+  const stale = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: 'third.txt', folder: moved }));
+  assert.deepEqual([stale.status, stale.error], [409, 'project-moved'], JSON.stringify(stale));
+  assert.equal((await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: 'third.txt', folder: again }))).status, 200, 'the folder it holds now reads');
   // Outside Unrestricted an absolute folder is refused, as a chat start there is.
   assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
   const refused = await call(instance, '/files/list?' + new URLSearchParams({ project: p.id, path: '' }));
