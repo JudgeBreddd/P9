@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron, chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, daemon, http, authenticated, shellReady } from './helpers.mjs';
-import { fwd } from '../apps/web/src/chat-files.mjs';
+import { fwd, wsPath } from '../apps/web/src/chat-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const F = '```';
@@ -61,6 +61,12 @@ test('Changes paths: a backslash splits only on Windows', () => {
   assert.equal(fwd('notes\\a.md', { ws: '\\\\server\\share' }), 'notes/a.md');
   assert.equal(fwd('/tmp/a\\b', { ws: null }), '/tmp/a\\b', 'before the workspace is known a POSIX path keeps its backslash');
   assert.equal(fwd('D:\\x\\y.md', { ws: null }), 'D:/x/y.md');
+  // A chat moved from Windows, on a Linux daemon: its drive paths are outside the workspace, so Open in Dev is not offered.
+  assert.equal(wsPath({ ws: '/srv/work' }, 'C:\\work\\proj\\a.md', 'proj'), null);
+  assert.equal(wsPath({ ws: '/srv/work' }, '/srv/work/proj/a.md', 'proj'), 'proj/a.md');
+  assert.equal(wsPath({ ws: 'C:\\work' }, 'C:\\work\\proj\\a.md', 'proj'), 'proj/a.md');
+  assert.equal(wsPath({ ws: '/srv/work' }, 'notes/a.md', 'proj'), 'proj/notes/a.md');
+  assert.equal(wsPath({ ws: '\\\\server\\share' }, '\\\\server\\share\\proj\\a.md', 'proj'), 'proj/a.md');
 });
 
 test('artifacts: the six types render in the sandboxed frame', { timeout: 60000 }, async (t) => {
