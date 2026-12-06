@@ -281,7 +281,10 @@ export function installGit(outer, { renderChats }) {
     outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: Pull', 'pull'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
   }
 
-  // The side panel row's PR (prMark).
-  outer.gitPrOf = (id) => { const g = G.get(id); return g?.st ? prMark(prFor(g.st, g.pr)) : null; }; // kept while a re-read is out: no flicker
+  // The side panel row's PR mark (prMark), built here, not in panel.mjs, so the startup JS carries none of it. Kept while a re-read is out: no flicker.
+  outer.gitPrHtml = (id) => {
+    const g = G.get(id), p = g?.st && prMark(prFor(g.st, g.pr));
+    return p ? `<span class="prm" data-pr-mark="${p.number}"${p.draft ? ' data-draft' : ''}${p.checks ? ` data-checks="${esc(p.checks)}"` : ''} title="${esc(p.title)}">#${p.number}</span>` : '';
+  };
   return { section, wire, refresh, commands, state: id => G.get(id) };
 }
