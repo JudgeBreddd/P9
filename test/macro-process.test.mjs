@@ -14,6 +14,9 @@ import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { endTree } from '../apps/server/process-tree.mjs';
 
 const W = process.platform === 'win32';
+// A source run on Windows has no prebuilt host DLL, so every launch compiles the host class first (windows-host.ps1);
+// a plain run there took about 18 s to end on a CI runner. The waits there are four times as long.
+const SLOW = W ? 4 : 1;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function setup() {
@@ -42,7 +45,7 @@ const row = (s, id) => s.db.prepare('SELECT * FROM macro_runs WHERE id = ?').get
 // A failure says what the run showed, so a Windows-only red can be read from the CI log alone.
 const said = async (s, id) => { const r = row(s, id); return JSON.stringify({ state: r?.state, code: r?.code, out: await s.proc?.capture(r).catch((e) => String(e)) }); };
 async function ended(s, macros, id) {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 200 * SLOW; i++) {
     await macros.tick().catch(() => {});
     if (!['starting', 'running', 'ending'].includes(row(s, id).state)) return row(s, id);
     await wait(100);
@@ -50,7 +53,7 @@ async function ended(s, macros, id) {
   throw new Error('the run never ended: ' + await said(s, id));
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const pidIn = async (file) => { for (let i = 0; i < 100; i++) { const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim()) || 0; if (pid) return pid; await wait(100); } return 0; };
+const pidIn = async (file) => { for (let i = 0; i < 100 * SLOW; i++) { const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim()) || 0; if (pid) return pid; await wait(100); } return 0; };
 // Every run a test starts is ended when it ends, whatever failed first.
 const ender = (t, proc) => t.after(async () => { for (const session of await proc.sessions()) await proc.kill(session).catch(() => {}); });
 
@@ -88,7 +91,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   const kid = path.join(s.dir, 'kid');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
   // The run starts a second process of its own and records its id, then waits.
-  const command = W ? `echo starting; $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
+  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
     : `trap 'echo stopping-now; exit 0' TERM; sh -c 'echo $$ > "${kid}"; exec sleep 300' & echo started-up; wait`;
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
@@ -129,7 +132,7 @@ test('macro process: a run ends when its shell ends, and so does what it left ru
   ender(t, proc);
   const kid = path.join(s.dir, 'left');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
-  const command = W ? `echo starting; $p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
+  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
     : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & while [ ! -s "${kid}" ]; do sleep 0.05; done; echo left-behind`; // the shell ends only once the left process has said its pid
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
