@@ -2005,15 +2005,17 @@ test('live store: an agent change on an empty project chat keeps the chat\'s own
   assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
 });
 
-test('live store: an empty chat outside a project starts again in a picked folder; a refused or server pick says so; a project or started chat has no folder button', async (t) => {
+test('live store: an empty chat outside a project starts again in a picked folder; a refused pick says so, an agent on the server picks in the page\'s server picker; a project or started chat has no folder button', async (t) => {
   const E = 'chat-f1', P = 'chat-f2', S = 'chat-f3';
   const list = [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
     { id: P, provider: 'codex', title: 'In a project', folder: '/a', project: 'p1', created: T0, used: T0 + 5000, state: 'idle' },
     { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
   const b = swapBridge({ list, codexAlso: [{ value: 'n', name: 'N' }], history: [ev(1, S, 'user', { text: 'hi' }), ev(2, S, 'turn-end', { stopReason: 'end_turn' })] });
-  const answers = [null, undefined, { remote: true }, '/w', '/elsewhere']; let asked = 0;
+  const answers = [null, undefined, { remote: true }, '/w', { remote: true }]; let asked = 0;
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async () => (asked++, answers.shift())).start();
-  t.after(() => { store.stop(); b.push(); });
+  const onServer = [undefined, '/elsewhere']; let serverAsked = 0;
+  const off = store.onPickRemote(async () => (serverAsked++, onServer.shift()));
+  t.after(() => { off(); store.stop(); b.push(); });
   const chat = id => store.getState().chats.find(c => c.id === id);
   await until(store, s => s.activeChatId === E && chat(E).loading === false);
   assert.equal(chat(E).folderPick, true);
@@ -2022,11 +2024,13 @@ test('live store: an empty chat outside a project starts again in a picked folde
   await store.pickFolder(E);
   assert.ok(!/Choose a folder/.test(chat(E).pickNote ?? ''), 'a cancelled pick clears the last refusal');
   await store.pickFolder(E);
-  assert.match(chat(E).pickNote, /on the server is on the old screen/, 'an agent on the server: not here yet, said');
+  assert.equal(serverAsked, 1, 'an agent on the server: the page\'s server picker is asked');
+  assert.ok(!chat(E).pickNote, 'its Cancel says nothing and makes nothing');
   await until(store, s => s.models.some(m => /(^|\n)n$/.test(m.id))); store.setModelConfig({ modelId: 'n' });
   await store.pickFolder(E);
   assert.ok(!b.calls.some(([a]) => a === 'create'), 'nothing made for either, nor for the folder it is already in');
   await store.pickFolder(E);
+  assert.equal(serverAsked, 2, 'the server folder picked is where the new chat starts');
   await until(store, s => s.activeChatId === N0 && !s.chats.some(c => c.id === E));
   const made = b.calls.find(([a]) => a === 'create')[1], del = b.calls.find(([a]) => a === 'deleteChat')[1];
   assert.deepEqual([made.provider, made.folder, made.project, del.id, del.empty], ['codex', '/elsewhere', undefined, E, true]);
@@ -3875,7 +3879,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
       window.p9 = {
         getStatus: async () => ({ status: 'ok' }),
         server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
-        xferPlan: keep('xferPlan', () => window.__plan), sendToServer: keep('sendToServer', () => window.__sent), cancelMove: keep('cancelMove', () => ({ ok: true })),
+        xferPlan: keep('xferPlan', () => window.__plan), xferFolders: keep('xferFolders', (kind, at) => window.__folders(kind, at)), sendToServer: keep('sendToServer', () => window.__sent), cancelMove: keep('cancelMove', () => ({ ok: true })),
         onMove: (fn) => { window.__move = fn; },
         chat: async (action, body) => {
           if (action === 'list') return window.__late ? (window.__late = false, { status: 503, body: { error: 'server-connecting' } }) : { status: 200, body: { conversations: LIST, lists: {} } };
@@ -3962,8 +3966,30 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await move(page, { id: A, phase: 'failed', host: 'box' });
   await fx.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('[data-slot="chat-main"][data-pulled]').count(), 0);
+  // A chat whose folder the remote lacks: the server folder picker first. With a switch on, the workspace walk.
+  const pick = page.locator('[data-slot="remote-folders"]'), ws = '/srv/w';
+  await page.evaluate(() => { window.__folders = async (kind, at) => kind === 'folders' ? { status: 403, body: { error: 'unrestricted-only' } }
+    : { status: 200, body: { entries: [{ name: 'notes.txt' }, { name: 'app', dir: true }] } }; });
   await btn.click();
+  await pick.getByText('Choose where the chat goes on the remote', { exact: true }).waitFor();
+  await pick.getByText('The remote has no folder /w.', { exact: true }).waitFor(); // the plan's words win over the walk's reason, as on the old screen
+  assert.deepEqual(await pick.locator('[data-fdir]').allTextContents(), ['app'], 'folders only');
+  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: Workspace');
+  const planned = (await calls(page, 'xferPlan')).length;
+  await pick.getByRole('button', { name: 'Cancel' }).click();
+  await pick.waitFor({ state: 'hidden' });
+  assert.equal((await calls(page, 'xferPlan')).length, planned, 'Cancel: no second plan, nothing sent');
+  assert.equal(await page.getByText(/Not sent to the remote/).count(), 0);
+  // Unrestricted: the whole server from the workspace; a double click opens, Select makes the plan again with the folder.
+  await page.evaluate(ws => { window.__folders = async (kind, at) => at === '' || at === ws ? { status: 200, body: { workspace: ws, path: ws, parent: '/srv', dirs: [{ path: ws + '/app', name: 'app' }] } }
+    : { status: 200, body: { workspace: ws, path: at, parent: ws, dirs: [] } }; }, ws);
+  await btn.click();
+  await pick.locator('[data-fdir="/srv/w/app"]').dblclick();
+  await pick.getByText('No folders here.', { exact: true }).waitFor();
+  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: /srv/w/app');
+  await pick.getByRole('button', { name: 'Select' }).click();
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
+  assert.deepEqual((await calls(page, 'xferPlan')).at(-1).slice(1), ['/srv/w/app'], 'the plan again, to the folder picked');
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
   await btn.click();
   await page.locator('[data-slot="xfer-ask"]').getByText('One file is over the 64 GiB limit.', { exact: true }).waitFor();

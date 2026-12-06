@@ -87,6 +87,7 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
+const RemoteFolders = React.lazy(() => import("./remote-folders"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -668,6 +669,12 @@ export default function NextApp() {
   // of files alone puts back no text, so no edit can break its marks.
   // A chat replaced by one on another agent: its box (text, chips, files) moves over once every file still being read is in
   // (one dropped while waiting joins the chain, so it is waited for too). The old chat stays open until then.
+  // An empty chat's folder button with the agent on the server: the server folder picker (the old screen's pickRemoteFolder).
+  const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
+  React.useEffect(() => (store as { onPickRemote?: (fn: () => Promise<string | undefined>) => () => void }).onPickRemote?.(() => new Promise((done) => setServerFolders({
+    ask: (kind, path) => (window as any).p9.mission(kind, { path }),
+    done: (f) => { setServerFolders(null); done(f) },
+  }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
@@ -2201,6 +2208,7 @@ export default function NextApp() {
             title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
+        {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus} />}
       </footer>
     </div>

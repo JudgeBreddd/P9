@@ -354,3 +354,14 @@ export function cardLoader(call, later, wait = 2000) {
     reset: () => { reads.clear(); tries.clear(); },
   };
 }
+// The server folder picker's words (the old screen's pickRemoteFolder in chat-view.mjs and /next's next/remote-folders.tsx):
+// why only the workspace is shown, and why a folder was refused (r: the daemon's answer, to: the folder as shown).
+export const FOLDER_WHY = {
+  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
+  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
+};
+export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
+  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
+  : r?.status === 404 ? `There is no folder at ${to} on the server.`
+  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
+  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';

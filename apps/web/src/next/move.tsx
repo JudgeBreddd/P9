@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { createSky } from "../landing-sky.mjs"
 import mark from "../move-mark.html?raw"
+import RemoteFolders, { type FolderAsk, type FolderPick } from "./remote-folders"
 import "../styles/move-fx.css"
 
 export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
@@ -28,6 +29,7 @@ type Plan = {
 type Answer = { status?: number; body?: { error?: string; message?: string; setting?: string } }
 type Bridge = {
   xferPlan?: (folder: string, to?: string) => Promise<Plan>
+  xferFolders?: FolderAsk
   sendToServer: (id: string, ...files: (string | boolean | null)[]) => Promise<Answer>
   cancelMove: (id: string) => Promise<unknown>
   server: (host: string) => Promise<{ ok?: boolean } | null>
@@ -59,6 +61,8 @@ export default function Move({ store, press, last, active, ids, bus }: {
   // The Send files ask (one choice for the whole list; a delete is asked) and a refusal.
   const [xfer, setXfer] = React.useState<{ p: Plan; done: (a: [string | null, boolean] | null) => void } | { refused: { message?: string; error?: string } } | null>(null)
   const [deleteToo, setDeleteToo] = React.useState(false)
+  const [folders, setFolders] = React.useState<FolderPick | null>(null)
+  const pickRemote = (o: Omit<FolderPick, "done">) => new Promise<string | undefined>((done) => setFolders({ ...o, done: (f) => { setFolders(null); done(f) } }))
   const live = React.useRef({ fx: null as Fx | null, files: null as string | null, at: 0, t0: 0, drawn: 0, spin: 0, dist: 30, raf: 0, asking: false })
   const root = React.useRef<HTMLDivElement>(null), sky = React.useRef<ReturnType<typeof createSky> | null>(null)
   const props = React.useRef({ last, ids }); props.current = { last, ids }
@@ -81,8 +85,13 @@ export default function Move({ store, press, last, active, ids, bus }: {
   const sendAway = async (id: string, folder: string) => {
     let files: [string, string | null, boolean] | [] = []
     if (p9.xferPlan) {
-      const p = await p9.xferPlan(folder).catch(failed)
-      // ponytail: a chat outside the workspace (pick-folder) says the plan's words; the remote folder picker is not on this screen yet.
+      let p = await p9.xferPlan(folder).catch(failed)
+      // U4: a chat outside the workspace whose folder the remote does not have (or may not use): pick where it lands there.
+      if (p.error === "pick-folder" && p9.xferFolders) {
+        const to = await pickRemote({ ask: p9.xferFolders, title: "Choose where the chat goes on the remote", note: p.message, verb: "Lands in" })
+        if (to === undefined) return // Cancel: the chat stays here, nothing frozen, nothing sent
+        p = await p9.xferPlan(folder, to).catch(failed)
+      }
       if (p.error) return store.moveNote(id, "Not sent to the remote: " + (p.message || p.error))
       if (!p.syncthing.laptop.length && !p.syncthing.server.length) {
         const answer = !p.asked && !p.deletes ? [null, false] as [null, boolean] : await xferAsk(p)
@@ -256,6 +265,7 @@ export default function Move({ store, press, last, active, ids, bus }: {
           </>}
         </DialogContent>
       </Dialog>
+      <RemoteFolders pick={folders} />
     </>
   )
 }
