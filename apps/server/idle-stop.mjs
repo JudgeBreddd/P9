@@ -23,6 +23,8 @@ export function idleStop({ chat, db, now = Date.now(), only }) {
   const minutes = chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
+  // Never: only an archived chat can stop, so with none running there is no list to read.
+  if (!minutes) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
   const before = minutes ? now - minutes * 60_000 : -Infinity, all = chat.list(), idle = new Set(ids);
   const old = (c) => c.archived || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));

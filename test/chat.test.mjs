@@ -1757,6 +1757,22 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across a stop, freed on archive and fresh after, removed on delete, archived and leftover folders removed at the next start');
 });
 
+test('#633 a chat moved to another machine has its temp folder removed at the next sweep', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  const kept = await create(instance, 'claude'), keptDir = path.join(root, kept.replace(/-/g, '').slice(0, 12));
+  for (const c of [id, kept]) { await call(instance, `/chat/${c}/prompt`, 'POST', { text: 'tmp' }); await until(instance, (event) => event.type === 'turn-end' && event.conversation === c); }
+  for (const c of [id, kept]) assert.equal((await call(instance, `/chat/${c}/stop`, 'POST', {})).status, 200);
+  assert.ok(existsSync(dir) && existsSync(keptDir));
+  // The move's last step (move.mjs, once the other machine took it) marks the chat moved; it is never archived.
+  const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
+  db.prepare("UPDATE conversations SET state = 'moved' WHERE id = ?").run(id); db.close();
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(dir), existsSync(keptDir)], [false, true], 'the moved chat\'s folder removed; a stopped open chat\'s kept');
+  console.log('PASS #633 moved: a chat moved away loses its temp folder at the next sweep; a stopped open chat keeps its own');
+});
+
 test('#633 an archived chat\'s temp folder is removed once its agent stops (#646: at its turn\'s end), never while it works; a message after gets a fresh one', async (t) => {
   const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
   const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
