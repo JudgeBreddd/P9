@@ -257,7 +257,7 @@ test('memory: a cap nearly full, pressure, swap, programs outside the chats\' ca
   // #653: an agent's Bash grew inside the service's own group to its cap; the daemon stopped answering.
   const bad = memoryLines({ ...well, current: 7.8 * G, some: 23.4, full: 3, swap: { total: 8 * G, used: 7.5 * G }, outside: [{ name: 'bash', bytes: 3.7 * G }, { name: 'sleep', bytes: 1e6 }],
     tmp: { used: 4.2 * G, size: 8 * G }, idle: 0 }, false);
-  assert.deepEqual(bad.map((l) => l.text.split(':')[0]), ["P9's service uses 7.8 GB of its 8.0 GB cap", 'This computer is short of memory', 'Swap is 94% full (7.5 GB of 8.0 GB)',
+  assert.deepEqual(bad.map((l) => l.text.split(':')[0]), ["P9 (its service and chats) uses 7.8 GB of its 8.0 GB cap", 'This computer is short of memory', 'Swap is 94% full (7.5 GB of 8.0 GB)',
     'Programs P9 started are using 3.7 GB outside the capped space each chat gets (bash 3.7 GB).', '/tmp is in RAM and holds 4.2 GB of 8.0 GB', '"Stop idle chats after" is Never']);
   assert.ok(bad.every((l) => !l.ok && /Confirm: p9 doctor/.test(l.fix)), 'every ✗ says how to confirm the fix');
   assert.deepEqual(bad.filter((l) => l.act).map((l) => l.act), ['restart', 'restart']);
@@ -304,7 +304,8 @@ test('connections and setup: the setup answer, sign-ins with their commands, Ser
   assert.equal(format(setupLines(well)), '✓ Signed in: Claude Code. Not signed in: Codex: codex login; Antigravity: agy.\n');
   const bad = setupLines({ ...well, writable: false, settingsInvalid: true, settingsError: 'Unexpected token', registryFile: false, claude: false,
     dependencies: [...well.dependencies.slice(0, 3), { id: 'tmux', ok: false, admin: true, command: 'sudo apt install tmux', why: 'tmux keeps a terminal running.' }] });
-  assert.deepEqual(bad.map((l) => l.mark ?? (l.ok ? '✓' : '✗')), ['✗', '✗', '!', '✗', '✗']);
+  assert.deepEqual(bad.map((l) => l.mark ?? (l.ok ? '✓' : '✗')), ['✗', '✗', '!', '!', '✗']);
+  assert.equal(bad[3].text, 'No agent is signed in on this computer: only chats through a provider profile can start.', 'a note: a provider profile needs no sign-in here');
   assert.match(bad[2].text, /registry file at \/w\/r\.json/, '#572: it says where it looked');
   assert.match(bad[3].fix, /Claude Code: claude auth login; Codex: codex login/);
   assert.equal(bad[4].fix, 'Run: sudo apt install tmux. Confirm: p9 doctor no longer shows this line.');

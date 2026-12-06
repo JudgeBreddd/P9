@@ -16,6 +16,7 @@ import { CATALOG } from '../apps/server/agents.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
 import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer } from '../apps/server/update.mjs';
+import { SLICE } from '../apps/server/process-tree.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const read = (file) => readFile(file, 'utf8').catch(() => '');
@@ -137,9 +138,12 @@ export function computer({ state, from = 'the default', platform = process.platf
     },
     memory: platform !== 'linux' ? async () => null : async () => {
       const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000, maxBuffer: 1 << 22 }, (error, stdout) => resolve(error ? '' : stdout)));
-      const unit = Object.fromEntries((await sh('systemctl', ['--user', 'show', unitFor(state), '-p', 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup']))
+      const show = async (name, props) => Object.fromEntries((await sh('systemctl', ['--user', 'show', name, '-p', props]))
         .split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+      const unit = await show(unitFor(state), 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup'), slice = await show(SLICE, 'MemoryCurrent,MemoryHigh,MemoryMax');
       const bytes = (v) => (/^\d+$/.test(v ?? '') ? Number(v) : null);
+      // The cap is on p9.slice (install-service.mjs), which holds the daemon and every chat; a unit with its own cap and no slice one uses that.
+      const capped = bytes(slice.MemoryHigh) ?? bytes(slice.MemoryMax) ? slice : unit;
       const psi = await read('/proc/pressure/memory'), avg = (kind) => Number(new RegExp(`^${kind} avg10=[\\d.]+ avg60=([\\d.]+)`, 'm').exec(psi)?.[1] ?? NaN);
       const info = await read('/proc/meminfo'), kb = (name) => Number(new RegExp(`^${name}:\\s+(\\d+)`, 'm').exec(info)?.[1] ?? 0) * 1024;
       const tmpfs = (await read('/proc/mounts')).split('\n').some((line) => /^\S+ \/tmp tmpfs /.test(line));
@@ -153,7 +157,7 @@ export function computer({ state, from = 'the default', platform = process.platf
         return { name: /^Name:\s+(.+)$/m.exec(st)?.[1] ?? String(pid), bytes: Number(/^VmRSS:\s+(\d+)/m.exec(st)?.[1] ?? 0) * 1024 };
       }))).filter((p) => p.bytes);
       const idle = await daemonRequest(state, 'GET', '/idle-stop', undefined, undefined, 5000).then((r) => r.body?.minutes ?? null, () => null);
-      return { current: bytes(unit.MemoryCurrent), high: bytes(unit.MemoryHigh), max: bytes(unit.MemoryMax), some: avg('some'), full: avg('full'),
+      return { current: bytes(capped.MemoryCurrent), high: bytes(capped.MemoryHigh), max: bytes(capped.MemoryMax), some: avg('some'), full: avg('full'),
         swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
         tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpDir: path.join(ownership, 'tmp'), outside, idle };
     },
@@ -242,7 +246,8 @@ export function setupLines(s) {
   const agents = CATALOG.filter((a) => s.dependencies?.some((d) => d.id === a.id) || a.id in s);
   const signed = agents.filter((a) => s[a.id]), not = agents.filter((a) => !s[a.id]);
   const how = (a) => `${a.name}: ${a.login.command}`;
-  if (agents.length && !signed.length) lines.push({ ok: false, text: 'No agent is signed in on this computer, so no chat can start.', fix: `Sign one in (P9's setup does it too): ${not.map(how).join('; ')}. Confirm: p9 doctor shows "Signed in:".` });
+  // A note, not a ✗: a chat through a provider profile brings its own key and starts with no sign-in here.
+  if (agents.length && !signed.length) lines.push({ ok: true, mark: '!', text: 'No agent is signed in on this computer: only chats through a provider profile can start.', fix: `To use an agent's own account, sign it in (P9's setup does it too): ${not.map(how).join('; ')}. Confirm: p9 doctor shows "Signed in:".` });
   else if (signed.length) lines.push({ ok: true, text: `Signed in: ${signed.map((a) => a.name).join(', ')}.` + (not.length ? ` Not signed in: ${not.map(how).join('; ')}.` : '') });
   // Programs P9 needs that are not part of it (tmux for terminals, ssh...); an agent's own program is in its sign-in above.
   for (const d of (s.dependencies ?? []).filter((d) => !d.ok && !CATALOG.some((a) => a.id === d.id)))
@@ -267,7 +272,7 @@ export function memoryLines(m, headless) {
   if (!m) return [];
   const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
   const pressure = Number.isFinite(m.some) && m.some >= 10;
-  if (cap && m.current != null && m.current >= cap * 0.9) lines.push({ ok: false, text: `P9's service uses ${GB(m.current)} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
+  if (cap && m.current != null && m.current >= cap * 0.9) lines.push({ ok: false, text: `P9 (its service and chats) uses ${GB(m.current)} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
     act: 'restart', fix: `Stop chats you are not using, or restart P9 (chats resume on their next prompt). ${confirm}` });
   if (pressure) lines.push({ ok: false, text: `This computer is short of memory: programs waited for it ${m.some.toFixed(0)}% of the last minute${m.full >= 1 ? ` (all of them, ${m.full.toFixed(0)}%)` : ''}.`,
     fix: `Stop chats you are not using, or close other programs; if it keeps coming back, add RAM. Confirm: p9 doctor shows "Memory is fine" (pressure under 10%).` });
