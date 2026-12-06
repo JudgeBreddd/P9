@@ -280,7 +280,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     const also = [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean);
     if (!(await stat(root)).isDirectory()) return { status: 403, error: 'root-refused' };
-    // An In P9 project's own files/ (F10 a, #825 Codex P1) sits in P9's state, which rootRefused refuses: exactly that
+    // An In P9 project's own files/ sits in P9's state, which rootRefused refuses: exactly that
     // folder, found again from its project id (filesStart: a real folder, no link), is allowed; nothing else inside the state.
     if (await ownProjectFiles(root)) return { root };
     if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
