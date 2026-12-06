@@ -8,7 +8,6 @@ import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
 import { openPreview } from './preview-panel.mjs';
 import { installGit } from './git-card.mjs';
-import { installSchedules } from './schedule-card.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
@@ -47,7 +46,10 @@ const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e &
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
 const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
-const SCHED = installSchedules(outer, { renderChats }); // O140: the card's scheduled prompts (schedule-card.mjs)
+// O140: the card's scheduled prompts (schedule-card.mjs), loaded on the first live card drawn so the shell page's JS stays
+// in its budget (test/shell-bundle.test.mjs). A failed load is tried again on the next draw.
+let SCHED = null, schedLoad = null;
+const sched = () => schedLoad ??= import('./schedule-card.mjs').then(m => { SCHED = m.installSchedules(outer, { renderChats }); renderChats(); return SCHED; }, () => { schedLoad = null; return null; });
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
@@ -161,7 +163,7 @@ function fillMenu(menu, s) {
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
   menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
-  menu.querySelector('[data-pc-sched]').onclick = done(() => SCHED.open(s));
+  menu.querySelector('[data-pc-sched]').onclick = done(async () => { const S = await sched(); if (S) S.open(s); else outer.toast({ kind: 'load', txt: 'Reload P9 (Ctrl R) to finish loading it.', level: 'bad' }); });
   menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
@@ -192,7 +194,7 @@ function macroMenu(s, b) {
   const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
   if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
   else { const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - 240, innerWidth - m.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.height - 8)) + 'px'; }
-  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); SCHED.refresh(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
+  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); SCHED?.refresh(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
 }
 function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
@@ -248,7 +250,7 @@ function macroCard(s, bare) {
     <div class="sp-headbar">${bare ? '' : `<span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span>`}<button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
     <div class="sp-body">${!bare && (s.live || outer.sampleView) ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
-    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? SCHED.section(s) + GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
+    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? (SCHED?.section(s) ?? (sched(), '')) + GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
@@ -285,7 +287,7 @@ function placeSprints() {
 }
 // The card's buttons in pane p (chat-view.mjs paint calls it on every redraw); bare: the chat dialog.
 function wire(p, s, bare) {
-  if (!bare) { GIT.wire(p, s); SCHED.wire(p, s); }
+  if (!bare) { GIT.wire(p, s); SCHED?.wire(p, s); }
   // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
   const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
   p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });
