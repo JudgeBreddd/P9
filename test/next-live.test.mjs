@@ -3666,19 +3666,21 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const errors = [];
-  const open = async (status) => {
+  const open = async (status, down = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, status }) => {
+    await page.addInitScript(({ LIST, HISTORY, status, down }) => {
       // Every bridge call is kept in order; sshKey answers what window.__key holds.
-      window.__status = status; window.__calls = []; window.__key = { ok: true };
+      window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false;
+      addEventListener('p9:remote-up', () => window.__up++);
       const call = (name) => async (...args) => { window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
       window.p9 = {
         getStatus: async () => window.__status,
         server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'), remoteAgents: call('remoteAgents'),
         chat: async (action, body) => {
+          if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
           if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -3686,9 +3688,10 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
           return new Promise(() => {});
         },
       };
-    }, { LIST, HISTORY, status });
+      window.__down = down;
+    }, { LIST, HISTORY, status, down });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
   };
   const set = (page, s) => page.evaluate(s => { window.__status = s; }, s);
@@ -3771,6 +3774,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
   assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
@@ -3793,6 +3797,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await note2.getByText('P9 on box is temporary (no Mission Control): it stops when you disconnect', { exact: true }).waitFor();
   await note2.getByRole('button', { name: 'Make it always on' }).click();
   assert.deepEqual((await calls(page)).at(-1), ['remoteKeep', true, false]);
+  await note2.getByRole('button', { name: 'Make it always on' }).waitFor({ timeout: 3000 }); // main's answer changed nothing: the button comes back
   await set(page, { status: 'ok', ...box, background: true, keeping: { action: 'keep', phase: 'refused', command: 'loginctl enable-linger me' } });
   await note2.getByRole('button', { name: 'Use admin password' }).click({ timeout: 8000 });
   const admin2 = page.locator('[data-slot="admin-ask"]');
@@ -3802,6 +3807,16 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await admin2.getByLabel('Admin password for your account on box').press('Enter');
   await admin2.waitFor({ state: 'detached' });
   assert.deepEqual((await calls(page)).at(-1), ['remoteAdmin', 'pw2']);
+  await page.close();
+
+  // The chat store's retry: a failed list read waits 2 s, unless the remote first answers meanwhile.
+  ({ page } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, true));
+  await page.getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.__down = false; window.__t = performance.now(); dispatchEvent(new Event('p9:remote-up')); });
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 5000 });
+  const waited = await page.evaluate(() => performance.now() - window.__t);
+  assert.ok(waited < 1200, 'the list read went at once, not after its 2 s pause: ' + Math.round(waited) + ' ms');
   await page.close();
   assert.deepEqual(errors, []);
 });

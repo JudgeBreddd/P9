@@ -62,6 +62,8 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
 
   React.useEffect(() => {
     if (ok) {
+      // The first answer in this window: the chat store's retry goes at once instead of waiting out its pause.
+      if (shown.current !== host) dispatchEvent(new Event("p9:remote-up"))
       shown.current = host
       setLayer(false)
     } else if (shown.current !== host || !!r.sshAsk || PERSON.test(r.error ?? "")) {
@@ -122,12 +124,14 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const agentLine = ok && !keySaid && r.agents ? agentsLine(host, r.agents) : null
   const line = !ok || !p9?.remoteKeep ? null : keySaid ? [keySaid, ""] : agentLine ?? keepLine(host, r.background, r.keeping, r.slim)
   React.useEffect(() => setNoteBusy(false), [line?.[1]])
+  // The button comes back when its call settles, also when main's answer changes nothing.
+  const settle = () => { setNoteBusy(false); ask() }
   const k = r.keeping
-  const noteClick = agentLine ? () => { setNoteBusy(true); void p9?.remoteAgents?.(r.agents?.names ?? []).finally(ask) }
+  const noteClick = agentLine ? () => { setNoteBusy(true); void p9?.remoteAgents?.(r.agents?.names ?? []).finally(settle) }
     : (k?.phase === "refused" || k?.phase === "wrong-password") && k.command
     ? () => askAdmin({ title: "Make P9 always on for " + host, lead: "For P9 to keep running after you sign out, your account there needs one admin setting.",
       need: [], command: k.command!, ok: "Make it always on", error: k.phase === "wrong-password" ? WRONG : "" }, (pw) => p9!.remoteAdmin!(pw))
-    : () => { setNoteBusy(true); void p9?.remoteKeep?.(true, false).finally(ask) }
+    : () => { setNoteBusy(true); void p9?.remoteKeep?.(true, false).finally(settle) }
 
   const err = r.error ?? ""
   const busy = phase === "starting" || phase === "running" || phase === "done" || (err === "server-no-p9" && !i)
