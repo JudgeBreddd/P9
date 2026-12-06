@@ -521,6 +521,18 @@ for (const agent of ['claude', 'codex']) {
   });
 }
 
+test('the open Plan sheet closes when the phone leaves its chat for the Chats list', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneOn(t);
+  await newChat(page, 'claude');
+  await page.fill('#prompt', 'plan'); await page.click('#composer button');
+  await page.waitForSelector('#chips .chip', { timeout: 15000 });
+  await page.click('#chips .chip'); await page.waitForSelector('#sheet[open] .plan li');
+  await page.evaluate(() => { location.hash = ''; }); // a link away from the chat: route('') returns before render's check
+  await page.waitForSelector('#chatList', { state: 'visible' });
+  await until(async () => !(await page.evaluate(() => document.querySelector('#sheet').open)), 'the Plan sheet closed with its chat');
+  console.log('PASS O308 plan sheet: back on the Chats list, the Plan sheet is closed');
+});
+
 // PH4: the plan and the cards an agent pins (pin_card, unpin_card) show on the phone, drawn by the desktop's own strip code.
 for (const agent of ['claude', 'codex']) {
   test(`PH4 (${agent}): the phone shows the plan and pinned cards, HTML as text, an unpinned card gone, live and after a reload`, { timeout: 150000 }, async (t) => {

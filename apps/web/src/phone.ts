@@ -771,6 +771,7 @@ const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
   const changed = id !== openId, was = openId;
   if (changed && macroShown(macroSheet)) sheet.close(); // Back (or a link) left the chat its Macros sheet acts on
+  if (changed && sheet.open && pinGen === sheetGen) sheet.close(); // and the Plan sheet: render() returns early on the list or a loading chat
   openId = id;
   if (was) markRead(was); if (id) markRead(id); // O66: what was on screen is read
   if (id) localStorage.setItem('p9-last-chat', id); // item 3: the next open reads this chat's events first

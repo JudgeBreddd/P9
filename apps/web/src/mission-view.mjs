@@ -638,7 +638,8 @@ function liveFileModal(m, body) {
       // F10 b: a link with :line opens with the caret at that line's start.
       const at = m.line && r.status === 200 ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
       if (r.status === 200 && !outer.dirty(key)) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [at, at], top: 0, ...(at && { line: m.line }), ...(project && { folder }) };
-      else if (r.status !== 200) m.error = r.body?.error || String(r.status);
+      // A clean copy whose file is now unreadable (deleted meanwhile) is dropped, so the 'Not readable' line shows instead.
+      else if (r.status !== 200) { m.error = r.body?.error || String(r.status); if (!outer.dirty(key)) delete outer.S.docs[key]; }
       if (outer.S.modal === m) outer.renderModal();
     }).catch(() => { m.error = 'daemon-unavailable'; if (outer.S.modal === m) outer.renderModal(); });
   }

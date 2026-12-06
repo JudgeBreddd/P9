@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, shellReady } from './helpers.mjs';
+import { daemon, http, authenticated, root, shellReady, ledgerPath } from './helpers.mjs';
 import { usedText } from '../apps/web/src/sprint-view.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -427,6 +427,27 @@ test('MC-18: In P9 chat lists and opens its project file', { timeout: 90000 }, a
   assert.equal(await page.locator('#mdlFoot').innerText(), 'picture.png\nRead-only');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT mc18-image ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project: randomUUID(), path: '' }))).status, 404);
+});
+
+test('a reopened clean file whose re-read fails shows Not readable, not its old copy', { timeout: 90000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const p = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).project;
+  assert.equal((await call(instance, '/projects/' + p.id + '/files', 'POST', { name: 'notes.txt', data: Buffer.from('Project note').toString('base64') })).status, 201);
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project: p.id })).conversation;
+  await call(instance, '/chat/' + chat + '/prompt', 'POST', { text: 'title Notes chat' }); await ended(instance, chat);
+  const { page } = await launch(t, instance);
+  await page.locator(`#navList .row[data-chat="${chat}"]`).click({ timeout: 10000 });
+  if (await page.locator('#files').isHidden()) await page.locator('[data-tool=files]').click();
+  await page.locator('#fileScope').selectOption('project');
+  await page.locator('#tree [data-lfile]', { hasText: 'notes.txt' }).click({ timeout: 12000 });
+  assert.equal(await page.locator('#mdlBody textarea').inputValue({ timeout: 10000 }), 'Project note');
+  await page.locator('#mdlX').click();
+  // The file is deleted outside P9 before it is opened again (the tree still lists it): the read fails.
+  await rm(path.join(path.dirname(ledgerPath(instance)), 'projects', p.id, 'files', 'notes.txt'));
+  await page.locator('#tree [data-lfile]', { hasText: 'notes.txt' }).click();
+  await page.locator('#mdlBody', { hasText: 'Not readable' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#mdlBody textarea').count(), 0, 'the old copy is not left to edit');
+  console.log('PASS O308 failed re-read: the reopened file shows Not readable, no stale editor');
 });
 
 // O309: a folder project whose work folder is absolute (Unrestricted) showed "Not readable" in Current project: the tree
