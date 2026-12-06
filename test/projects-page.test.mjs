@@ -1891,3 +1891,34 @@ test('O261: the project page loads late: first use loads it, the menu fills in, 
   await page.locator('#pjName').waitFor({ timeout: 5000 });
   assert.deepEqual(errors.filter((e) => !/projects-view|dynamically imported|Failed to fetch/i.test(e)), []);
 });
+
+// A rename's answer that comes back after an Instructions save (the daemon wrote the rename first, so its answer carries
+// the instructions as they were) must not put the old instructions back on the page: CI saw Show 1 more line never come.
+test('projects: a late answer to an earlier edit keeps the Instructions saved since', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const p = (await call(instance, '/projects', 'POST', { name: 'Late answer', work: { kind: 'p9' } })).project;
+  const { app, page, errors } = await launch(t, instance);
+  // Main holds the answer to the about edit until the test lets it go.
+  await app.evaluate(({ ipcMain }) => {
+    const handler = ipcMain._invokeHandlers.get('p9:chat');
+    ipcMain._invokeHandlers.set('p9:chat', async (event, action, body, ...rest) => {
+      const answer = await handler(event, action, body, ...rest);
+      if (action === 'updateProject' && body && 'about' in body) await new Promise((go) => { globalThis.releaseAbout = go; });
+      return answer;
+    });
+  });
+  await page.locator(`#navList [data-proj="${p.id}"]`).click();
+  await page.locator('#pjAbout').click({ timeout: 10000 }); await page.keyboard.type('Held'); await page.keyboard.press('Tab');
+  await until(async () => (await call(instance, '/projects/' + p.id)).project.about === 'Held', 'about saved on the daemon');
+  await page.locator('#projPage [data-pj=edit]').click();
+  await page.locator('#pjInstr').fill('One.\nTwo.\nThree.\nFour.');
+  await until(async () => (await call(instance, '/projects/' + p.id)).project.instructions === 'One.\nTwo.\nThree.\nFour.', 'instructions saved while typing');
+  await page.locator('#projPage [data-pj=edit]').click();
+  const more = page.locator('#projPage .instr-all', { hasText: 'Show 1 more line' });
+  await more.waitFor({ timeout: 5000 });
+  await app.evaluate(() => globalThis.releaseAbout());
+  await page.waitForTimeout(1000); // the page has nothing to wait on: the held answer redraws it with whatever cur says
+  assert.equal(await more.count(), 1, 'the late answer put the old instructions back');
+  assert.match(await page.locator('#projPage').innerText(), /One\.\s+Two\.\s+Three\./);
+  assert.deepEqual(errors, []);
+});
