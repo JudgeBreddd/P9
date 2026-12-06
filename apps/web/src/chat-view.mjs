@@ -289,7 +289,7 @@ function meters(s) {
   return `<div class="meters">
     <div class="meter" title="${esc(ctx == null ? 'No context size reported by this agent yet' : s.context.used.toLocaleString() + ' of ' + s.context.size.toLocaleString() + ' tokens')}"><div class="l"><span>Context</span><b>${ctx == null ? '—' : ctx + '%'}</b></div><div class="fx-meter" ${ctx >= HOT ? 'data-hot' : ''}><span style="width:${ctx || 0}%"></span></div></div>
     ${s.profile ? '' : bar('5 h', lim?.fiveHour, 300) + bar('7 d', lim?.sevenDay, 10080)}
-    <div class="cache" data-s="${cache[1]}" title="How long the agent still has this chat saved for a cheaper next message (the 1-hour prompt cache, counted from its last output)">${svg.clock}${cache[0]}</div>
+    <div class="cache" data-s="${cache[1]}" title="How long the agent keeps this chat saved for a cheaper next message (the 1-hour prompt cache, from its last output)">${svg.clock}${cache[0]}</div>
   </div>`;
 }
 const loadImg = (s, hash) => { if (outer.chatImgs.has(hash) || !s.live) return; outer.chatImgs.set(hash, '');
