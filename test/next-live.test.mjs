@@ -3434,3 +3434,90 @@ test('/next live: comments on an artifact: picked text, several comments, sent a
   assert.equal((await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length)), 1, 'nothing else was sent');
   assert.deepEqual(errors, []);
 });
+
+test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or deletes it, on the old screen\'s list', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    // One saved by the old screen, in its shape: words, a quote's text and comment, no reply link.
+    localStorage.setItem('p9-drafts', JSON.stringify([{ id: 'old1', text: 'from the old screen', at: Date.now() - 120000, quotes: [{ text: 'Some quoted', comment: 'note', file: 'a.ts' }] }]));
+    const into = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.textContent); return into.call(this, o); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), btn = page.locator('[data-slot="drafts-button"]');
+  const chips = () => page.locator('[data-slot="quote-chip"]').allInnerTexts().then(a => a.map(x => x.trim()));
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-drafts')).map(d => [d.text, (d.quotes || []).map(q => q.text + '|' + q.comment)]));
+  const rows = () => page.locator('.drafts-menu .draft-take').allInnerTexts();
+  assert.equal((await btn.innerText()).trim(), 'Drafts 1', 'the old screen\'s draft counts');
+  // Words and a quote chip saved aside with Ctrl+S: the box empties, the list grows, newest first.
+  await page.getByRole('button', { name: 'Quote this reply' }).first().click();
+  await page.locator('[data-slot="quote-box"] textarea').fill('why?');
+  await page.locator('[data-slot="quote-box"] textarea').press('Enter');
+  await page.waitForFunction(() => !document.querySelector('[data-slot="quote-box"]'));
+  await box.fill('first draft');
+  await box.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('[data-slot="drafts-button"]')?.textContent.trim() === 'Drafts 2');
+  assert.equal(await box.inputValue(), '');
+  assert.deepEqual(await chips(), []);
+  assert.deepEqual(await stored(), [['first draft', ['Reading it now.|why?']], ['from the old screen', ['Some quoted|note']]]);
+  // Ctrl+S in the empty box opens the menu; the one picked comes back with its chip, which still finds its reply.
+  await box.press('Control+s');
+  await page.locator('.drafts-menu').waitFor();
+  const r = await rows();
+  assert.equal(r.length, 2);
+  assert.match(r[0], /^1 quote · first draft/);
+  const [m, b] = await Promise.all([page.locator('.drafts-menu').boundingBox(), btn.boundingBox()]);
+  assert.ok(Math.abs(m.x - b.x) < 2 && m.y + m.height <= b.y, 'the menu opens above Drafts, starting at it');
+  await page.locator('.drafts-menu .draft-take').first().click();
+  assert.equal(await page.locator('.drafts-menu').count(), 0, 'the menu closes');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'first draft');
+  assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
+  assert.equal((await btn.innerText()).trim(), 'Drafts 1');
+  await page.getByTitle('Show the quoted reply').first().click();
+  assert.deepEqual(await page.evaluate(() => window.__jumps || []), ['Reading it now.'], 'the chip keeps its reply');
+  // The old screen's draft taken from the Drafts button: the box's own words and quote go on the list in the same write.
+  await btn.click();
+  await page.locator('.drafts-menu .draft-take').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'from the old screen');
+  assert.deepEqual(await chips(), ['“Some quoted” · note']);
+  assert.deepEqual(await stored(), [['first draft', ['Reading it now.|why?']]]);
+  await page.getByTitle('Show the quoted reply').first().click();
+  await page.getByText('The quoted reply is not on screen.', { exact: false }).waitFor();
+  // x deletes: the list is empty, the menu and the button go.
+  await btn.click();
+  await page.locator('.drafts-menu .draft-del').click();
+  await page.waitForFunction(() => !document.querySelector('.drafts-menu') && !document.querySelector('[data-slot="drafts-button"]'));
+  assert.deepEqual(await stored(), []);
+  // Saved again from here, the old screen's file chip keeps its file; then taken back for the next step.
+  await box.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === '');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-drafts'))[0].quotes[0].file), 'a.ts');
+  await box.press('Control+s');
+  await page.locator('.drafts-menu .draft-take').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'from the old screen');
+  assert.deepEqual(await stored(), []);
+  // A full store changes nothing and says so.
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('full'); }; });
+  await box.press('Control+s');
+  await page.getByText('The window storage is full, so the draft stays in the box.', { exact: true }).waitFor();
+  assert.equal(await box.inputValue(), 'from the old screen');
+  assert.deepEqual(await chips(), ['“Some quoted” · note']);
+  assert.deepEqual(errors, []);
+});

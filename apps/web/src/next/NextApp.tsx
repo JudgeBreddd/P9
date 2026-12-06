@@ -78,6 +78,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
+import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 
@@ -233,7 +234,7 @@ function Markdown({ text }: { text: string }) {
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
-type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true }
+type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
@@ -245,6 +246,10 @@ const FOLDER_SAY: Record<string, string> = {
   missing: "Not added: that folder is not there any more.",
   "no-path": "Not added: P9 could not read where that folder is.",
 }
+// A saved draft as the old screen stores it (chat-view.mjs DRAFTS): one list for both screens.
+type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
+const DRAFTS = "p9-drafts"
+const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
 type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
@@ -621,6 +626,65 @@ export default function NextApp() {
     setAttachSay(null)
     return true
   }
+  // Saved drafts, the old screen's menu as it is (drafts.mjs) on the same list, so one saved on either screen is taken back
+  // on the other. Ctrl+S in the box puts its words and quote chips aside and empties it; in an empty box it opens the menu.
+  // Files stay in the box. Which reply each quote came from is kept on this page by draft id (draftLinks); a draft from the
+  // other screen or after a reload comes back with its words and comments only. ponytail: page memory, lost on a reload.
+  const [draftsN, setDraftsN] = React.useState(() => readDrafts(DRAFTS).length)
+  const draftLinks = React.useRef(new Map<string, Quote[]>())
+  React.useEffect(() => {
+    const on = (e: StorageEvent) => { if (e.key === DRAFTS) setDraftsN(readDrafts(DRAFTS).length) } // another window
+    window.addEventListener("storage", on)
+    return () => window.removeEventListener("storage", on)
+  }, [])
+  // The whole list in one write, so a full store changes nothing. false: not written.
+  const putDrafts = (list: Saved[], add?: [string, Quote[] | undefined]) => {
+    const keep = list.slice(0, 20)
+    try { localStorage.setItem(DRAFTS, JSON.stringify(keep)) } catch { return false }
+    if (add?.[1]?.length) draftLinks.current.set(add[0], add[1])
+    const ids = new Set(keep.map((x) => x.id))
+    for (const id of draftLinks.current.keys()) if (!ids.has(id)) draftLinks.current.delete(id)
+    setDraftsN(keep.length)
+    return true
+  }
+  const filesStay = (d: Draft) => (d.files?.length ? "Saved as a draft; the attached files stay in the box." : null)
+  const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
+  const saveAside = () => {
+    const d = draftsRef.current[activeId] ?? { text: "", chips: [] }, nd = asSaved(d)
+    if (!putDrafts([nd, ...readDrafts(DRAFTS)], [nd.id!, d.quotes])) return setAttachSay("The window storage is full, so the draft stays in the box.")
+    patchDraft((x) => ({ ...x, text: "", back: undefined, quotes: [] }))
+    setAttachSay(filesStay(d))
+  }
+  // Bound to the chat it was opened from: nothing is taken once another chat shows.
+  const openDrafts = () => {
+    const id = activeId, at = document.querySelector('[data-slot="drafts-button"]') ?? document.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+    if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
+    draftsMenu({
+      // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
+      // left, so the menu starts at it: its width (shell.css .drafts-menu) past the button's left edge.
+      rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
+      // The box's own words and quotes go on the list in the same write as the pick leaves it.
+      take: (x: Saved, rest: Saved[]) => {
+        const links = draftLinks.current.get(x.id ?? ""), d = draftsRef.current[id] ?? { text: "", chips: [] }
+        const cur = d.text.trim() || d.quotes?.length ? asSaved(d) : null
+        if (!putDrafts(cur ? [cur, ...rest] : rest, cur ? [cur.id!, d.quotes] : undefined)) {
+          setAttachSay("The window storage is full, so nothing changed: the box and the drafts are as they were.")
+          return false
+        }
+        const quotes = (x.quotes ?? []).map((q, i): Quote => ({ ...(links?.[i] ?? { msg: "" }), text: q.text, comment: q.comment, ...(q.file ? { file: q.file } : {}), key: ++quoteNo.current, back: undefined }))
+        setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), text: x.text, back: undefined, quotes } }))
+        setAttachSay(cur && filesStay(d))
+        requestAnimationFrame(() => { const b = composerBox(); b?.focus(); b?.setSelectionRange(x.text.length, x.text.length) })
+        return true
+      },
+      remove: (rest: Saved[]) => {
+        if (putDrafts(rest)) return true
+        setAttachSay("The window storage is full, so the draft was not deleted.")
+        return false
+      },
+      back: () => composerBox()?.focus(),
+    })
+  }
   // A reply keeps its id through Show earlier (live-store.mjs toMessages); one not drawn now (above what is loaded, or the
   // chat read again) says so instead.
   // The quoted text flashes for about a second (the page's own highlight, nothing added to the reply), at the match nearest
@@ -728,6 +792,11 @@ export default function NextApp() {
   const plainPaste = React.useRef(false)
   const onDockKey = (e: React.KeyboardEvent) => {
     plainPaste.current = e.type === "keydown" && !e.nativeEvent.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === "KeyV"
+    // Ctrl+S in the box: words or quotes are saved aside; an empty box opens the saved drafts.
+    if (e.type === "keydown" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS" && e.target === composerBox()) {
+      e.preventDefault()
+      if (activeChat) void (draft.trim() || quotes.length ? saveAside() : openDrafts())
+    }
   }
   const onPasteFiles = (e: React.ClipboardEvent) => {
     const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
@@ -1758,6 +1827,7 @@ export default function NextApp() {
                   ) : undefined
                 }
                 leading={
+                  <>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1773,6 +1843,12 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
+                  {draftsN > 0 && (
+                    <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                      Drafts {draftsN}
+                    </Button>
+                  )}
+                  </>
                 }
               />
 
