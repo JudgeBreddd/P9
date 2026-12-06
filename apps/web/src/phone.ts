@@ -250,6 +250,7 @@ async function readChat() {
   } catch (error) {
     const out = (error as { status?: number })?.status === 401; // signed out: the login page takes over, nothing is tried again
     one('#events').innerHTML = one('#chatList').innerHTML = `<div class="empty">Chat is unavailable (${escape((error as Error)?.message || 'no answer')}).${out ? '' : ' Trying again…'}</div>`;
+    listSig = ''; // the list drawn after this error replaces it even when its chats did not change
     if (out) return;
     retryWait = Math.min(retryWait * 2 || 2000, 30000);
     retryChat = window.setTimeout(function again() { if (awake()) void loadChat(); else retryChat = window.setTimeout(again, 2000); }, retryWait);
@@ -714,14 +715,14 @@ function renderList() {
     if (!(id in read) && mark) { read[id] = mark; seeded = true; } // first seen on this phone: nothing to call new
     const unread = run === 'idle' && !info.mine && id in read && read[id] !== mark;
     const second = run === 'working' ? 'Working…' : run === 'needs' ? 'Needs you' : escape(plain(info.last) || (info.last.trim() ? 'Code' : '')); // a reply that opens with a code fence
-    return `<button type="button" class="row" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
+    return `<button type="button" class="row" data-key="${escape(id)}" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
   };
   const section = (label: string, items: Json[], project?: string) => project ? `<h2 class="sec"><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button></h2>${items.map(row).join('')}`
     : items.length ? `<h2 class="sec">${label}</h2>${items.map(row).join('')}` : '';
   const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section) // N1 point 12: by project (phone-projects.mjs)
     || '<div class="empty">No chats yet. Tap + to start one.</div>';
   if (seeded) keepRead();
-  if (html !== listSig) { listSig = html; one('#chatList').innerHTML = html; }
+  if (html !== listSig) { listSig = html; morph(one('#chatList'), html); } // keyed rows: a row keeps its node and focus
 }
 // O107, O108: the bar is patched by position instead of rewritten, so the back, model and Stop buttons stay the same nodes and
 // a keyboard user's focus stays on them. ponytail: the desktop's controller.mjs sync without its form handling (the bar has no
