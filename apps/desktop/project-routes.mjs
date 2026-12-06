@@ -52,6 +52,10 @@ export const projectRoutes = (uuid) => {
     runMacro: ({ id, macro, rev, trigger, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && ['click', 'key'].includes(trigger) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/run`, { rev, trigger }],
     stopMacro: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/stop`, { run }],
     macroOutput: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/output`, { run }],
+    // The card's scheduled prompts. by: 'agent' for one its agent set (pause, resume or remove only).
+    schedules: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/schedules`],
+    saveSchedule: ({ id, schedule, ...rest }) => uuid(id) && body(schedule) && !Object.keys(rest).length && ['POST', `/chat/${id}/schedules`, schedule],
+    removeSchedule: ({ id, schedule, by, ...rest }) => uuid(id) && uuid(schedule) && ['you', 'agent'].includes(by) && !Object.keys(rest).length && ['DELETE', `/chat/${id}/schedules/${schedule}?` + new URLSearchParams({ by })],
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],
     // Git actions (SECURITY.md § Git actions): the card's git state and one commit on the chat's folder.
     gitStatus: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/git`],

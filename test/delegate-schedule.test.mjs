@@ -242,3 +242,33 @@ test('O246: a P9 notice and the user\'s message waiting behind a turn go as two 
   assert.ok((await after()).some((e) => e.data?.content?.text === 'mode:auto'), 'the user\'s message did not run in Auto');
   console.log('PASS O246: a P9 notice and the user\'s message that waited went as two prompts, the notice in Plan, the user\'s in Auto');
 });
+
+// O140 UI: the Macro card's routes. The person schedules a prompt for the chat; it goes as their own queued message (no
+// P9 mark). The agent's own schedule is listed beside it marked by: agent; the card may pause and remove it, never edit it.
+test('O140: the card schedules the person\'s own prompt, which reaches the chat unmarked; it lists, pauses and removes the agent\'s', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const id = a.conversation, url = `/chat/${id}/schedules`;
+  const soon = (s) => new Date(Date.now() + s * 1000).toISOString();
+  const theirs = await a.tool('schedule_prompt', { text: 'theirs', at: soon(3600) });
+  assert.equal(theirs.action, 'scheduled', JSON.stringify(theirs));
+  const mine = await call(instance, url, 'POST', { text: 'mine', at: soon(2) });
+  assert.equal(mine.status, 200, JSON.stringify(mine.body));
+  const listed = (await call(instance, url)).body.schedules;
+  assert.deepEqual(listed.map((x) => [x.text, x.by]).sort(), [['mine', 'you'], ['theirs', 'agent']], JSON.stringify(listed));
+  // The agent's: text or time from the card is refused; pausing and removing are not.
+  assert.equal((await call(instance, url, 'POST', { id: theirs.id, by: 'agent', text: 'changed' })).status, 400, 'the card changed the agent\'s text');
+  const held = await call(instance, url, 'POST', { id: theirs.id, by: 'agent', paused: true });
+  assert.equal(held.body.paused, true, JSON.stringify(held.body));
+  assert.equal((await call(instance, '/chat/nope/schedules')).status, 404);
+  // The person's goes as their own words: exactly the text, not from P9.
+  const got = async () => (await events(instance, id)).filter((e) => e.type === 'user' && e.data.text === 'mine');
+  for (let i = 0; (await got()).length < 1 && i < 300; i += 1) await pause(100);
+  const [sent] = await got();
+  assert.ok(sent, 'the person\'s scheduled prompt did not reach the chat');
+  assert.notEqual(sent.data.from, 'p9', 'the person\'s prompt was marked as P9\'s');
+  assert.equal((await call(instance, `${url}/${theirs.id}?by=agent`, 'DELETE')).body.action, 'removed');
+  assert.deepEqual((await call(instance, url)).body.schedules, [], 'a sent once prompt or a removed one is still listed');
+  console.log('PASS O140 UI: the person\'s prompt went as their own message; the agent\'s was listed, paused and removed, not edited');
+});

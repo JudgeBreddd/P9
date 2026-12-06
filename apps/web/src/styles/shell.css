@@ -356,6 +356,7 @@ select option::checkmark{color:var(--primary)}
 .git-dlg form>label.git-check{display:flex;align-items:center;gap:8px;color:var(--foreground)}.git-dlg .git-check>input{margin:0;width:15px;height:15px;accent-color:var(--primary)}
 .pcard .sp-body>:last-child{margin-bottom:6px}
 .pcard .pc-run{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 8px;border-radius:calc(var(--radius) - 2px)}
+.pcard .pc-sch{grid-template-columns:minmax(0,1fr);gap:2px}.pcard .pc-sch-acts{display:flex;justify-content:flex-end;gap:2px}
 .pcard .pc-run:hover{background:color-mix(in oklch,var(--accent) 60%,transparent)}.pcard .pc-run b{font-weight:600;font-size:12.5px}
 .pcard .pc-acts{display:flex;gap:2px}
 .pcard .pc-act{padding:3px 7px;border:0;border-radius:4px;background:none;color:var(--muted-foreground);font:inherit;font-size:11.5px;cursor:pointer}
