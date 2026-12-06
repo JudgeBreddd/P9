@@ -736,7 +736,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
     const trigger = c.get('device') ? 'phone' : body?.trigger === 'key' ? 'key' : 'click';
-    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev));
+    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev, undefined, undefined, body?.inputs)); // inputs: one per macro input
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));

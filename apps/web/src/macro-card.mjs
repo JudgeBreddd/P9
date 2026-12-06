@@ -5,7 +5,7 @@ import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
 import { NEED_TMUX, MACRO_WHY, RUN_LABEL } from './macro-words.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
-import { macroForm, keyHint } from './macro-form.mjs';
+import { macroForm, keyHint, askInputs } from './macro-form.mjs';
 import { openPreview } from './preview-panel.mjs';
 import { installGit } from './git-card.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
@@ -94,7 +94,9 @@ async function saveGoal(s, value) {
 async function runMacro(s, m, trigger = 'click') {
   if (m.kind === 'prompt') { const sent = s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }); if (['macro-changed', 'unknown-macro'].includes(sent)) reloadList(s); return; } // #645 R2-2: any refusal of the shown macro
   if (!s.live) return;
-  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger }, { quiet: true });
+  const inputs = m.args?.length ? await askInputs(m) : undefined; // a macro with inputs asks for them first; Cancel runs nothing
+  if (inputs === null) return;
+  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }, { quiet: true });
   if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); if (m.openPreview && m.url) openPreview(outer, m); }
   // #645 fresh 6: a run's macros-need-tmux (one failed unit query can say it) is told, not kept: the next click asks again.
   else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }

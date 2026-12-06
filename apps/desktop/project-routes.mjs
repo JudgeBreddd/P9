@@ -49,7 +49,8 @@ export const projectRoutes = (uuid) => {
     saveMacro: ({ id, macro, rev, fields, ...rest }) => uuid(id) && uuid(macro) && body(fields) && (rev === undefined || typeof rev === 'string') && !Object.keys(rest).length && ['PUT', '/projects/' + id + '/macros/' + macro, { ...fields, ...(rev !== undefined && { rev }) }],
     deleteMacro: ({ id, macro, rev, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && !Object.keys(rest).length && ['DELETE', '/projects/' + id + '/macros/' + macro + '?' + new URLSearchParams({ rev })],
     macroRuns: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', `/chat/${id}/macro-runs`],
-    runMacro: ({ id, macro, rev, trigger, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && ['click', 'key'].includes(trigger) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/run`, { rev, trigger }],
+    runMacro: ({ id, macro, rev, trigger, inputs, ...rest }) => uuid(id) && uuid(macro) && typeof rev === 'string' && ['click', 'key'].includes(trigger) && (inputs === undefined || (Array.isArray(inputs) && inputs.length <= 4 && inputs.every((v) => typeof v === 'string')))
+      && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/run`, { rev, trigger, ...(inputs && { inputs }) }],
     stopMacro: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/stop`, { run }],
     macroOutput: ({ id, macro, run, ...rest }) => uuid(id) && uuid(macro) && uuid(run) && !Object.keys(rest).length && ['POST', `/chat/${id}/macros/${macro}/output`, { run }],
     goalLine: ({ id, text, ...rest }) => uuid(id) && typeof text === 'string' && !Object.keys(rest).length && ['POST', `/chat/${id}/goal-line`, { text }],

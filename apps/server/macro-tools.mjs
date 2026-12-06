@@ -5,7 +5,7 @@
 // acts, with nothing awaited after: an add as its file is published, a run at its claim (the project the user saw, the
 // lock, and for an add or an unasked run that the chat is still Unrestricted).
 import { randomUUID } from 'node:crypto';
-import { macroError } from './macros.mjs';
+import { macroError, inputsError } from './macros.mjs';
 
 const WAIT_MS = 45_000; // as run_script's: under the agents' 60 s MCP call limit
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -26,9 +26,12 @@ export const MACRO_TOOLS = (input) => {
       icon: { type: 'string', description: 'Optional: a-z 0-9 -, at most 40.' },
       url: { type: 'string', description: 'Optional preview address, http(s) on localhost, 127.0.0.1 or [::1]. Command macros only.' },
       settle: { type: 'boolean', description: SWITCHES.settle + ': when the chat is stopped, archived or deleted. One macro per project.' },
-      openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': the Preview panel opens when the user runs it from the card; an agent\'s run opens none. Needs url.' } }, ['name', 'kind'])],
+      openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': the Preview panel opens when the user runs it from the card; an agent\'s run opens none. Needs url.' },
+      args: { type: 'array', minItems: 1, maxItems: 4, description: 'Optional, command macros only: inputs asked for on each run, each a label or {label, choices}. They reach the command as its own arguments ($1.. or "$@" in sh, $argv in fish, $args in PowerShell), never as shell text: write the command to use them, e.g. ./merge.sh "$@". Not with settle.',
+        items: { anyOf: [{ type: 'string', maxLength: 60 }, { type: 'object', properties: { label: { type: 'string', maxLength: 60 }, choices: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', maxLength: 200 } } }, required: ['label'], additionalProperties: false }] } } }, ['name', 'kind'])],
     ['run_macro', 'Run a command macro of this chat\'s project in this chat\'s folder, after the user allows it in this chat. Waits up to 45 s for it to end and returns its state, exit code and the end of its output. '
-      + 'A macro changed after the user allowed it does not run: call again to ask with what it holds now.', input({ id }, ['id'])],
+      + 'A macro changed after the user allowed it does not run: call again to ask with what it holds now. A macro with args needs inputs: one value per entry, in order.',
+    input({ id, inputs: { type: 'array', maxItems: 4, items: { type: 'string', maxLength: 1000 }, description: 'One line each; a choice must be one of its list. Passed as separate arguments, never as shell text.' } }, ['id'])],
   ];
 };
 
@@ -41,17 +44,18 @@ export const quote = (value) => plain(JSON.stringify(value));
 const shown = (m) => [
   m.kind === 'command' ? 'Command: ' + quote(m.command) : 'Prompt: ' + quote(m.text),
   ...(m.url !== undefined ? ['Preview URL: ' + quote(m.url)] : []),
+  ...(m.args ? ['Inputs it asks for: ' + m.args.map((a) => quote(typeof a === 'string' ? a : a.label)).join(', ')] : []),
   'Switches: ' + [...new Set(['settle', 'openPreview', ...Object.keys(SWITCHES).filter((k) => m[k])])].map((k) => SWITCHES[k] + ': ' + (m[k] ? 'on' : 'off') + (k === 'openPreview' && m[k] ? ' (this run opens no preview: only a run from the card does)' : '')).join('; '),
 ].join('\n');
 // The approval is refused rather than cut (run_script's rule): over this the user could not read it all. Only an
 // approval that will be shown is held to it: in Unrestricted nothing is shown (answer_chat's relay too).
 export const TOO_LONG = 5000;
 const CHANGED = { error: 'changed-since-allowed', detail: 'The macro, the chat\'s project or its folder changed after it was allowed, or the chat left Unrestricted; nothing ran. Call again to ask with what it holds now.' };
-const ADDS = ['name', 'kind', 'command', 'text', 'icon', 'url', 'settle', 'openPreview'];
+const ADDS = ['name', 'kind', 'command', 'text', 'icon', 'url', 'settle', 'openPreview', 'args'];
 
 // Explicit allowlists, so a field the store gains later never reaches an agent unlisted. A run's output tail (and its tmux
 // session and pane) stays out: command output can hold secrets, and the agent lock does not stop this read.
-const MACRO = ['id', 'name', 'icon', 'kind', 'command', 'text', 'key', 'url', 'setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview', 'by', 'rev', 'trusted'];
+const MACRO = ['id', 'name', 'icon', 'kind', 'command', 'text', 'key', 'url', 'args', 'setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview', 'by', 'rev', 'trusted'];
 const RUN = ['id', 'macro', 'name', 'trigger', 'state', 'why', 'code', 'started', 'ended'];
 // run_macro's own run also hands back its output's end: the user allowed that run in this chat (or it is Unrestricted).
 const OWN = [...RUN, 'tail'];
@@ -110,7 +114,7 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     return saved.error ? failed(saved) : { action: 'added', macro: saved.macro };
   }
 
-  async function run(conversation, { id }, signal) {
+  async function run(conversation, { id, inputs }, signal) {
     if (chat.lock(conversation).on) return { error: 'agent-lock-on' };
     if (typeof id !== 'string') return { error: 'request-refused' };
     const found = await projectOf(conversation);
@@ -120,16 +124,19 @@ export function createMacroTools({ chat, macros, allowed, protection }) {
     const macro = listed.macros.find((m) => m.id === id);
     if (!macro) return { error: 'unknown-macro', id };
     if (macro.kind !== 'command') return { error: 'prompt-macro', detail: 'A prompt macro is text for the chat: the user sends it from the card.' };
+    const wrong = inputsError(macro, inputs);
+    if (wrong) return { error: wrong, detail: 'inputs: one string per entry of the macro\'s args (' + (macro.args?.length ?? 0) + '), one line each, a choice one of its list.' };
     const place = await macros.where(conversation);
     if (!place) return { error: 'folder-unavailable', detail: 'This chat\'s folder or its project\'s folder cannot be found.' };
     const title = 'P9 macros: run ' + quote(macro.name) + ' from the project ' + quote(found.record.name) + ' in the folder ' + quote(place.cwd)
       + (place.folder && place.folder !== place.cwd ? ', with the project folder ' + quote(place.folder) + ' (P9_PROJECT_FOLDER)' : '') + '.'
-      + (macro.trusted ? '' : ' It was changed outside P9 since it was last saved in P9.') + '\n' + shown(macro);
+      + (macro.trusted ? '' : ' It was changed outside P9 since it was last saved in P9.') + '\n' + shown(macro)
+      + (inputs?.length ? '\nWith the inputs: ' + inputs.map(quote).join(', ') : '');
     const unasked = chat.loose(conversation); // the claim checks again that it still is
     if (!unasked && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
     if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The entry the user saw (its rev): one changed or deleted since, or a chat moved to another project, runs nothing.
-    const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false, unasked, place));
+    const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false, unasked, place), inputs);
     if (['macro-changed', 'unknown-macro', 'chat-changed', 'changed-since-allowed'].includes(started.error)) return CHANGED;
     if (!started.run) return failed(started);
     const until = Date.now() + WAIT_MS;

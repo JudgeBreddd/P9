@@ -16,7 +16,12 @@ const ICONS = ['play', 'bolt', 'term', 'send', 'check', 'files', 'search', 'hist
 const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archive or delete the chat. One macro per project has this.'],
   ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
 const PROMPT_NO = 'A prompt macro sends on a click or its key only: turn off the other switches and clear the preview URL.';
-const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
+const ARGS_NO = 'A macro that asks for inputs runs on a click, its key, the phone or an agent only: turn off Run when the chat settles, or clear the inputs.';
+// Inputs, one per line: a label, or "Label: a | b" for a list to pick from.
+const argsText = a => (a ?? []).map(x => typeof x === 'string' ? x : x.label + ': ' + x.choices.join(' | ')).join('\n');
+const argsOf = t => t.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(':'), rest = i < 0 ? '' : l.slice(i + 1);
+  return rest.includes('|') ? { label: l.slice(0, i).trim(), choices: rest.split('|').map(c => c.trim()).filter(Boolean) } : l; });
+const WHY = { 'args-trigger': ARGS_NO, 'bad-input': 'An input is not one line, or not one of its choices.', 'inputs-needed': 'This macro asks for inputs: run it again to give them.', 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
   'bad-url': 'The preview URL must be http or https on localhost, 127.0.0.1 or [::1].',
   'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
   'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
@@ -45,6 +50,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     <label>Key<input data-slot="input" name="key" readonly value="${esc(m.key ? canonKey(m.key) : '')}" placeholder="Press a shortcut"><span class="quiet">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span></label>
     <label><span data-mf-body-label>${m.kind === 'prompt' ? 'Prompt' : 'Command'}</span><textarea data-slot="textarea" name="body" maxlength="4000" rows="3" spellcheck="false">${esc((m.kind === 'prompt' ? m.text : m.command) ?? '')}</textarea></label>
     <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page the command serves, on the machine it runs on.</span></label>
+    <label data-mf-inputs>Inputs<textarea data-slot="textarea" name="inputs" rows="2" spellcheck="false" placeholder="PR number&#10;Row: G2 | G3">${esc(argsText(m.args))}</textarea><span class="quiet">Optional, up to 4, one per line: a label, or “Label: one | two” to pick from a list. P9 asks for them on each run and hands each to the command as its own argument, never as command text: use $1 to $4 or "$@" ($args in PowerShell).</span></label>
     <fieldset class="mf-sws"><legend>When it runs</legend>${SWITCHES.map(([k, b, s]) => `<label class="mf-sw"><span><b>${b}</b><small>${s}</small></span><input type="checkbox" role="switch" name="${k}"${m[k] ? ' checked' : ''}></label>`).join('')}
 </fieldset>
     <div class="mf-foot"><p class="quiet" data-mf-roles hidden></p><p class="err" role="alert"></p>
@@ -56,6 +62,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
   const sync = () => {
     const on = !!el('url').value.trim(); el('openPreview').disabled = !on; if (!on) el('openPreview').checked = false;
     f.querySelector('[data-mf-body-label]').textContent = kind() === 'prompt' ? 'Prompt' : 'Command';
+    f.querySelector('[data-mf-inputs]').hidden = kind() === 'prompt';
     const takes = [['settle', 'stops running when the chat settles']].flatMap(([k, t]) => el(k).checked ? others.filter(x => x[k]).map(x => `“${x.name}” ${t}.`) : []);
     roles.hidden = !takes.length; roles.textContent = takes.length ? 'Saving this: ' + takes.join(' ') : '';
   };
@@ -74,10 +81,14 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     const ic = f.querySelector('[name=icon]:checked')?.value; if (ic) out.icon = ic;
     if (el('key').value) out.key = el('key').value; if (el('url').value.trim()) out.url = el('url').value.trim();
     for (const [s] of SWITCHES) if (el(s).checked) out[s] = true;
+    const args = k === 'command' && argsOf(el('inputs').value); if (args?.length) out.args = args;
     return out; };
   const why = x => { if (!x.name) return 'Give it a name.';
     if (!(x.command ?? x.text)) return x.kind === 'prompt' ? 'Write the prompt it sends.' : 'Write the command it runs.';
     if (x.kind === 'prompt' && (x.url || ['settle', 'openPreview'].some(s => x[s]))) return PROMPT_NO;
+    if (x.args?.length > 4) return 'Up to 4 inputs.';
+    if (x.args?.some(a => { const l = a.label ?? a; return !l || l.length > 60 || a.choices?.some(c => c.length > 200); })) return 'Each input needs a label of up to 60 characters; each choice up to 200.';
+    if (x.args && x.settle) return ARGS_NO;
     if (!x.key) return null;
     const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canonKey(o.key) === x.key);
     return own ? `${keyHint(x.key)} is P9's key for “${own}”. Pick another key.` : dup ? `“${dup.name}” already uses ${x.key}. Pick another key.` : null; };
@@ -111,4 +122,22 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     };
   }
   dlg.showModal(); el('name').focus();
+}
+
+// The inputs a macro asks for, before a run: one box or list per input. Resolves with the values in order, or null on
+// Cancel or Escape. Each value is one line (the daemon checks again).
+export function askInputs(m) {
+  const dlg = document.getElementById('miDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'miDlg', className: 'pj-dlg mf-dlg' }));
+  dlg.setAttribute('aria-labelledby', 'miT');
+  dlg.innerHTML = `<form novalidate><h2 id="miT">Run ${esc(m.name)}</h2>${m.args.map((a, i) => a.choices
+    ? `<label>${esc(a.label)}<select data-slot="input" name="i${i}">${a.choices.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>`
+    : `<label>${esc(a)}<input data-slot="input" name="i${i}" maxlength="1000" autocomplete="off" spellcheck="false"></label>`).join('')}
+    <div class="mf-foot"><div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mi-cancel>Cancel</button><button type="submit" data-slot="button" data-size="sm">${svg.play}<span>Run</span></button></div></div></form>`;
+  const f = dlg.querySelector('form');
+  return new Promise(done => {
+    f.onsubmit = e => { e.preventDefault(); const v = m.args.map((_, i) => f.elements['i' + i].value); dlg.close(); done(v); };
+    f.querySelector('[data-mi-cancel]').onclick = () => dlg.close();
+    dlg.onclose = () => done(null); // after a submit the promise has its values already
+    dlg.showModal(); f.elements.i0.focus();
+  });
 }

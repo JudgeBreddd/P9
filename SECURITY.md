@@ -1705,6 +1705,13 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   showed). Saving and deleting stay desktop-only; prompt macros are not offered there. The sheet's reads and presses end
   at the phone's 30 s send deadline. A live run whose macro was deleted keeps a row with Stop; a chat moved to another
   project closes the old project's sheet; a press whose answer is lost says P9 may have acted and reads the list again.
+- **Inputs (O334).** A command macro may ask for up to 4 inputs (`args`: a label, or `{label, choices}`), asked for on a
+  click, key, phone or agent run; a hook has no one to ask, so `args` with settle or another hook switch is refused
+  (`args-trigger`). A run needs exactly one value per input, each one line of at most 1,000 characters, a choice one of
+  its list (`inputs-needed`, `bad-input`). Values never enter the shell text: under tmux each is an argument of octal
+  escapes only (so none can end a tmux argument with `;`), which the run's `/bin/sh` decodes with `printf %b` into its own
+  word; the command reads them as `$1`.. or `"$@"` (fish: `$argv`). Without tmux they are the shell's own arguments; on
+  Windows they come through the environment (`P9_INPUT_1`..) into `$args`. An agent's run shows the values in its approval.
 - **A file changed outside P9 (S3).** P9 keeps each entry's hash (its `rev`, a SHA-256 of the entry) as P9 last saved
   it in its database (`prefs`, `macros-hash:<project>`, a map of macro id to hash), not in the file, so an agent's file
   tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
