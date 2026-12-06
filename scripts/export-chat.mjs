@@ -36,4 +36,4 @@ for (const { type, data, at } of db.prepare("SELECT type, data, at FROM events W
   if (turn.updates.length < Number(opt.updates)) turn.updates.push({ gap: Math.max(0, at - last), update: scrub(JSON.parse(data)) });
   last = at;
 }
-process.stdout.write(JSON.stringify({ provider: chat.provider, turns: turns.filter((t) => t.updates.length).slice(0, Number(opt.turns)) }) + '\n');
+console.log(JSON.stringify({ provider: chat.provider, turns: turns.filter((t) => t.updates.length).slice(0, Number(opt.turns)) }));
