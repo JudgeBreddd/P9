@@ -18,5 +18,5 @@ overrides:
   '@peculiar/asn1-schema': 3.1.0
   '@peculiar/asn1-x509': 3.1.0
   '@peculiar/asn1-x509-attr': 3.1.0
-  '@peculiar/asn1-x509-post-quantum': 3.0.0
+  '@peculiar/asn1-x509-post-quantum': 3.1.0
   'asn1js': 4.1.0
