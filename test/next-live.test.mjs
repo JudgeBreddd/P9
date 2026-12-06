@@ -2168,6 +2168,33 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.equal((await last()).images.length, 3, 'the box went with its own three');
   for (const n of ['m1.png', 'm2.png', 'm3.png']) await page.getByRole('button', { name: 'Remove ' + n }).click();
   await box.fill('');
+  // #828 r1: a refused send over a limit on its own comes back into the empty box to be cut, never out of reach.
+  const BIG = 'refuse ' + 'y'.repeat(100_000); // the bridge here refuses only what starts 'refuse'
+  await box.fill(BIG);
+  await box.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === '');
+  await refuseNext();
+  await page.waitForFunction(n => document.querySelector('[data-slot="chat-dock"] textarea').value.length === n, BIG.length);
+  assert.equal(await page.locator('[data-slot="waiting-status"]').count(), 0, 'it came back, it does not wait');
+  // A box emptied by hand takes the next waiting one at once (nothing waits behind a box that cannot be sent).
+  await box.fill('');
+  for (const n of ['n', 'o']) {
+    await put('drop', dots(n));
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 3);
+    await box.fill('refuse ' + n);
+    await box.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot="attach-chip"]').length === 0);
+  }
+  await refuseNext();
+  await boxHas('refuse n');
+  await refuseNext();
+  await page.locator('[data-slot="waiting-status"]').waitFor();
+  for (const n of ['n1.png', 'n2.png', 'n3.png']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  await box.fill('');
+  await boxHas('refuse o');
+  assert.deepEqual(await chipNames(), ['o1.png', 'o2.png', 'o3.png']);
+  for (const n of ['o1.png', 'o2.png', 'o3.png']) await page.getByRole('button', { name: 'Remove ' + n }).click();
+  await box.fill('');
   // Review #718 r2c: the user edits a returned message so it no longer starts the box; the next one back puts its text
   // and its file first together, never its text first and its file second.
   for (const n of ['j', 'k']) {

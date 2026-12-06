@@ -394,6 +394,15 @@ export default function NextApp() {
   const waitingN = drafts[activeId]?.waiting?.length ?? 0
   const draftsRef = React.useRef(drafts)
   const overBox = (d: Draft) => overCap(d.quotes ?? [], d.text.trim()) || overLimit(d.files ?? [])
+  // #828 r1: an empty box (text, files and quote chips all none) takes the next waiting one whole, even over a limit, so a
+  // refused send too big on its own comes back to be cut, and nothing waits behind a box that cannot be sent.
+  const empty = (d: Draft) => !d.text && !d.files?.length && !d.quotes?.length
+  const promote = (d: Draft): Draft => {
+    let n: Draft = { ...d, waiting: undefined }
+    const w = [...(d.waiting ?? [])]
+    while (w.length) { const t = mergeBack(n, w[0]); if (!empty(n) && overBox(t)) break; n = t; w.shift() }
+    return w.length ? { ...n, waiting: w } : n
+  }
   draftsRef.current = drafts
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
@@ -422,9 +431,15 @@ export default function NextApp() {
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
   React.useEffect(() => store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) =>
     setDrafts((all) => {
-      const was = all[id] ?? { text: "", chips: [] }, b = { sentText, files, kept }, d = mergeBack(was, b)
-      return { ...all, [id]: was.waiting?.length || overBox(d) ? { ...was, waiting: [...(was.waiting ?? []), b] } : d }
+      const was0 = all[id] ?? { text: "", chips: [] }, was = empty(was0) && was0.waiting?.length ? promote(was0) : was0
+      const b = { sentText, files, kept }, d = mergeBack(was, b)
+      return { ...all, [id]: !empty(was) && (was.waiting?.length || overBox(d)) ? { ...was, waiting: [...(was.waiting ?? []), b] } : d }
     })), [store])
+  // A box emptied by hand (or by a send) takes the next waiting one.
+  React.useEffect(() => {
+    if (Object.values(drafts).some((d) => empty(d) && d.waiting?.length))
+      setDrafts((all) => Object.fromEntries(Object.entries(all).map(([k, d]) => [k, empty(d) && d.waiting?.length ? promote(d) : d])))
+  }, [drafts])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
   // Quote a reply, or the part of it selected, with a comment: a chip over the box, sent as '> ' lines and the comment
   // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
@@ -684,12 +699,7 @@ export default function NextApp() {
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
-    patchDraft((d) => {
-      let n: Draft = { text: "", chips: [], files: [], quotes: bare ? d.quotes : [] }
-      const w = [...(d.waiting ?? [])]
-      while (w.length) { const t = mergeBack(n, w[0]); if ((n.text || n.files?.length) && overBox(t)) break; n = t; w.shift() }
-      return w.length ? { ...n, waiting: w } : n
-    })
+    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(

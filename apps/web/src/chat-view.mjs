@@ -733,7 +733,7 @@ function paint(root, ss, only) {
       slash.querySelectorAll('[data-cmd]').forEach(b => b.onmousedown = e => { e.preventDefault(); ta.value = s.draft = '/' + b.dataset.cmd + ' '; showSlash(); ta.focus(); });
     };
     showSlash();
-    ta.oninput = () => { s.draft = ta.value; s.recall = null; showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
+    ta.oninput = () => { s.draft = ta.value; s.recall = null; if (!filled(s) && s.waiting?.length) { nextWaiting(s); renderChats(); return; } showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
     if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' || caret.n === 'pcGoal' ? p.querySelector(`[name=${caret.n}]`) : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
     // note 8: while a turn runs, Enter queues the message; Ctrl Enter (or Ctrl click) interrupts and sends it now.
     // 2026-10-24: a live chat sends at once, and the daemon puts it into the running turn; it queues only behind messages
@@ -1077,9 +1077,12 @@ function finished(s) {
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
-// first ones come into the emptied box, as many as fit together, in the order handed back.
+// first ones come into the emptied box, as many as fit together, in the order handed back. An empty box (filled false) takes
+// the next one whole even over a limit (#828 r1: a refused 100k paste comes back to be cut, not out of reach), and a box
+// emptied by hand takes it at once, so nothing waits behind a box that cannot be sent.
+const filled = s => !!(s.draft || s.images?.length || s.quotes?.length);
 const fits = (s, text, imgs) => !overLimit([...imgs, ...s.images || []]) && !overCap(s.quotes, [text, s.draft].filter(Boolean).join('\n').trim());
-const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if ((s.draft || s.images?.length) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = [s.draft, w.text].filter(Boolean).join('\n'); s.images = [...s.images || [], ...w.images]; } };
+const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if (filled(s) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = [s.draft, w.text].filter(Boolean).join('\n'); s.images = [...s.images || [], ...w.images]; } };
 const turnsOf = new Map(), sentImgs = new Map(), takenBack = new Map(); // chat id -> 'user' events applied (cancelTurn); sentImgs, takenBack: carry (takenBack: id -> its files go back, for a 202 that comes after the event. ponytail: ids whose 202 never comes here, other windows' and text-only ones, stay for the page's life; a few bytes each)
 const free = (s) => !['stopped', 'stopping', 'moved', 'moving'].includes(s.state);
 // send false: the turn's artifact and mode change still happen, but no queued message goes (free()).
@@ -1365,7 +1368,8 @@ async function loadChat() {
     // One that would put the box over what one message may carry waits whole (s.waiting), as does every one after it.
     // ponytail: files whose 202 comes after the hand-back (takenBack 1) still go straight into the box.
     if (putBack) { const text = edited ?? ev.data.text, imgs = sentImgs.get(ev.data.id) || []; s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1);
-      if (s.waiting?.length || !fits(s, text, imgs)) (s.waiting ||= []).push({ text, images: imgs }); else { s.draft = [text, s.draft].filter(Boolean).join('\n'); s.images = [...imgs, ...s.images || []]; } }
+      filled(s) || nextWaiting(s);
+      if (filled(s) && (s.waiting?.length || !fits(s, text, imgs))) (s.waiting ||= []).push({ text, images: imgs }); else { s.draft = [text, s.draft].filter(Boolean).join('\n'); s.images = [...imgs, ...s.images || []]; } }
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !sentImgs.delete(h) && !takenBack.has(h)) takenBack.set(h, 0); // its 202 may come after
   };
   // One daemon event applied, with what follows it in this window; ended and answered_ collect what settle() does after a batch.

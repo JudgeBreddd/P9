@@ -548,5 +548,18 @@ test('Row 98: a hand-back that would put the box over what one message may carry
   await ta.press('Enter');
   await until(async () => (await box()) === B, 'the second came in whole once the box was sent');
   assert.equal(await chat.pane.locator('[data-waiting]').count(), 0, 'nothing waits now');
+  // #828 r1: a box emptied by hand takes the next waiting one at once; one over the cap on its own comes into an empty box.
+  const db2 = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
+  const add2 = (data) => db2.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, 'unheld', JSON.stringify(data), Date.now());
+  const C = 'c'.repeat(60000), BIG = 'd'.repeat(100_001);
+  add2({ id: 'w-c', text: C, why: 'cancelled' });
+  await chat.pane.locator('[data-waiting]').waitFor({ timeout: 10000 });
+  await ta.fill('');
+  await until(async () => (await box()) === C, 'the waiting one came into the box emptied by hand');
+  await ta.fill('');
+  add2({ id: 'w-big', text: BIG, why: 'cancelled' });
+  db2.close();
+  await until(async () => (await box()) === BIG, 'one over the cap on its own came into the empty box');
+  assert.equal(await chat.pane.locator('[data-waiting]').count(), 0, 'it did not wait');
   console.log('PASS row 98: the box took ' + A.length + ' characters, the second waited and came in after the send');
 });
