@@ -104,10 +104,13 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   // O309: what the Current project file tree reads for a project: In P9 its own files/ (ownFiles), else its work folder,
   // checked as a chat start there is (folderCheck: an absolute folder only in Unrestricted). null when there is no such project.
-  async function readRoot(id) {
+  // expect: the folder the asking window holds for it; another window's Locate since is a 409, so its copy is never tagged
+  // with a folder it was not read from.
+  async function readRoot(id, expect) {
     const value = await record(id);
     if (!value) return null;
     if (value.work.kind === 'p9') return { root: await ownFiles(value.id), privateRoot: true };
+    if (expect !== undefined && expect !== value.work.folder) return { status: 409, error: 'project-moved' };
     await folderCheck(value.work.folder);
     return { root: path.resolve(workspace, value.work.folder), privateRoot: false };
   }
