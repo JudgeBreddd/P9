@@ -1152,7 +1152,9 @@ test('live store: a sent picture is read once from the daemon\'s copy and drawn;
 });
 
 test('live store: the agent\'s and a tool\'s pictures reach the transcript; a place is read with shot, once', async (t) => {
-  const b = bridge({ act: (a, body) => a !== 'shot' ? null
+  let emptyOnce = true;
+  const b = bridge({ act: (a, body) => a === 'image' ? (emptyOnce ? (emptyOnce = false, { status: 200, body: {} }) : { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } })
+    : a !== 'shot' ? null
     : body.shot === '41/0' ? { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } }
     : body.shot === '41/1' ? { status: 200, body: { mimeType: 'text/html', data: 'PGI+' } }
     : { status: 404, body: { error: 'not-found' } } });
@@ -1179,6 +1181,17 @@ test('live store: the agent\'s and a tool\'s pictures reach the transcript; a pl
   assert.equal(store.imageOf(A, 'shot:44/0'), '', 'a gone place stays a tag');
   assert.deepEqual(b.calls.filter(([a]) => a === 'shot').map(([, x]) => [x.id, x.shot]), [[A, '41/0'], [A, '41/1'], [A, '44/0']], 'each asked once, with its chat');
   assert.equal(b.calls.filter(([a]) => a === 'image').length, 0, 'never as a sent picture');
+  // Drawing another chat lets A's pictures go (a gone one stays known); drawn again, A's is read again.
+  const h = 'e'.repeat(64);
+  assert.equal(store.imageOf(B, h), '', 'B drawn');
+  await waitFor(() => b.calls.some(([a]) => a === 'image'), 'B\'s picture asked');
+  // A sent picture answered with no data (a body cut off) is asked again, not taken as gone.
+  await until(store, () => store.imageOf(B, h));
+  assert.equal(store.imageOf(B, h), 'data:image/png;base64,iVBO');
+  assert.equal(store.imageOf(A, 'shot:41/0'), '', 'A\'s picture was let go');
+  await until(store, () => store.imageOf(A, 'shot:41/0'));
+  assert.equal(b.calls.filter(([a, x]) => a === 'shot' && x.shot === '41/0').length, 2, 'read again once');
+  assert.equal(b.calls.filter(([a, x]) => a === 'shot' && x.shot === '44/0').length, 1, 'a gone place is not asked again');
 });
 
 // Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.

@@ -128,7 +128,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
   // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
   // on its way; a new message with that picture starts over, and the older read's answer is dropped.
-  const imgs = new Map(), tries = new Map(), gone = new Set(), reads = new Map();
+  const imgs = new Map(), tries = new Map(), gone = new Set(), reads = new Map(), owner = new Map();
+  let drawn = null; // the chat imageOf last drew for: the page draws one chat's pictures at a time
   // A held send's files and keep wait with it (carry: held ID -> { files, keep }) until the daemon sends it or hands it back. One handed back
   // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
   // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
@@ -637,10 +638,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.
     // An agent's or a tool's picture comes as a data: address (drawn as it is) or as shot:<place>, read with 'shot' the same way.
+    // Another chat's pictures are let go once the page draws a different chat (as the old screen let go of the ones its
+    // events no longer name), so a session of screenshot-heavy chats holds one chat's; going back reads them again.
+    // One still reading, or gone, is kept.
     imageOf(chatId, hash) {
       if (hash.startsWith('data:')) return hash;
+      if (drawn !== chatId) { drawn = chatId; for (const [k, c] of owner) if (c !== chatId && !reads.has(k) && !gone.has(k)) { imgs.delete(k); owner.delete(k); } }
+      owner.set(hash, chatId);
       const shot = hash.startsWith('shot:') && hash.slice(5);
-      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call(shot ? 'shot' : 'image', shot ? { id: chatId, shot } : { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); const src = r?.status === 200 && r.body?.data && (shot ? imgSrc({ type: 'image', ...r.body }) : `data:${r.body.mimeType};base64,${r.body.data}`); if (src) { imgs.set(hash, src); emit(); } else if (r?.status === 404 || r?.status === 200) gone.add(hash); /* gone, or data that is not a picture */ else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
+      if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call(shot ? 'shot' : 'image', shot ? { id: chatId, shot } : { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); const src = r?.status === 200 && r.body?.data && (shot ? imgSrc({ type: 'image', ...r.body }) : `data:${r.body.mimeType};base64,${r.body.data}`); if (src) { imgs.set(hash, src); emit(); } else if (r?.status === 404 || (shot && r?.status === 200 && r.body?.data)) gone.add(hash); /* gone, or a place whose data is not a picture */ else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
       return imgs.get(hash);
     },
     // Stop: only a turn the daemon confirmed (working, or an ask open), never one our send only may start, so a send still on
