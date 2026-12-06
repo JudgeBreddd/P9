@@ -26,7 +26,7 @@ export function createProcessRunner({ platform = process.platform, shell = child
   // Resolves with the pane id once the process has started; rejects when it could not (a folder gone, no shell).
   const launch = ({ session, cwd, env, command }) => new Promise((resolve, reject) => {
     // PowerShell by its full path: a bare name would be looked for in the chat's folder first. -InputFormat None: it never
-    // waits on the standard input it inherits through the host (#813 Windows CI: every run stayed running with no output).
+    // waits on the standard input it inherits through the host (else a run stays running with no output).
     const argv = windows ? [system32('WindowsPowerShell\\v1.0\\powershell.exe', childEnv()), '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', powershellLine(command)]
       : [shell, '-c', command];
     let tree;
