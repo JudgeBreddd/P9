@@ -194,6 +194,7 @@ export const mdReply = new Marked({ gfm: true, breaks: true, async: false, rende
 // F10 b: each chat's answers, by the path as written: a found entry ({ type, rel, project, line... }), false (not there, or
 // not one this screen opens yet), or null (asked). pathAsk is set once by the desktop or the phone: ask(chat, list) answers
 // the daemon's found list (or null), usable(entry) says what this screen opens, redraw(chat) draws the chat again.
+/** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void }} */
 export const pathAsk = { ask: null, usable: () => false, redraw: () => {} };
 const pathSeen = new Map(), unesc = v => v.replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]);
 export const pathFound = (chat, text) => pathSeen.get(chat)?.get(text) || null;
