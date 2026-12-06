@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -143,8 +143,9 @@ export function installGit(outer, { renderChats }) {
     }
     if (r.status === 200) {
       drafts.delete(s.id);
-      const to = act.branch; g.st = r.body.git ?? g.st;
-      outer.toast({ kind: 'git', txt: r.body.moved ? `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.` : 'Committed', level: 'ok' }, true);
+      const to = r.body.branch ?? act.branch; g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', txt: r.body.moved ? (r.body.branch ? `Committed on the new branch ${to}. The folder moved to another branch meanwhile, so it stays there and its staging was left as it is.` : `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.`)
+        : r.body.branch ? newBranchText(r.body, to) : 'Committed', level: r.body.branch && (r.body.git?.branch !== to || r.body.switched !== true) ? 'warn' : 'ok' }, true);
     } else {
       const b = r.body ?? {};
       outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
@@ -218,19 +219,24 @@ export function installGit(outer, { renderChats }) {
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
+      <label>New branch <span class="note">(optional: commit there and switch to it; ${esc(st.branch)} stays where it is)</span><input data-slot="input" name="nb" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Leave empty to commit on ${esc(st.branch)}" value="${esc(was?.nb ?? '')}"></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
     const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err'), ok = dlg.querySelector('[data-git-ok]');
     const say = t => { err.hidden = !t; err.textContent = t || ''; };
+    // The button names where the commit goes.
+    const name = () => { const n = f.nb.value.trim(); ok.textContent = n ? 'Commit on ' + n : onDefault(st) ? label + ' to ' + st.branch : label; };
+    f.nb.oninput = name; name();
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     f.onsubmit = async e => {
       e.preventDefault();
       const files = [...f.querySelectorAll('[name=f]:checked')].map(x => st.files[+x.value].path), message = f.msg.value;
-      drafts.set(s.id, { message, off: [...f.querySelectorAll('[name=f]:not(:checked)')].map(x => st.files[+x.value].path) });
+      const nb = f.nb.value.trim();
+      drafts.set(s.id, { message, nb, off: [...f.querySelectorAll('[name=f]:not(:checked)')].map(x => st.files[+x.value].path) });
       if (!files.length) return say(GIT_WHY['no-files']);
       if (!message.trim()) return say(GIT_WHY['bad-message']);
-      // On the default branch (or an unknown one) the button already named it.
-      const act = { action: 'commit', root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(onDefault(st) ? { confirmDefault: true } : {}) };
+      // On the default branch (or an unknown one) the button already named it; a new branch leaves it alone.
+      const act = { action: 'commit', root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(nb ? { newBranch: nb } : onDefault(st) ? { confirmDefault: true } : {}) };
       f.querySelector('fieldset')?.setAttribute('disabled', ''); ok.disabled = true; say('');
       dlg.close(); await send(s, act);
     };

@@ -105,6 +105,8 @@ export const GIT_WHY = {
   'no-upstream': 'This branch does not track a remote branch yet: push it first.',
   diverged: 'This branch and its upstream both have new commits. P9 pulls only by fast-forward; merge or rebase in a terminal. Nothing was changed.',
   'pull-dirty': 'Your uncommitted changes touch files the new commits change. Commit or stash them first. Nothing was changed.',
+  'bad-new-branch': 'That is not a branch name git accepts. Nothing was committed.',
+  'branch-exists': 'A branch of that name already exists. Nothing was committed; pick another name.',
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
@@ -130,3 +132,11 @@ export const GIT_WHY = {
   'bad-confirm': 'The confirmation did not come through. Push again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };
+// Where the folder is comes from the status read after the switch and the commit's hooks, not from the request.
+export function newBranchText(b, to) {
+  // A switch git ended with an error after it moved the folder (a failing post-checkout hook) is not a clean success.
+  const on = b.git?.branch, said = typeof b.switched === 'string' ? b.switched : b.switched === true ? '' : 'no output';
+  if (on === to) return `Committed on the new branch ${to}, now checked out.` + (said ? ` Git reported an error while switching: ${said}` : '');
+  const why = said ? ` Git did not switch to it: ${said}` : '';
+  return `Committed on the new branch ${to}.` + (on ? ` The folder is on ${on}.` : b.git ? ' The folder is on no branch.' : '') + why;
+}

@@ -225,9 +225,17 @@ export function createGit({ link }) {
     if (!str(b.stamp, 64)) return refuse(400, 'bad-stamp');
     if (!str(b.message, LIMITS.message) || !b.message.trim()) return refuse(400, 'bad-message');
     if (!Array.isArray(b.files) || !b.files.length || b.files.length > LIMITS.files || !b.files.every(p => str(p, 4096) && p)) return refuse(400, 'no-files');
+    // Commit on a new branch: the commit goes on a branch made from the seen commit, and the checkout moves onto it.
+    if (b.newBranch !== undefined && !(str(b.newBranch, 255) && b.newBranch && !b.newBranch.startsWith('-'))) return refuse(400, 'bad-new-branch');
+    const nb = b.newBranch ?? null;
     const f = await folderOf(id); if (!f.cwd) return f;
     const first = await read(f.cwd);
     if (first.error) return refuse(409, first.error);
+    if (nb) {
+      const cf = await look(first.root, ['check-ref-format', '--branch', nb]);
+      if (cf.code !== 0 || cf.stdout.trim() !== nb) return refuse(400, 'bad-new-branch');
+      if ((await look(first.root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + nb])).code === 0) return refuse(409, 'branch-exists');
+    }
     // One action at a time per repository (its top folder), whichever chat or package folder it came from.
     const cwd = first.root;
     if (busy.has(cwd)) return refuse(409, 'busy');
@@ -263,7 +271,7 @@ export function createGit({ link }) {
       const picked = [...new Set(b.files.map(p => listed.get(p).path))];
       const gone = [...new Set(b.files.map(p => listed.get(p).from).filter(f => f && !picked.includes(f)))];
       const paths = [...picked, ...gone];
-      if ((st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
+      if (!nb && (st.isDefault || !st.defaultBranch) && b.confirmDefault !== true) return refuse(409, 'default-branch'); // a default P9 cannot tell counts as one
       // The commit is built apart and the branch moves last, only from the commit the person saw:
       // 1. a private index: the person's index, read back to that commit's tree (read-tree, which leaves the
       //    repository's merge and ORIG_HEAD state alone; --reset, so a staged change does not stop it), plus the picked files as they are on disk (a picked name is
@@ -308,8 +316,12 @@ export function createGit({ link }) {
       // The checkout must still be on the branch the person saw; update-ref checks that branch still has the seen commit.
       const on = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (on.stdout.trim() !== 'refs/heads/' + b.branch) return refuse(409, 'branch-moved', { now: on.stdout.trim().replace(/^refs\/heads\//, '') || null });
-      const ur = await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
-      if (ur.code !== 0) return /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
+      // A new branch: one transaction checks the seen branch still has the seen commit and creates the new one, which
+      // must not exist yet; the seen branch itself does not move.
+      const ur = nb
+        ? await git(['update-ref', '-m', 'branch: commit on a new branch: ' + text.split('\n')[0], '--stdin'], { input: `verify refs/heads/${b.branch}${b.head ? ' ' + b.head : ''}\ncreate refs/heads/${nb} ${commit}\n` })
+        : await git(['update-ref', '-m', subject, 'refs/heads/' + b.branch, commit, b.head ?? '']);
+      if (ur.code !== 0) return nb && /reference already exists/i.test(ur.out) ? refuse(409, 'branch-exists') : /but expected|already exists|is at /i.test(ur.out) ? refuse(409, 'branch-moved') : fail('commit', ur);
       done.push('commit');
       // The person's staging, under the lock still held: a copy with the picked paths read from the new commit, written
       // into the lock and renamed over the index, as git writes one; every other entry stays as it was. A switch the
@@ -323,7 +335,7 @@ export function createGit({ link }) {
       const still = await look(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
       if (!headLock || still.stdout.trim() !== 'refs/heads/' + b.branch) {
         const now = await read(cwd);
-        return { status: 200, body: { done, commit, moved: true, git: now.error ? null : now } };
+        return { status: 200, body: { done, commit, ...(nb ? { branch: nb } : {}), moved: true, git: now.error ? null : now } };
       }
       const next = index + '.next';
       try {
@@ -346,9 +358,20 @@ export function createGit({ link }) {
         await headHeld.close(); headHeld = null; await rm(headLock); headLock = null;
         await held.close(); held = null; await rm(lock); lock = null;
       } catch (e) { return fail('index', { out: String(e?.message ?? e) }); } // the commit stands; the staging is as it was
+      // A new branch: git itself switches onto it (HEAD in any ref format, its log, post-checkout). The staging just
+      // written already matches the new commit for the picked paths and every other path is the same in both commits,
+      // so the switch carries the rest as it is. If git refuses, the commit stands on the new branch and the answer
+      // says the checkout stayed; the card reads where the folder is from the status read after.
+      let switched = null;
+      if (nb) {
+        // -q: git's own lines (the files carried, "Switched to branch") stay out, so a failure is said in the hook's words.
+        const sw = await git(['switch', '-q', '--no-guess', nb], { env: { GIT_EDITOR: ':' } });
+        switched = sw.code === 0; if (switched) done.push('switch');
+        else switched = String(sw.out ?? '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || false;
+      }
       await git(['hook', 'run', '--ignore-missing', 'post-commit'], { env: { GIT_EDITOR: ':' } }); // on the person's index; its result changes nothing, as with git commit
       const now = await read(cwd);
-      return { status: 200, body: { done, commit, git: now.error ? null : now } };
+      return { status: 200, body: { done, commit, ...(nb ? { branch: nb, switched } : {}), git: now.error ? null : now } };
     } finally {
       await held?.close().catch(() => {}); await headHeld?.close().catch(() => {});
       if (headLock) await rm(headLock, { force: true }).catch(() => {}); // HEAD's lock before the index's, as above
