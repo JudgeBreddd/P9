@@ -121,14 +121,6 @@ export function prTask(row, d, kind) {
 
 // The daemon's refusals, as the toast says them.
 export const GIT_WHY = {
-  'writer-unavailable': 'The writer in Settings > Git could not start: it is not installed, signed out, or offers no read-only mode. Pick another there, or write it yourself.',
-  'writer-timeout': 'The writer took longer than 3 minutes. Nothing was filled in; try again or write it yourself.',
-  'writer-failed': 'The writer stopped before it answered. Nothing was filled in; try again or write it yourself.',
-  'writer-empty': 'The writer answered with no text. Try again or write it yourself.',
-  'agent-lock-on': 'The agent lock is on, so no agent starts. Write it yourself, or turn the lock off.',
-  'nothing-to-write': 'There are no changes to write about.',
-  'no-base': 'P9 cannot tell which branch this one goes into, so it has nothing to compare. Write it yourself.',
-  'writing': 'Already writing for this chat; wait for that one.',
   'branch-moved': 'The branch changed since the card read it. Nothing was changed; look again.',
   'in-progress': 'A merge, rebase, cherry-pick or revert is not finished. Nothing was changed.',
   'hook-added': 'A commit hook added files you did not pick. Nothing was committed; your staging is as it was.',
