@@ -2520,6 +2520,49 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a sent picture opens full size, and Esc, a click on it or a click beside it closes it', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const EVS = [...HISTORY, ev(9, A, 'user', { text: 'Look at this', images: [{ hash: 'pic1', mimeType: 'image/png' }] })];
+  await page.addInitScript(({ LIST, EVS, PNG }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: EVS.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'image' && body.hash === 'pic1') return { status: 200, body: { data: PNG, mimeType: 'image/png' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, EVS, PNG });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Look at this', { exact: true }).waitFor({ timeout: 15000 });
+  const thumb = page.getByRole('button', { name: 'Show the picture full size' });
+  const view = page.locator('[data-slot="picture-view"]');
+  const big = view.getByRole('img', { name: 'Sent picture, full size' });
+  await thumb.click();
+  await big.waitFor();
+  assert.equal(await big.getAttribute('src'), 'data:image/png;base64,' + PNG, 'the same picture, full size');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  await thumb.click();
+  await big.click();
+  await view.waitFor({ state: 'detached' });
+  await thumb.click();
+  await big.waitFor();
+  await page.mouse.click(10, 450);
+  await view.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
 // The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
 test('/next live: the agent\'s /command list above the box filters, fills in on Tab, Enter or a click, and a filled command sends alone', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
