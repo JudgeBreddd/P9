@@ -243,7 +243,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await dlg.locator('.mf-seg label:has-text("Command")').click();
     await dlg.locator('[type=submit]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
     assert.deepEqual((await calls('saveMacro')).map(b => b.fields.args), [['PR number', { label: 'Row', choices: ['G2', 'G3'] }]]);
-    const MERGE = '00000000-0000-4000-8000-00000000000e', merge = { id: MERGE, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', args: ['PR number', { label: 'Row', choices: ['G2', 'G3'] }], rev: 'r5', trusted: true };
+    const MERGE = '00000000-0000-4000-8000-00000000000e', merge = { id: MERGE, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', args: ['PR number', { label: 'Row', choices: ['G  3'] }], rev: 'r5', trusted: true }; // a list of one, two spaces inside
     await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: null }), [merge]);
     const ask = page.locator('#miDlg');
     await clear(); await card.locator(`[data-pc-run="${MERGE}"]`).first().click(); await ask.waitFor({ state: 'visible', timeout: 5000 });
@@ -251,11 +251,16 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await ask.locator('[data-mi-cancel]').click(); await ask.waitFor({ state: 'hidden', timeout: 5000 }); await page.waitForTimeout(200);
     assert.deepEqual(await calls('runMacro'), [], 'Cancel ran the macro');
     await card.locator(`[data-pc-run="${MERGE}"]`).first().click(); await ask.waitFor({ state: 'visible', timeout: 5000 });
-    await ask.locator('[name=i0]').fill('829; touch x'); await ask.locator('[name=i1]').selectOption('G3');
+    await ask.locator('[name=i0]').fill('829; touch x');
     await shot('macro-inputs-ask');
     await ask.locator('button[type=submit]').click(); await ask.waitFor({ state: 'hidden', timeout: 5000 });
     await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'runMacro'), null, { timeout: 5000 });
-    assert.deepEqual((await calls('runMacro')).map(b => [b.macro, b.rev, b.inputs]), [[MERGE, 'r5', ['829; touch x', 'G3']]]);
+    assert.deepEqual((await calls('runMacro')).map(b => [b.macro, b.rev, b.inputs]), [[MERGE, 'r5', ['829; touch x', 'G  3']]], 'the choice as listed, its spaces kept');
+    // Opened to edit, a list of one reads back as a list, and saving keeps it one.
+    await reset(); await clear(); await openMenu(); await menu.locator(`[data-pc-edit="${MERGE}"]`).click(); await dlg.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await dlg.locator('[name=inputs]').inputValue(), 'PR number\nRow: G  3 |');
+    await dlg.locator('[type=submit]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
+    assert.deepEqual((await calls('saveMacro')).map(b => b.fields.args), [['PR number', { label: 'Row', choices: ['G  3'] }]]);
     await reset();
   });
 

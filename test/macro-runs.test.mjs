@@ -126,6 +126,9 @@ test('inputs: two arrive as separate words with a ; kept as text; a macro withou
   assert.equal((await ended(s, macros, (await go(s, macros, plain)).run.id)).state, 'exited');
   assert.equal(await readFile(path.join(s.dir, 'plain.txt'), 'utf8'), '0\n', 'no arguments, as before');
   assert.equal((await macros.save(s.project, randomUUID(), { name: 'Bad', kind: 'command', command: 'x', args: ['a'], settle: true })).error, 'args-trigger', 'a hook has no one to ask');
+  // An input object always lists its choices; a choice keeps no '|' and no space at either end (the editor's text form).
+  for (const args of [[{ label: 'Row' }], [{ label: 'Row', choices: ['a|b'] }], [{ label: 'Row', choices: [' a'] }]])
+    assert.equal((await macros.save(s.project, randomUUID(), { name: 'Bad', kind: 'command', command: 'x', args })).error, 'request-refused', JSON.stringify(args));
 });
 
 test('test 1: a Locate while the run looks up its folders refuses it (chat-changed), no session', async (t) => {

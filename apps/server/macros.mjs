@@ -35,8 +35,10 @@ const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,
 const zeroPort = (u) => { try { const x = new URL(u); return u.length <= 2000 && x.port === '0' && (x.port = '1', !!previewUrl(new URL('/', x).href)); } catch { return false; } };
 const argsOk = (a) => Array.isArray(a) && a.length >= 1 && a.length <= INPUTS.most && a.every((x) => {
   const label = typeof x === 'string' ? x : x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).every((k) => k === 'label' || k === 'choices') ? x.label : null;
-  return str(label, INPUTS.label) && plain(label) && (typeof x === 'string' || x.choices === undefined
-    || (Array.isArray(x.choices) && x.choices.length >= 1 && x.choices.length <= INPUTS.choices && x.choices.every((c) => str(c, INPUTS.choice) && plain(c))));
+  // An object always has its list; a choice has no '|' and no space at either end, so the editor's text form keeps it whole.
+  return str(label, INPUTS.label) && plain(label) && (typeof x === 'string'
+    || (Array.isArray(x.choices) && x.choices.length >= 1 && x.choices.length <= INPUTS.choices
+      && x.choices.every((c) => str(c, INPUTS.choice) && plain(c) && c === c.trim() && !c.includes('|'))));
 });
 // null, or why a run's inputs are refused: exactly one value per input, each one line, a choice one of its list.
 export function inputsError(macro, inputs) {

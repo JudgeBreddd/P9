@@ -335,6 +335,16 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     await page.click(`#sheetBody [data-macro-run="${merge}"]`);
     await page.waitForSelector(`#sheetBody [data-macro-stop="${merge}"]`);
     assert.deepEqual(sent.filter((x) => x[1] === merge), [['run', merge, { rev: 'rm', inputs: ['829; touch x', 'G3'] }]]);
+    // Changed on the desktop while the sheet is open: a kept choice no longer listed is not sent, nor are inputs it no longer has.
+    const reread = () => page.evaluate(() => { const b = document.createElement('button'); b.dataset.macroReread = ''; document.body.append(b); b.click(); b.remove(); }); // the list read again, as after a run
+    const runWith = async (args, rev) => {
+      runs = []; sent.length = 0; list = () => ({ ...listed, macros: [...listed.macros, { id: merge, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', ...(args && { args }), rev, trusted: true }] });
+      await reread(); await page.waitForSelector(`#sheetBody [data-macro-run="${merge}"][data-rev="${rev}"]`);
+      await page.click(`#sheetBody [data-macro-run="${merge}"]`); await page.waitForSelector(`#sheetBody [data-macro-stop="${merge}"]`);
+      return sent.filter((x) => x[1] === merge);
+    };
+    assert.deepEqual(await runWith(['PR number', { label: 'Row', choices: ['G4'] }], 'rm2'), [['run', merge, { rev: 'rm2', inputs: ['829; touch x', 'G4'] }]], 'the dropped choice G3 was sent');
+    assert.deepEqual(await runWith(undefined, 'rm3'), [['run', merge, { rev: 'rm3' }]], 'cleared inputs were sent');
     list = () => listed; runs = [];
   });
 

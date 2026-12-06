@@ -17,8 +17,8 @@ const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archiv
   ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
 const PROMPT_NO = 'A prompt macro sends on a click or its key only: turn off the other switches and clear the preview URL.';
 const ARGS_NO = 'A macro that asks for inputs runs on a click, its key, the phone or an agent only: turn off Run when the chat settles, or clear the inputs.';
-// Inputs, one per line: a label, or "Label: a | b" for a list to pick from.
-const argsText = a => (a ?? []).map(x => typeof x === 'string' ? x : x.label + ': ' + x.choices.join(' | ')).join('\n');
+// Inputs, one per line: a label, or "Label: a | b" for a list to pick from ("Label: a |" for a list of one).
+const argsText = a => (a ?? []).map(x => typeof x === 'string' ? x : x.label + ': ' + x.choices.join(' | ') + (x.choices.length === 1 ? ' |' : '')).join('\n');
 const argsOf = t => t.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(':'), rest = i < 0 ? '' : l.slice(i + 1);
   return rest.includes('|') ? { label: l.slice(0, i).trim(), choices: rest.split('|').map(c => c.trim()).filter(Boolean) } : l; });
 const WHY = { 'args-trigger': ARGS_NO, 'bad-input': 'An input is not one line, or not one of its choices.', 'inputs-needed': 'This macro asks for inputs: run it again to give them.', 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
@@ -130,7 +130,7 @@ export function askInputs(m) {
   const dlg = document.getElementById('miDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'miDlg', className: 'pj-dlg mf-dlg' }));
   dlg.setAttribute('aria-labelledby', 'miT');
   dlg.innerHTML = `<form novalidate><h2 id="miT">Run ${esc(m.name)}</h2>${m.args.map((a, i) => a.choices
-    ? `<label>${esc(a.label)}<select data-slot="input" name="i${i}">${a.choices.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>`
+    ? `<label>${esc(a.label)}<select data-slot="input" name="i${i}">${a.choices.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>`
     : `<label>${esc(a)}<input data-slot="input" name="i${i}" maxlength="1000" autocomplete="off" spellcheck="false"></label>`).join('')}
     <div class="mf-foot"><div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mi-cancel>Cancel</button><button type="submit" data-slot="button" data-size="sm">${svg.play}<span>Run</span></button></div></div></form>`;
   const f = dlg.querySelector('form');

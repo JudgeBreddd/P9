@@ -1114,12 +1114,15 @@ function drawMacros(o: MacroSheet) {
 type MacroArg = string | { label: string; choices: string[] };
 function macroIns(o: MacroSheet, m: Json) {
   const args = (Array.isArray(m.args) ? m.args : []) as MacroArg[], id = String(m.id);
-  if (!args.length) return '';
-  if (o.ins[id]?.length !== args.length) o.ins[id] = args.map((a) => typeof a === 'string' ? '' : a.choices[0]); // new, or its inputs changed on the desktop
+  if (!args.length) { delete o.ins[id]; return ''; } // its inputs cleared on the desktop: none are sent
+  // New, or its inputs changed on the desktop: a kept value stays only where its input is still the same kind and a kept
+  // choice is still listed.
+  const was = o.ins[id] ?? [];
+  if (was.length !== args.length || args.some((a, i) => typeof a === 'string' ? typeof was[i] !== 'string' : !a.choices.includes(was[i]))) o.ins[id] = args.map((a) => typeof a === 'string' ? '' : a.choices[0]);
   const v = o.ins[id];
   return '<span class="macro-ins">' + args.map((a, i) => typeof a === 'string'
     ? `<input aria-label="${escape(a)}" placeholder="${escape(a)}" maxlength="1000" autocomplete="off" data-macro-in="${escape(id)}" data-i="${i}" value="${escape(v[i] ?? '')}">`
-    : `<select aria-label="${escape(a.label)}" data-macro-in="${escape(id)}" data-i="${i}">${a.choices.map((c) => `<option${c === v[i] ? ' selected' : ''}>${escape(c)}</option>`).join('')}</select>`).join('') + '</span>';
+    : `<select aria-label="${escape(a.label)}" data-macro-in="${escape(id)}" data-i="${i}">${a.choices.map((c) => `<option value="${escape(c)}"${c === v[i] ? ' selected' : ''}>${escape(c)}</option>`).join('')}</select>`).join('') + '</span>';
 }
 document.addEventListener('input', (event) => {
   const box = (event.target as Element).closest<HTMLInputElement | HTMLSelectElement>('[data-macro-in]');
