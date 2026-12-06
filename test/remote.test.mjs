@@ -1076,7 +1076,7 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   assert.doesNotMatch(await page.locator('#mdlBody').innerText(), /In the real app/);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'k1-too-old');
-  // A failed update says what happened and what to do, never a bare code (beta.27's version-mismatch, 2026-12-05).
+  // A failed update says what happened and what to do, never a bare code.
   await page.keyboard.press('Escape');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'failed', host: 'test-host', version: '0.1.9-beta.27', error: 'version-mismatch' }));
   await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.27' }).click();
@@ -1086,6 +1086,12 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   assert.match(failText, /Where to start: The release is at fault, not test-host: the next update fixes it/);
   assert.doesNotMatch(failText, /\(version-mismatch\)|In the real app/);
   await evidence(page, 'remote-update-failed');
+  // A failed build is not sent again on connect (the server keeps the failed try): the card says to restart P9 there first.
+  await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'failed', host: 'test-host', version: '0.1.9-beta.28', error: 'build-failed' }));
+  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.28' }).click();
+  await page.locator('#mdl[open] #mdlBody', { hasText: 'beta.28' }).waitFor({ timeout: 10000 });
+  assert.match(await page.locator('#mdlBody').innerText(), /To try again, restart P9 on test-host \(systemctl --user restart p9-foundation there\), then connect again/);
   console.log('PASS remote list: nothing built in, an option refused, added and removed; too-old shows the steps');
 });
 

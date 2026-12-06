@@ -1162,19 +1162,22 @@ window.p9?.onMove?.(onMove);
 function onServerUpdate(u) {
   if (!u) return;
   const on = 'P9 on ' + u.host;
-  // Each failure: what happened, then what to do. An unknown code still shows, with the log as the place to look.
+  // Each failure: what happened, then what to do. The server keeps a failed try in memory and the app does not send the
+  // same version again (server-update.mjs) unless the file was lost on the way, so "connect again" alone only for those;
+  // the rest need P9 on the server restarted first. An unknown code still shows, with the log as the place to look.
   const log = 'its log is in ~/.local/state/p9-foundation/update/ on ' + u.host;
+  const retry = 'restart P9 on ' + u.host + ' (systemctl --user restart p9-foundation there), then connect again';
   const [why, fix] = {
-    'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'Stop that chat, then connect again.'],
-    'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer or stop P9 there, then connect again.'],
+    'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'When no chat there is working, ' + retry + '.'],
+    'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer, then connect again.'],
     'version-mismatch': ['the release\'s source names another version than ' + u.version, 'The release is at fault, not ' + u.host + ': the next update fixes it. If it repeats, report it with ' + log + '.'],
     'download-failed': ['it could not download ' + u.version + ' from GitHub Releases', 'Check that ' + u.host + ' can reach github.com, then connect again.'],
-    'unpack-failed': ['the downloaded file did not unpack', 'Connect again to download it again; if it repeats, ' + log + '.'],
+    'unpack-failed': ['the downloaded file did not unpack', 'To download it again, ' + retry + '; if it repeats, ' + log + '.'],
     incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
-    'build-failed': ['the new version did not build', 'Nothing changed on ' + u.host + '; ' + log + ' (the last lines say why).'],
-    'dependency-check-failed': ['the new version needs a program ' + u.host + ' does not have', 'The setup notice lists it; install it there, then connect again.'],
-    'restart-not-started': ['the restart into the new version did not start', 'Connect again; if it repeats, run systemctl --user status p9-foundation on ' + u.host + '.'],
-  }[u.error] ?? [u.error, 'Connect again; if it repeats, ' + log + '.'];
+    'build-failed': ['the new version did not build', 'Nothing changed on ' + u.host + '; ' + log + ' (the last lines say why). To try again, ' + retry + '.'],
+    'dependency-check-failed': ['the check for the programs the new version needs did not run', 'Nothing changed on ' + u.host + '; ' + log + '. To try again, ' + retry + '.'],
+    'restart-not-started': ['the restart into the new version did not start', 'Run systemctl --user status p9-foundation on ' + u.host + ', then ' + retry + '.'],
+  }[u.error] ?? [u.error, 'To try again, ' + retry + '; if it repeats, ' + log + '.'];
   const say = {
     downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
     building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],

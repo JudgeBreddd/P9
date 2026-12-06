@@ -73,7 +73,7 @@ jobs:
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
           last=$(node scripts/nightly.mjs last "$releases")
           compare=''
-          # From beta.28 a nightly's tag is a version commit on top of main's (the release job): compare from that main commit.
+          # A nightly's tag is a version commit on top of main's (the release job): compare from that main commit.
           if [ -n "$last" ]; then
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
@@ -90,7 +90,9 @@ jobs:
           before=''
           if [ -n "$last" ]; then
             before="$RUNNER_TEMP/before.mjs"
-            gh api "repos/$GITHUB_REPOSITORY/contents/apps/web/src/whats-new.mjs?ref=$last" -H 'Accept: application/vnd.github.raw' > "$before"
+            # Main's whole list at the last nightly's main commit: a version commit's own list holds only that nightly's changes.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
+            gh api "repos/$GITHUB_REPOSITORY/contents/apps/web/src/whats-new.mjs?ref=$base" -H 'Accept: application/vnd.github.raw' > "$before"
           fi
           notes=$(node scripts/nightly.mjs notes "$before" apps/web/src/whats-new.mjs)
           echo "$notes"
@@ -129,7 +131,7 @@ jobs:
       # A tag pushed with this run's token starts no other workflow, so the Installers run below is the only build.
       # The tag is one commit on top of main's head that writes the version (and the update list) in, as the installers
       # build it. A server updating itself downloads the tag's source and refuses one whose package.json names another
-      # version (apps/server/update.mjs), so an untouched tag (beta.23 to 27 named beta.22) failed every remote update.
+      # version (apps/server/update.mjs).
       # Main itself is not changed. A rerun keeps a tag already on such a commit.
       - name: The tag, main's head with its version written in
         env:

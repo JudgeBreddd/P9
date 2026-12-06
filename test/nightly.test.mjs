@@ -25,7 +25,7 @@ test('next version is the highest beta tag plus one, drafts included', () => {
   // beta.22 is a draft from a failed run (not released): its number is skipped, and main is not "unchanged" against it.
   assert.deepEqual(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: ['v0.1.9-beta.21', 'v0.1.8'], compare: 'ahead' }),
     { version: '0.1.9-beta.23', tag: 'v0.1.9-beta.23', last: 'v0.1.9-beta.21' });
-  // From beta.28 the last tag is a version commit on top of main's commit (nightly.yaml), so its sha is never head: the
+  // The last tag is a version commit on top of main's commit (nightly.yaml), so its sha is never head: the
   // workflow compares from its main commit, and identical means main is unchanged, not a new nightly.
   assert.match(nextNightly({ version: '0.1.9-beta.20', head, tests: green, tags, released: ['v0.1.9-beta.21'], compare: 'identical' }).stop,
     /^main is unchanged since v0\.1\.9-beta\.21/);
