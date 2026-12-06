@@ -358,8 +358,10 @@ test('a cold link to a chat its first list lacks opens once a later list has it'
   let hide = true; // every chat list leaves the fresh chat out until this turns off
   await page.route((url) => new URL(url).pathname.endsWith('/chat') , async (route) => {
     if (route.request().method() !== 'GET' || !hide) return route.continue();
-    const answer = await route.fetch(); const body = await answer.json();
-    await route.fulfill({ response: answer, json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
+    // The list comes over the daemon's socket: the dev space cannot resolve the page's host from Node, so no route.fetch.
+    const u = new URL(route.request().url());
+    const body = JSON.parse((await http({ socketPath: server.credentials.socketPath, route: u.pathname + u.search, method: 'GET', headers: authenticated(server.credentials) })).text);
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
   });
   await page.goto(server.origin + '/phone#chat=' + fresh);
   await page.waitForSelector('#conversation option', { state: 'attached' });
