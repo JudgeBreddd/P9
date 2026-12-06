@@ -101,7 +101,7 @@ type ChatMessage = {
   divider?: string
   text?: string
   attached?: string[]
-  images?: string[] // a live chat's sent pictures, by hash (store.imageOf draws them)
+  images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   ask?: {
     question: string
@@ -722,6 +722,21 @@ export default function NextApp() {
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
   // A sent picture shown full size; its address stays while the dialog fades out.
   const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
+  // A message's pictures, any sender's: a click opens one full size; one still reading (or gone) is a "picture" tag.
+  const pictures = (keys: string[] | undefined, alt: string) => keys && keys.length > 0 && (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {keys.map((key, k) => {
+        const src = store.imageOf?.(activeId, key)
+        return src ? (
+          <Button key={`${key.slice(0, 80)}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={() => setPicture({ src, open: true })} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
+            <img src={src} alt={alt} className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
+          </Button>
+        ) : (
+          <Tag key={`${key.slice(0, 80)}-${k}`} className="text-[11px]">picture</Tag>
+        )
+      })}
+    </div>
+  )
   const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
@@ -1279,6 +1294,7 @@ export default function NextApp() {
                         </div>
                       )}
                       {msg.steps && <StepGroup steps={msg.steps} />}
+                      {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
                 }
@@ -1291,20 +1307,7 @@ export default function NextApp() {
                           {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
-                        {msg.images && msg.images.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {msg.images.map((hash, k) => {
-                              const src = store.imageOf?.(activeId, hash)
-                              return src ? (
-                                <Button key={`${hash}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={() => setPicture({ src, open: true })} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
-                                  <img src={src} alt="Sent picture" className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
-                                </Button>
-                              ) : (
-                                <Tag key={`${hash}-${k}`} className="text-[11px]">picture</Tag>
-                              )
-                            })}
-                          </div>
-                        )}
+                        {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {msg.attached.map((item) => (
@@ -1340,6 +1343,7 @@ export default function NextApp() {
                     <div data-reply={msg.ask ? undefined : msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
                       {msg.text}
                     </div>
+                    {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
                       <div className="mt-1">
                         {msg.ask.chosen ? (
