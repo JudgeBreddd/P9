@@ -1269,7 +1269,7 @@ async function loadChat() {
   // O47: the list reply carries each agent's lists; while the daemon reads them fresh, ask again until it is done.
   let asking = false;
   const lists = async body => { if (!outer.takeLists(body?.lists) || asking) return; asking = true;
-    for (let i = 0; i < 60 && !outer.lifetime.signal.aborted; i++) { await new Promise(res => outer.setTimeout(res, 1500)); const l = await window.p9.chat('list', {}); if (l.status === 200 && !outer.takeLists(l.body.lists)) break; }
+    for (let i = 0; i < 60 && !outer.lifetime.signal.aborted; i++) { await new Promise(res => outer.setTimeout(res, 1500)); const l = await window.p9.chat('list', {}).catch(() => ({})); if (l.status === 200 && !outer.takeLists(l.body.lists)) break; }
     asking = false; await loadAgents(); refreshPill(); renderChats(); // r4 2: the lists' read also listed the agents' modes
     // Settings or the New menu open while the lists were read: the Default model and effort rows, and the menu's rows, fill in.
     if (outer.$('#setDlg')?.open) outer.refreshDefaults();

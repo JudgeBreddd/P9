@@ -652,6 +652,15 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu-long.png') });
   await menu.evaluate((m) => [...m.children].slice(3).forEach((b) => b.remove()));
   assert.ok(rows.min >= 20 && rows.scrolls, '43 commands: shortest row ' + rows.min + 'px, ' + JSON.stringify(rows));
+  // A redraw keeps where the open menu was scrolled: a chat event while it was open sent it back to the top.
+  const short = await page.addStyleTag({ content: '[data-slash] { max-height: 40px !important; overflow-y: auto !important; }' });
+  const low = await menu.evaluate((m) => { m.scrollTop = m.scrollHeight; m.firstElementChild.old = 1; return m.scrollTop; });
+  await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  await page.waitForFunction(() => !document.querySelector('[data-slash] [data-cmd]').old, null, { timeout: 15000 });
+  const kept = await menu.evaluate((m) => m.scrollTop);
+  await page.locator('#navList .rowwrap[data-live]:not(:has([data-busy])) .row[data-chat="' + id + '"]').waitFor({ timeout: 15000 });
+  await short.evaluate((el) => el.remove());
+  assert.ok(low > 0 && kept === low, 'menu scrolled to ' + low + ' px, after the redraw ' + kept + ' px');
   await page.keyboard.type('co');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context']);
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu.png') });
