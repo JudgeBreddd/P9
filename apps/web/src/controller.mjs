@@ -1167,7 +1167,7 @@ function onServerUpdate(u) {
   const [why, fix] = {
     'turn-never-ended': ['a chat\'s turn did not end within 2 hours', 'Stop that chat, then connect again.'],
     'still-older': ['its old P9 kept running after the reinstall', 'Restart that computer or stop P9 there, then connect again.'],
-    'version-mismatch': ['the downloaded source names another version than ' + u.version, 'Update this app (Settings > Updates) and connect again; if it repeats, ' + log + '.'],
+    'version-mismatch': ['the release\'s source names another version than ' + u.version, 'The release is at fault, not ' + u.host + ': the next update fixes it. If it repeats, report it with ' + log + '.'],
     'download-failed': ['it could not download ' + u.version + ' from GitHub Releases', 'Check that ' + u.host + ' can reach github.com, then connect again.'],
     'unpack-failed': ['the downloaded file did not unpack', 'Connect again to download it again; if it repeats, ' + log + '.'],
     incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
