@@ -3673,11 +3673,12 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
     await page.addInitScript(({ LIST, HISTORY, status, down }) => {
       // Every bridge call is kept in order; sshKey answers what window.__key holds.
-      window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false;
+      window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false; window.__hold = false; window.__held = [];
       addEventListener('p9:remote-up', () => window.__up++);
       const call = (name) => async (...args) => { window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
       window.p9 = {
-        getStatus: async () => window.__status,
+        // A fresh object each answer, as over IPC; window.__hold keeps every answer out until the test lets them go.
+        getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : Promise.resolve({ ...window.__status }),
         server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'), remoteAgents: call('remoteAgents'),
         chat: async (action, body) => {
           if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -3795,8 +3796,12 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   ({ page } = await open({ status: 'ok', ...box, background: true, slim: true }));
   const note2 = page.locator('[data-slot="keep-note"]');
   await note2.getByText('P9 on box is temporary (no Mission Control): it stops when you disconnect', { exact: true }).waitFor();
+  await page.evaluate(() => { window.__hold = true; });
   await note2.getByRole('button', { name: 'Make it always on' }).click();
   assert.deepEqual((await calls(page)).at(-1), ['remoteKeep', true, false]);
+  await page.waitForTimeout(400);
+  assert.equal(await note2.getByRole('button').count(), 0, 'no second press while the new status is on its way');
+  await page.evaluate(() => { window.__hold = false; window.__held.splice(0).forEach(f => f()); });
   await note2.getByRole('button', { name: 'Make it always on' }).waitFor({ timeout: 3000 }); // main's answer changed nothing: the button comes back
   await set(page, { status: 'ok', ...box, background: true, keeping: { action: 'keep', phase: 'refused', command: 'loginctl enable-linger me' } });
   await note2.getByRole('button', { name: 'Use admin password' }).click({ timeout: 8000 });
