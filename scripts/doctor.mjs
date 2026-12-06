@@ -3,7 +3,7 @@
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, stat, statfs, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,6 +87,30 @@ export function computer({ state, from = 'the default', platform = process.platf
         detail: [unit.ActiveState, unit.SubState, unit.Result].filter(Boolean).join(', ') || 'unknown' };
     },
     watch: () => watchLimit(platform),
+    // Memory, Linux only: the service's use against its cap, the kernel's pressure, swap, /tmp when it is in RAM, the chats'
+    // temp folders, and programs running in the service's own group (outside the 4 GiB space each chat gets).
+    memory: platform !== 'linux' ? async () => null : async () => {
+      const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000, maxBuffer: 1 << 22 }, (error, stdout) => resolve(error ? '' : stdout)));
+      const unit = Object.fromEntries((await sh('systemctl', ['--user', 'show', unitFor(state), '-p', 'MemoryCurrent,MemoryHigh,MemoryMax,MainPID,ControlGroup']))
+        .split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+      const bytes = (v) => (/^\d+$/.test(v ?? '') ? Number(v) : null);
+      const psi = await read('/proc/pressure/memory'), avg = (kind) => Number(new RegExp(`^${kind} avg10=[\\d.]+ avg60=([\\d.]+)`, 'm').exec(psi)?.[1] ?? NaN);
+      const info = await read('/proc/meminfo'), kb = (name) => Number(new RegExp(`^${name}:\\s+(\\d+)`, 'm').exec(info)?.[1] ?? 0) * 1024;
+      const tmpfs = (await read('/proc/mounts')).split('\n').some((line) => /^\S+ \/tmp tmpfs /.test(line));
+      const disk = tmpfs ? await statfs('/tmp').catch(() => null) : null;
+      const ownership = path.join(home, '.local', 'state', unitOf(state));
+      const chatTmp = Number((await sh('du', ['-sb', path.join(ownership, 'tmp')])).split('\t')[0]) || 0;
+      // The service's own group: every process but the daemon is something P9 started outside a chat's capped space.
+      const main = Number(unit.MainPID), procs = unit.ControlGroup ? (await read(path.join('/sys/fs/cgroup', unit.ControlGroup, 'cgroup.procs'))).split('\n').map(Number).filter((pid) => pid && pid !== main) : [];
+      const outside = (await Promise.all(procs.map(async (pid) => {
+        const st = await read(`/proc/${pid}/status`);
+        return { name: /^Name:\s+(.+)$/m.exec(st)?.[1] ?? String(pid), bytes: Number(/^VmRSS:\s+(\d+)/m.exec(st)?.[1] ?? 0) * 1024 };
+      }))).filter((p) => p.bytes);
+      const idle = await daemonRequest(state, 'GET', '/idle-stop', undefined, undefined, 5000).then((r) => r.body?.minutes ?? null, () => null);
+      return { current: bytes(unit.MemoryCurrent), high: bytes(unit.MemoryHigh), max: bytes(unit.MemoryMax), some: avg('some'), full: avg('full'),
+        swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
+        tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpDir: path.join(ownership, 'tmp'), outside, idle };
+    },
     // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
     daemonLog: platform === 'win32' ? path.join(path.dirname(state), 'daemon.log') : `journalctl --user -u ${unitFor(state)}`,
     // An app still running would hold its files while an older installer replaces them.
@@ -135,6 +159,36 @@ export function updateFailure(t, running) {
   return { ok: false, text: `This server runs P9 ${running}. ${asked} ${said}`, act: 'restart', fix: before + retry + ' ' + confirm };
 }
 
+// Memory in plain words (#653, #646, #633: a full cap froze the daemon, idle chats filled swap, chat temp work filled /tmp).
+// One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
+const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
+export function memoryLines(m, headless) {
+  if (!m) return [];
+  const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
+  const pressure = Number.isFinite(m.some) && m.some >= 10;
+  if (cap && m.current != null && m.current >= cap * 0.9) lines.push({ ok: false, text: `P9's service uses ${GB(m.current)} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
+    act: 'restart', fix: `Stop chats you are not using, or restart P9 (chats resume on their next prompt). ${confirm}` });
+  if (pressure) lines.push({ ok: false, text: `This computer is short of memory: programs waited for it ${m.some.toFixed(0)}% of the last minute${m.full >= 1 ? ` (all of them, ${m.full.toFixed(0)}%)` : ''}.`,
+    fix: `Stop chats you are not using, or close other programs; if it keeps coming back, add RAM. Confirm: p9 doctor shows "Memory is fine" (pressure under 10%).` });
+  if (m.swap.total && m.swap.used / m.swap.total >= 0.8) lines.push({ ok: false, text: `Swap is ${Math.round(100 * m.swap.used / m.swap.total)}% full (${GB(m.swap.used)} of ${GB(m.swap.total)}): this computer is out of RAM.`,
+    fix: `Stop chats you are not using, or restart P9 to free what idle chats hold. ${confirm}` });
+  const big = m.outside.filter((p) => p.bytes >= 256 * 2 ** 20), total = m.outside.reduce((sum, p) => sum + p.bytes, 0);
+  if (total >= 2 ** 30) lines.push({ ok: false, text: `Programs P9 started are using ${GB(total)} outside the capped space each chat gets (${big.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ') || m.outside.length + ' programs'}).`,
+    act: 'restart', fix: `Restart P9: they stop with it, and chats start again in their capped space. ${confirm}` });
+  if (m.tmp && m.tmp.used >= m.tmp.size * 0.5 && m.tmp.used >= 2 ** 30) lines.push({ ok: false, text: `/tmp is in RAM and holds ${GB(m.tmp.used)} of ${GB(m.tmp.size)}: that memory is gone until the files are deleted.`,
+    fix: `Delete what you do not need in /tmp (ls -la /tmp shows what is there). ${confirm}` });
+  const agents = m.outside.filter((p) => /^(claude|codex|agy|gemini|opencode)/.test(p.name));
+  if (agents.length && total < 2 ** 30) lines.push({ ok: true, mark: '!', text: `${agents.length} chat agent${agents.length > 1 ? 's run' : ' runs'} outside the capped space each chat gets (${agents.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ')}): ${agents.length > 1 ? 'their' : 'its'} memory has no 4 GB limit.`,
+    fix: 'Nothing to do while memory is fine. If this computer runs short, restart P9.' });
+  // On disk unless /tmp above is in RAM; a note, since it costs disk space, not memory.
+  if (m.chatTmp >= 5 * 2 ** 30) lines.push({ ok: true, mark: '!', text: `The chats' temporary folders hold ${GB(m.chatTmp)} of disk.`,
+    fix: `Archive chats you are done with: P9 deletes an archived chat's folder within an hour. They are in ${m.chatTmpDir}.` });
+  if (m.idle === 0 && (headless || lines.some((line) => !line.ok))) lines.push({ ok: false, text: `"Stop idle chats after" is Never: chats nobody uses keep their memory${headless ? ' on this server' : ''}.`,
+    fix: 'In P9, Settings > Chats > "Stop idle chats after": pick 61 minutes. Confirm: p9 doctor no longer shows this line.' });
+  if (!lines.some((line) => !line.ok)) lines.unshift({ ok: true, text: `Memory is fine${Number.isFinite(m.some) ? ` (pressure ${m.some.toFixed(0)}%` : ' ('}${m.current != null ? `${Number.isFinite(m.some) ? ', ' : ''}P9 uses ${GB(m.current)}${cap ? ` of ${GB(cap)}` : ''}` : ''}).` });
+  return lines;
+}
+
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
 // mark: a line's own sign in place of ✓/✗ (the header has none, a skipped check has –).
 export async function diagnose(c) {
@@ -164,9 +218,12 @@ export async function diagnose(c) {
   const WORDS = { ENOENT: 'nothing is running at its address', ECONNREFUSED: 'nothing is running at its address', timeout: 'no answer in 2 s',
     unhealthy: 'it answered with an error', dropped: 'the answer broke off' };
   const answer = await c.health().catch((error) => ({ error: WORDS[error.code] ?? WORDS[error.message] ?? error.code ?? error.message }));
+  const memory = await c.memory?.().catch(() => null), squeezed = memory && Number.isFinite(memory.some) && memory.some >= 10;
+  // #653: a daemon starved of memory answers late, not never; the restart is still the fix, the memory lines say why.
+  if (answer.error === WORDS.timeout && squeezed) answer.error = `answering slowly: memory pressure ${memory.some.toFixed(0)}%`;
   if (answer.error && !service.installed) lines.push({ ok: true, mark: '–', text: 'The server check is skipped: it needs the service above.' });
   else if (answer.error) {
-    lines.push({ ok: false, text: `The server on this computer is not answering (${answer.error}).`, log: daemonLog,
+    lines.push({ ok: false, text: squeezed && answer.error.startsWith('answering slowly') ? `The server on this computer is ${answer.error}.` : `The server on this computer is not answering (${answer.error}).`, log: daemonLog,
       ...(service.running ? { act: 'restart', fix: 'Restart it.' } : { fix: 'Fix the service above first.' }) });
   }
   if (answer.error) {
@@ -219,6 +276,8 @@ export async function diagnose(c) {
     } catch {}
     break; // the first profile with an update record is the app's
   }
+
+  lines.push(...memoryLines(memory, c.platform === 'linux' && !!(await c.workspace?.())));
 
   const watches = await c.watch();
   if (watches?.warning) lines.push({ ok: false, text: `The file-watch limit is low (${watches.limit}): a few chats can use it up.`, fix: watches.warning.replace(/^.*?Raise it: /, 'Raise it: ') });

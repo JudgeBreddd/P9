@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -16,7 +16,7 @@ const run = promisify(execFile);
 // A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
-  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null } = {}) {
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -32,7 +32,7 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
     exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
     service: async () => ({ name: 'the service', detail: 'failed', ...service }),
-    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job,
+    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job, memory: async () => memory,
     watch: async () => watch, appRunning: async () => appRunning,
     fixes: Object.fromEntries(['restart', 'repair', 'rollback'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
   };
@@ -243,4 +243,28 @@ test('p9 with a typing slip prints what is wrong and the usage line, never a sta
     assert.match(error.stderr, /usage: p9 \| p9 doctor \[--yes\] \[--state <folder>\]/);
     assert.doesNotMatch(error.stderr, /\n\s+at |ERR_PARSE_ARGS|Node\.js v/);
   }
+});
+
+test('memory: a cap nearly full, pressure, swap, programs outside the chats\' capped space, /tmp in RAM, each with its fix and a Confirm line', async () => {
+  const G = 2 ** 30, well = { current: 2 * G, high: 8 * G, max: null, some: 1.5, full: 0.2, swap: { total: 8 * G, used: 1 * G }, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
+  assert.equal(format(memoryLines(well, false)), '✓ Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).\n');
+  assert.deepEqual(memoryLines(null, true), [], 'Windows and macOS: no memory lines');
+  // #653: an agent's Bash grew inside the service's own group to its cap; the daemon stopped answering.
+  const bad = memoryLines({ ...well, current: 7.8 * G, some: 23.4, full: 3, swap: { total: 8 * G, used: 7.5 * G }, outside: [{ name: 'bash', bytes: 3.7 * G }, { name: 'sleep', bytes: 1e6 }],
+    tmp: { used: 4.2 * G, size: 8 * G }, idle: 0 }, false);
+  assert.deepEqual(bad.map((l) => l.text.split(':')[0]), ["P9's service uses 7.8 GB of its 8.0 GB cap", 'This computer is short of memory', 'Swap is 94% full (7.5 GB of 8.0 GB)',
+    'Programs P9 started are using 3.7 GB outside the capped space each chat gets (bash 3.7 GB).', '/tmp is in RAM and holds 4.2 GB of 8.0 GB', '"Stop idle chats after" is Never']);
+  assert.ok(bad.every((l) => !l.ok && /Confirm: p9 doctor/.test(l.fix)), 'every ✗ says how to confirm the fix');
+  assert.deepEqual(bad.filter((l) => l.act).map((l) => l.act), ['restart', 'restart']);
+  // Never on a desktop with memory to spare is the user's choice; on a headless server it is flagged.
+  assert.equal(memoryLines({ ...well, idle: 0 }, false).length, 1);
+  assert.match(memoryLines({ ...well, idle: 0 }, true)[0].text, /is Never: chats nobody uses keep their memory on this server/);
+  // An agent outside its space with memory to spare, and chat temp folders on disk: notes, not ✗.
+  const notes = memoryLines({ ...well, outside: [{ name: 'claude', bytes: 0.2 * G }], chatTmp: 6 * G }, false);
+  assert.deepEqual(notes.map((l) => l.mark ?? '✓'), ['✓', '!', '!']);
+  assert.match(notes[1].text, /^1 chat agent runs outside the capped space each chat gets \(claude 0\.2 GB\)/);
+  // A daemon starved of memory answers late: the line says so, and the restart is still offered.
+  const { c } = await fake({ health: new Error('timeout'), memory: { ...well, some: 41 } });
+  const slow = (await diagnose(c)).find((l) => /server on this computer/.test(l.text));
+  assert.equal(slow.text, 'The server on this computer is answering slowly: memory pressure 41%.'); assert.equal(slow.act, 'restart');
 });
