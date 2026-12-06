@@ -300,7 +300,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // path the daemon returned; another path is dev-root-changed, as on the desktop.
   let phoneRoot = null;
   const phoneTarget = (root) => (root === undefined ? { root: workspace } : !phoneRoot ? { status: 409, error: 'dev-root-unset' } : root === phoneRoot ? devCheck(phoneRoot) : { status: 409, error: 'dev-root-changed' });
-  // F10 b (reopened 2026-12-06): a file a chat's reply links outside the workspace is read and saved by its absolute path,
+  // A file a chat's reply links outside the workspace is read and saved by its absolute path,
   // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
   const absTarget = async (file) => {

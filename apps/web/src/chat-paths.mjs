@@ -87,4 +87,6 @@ if (outer) {
   document.addEventListener('click', go); document.addEventListener('keydown', go);
 }
 Object.assign(pathAsk, { text: pathText, code: pathCode, links: pathLinks });
-mdReply.use({ renderer: { link(t) { return !webLink(t.href) && pathLink.call(this, t); } } });
+// A web address keeps the renderer helpers.mjs set: returning false falls back to it.
+const replyLink = function (t) { return !webLink(t.href) && pathLink.call(this, t); };
+mdReply.use({ renderer: { link: replyLink } });

@@ -21,7 +21,7 @@ import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
 import { XFER_LIMITS, planFolder, resolve as resolveXfer, overLimit, runPlan, describe as describeXfer, noAnswer, open as openXfer, isFull } from './xfer.mjs';
-import { ORIGIN, TAIL_MAX, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
+import { ORIGIN, TAIL_MAX, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, PROGRAM } from '../../packages/protocol/index.mjs';
 import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
@@ -29,7 +29,6 @@ import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
-import { PROGRAM } from '../server/path-links.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { CARDS_URL, cardsSite } from './cards-page.mjs';
@@ -1572,7 +1571,7 @@ export async function createDesktop({ state, open } = {}) {
     else await shell.openExternal(url.href);
     return { opened: true };
   });
-  // F10 b (reopened 2026-12-06): a pdf or a file of another kind that a reply links. The page names only the chat and the
+  // A pdf or a file of another kind that a reply links. The page names only the chat and the
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is

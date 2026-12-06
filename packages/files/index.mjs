@@ -144,7 +144,7 @@ export async function readImage(root, relative, { privateRoot = false } = {}) {
       if (!bytesRead) break;
       length += bytesRead;
     }
-    // F10 b: an .svg is shown only as a picture (an img tag runs none of its scripts and fetches nothing), so its bytes need be
+    // An .svg is shown only as a picture (an img tag runs none of its scripts and fetches nothing), so its bytes need be
     // text with an svg tag, not a known image header.
     const mimeType = length === bytes.length && length >= 12 && (imageType(bytes)
       || /\.svg$/i.test(relative) && !bytes.includes(0) && /<svg[\s>]/i.test(bytes.toString('utf8', 0, 4096)) && 'image/svg+xml');

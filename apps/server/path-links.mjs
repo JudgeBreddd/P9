@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import { pathAllowed, isGuarded, lockedName } from '../../packages/files/index.mjs';
+import { PROGRAM } from '../../packages/protocol/index.mjs';
 
 export const MAX_PATHS = 100;
 const TEXT = new Set(['txt', 'md', 'markdown', 'mdx', 'json', 'jsonl', 'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'env', 'csv', 'tsv', 'log', 'xml', 'html',
@@ -12,9 +13,6 @@ const TEXT = new Set(['txt', 'md', 'markdown', 'mdx', 'json', 'jsonl', 'yml', 'y
   'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php', 'lua', 'pl', 'r', 'sql', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'psm1', 'bat', 'cmd', 'dockerfile',
   'gitignore', 'gitattributes', 'editorconfig', 'lock', 'service', 'timer', 'tf', 'gradle', 'properties', 'tex', 'rst', 'adoc', 'patch', 'diff']);
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
-// A program's kind (reopened F10 b): never handed to a default app, which would run it; it is 'text', so a click opens its
-// words in the editor (a binary one shows as not readable). Desktop main checks this list again, with the executable bit.
-export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|hta|cpl|msc|jar|vbs|vbe|vb|jse|ws|wsf|wsh|wsc|sct|chm|hlp|application|appref-ms|gadget|xll|ppkg|settingcontent-ms|msu|mst|cab|diagcab|reg|inf|scf|app|command|pkg|dmg|appimage|desktop|deb|rpm|run|bin|flatpak|snap|apk|elf|so|dll|dylib|o|out|iso|img)$/i;
 // What a click does with it: text opens in the Files pane's editor (scripts and programs too: never run), image and svg show
 // as pictures, pdf in P9's viewer, a folder in the file list, anything else on the device that clicked.
 export function kindOf(file, isDirectory) {
