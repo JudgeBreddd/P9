@@ -64,7 +64,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await addForm();
     assert.equal(await dlg.locator('h2').innerText(), 'Add macro');
     const order = await dlg.evaluate(d => [...d.querySelectorAll('[name],[data-mf-icon]')].map(x => x.name || 'icon').filter((n, i, a) => a.indexOf(n) === i)); // the icon button opens the icon radios
-    assert.deepEqual(order, ['icon', 'name', 'kind', 'key', 'body', 'url', 'settle', 'openPreview']);
+    assert.deepEqual(order, ['icon', 'name', 'kind', 'key', 'body', 'url', 'inputs', 'settle', 'openPreview']);
     assert.equal(await dlg.locator('[name=url]').getAttribute('placeholder'), 'http://localhost:5173');
     assert.equal(await dlg.locator('[name=name]').getAttribute('maxlength'), '60');
     assert.equal(await dlg.locator('[data-mf-delete]').isVisible(), false, 'a new macro has Delete');
@@ -226,6 +226,37 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
     await page.waitForFunction(() => /changed since/.test(document.querySelector('#mfDlg .err')?.textContent), null, { timeout: 5000 });
     await page.waitForTimeout(200);
     assert.deepEqual(await calls('runMacro'), [], 'a refused save ran the macro');
+  });
+
+  await t.test('inputs: the form saves them, a prompt macro has none, one with Run when the chat settles is refused; a run asks for them first and Cancel runs nothing', async () => {
+    await reset(); await clear(); await addForm();
+    await fill('Merge', 'bash merge.sh "$@"');
+    await dlg.locator('[name=inputs]').fill('PR number\nRow: G2 | G3');
+    await shot('macro-form-inputs');
+    await dlg.locator('[name=settle]').check();
+    await dlg.locator('[type=submit]').click();
+    await page.waitForFunction(() => /settles/.test(document.querySelector('#mfDlg .err')?.textContent), null, { timeout: 5000 });
+    assert.deepEqual(await calls('saveMacro'), [], 'inputs with a hook were sent');
+    await dlg.locator('[name=settle]').uncheck();
+    await dlg.locator('.mf-seg label:has-text("Prompt")').click();
+    assert.equal(await dlg.locator('[name=inputs]').isVisible(), false, 'a prompt macro offers inputs');
+    await dlg.locator('.mf-seg label:has-text("Command")').click();
+    await dlg.locator('[type=submit]').click(); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
+    assert.deepEqual((await calls('saveMacro')).map(b => b.fields.args), [['PR number', { label: 'Row', choices: ['G2', 'G3'] }]]);
+    const MERGE = '00000000-0000-4000-8000-00000000000e', merge = { id: MERGE, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', args: ['PR number', { label: 'Row', choices: ['G2', 'G3'] }], rev: 'r5', trusted: true };
+    await page.evaluate(m => window.__sprint.macros('p-shop', { macros: m, last: null }), [merge]);
+    const ask = page.locator('#miDlg');
+    await clear(); await card.locator(`[data-pc-run="${MERGE}"]`).first().click(); await ask.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await ask.locator('h2').innerText(), 'Run Merge');
+    await ask.locator('[data-mi-cancel]').click(); await ask.waitFor({ state: 'hidden', timeout: 5000 }); await page.waitForTimeout(200);
+    assert.deepEqual(await calls('runMacro'), [], 'Cancel ran the macro');
+    await card.locator(`[data-pc-run="${MERGE}"]`).first().click(); await ask.waitFor({ state: 'visible', timeout: 5000 });
+    await ask.locator('[name=i0]').fill('829; touch x'); await ask.locator('[name=i1]').selectOption('G3');
+    await shot('macro-inputs-ask');
+    await ask.locator('button[type=submit]').click(); await ask.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForFunction(() => window.__mf.calls.some(c => c[0] === 'runMacro'), null, { timeout: 5000 });
+    assert.deepEqual((await calls('runMacro')).map(b => [b.macro, b.rev, b.inputs]), [[MERGE, 'r5', ['829; touch x', 'G3']]]);
+    await reset();
   });
 
   await t.test('blocker 1: holding a macro key runs it once; the key\'s repeats run nothing', async () => {
