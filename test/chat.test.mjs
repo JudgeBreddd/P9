@@ -1439,8 +1439,11 @@ test('U4: a chat starts in a folder outside the workspace only in Unrestricted m
   assert.deepEqual([(await call(instance, '/files/folders?' + new URLSearchParams({ path: instance.state }))).status], [403], 'state is not walked');
   for (const [bad, status] of [['relative/x', 400], [path.join(instance.directory, 'missing'), 404]])
     assert.equal((await call(instance, '/files/folders?' + new URLSearchParams({ path: bad }))).status, status, bad);
-  for (const folder of [path.join(instance.directory, 'missing'), path.join(instance.directory, 'workspace', 'note.txt'), instance.state])
-    assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder })).status, 400, folder);
+  for (const folder of [path.join(instance.directory, 'missing'), path.join(instance.directory, 'workspace', 'note.txt'), instance.state]) {
+    const r = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder }));
+    assert.deepEqual([r.status, r.body.error], [400, 'folder-unavailable'], folder); // the window's folder advice keys on this code
+  }
+  assert.equal((await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 7 }))).body.error, 'request-refused', 'a malformed folder is not folder advice');
   // Typed with a trailing slash (it was refused with "Chat create: request-refused"): the same folder.
   assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside + '/' })).status, 201, 'trailing slash');
   const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: outside }));
