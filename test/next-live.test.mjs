@@ -3521,3 +3521,50 @@ test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or
   assert.deepEqual(await chips(), ['“Some quoted” · note']);
   assert.deepEqual(errors, []);
 });
+
+// Continue on phone: the old screen's dialog (phone-link.mjs) from the chat's title row: the QR and the link on the daemon's
+// remote address, or how to turn remote logins on when it has none.
+test('/next Continue on phone: the QR and link for this chat, or how to turn remote logins on', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, history }) => {
+    window.__origin = 'https://box.tail1.ts.net';
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'missionFiles') return { status: 200, body: { remoteOrigin: window.__origin } };
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+  const dlg = page.locator('[data-slot="phone-link"]');
+  await page.locator('[data-slot="phone-button"]').click();
+  await dlg.getByText('Continue on phone', { exact: true }).waitFor();
+  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `https://box.tail1.ts.net/phone#chat=${A}`);
+  assert.equal(await dlg.locator('.qr svg').count(), 1, 'the QR is drawn here');
+  assert.ok((await dlg.locator('.qr').boundingBox()).width > 100, 'the QR has its size');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  // No remote address: how to turn remote logins on, and no link.
+  await page.evaluate(() => { window.__origin = ''; });
+  await page.locator('[data-slot="phone-button"]').click();
+  await dlg.getByText('Remote logins are off on this computer.', { exact: false }).waitFor();
+  assert.equal(await dlg.locator('[data-phone-link]').count(), 0);
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});

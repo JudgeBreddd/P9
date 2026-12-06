@@ -572,6 +572,14 @@ export default function NextApp() {
     document.addEventListener("click", click)
     return () => document.removeEventListener("click", click)
   }, [])
+  // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
+  // off) and phone-link.mjs's body, loaded on the first open (it carries the QR code library). A failed load offers Try again.
+  const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
+  const openPhone = async (id: string) => {
+    const r = await Promise.resolve().then(() => (window as any).p9.chat("missionFiles", {})).catch(() => null)
+    const mod = await import("../phone-link.mjs").catch(() => null)
+    setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
+  }
   const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
@@ -1457,6 +1465,11 @@ export default function NextApp() {
                   Resume
                 </Button>
               )}
+              {isLive && activeChat && (
+                <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
+                  Phone
+                </Button>
+              )}
             </div>
 
             {!isDesktop && (
@@ -1987,6 +2000,22 @@ export default function NextApp() {
               <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
               <Button onClick={() => answerLink("yes")}>Open</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
+          <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
+            <DialogTitle>Continue on phone</DialogTitle>
+            {phone?.html != null ? (
+              <div className="next-phone grid gap-3 text-[13px]" dangerouslySetInnerHTML={{ __html: phone.html }} />
+            ) : (
+              <p role="status" className="flex items-center gap-2 text-[13px]">
+                Cannot show the phone link right now.
+                <Button variant="outline" size="xs" onClick={() => phone && openPhone(phone.id)}>Try again</Button>
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => setPhone(null)}>Close</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
