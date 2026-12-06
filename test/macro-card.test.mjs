@@ -591,7 +591,6 @@ test('O140 card: Schedule a prompt… adds a repeat the card lists with its next
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
-  await sizeTo(app, 1600, 900);
   await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
   const zone = page.locator(`#navList [data-zone="${project}"]`);
   await zone.locator(`[data-proj="${project}"]`).waitFor({ timeout: 15000 });
@@ -599,6 +598,9 @@ test('O140 card: Schedule a prompt… adds a repeat the card lists with its next
   await zone.locator(`[data-chat="${chat}"]`).click({ timeout: 10000 });
   const card = page.locator(`.pane[data-id="${chat}"] > .pcard`), menu = page.locator('.lp-menu.pc-menu'), dlg = page.locator('#schDlg');
   await card.locator('.pc-main[data-pc-run]').waitFor({ timeout: 15000 });
+  // A card that would cover the text folds itself; opening it is the user's choice, as here, and its Scheduled rows show.
+  if (await card.getAttribute('data-folded') === 'true') await card.locator('[data-sprint-fold]').click();
+  await page.locator(`.pane[data-id="${chat}"] > .pcard[data-folded="false"]`).waitFor({ timeout: 5000 });
   assert.equal(await card.locator('.pc-sch').count(), 0, 'a chat with no schedules showed a Scheduled row');
   await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
   await menu.locator('[data-pc-sched]').click();
