@@ -107,10 +107,10 @@ test('exit 0 ends exited with no note; exit 3 ends failed with one note of fence
 });
 
 test('test 1: a Locate while the run looks up its folders refuses it (chat-changed), no session', async (t) => {
-  const s = await setup(t), { gate, free } = held();
-  const macros = make(s, { link: { ...s.link, cwd: async () => { await gate; return s.dir; } } });
+  const s = await setup(t), { gate, free } = held(), asked = held();
+  const macros = make(s, { link: { ...s.link, cwd: async () => { asked.free(); await gate; return s.dir; } } });
   const running = go(s, macros, await saved(s, macros, { command: 'sleep 30' }));
-  await wait(50);
+  await asked.gate; // the run has read the chat and is looking up its folders (a fixed wait could move the folder first)
   s.chats.set(s.chat, { ...s.chats.get(s.chat), folder: 'elsewhere' });
   free();
   assert.deepEqual(await running, { status: 409, error: 'chat-changed' });
