@@ -1,11 +1,11 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pathLinks, pathAsk, pathFound, pathGone, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
 import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
-import { openFilesAt } from './files-view.mjs'; import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
+import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
 const GH = 'data-slot="button" data-variant="ghost" data-size="sm"', OL = 'data-slot="button" data-variant="outline" data-size="sm"';
 
@@ -32,22 +32,8 @@ export const askId = s => s.events.findLast(e => e.request !== undefined && (e.t
 // The bell's key for a chat's ask (controller.mjs cardList, bell-notice.mjs): by request, so a new ask of the same kind is new.
 export const askKey = s => s.id + (askId(s) ?? s.pending);
 export function installChat(outer) {
-// F10 b: a path in a live chat's reply is a link once the daemon finds it (helpers.mjs pathLinks). This window opens a text file or
-// picture in P9's file window and a workspace folder in the files pane; others wait for the rest of the row.
-const OPENS = new Set(['text', 'image', 'dir']);
-Object.assign(pathAsk, {
-  ask: (id, paths) => outer.liveChat.call('chatPaths', { id, paths }, { quiet: true }).then(r => r.status === 200 ? r.body.found : null),
-  usable: f => typeof f.rel === 'string' && OPENS.has(f.type) && !(f.project && f.type !== 'text'),
-  redraw: id => renderChats(new Set([id])),
-});
-// A click asks again (the file may have gone since the reply), then opens what is there now.
-async function openPath(s, text) {
-  const was = pathFound(s.id, text), now = await pathAsk.ask(s.id, [text]).catch(() => null), f = now?.[0];
-  if (now && (!f || !pathAsk.usable(f) || f.type !== was?.type)) pathGone(s.id, text);
-  if (!f || !pathAsk.usable(f) || f.type !== was?.type) return outer.toast({ kind: 'chat', txt: now ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.', level: 'warn' }, true);
-  if (f.type === 'dir') return openFilesAt(outer, f.rel);
-  outer.openModal({ kind: 'file', name: f.project ? ':project-files/' + s.project + '/' + f.rel : f.rel, live: true, ...(f.line && { line: f.line }) });
-}
+// F10 b: a path in a live chat's reply is a link once the daemon finds it (chat-paths.mjs, which wires its clicks).
+Object.assign(pathAsk, { outer, redraw: id => renderChats(new Set([id])) });
 const ART = { state: null, mode: 'panel', pins: new Set() }; // pins: chat id + title the user pinned; the agent re-sending it keeps the pin (O27)
 const pinKey = art => art.sid + '\n' + art.title;
 // The chats on screen in Chat Focus: the pane (two in Split) and a chat modal (an artifact goes with its chat: O28, item 19).
@@ -331,7 +317,7 @@ function event(e, s) {
     // O109: a worker report scrolls with the chat once it is not the one pinned above the box (closed, or a newer one came).
     case 'report': { const c = s.cards?.get(e.id), on = c && c.text === e.text && s.events.findLast(x => x.t === 'report') === e && !SHUT.get().has(reportKey(s, c)) && !shelved(e.id);
       return on ? '' : `<div class="report" data-report="${esc(e.id)}"><div class="eyebrow">Worker report${atHtml(e, ' · ')}</div><div class="msg agent">${outer.mdOf(e)}</div></div>`; }
-    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who"><span>${esc(outer.names[s.agent])}${atHtml(e, ' · ')}</span>${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${pathLinks(outer.mdOf(e), s.live && s.id)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
+    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who"><span>${esc(outer.names[s.agent])}${atHtml(e, ' · ')}</span>${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${pathAsk.links(outer.mdOf(e), s.live && s.id)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
     case 'warn': return warnHtml(e.text, ' data-ev="' + s.events.lastIndexOf(e) + '"' + (e.open ? ' open' : ''));
     case 'thought': return `<details class="thought" data-ev="${s.events.lastIndexOf(e)}"${e.open ? ' open' : ''}><summary>Thinking</summary><p>${esc(e.text)}</p></details>`;
     case 'tool': return `<details class="tool" data-ev="${s.events.lastIndexOf(e)}"${(e.open ?? e.status === 'in_progress') ? ' open' : ''}><summary><span class="chev">${svg.chev}</span><span data-slot="badge" data-variant="${e.status === 'completed' ? 'ok' : e.status === 'failed' ? 'bad' : 'primary'}">${esc(e.status.replace('_',' '))}</span>${e.exit ? `<span data-slot="badge" data-variant="bad" data-exit>${esc(e.exit)}</span>` : ''}<span class="ttl truncate">${esc(e.title)}</span>${atHtml(e, '', 'xs muted')}</summary>${e.diff ? diff(e.diff) : ''}${e.output ? `<pre>${esc(e.output)}</pre>` : e.status === 'in_progress' ? '<pre class="caret"></pre>' : ''}</details>${e.plan ? `<button ${OL} class="open-plan" data-key="ev${keyOf(e)}p" data-open-plan="${s.events.lastIndexOf(e)}">Open plan</button>` : ''}${agentImgs(e.images, outer.names[s.agent], shotSrc(s), ` data-key="ev${keyOf(e)}i"`)}`;
@@ -805,7 +791,6 @@ function paint(root, ss, only) {
     // Item 15: by name (the pick step now comes first), with the chat's own agent on the step even when it was not picked.
     p.querySelectorAll('[data-signin]').forEach(b => b.onclick = () => outer.welcome('agents', s.agent, true));
     p.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
-    p.querySelectorAll('[data-path-link]').forEach(b => { b.onclick = () => openPath(s, b.dataset.path); b.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); openPath(s, b.dataset.path); } }; });
     p.querySelectorAll('[data-artifact]').forEach(b => b.onclick = () => openArtifact({ ...chipArtifact(b), sid: s.id }));
     p.querySelectorAll('[data-open-plan]').forEach(b => b.onclick = () => openPlan(s, b.dataset.openPlan));
     p.querySelectorAll('details.plan > summary').forEach(d => d.onclick = planToggle); // O311: opened stays open across redraws

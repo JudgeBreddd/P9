@@ -4,7 +4,7 @@
 import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
-import { openFilesAt } from './files-view.mjs';
+import { openFilesAt } from './chat-paths.mjs';
 import './k9/k9.css';
 
 // Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time.

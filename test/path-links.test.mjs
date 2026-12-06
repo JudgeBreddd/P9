@@ -9,7 +9,8 @@ import { daemon, http, authenticated, remoteDaemon, root, watchStartup, waitStar
 import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
 import { guardFolders } from '../packages/files/index.mjs';
 import { kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
-import { mdReply, pathLike, pathLinks, pathAsk, pathFound, pathGone } from '../apps/web/src/helpers.mjs';
+import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
+import { pathLike, pathLinks, pathFound, pathGone } from '../apps/web/src/chat-paths.mjs';
 
 const fake = path.resolve('test/fake-acp-agent.mjs');
 
