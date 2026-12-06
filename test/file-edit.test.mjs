@@ -47,8 +47,7 @@ test('Chat Focus file modal: edit and Save through the guarded PUT /files, a cha
   const bellDump = () => page.evaluate(async () => {
     const $ = (s) => document.querySelector(s);
     const state = { bell: $('#rBell')?.innerHTML ?? null, bellTitle: $('#rBell')?.title ?? null, bellItems: $('#rBell')?.dataset?.items ?? null,
-      note: $('[data-mission-note]')?.textContent ?? null, retry: Boolean(document.querySelector('[data-mission-note] [data-restart-btn]')),
-      cards: [...document.querySelectorAll('#cards .card')].map((c) => c.dataset.key).join(',') || null };
+      note: $('[data-mission-note]')?.textContent ?? null, retry: Boolean(document.querySelector('[data-mission-note] [data-restart-btn]')) };
     try { const r = await window.p9.mission('overview'); state.probe = { status: r.status, queue: r.body?.queue?.length ?? null, error: r.body?.error ?? null }; }
     catch (e) { state.probe = { error: String(e?.message ?? e) }; }
     return state;
