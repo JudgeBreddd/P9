@@ -3972,13 +3972,27 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.close();
 
   // A reload that left a chat moving: no move event in 6 s, so Finish the move? (Not now keeps it).
-  ({ page, scripts } = await open([...LIST, { id: D, provider: 'claude', title: 'Half moved', folder: '/w', project: null, created: T0, used: T0 + 100, state: 'moving' }]));
+  ({ page, scripts } = await open([...LIST, { id: D, provider: 'claude', title: 'Half moved', folder: '/w', project: null, created: T0, used: T0 + 100, state: 'moving' },
+    { id: 'e5555555-5555-4555-8555-555555555555', provider: 'claude', title: 'Gone away', folder: '/w', project: null, created: T0, used: T0 + 90, state: 'moved' }]));
   const finish = page.locator('[data-slot="move-ask"]');
   await finish.getByText('Finish the move?', { exact: true }).waitFor({ timeout: 10000 });
   assert.ok(await finish.getByText('"Half moved" was moving to box when the window closed.', { exact: false }).isVisible());
   await finish.getByRole('button', { name: 'Not now' }).click();
   await finish.waitFor({ state: 'hidden' });
   assert.deepEqual(await calls(page, 'sendToServer'), []);
+  // A chat moving or moved is frozen here, with the old screen's words: the box takes nothing and says where it went.
+  const box = page.getByRole('textbox', { name: 'Message composer' }), label = page.locator('[data-slot="away-label"]');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Half moved' }).click();
+  await label.getByText('Moving to the remote…', { exact: true }).waitFor();
+  assert.equal(await box.isDisabled(), true);
+  assert.equal(await box.getAttribute('placeholder'), 'Moving to the remote…');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Gone away' }).click();
+  await label.getByText('Moved to the remote', { exact: true }).waitFor();
+  assert.equal(await box.isDisabled(), true);
+  assert.equal(await box.getAttribute('placeholder'), 'This chat carries on at the remote: open it there (the title-bar badge switches to it)');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await label.waitFor({ state: 'detached' });
+  assert.equal(await box.isDisabled(), false);
   await page.close();
 
   // After Open it: the window reloads on the remote, whose chat list comes 2 s later; the moved chat still opens then.

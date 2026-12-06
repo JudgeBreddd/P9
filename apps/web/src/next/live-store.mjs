@@ -663,7 +663,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     addChat: newChat,
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
-    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; return role === 'user' && chats.get(chatId)?.loaded && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep) : null; },
+    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; const c = chats.get(chatId); return role === 'user' && c?.loaded && !c.leaving && c.state !== 'moving' && c.state !== 'moved' && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep) : null; },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.

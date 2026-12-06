@@ -578,6 +578,10 @@ export default function NextApp() {
     void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
   }
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
+  // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
+  // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
+  const away = isLive && activeChat ? moves.moveOf?.(activeChat.id) : undefined
+  const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to the remote…" : ""
   const disconnect = () => {
     setLeaving(true)
     const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
@@ -1528,6 +1532,7 @@ export default function NextApp() {
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
+              {awayLine && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
               {activeChat?.state === "stopped" && !isLive && (
                 <Button
                   type="button"
@@ -1854,8 +1859,11 @@ export default function NextApp() {
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
+                disabled={!!awayLine}
                 placeholder={
-                  isDesktop
+                  away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
+                  : awayLine ? "Moving to the remote…"
+                  : isDesktop
                     ? "Message agent… (@ thread, # PR, / command, $ skill)"
                     : "Message agent…"
                 }

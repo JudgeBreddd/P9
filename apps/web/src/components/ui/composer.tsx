@@ -41,6 +41,7 @@ function Composer({
   onBackspaceAtStart,
   sendLabel = "Send",
   stopLabel = "Stop",
+  disabled = false,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "onSubmit"> & {
@@ -64,12 +65,14 @@ function Composer({
   onBackspaceAtStart?: () => boolean
   sendLabel?: string
   stopLabel?: string
+  /** Nothing can be written or sent (the placeholder says why). */
+  disabled?: boolean
 }) {
   const textarea = React.useRef<HTMLTextAreaElement>(null)
-  const ready = canSubmit ?? value.trim().length > 0
+  const ready = !disabled && (canSubmit ?? value.trim().length > 0)
   // While a turn runs the mark stops it — unless something has been typed,
   // which is then queued behind the turn like any other message.
-  const stops = running && !ready
+  const stops = running && !ready && !disabled
   const Icon = stops ? Square : ArrowUp
 
   const resize = React.useCallback(() => {
@@ -126,6 +129,7 @@ function Composer({
             rows={1}
             value={value}
             placeholder={placeholder}
+            disabled={disabled}
             onChange={(event) => onValueChange(event.target.value)}
             onKeyDown={(event) => {
               // Enter that picks a candidate in an input method belongs to the
