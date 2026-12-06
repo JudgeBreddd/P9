@@ -111,3 +111,15 @@ test('Codex in the idle stop: a chat with a command left running in the backgrou
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 1);
   assert.equal(await state(busy), 'stopped', 'its command ended: stopped');
 });
+
+test('idle stop at Never reads no chat list unless an archived chat is running', async () => {
+  const { idleStop } = await import('../apps/server/idle-stop.mjs');
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE conversations (id TEXT, archived INTEGER); INSERT INTO conversations VALUES ('open', 0), ('done', 1)");
+  let lists = 0;
+  const chat = (live) => ({ stopAfter: () => 0, idleLive: () => live, list: () => { lists += 1; return []; }, isLive: () => true, info: () => null, stopIdle: () => false });
+  assert.deepEqual(idleStop({ chat: chat(['open']), db }), []);
+  assert.equal(lists, 0, 'no archived chat running: no list read');
+  idleStop({ chat: chat(['open', 'done']), db });
+  assert.equal(lists, 1, 'an archived chat running: the list is read');
+});
