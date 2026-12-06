@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, setProtection, protection, pathAllowed, guardFolders, isGuarded, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, setProtection, protection, pathAllowed, guardFolders, isGuarded, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -300,8 +300,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // path the daemon returned; another path is dev-root-changed, as on the desktop.
   let phoneRoot = null;
   const phoneTarget = (root) => (root === undefined ? { root: workspace } : !phoneRoot ? { status: 409, error: 'dev-root-unset' } : root === phoneRoot ? devCheck(phoneRoot) : { status: 409, error: 'dev-root-changed' });
+  // F10 b (reopened 2026-12-06): a file a chat's reply links outside the workspace is read and saved by its absolute path,
+  // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
+  // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
+  const absTarget = async (file) => {
+    if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
+    const real = await realpath(file).catch(() => null);
+    if (!real) return { status: 404, error: 'not-found' };
+    if (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part))) return { status: 403, error: 'locked-path' };
+    const target = await devCheck(path.dirname(real));
+    return target.error ? target : { root: target.root, file: path.basename(real) };
+  };
+  // Out of Unrestricted mode an absolute path takes the workspace route, which refuses it as before (request-refused).
+  const outsidePath = (c, file) => loose() && !c.get('device') && typeof file === 'string' && path.isAbsolute(file);
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   const readTarget = async (c) => {
+    if (c.req.query('project') === undefined && outsidePath(c, c.req.query('path'))) return absTarget(c.req.query('path'));
     const project = c.req.query('project');
     if (project !== undefined) {
       if (c.get('device')) return { status: 404, error: 'not-found' };
@@ -313,13 +327,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.get('device') ? phoneTarget(c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
     catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
   // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -363,12 +377,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const body = await c.req.json(), dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root');
-    const target = await (c.get('device') ? phoneTarget(dev ? body.root : undefined) : devTarget(body));
+    const outside = !dev && outsidePath(c, body?.path);
+    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(dev ? body.root : undefined) : devTarget(body));
     if (target.error) return reply(c, target);
-    const input = parseSave(withoutRoot(body));
+    const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
-    // Read-only names are workspace paths; the second root has none.
-    if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    // Read-only names are workspace paths; the second root and a file outside the workspace have none.
+    if (!dev && !outside && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
     const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));

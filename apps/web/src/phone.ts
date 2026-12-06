@@ -2252,11 +2252,11 @@ termState('No terminal open');
 // P19: a code block's Copy, as on the desktop.
 one('#events').addEventListener('click', (event) => { const button = (event.target as Element).closest<HTMLButtonElement>('[data-copycode]'); if (button) void copy(button.nextElementSibling?.textContent ?? '', button); });
 // F10 b: a path in a reply is a link once the daemon finds it (chat-paths.mjs pathLinks). The phone opens a workspace text file,
-// picture or folder in its Files screen; a project's own files and other kinds are not opened here yet.
+// picture (an svg too) or folder in its Files screen; a project's own files and other kinds are not opened here yet.
 type PathFound = { text: string; type: string; rel?: string; project?: boolean };
 Object.assign(pathAsk, {
   ask: (id: string, paths: string[]) => mutate('/chat/' + id + '/paths', { paths }, 8000).then((r) => (r.status === 200 ? r.body.found : null), () => null),
-  usable: (f: PathFound) => typeof f.rel === 'string' && !f.project && ['text', 'image', 'dir'].includes(f.type),
+  usable: (f: PathFound) => typeof f.rel === 'string' && !f.project && ['text', 'image', 'svg', 'dir'].includes(f.type),
   redraw: (id: string) => { if (openId === id) render(); },
 });
 async function openPath(text: string) {

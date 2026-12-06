@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { appendFileSync, constants, openSync, readFileSync, watch } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
@@ -29,6 +29,7 @@ import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
+import { PROGRAM } from '../server/path-links.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { CARDS_URL, cardsSite } from './cards-page.mjs';
@@ -1570,6 +1571,33 @@ export async function createDesktop({ state, open } = {}) {
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url.href], { shell: false, stdio: 'ignore' }).on('error', () => {});
     else await shell.openExternal(url.href);
     return { opened: true };
+  });
+  // F10 b (reopened 2026-12-06): a pdf or a file of another kind that a reply links. The page names only the chat and the
+  // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
+  // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
+  // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
+  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there, not here: refused, named.
+  ipcMain.handle('p9:open-found', async (event, ...args) => {
+    const [chat, text] = args;
+    if (!fromApp(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+    if (serverHost) return { opened: false, why: 'remote' };
+    if (!state) return { opened: false, why: 'daemon-unavailable' };
+    const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
+    const f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null;
+    if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
+    const info = await stat(f.real).catch(() => null);
+    if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return { opened: false, why: 'program' };
+    if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [f.type + ':' + f.real], { shell: false, stdio: 'ignore' }).on('error', () => {});
+    else if (f.type === 'pdf') {
+      const view = new BrowserWindow({ width: 1000, height: 1200, title: path.basename(f.real), backgroundColor: '#000000',
+        webPreferences: { plugins: true, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'p9-pdf', webviewTag: false } });
+      session.fromPartition('p9-pdf').setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+      view.removeMenu();
+      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      view.webContents.on('will-navigate', (e) => e.preventDefault());
+      await view.loadURL(pathToFileURL(f.real).href);
+    } else { const why = await shell.openPath(f.real); if (why) return { opened: false, why: 'no-app' }; }
+    return { opened: true, type: f.type };
   });
   ipcMain.handle('p9:open-petdex', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
