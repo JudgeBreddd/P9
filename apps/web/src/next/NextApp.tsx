@@ -649,13 +649,15 @@ export default function NextApp() {
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
     // The pick's words, where they start in the reply's text, and the sentence around them (live-store.mjs quoteContext).
     const { nodes, full } = replyNodes(a)
-    let start = -1, words = ""
+    // Cut from full, so the words read as drawn (a bold word runs on, a new block is a blank line away).
+    let start = -1, end = -1
     for (const { n, at: place } of nodes) {
       if (r.intersectsNode(n)) {
         const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
-        if (from < to) { if (start < 0) start = place + from; else words += "\n\n"; words += n.data.slice(from, to) }
+        if (from < to) { if (start < 0) start = place + from; end = place + to }
       }
     }
+    const words = start < 0 ? "" : full.slice(start, end)
     if (!words.trim()) return setSel(null)
     setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
   }
