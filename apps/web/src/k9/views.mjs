@@ -8,6 +8,7 @@
 // Kept per layout in this browser at k9.views.v1.<space>: { [layout name]: { tiles: { key: view }, secs: { id: view } } }.
 // Not in the layout itself: DUWOP's bento keeps only x, y, w, h, s per tile, and K9 runs that code unchanged. The saved
 // layout always holds the Normal size, so a tile comes back to its own size after Minimal or Expanded.
+import { spaceKey } from './layout.mjs';
 export const VIEWS = ['min', 'norm', 'exp'];
 export const VIEW_NAMES = { min: 'Minimal', norm: 'Normal', exp: 'Expanded' };
 export const MIN_W = 8, EXP_W = 12; // in 24-column units
@@ -17,7 +18,7 @@ const okKey = (k, n) => k.length <= n && k !== '__proto__';
 const own = (o, k) => !!o && typeof o === 'object' && Object.hasOwn(o, k);
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
 
-export const viewsKey = (space) => 'k9.views.v1.' + (space || 'main');
+export const viewsKey = (space) => 'k9.views.v1.' + spaceKey(space);
 
 // Anything from storage -> only known views under string keys (a section's norm is the default, so it is not kept).
 export function cleanViews(v) {

@@ -233,3 +233,24 @@ test('#667 round 1 on d2f99d45: a deleted space\'s held layout is not given to a
   assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the new space is drawn');
   assert.deepEqual([await width(page), await note(page).isHidden()], [12, true], 'its own board, no note from the deleted one');
 });
+
+test('board: once the user chose, a file whose board is gone draws the default, never the browser\'s old layouts; a deleted space\'s live board never saves into the new one', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  let page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(null)], store: { 'k9.layouts.v3.main': JSON.stringify(layout(18)), 'k9.board.legacy.v1.main': '1' }, answers: [{ status: 200, body: {} }] });
+  assert.notEqual(await width(page), 18, 'the browser\'s old layout came back after Keep the file\'s');
+  assert.equal(await note(page).isHidden(), true);
+  await page.close();
+
+  page = await browser.newPage();
+  await mount(page, url, { overviews: [overview(null, 'scratch'), overview(null, 'scratch')], answers: [{ status: 403, body: { error: 'registry-read-only' } }] });
+  await resize(page, 20);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('p9:space-deleted', { detail: { name: 'scratch' } })));
+  await note(page).getByRole('button', { name: 'Save to space file' }).click();
+  assert.equal(await until(page, () => !document.querySelector('.k9-board-note') || document.querySelector('.k9-board-note').hidden), true, 'the note goes with the deleted space');
+  await page.waitForTimeout(1500);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'only the first, refused save was sent');
+  await page.close();
+});

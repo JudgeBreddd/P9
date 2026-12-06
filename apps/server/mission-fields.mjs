@@ -276,13 +276,15 @@ export const SECTION = {
 // The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
 // board is 24 columns wide; a tile is named by its key (BOARD_KEYS). Bento, place_tile and the file all use this shape.
 export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
-export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, notifications, waiting, apps or primary>, '
+export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
   + 'folder:<group>:<widget folder> (folder:ekiben:<slug> a community widget, folder:tezukuri:<slug> one made here)';
 export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
 export const BOARD_EXAMPLE = { active: 'Main', layouts: [
   { name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 8, h: 6 }, 'section:ops': { x: 8, y: 0, w: 16, h: 6, s: 's1' } }, hidden: ['p9:usage'],
     sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }] },
   { name: 'School', items: {}, hidden: [], sections: [] }] };
+// A layout's name as Bento reads it: runs of spaces are one space, ends trimmed, so names that differ only in spacing are one name.
+export const boardNameKey = (value) => value.replace(/\s+/g, ' ').trim();
 const boardName = (value) => typeof value === 'string' && value.trim().length >= 1 && value.length <= BOARD.name;
 const boardKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
 const nat = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -305,8 +307,8 @@ export function boardProblem(board) {
     const at = 'layout ' + (n + 1) + ': ';
     if (!l || typeof l !== 'object' || Array.isArray(l)) return at + 'a layout is an object { name, items, hidden, sections }';
     if (!boardName(l.name)) return at + 'name is 1 to ' + BOARD.name + ' characters';
-    if (names.has(l.name.trim())) return at + 'another layout is already named ' + l.name.trim();
-    names.add(l.name.trim());
+    if (names.has(boardNameKey(l.name))) return at + 'another layout is already named ' + boardNameKey(l.name);
+    names.add(boardNameKey(l.name));
     if (!l.items || typeof l.items !== 'object' || Array.isArray(l.items)) return at + 'items is an object of tile key to place';
     const keys = Object.keys(l.items);
     if (keys.length > BOARD.tiles) return at + 'at most ' + BOARD.tiles + ' tiles';
@@ -327,7 +329,7 @@ export function boardProblem(board) {
       }
     }
   }
-  if (board.active !== undefined && !(typeof board.active === 'string' && names.has(board.active.trim()))) return 'active names one of the layouts';
+  if (board.active !== undefined && !(typeof board.active === 'string' && names.has(boardNameKey(board.active)))) return 'active names one of the layouts';
   return undefined;
 }
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).

@@ -1031,7 +1031,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));
   // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) until the
   // user confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from (409 board-changed).
-  const boardLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  // The change and its base: a board at every limit (mission-fields BOARD, 200-character keys) is about 4.5 MB of JSON.
+  // ponytail: sized for ASCII tile keys; a board of long non-ASCII keys at every limit can still be over it.
+  const boardLimit = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
   app.post('/mission/board', boardLimit, editing, async (c) => {
     const body = (await json(c)) ?? {};
     const keys = body && typeof body === 'object' ? Object.keys(body) : [];

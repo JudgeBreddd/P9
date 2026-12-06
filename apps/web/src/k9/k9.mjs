@@ -12,7 +12,7 @@
 import { register, instancesOf, renderInstance, mountInstance } from './registry.mjs';
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
-  boardOf, boardText, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey,
+  boardOf, boardText, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey, spaceKey,
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
@@ -136,13 +136,14 @@ export async function mountK9(outer, opts = {}) {
   // again: a save asked for while one is on its way (sent after it, from the board that one left); theirs: the board a board-changed answer named.
   let fileNow = data.spaceId ?? null;
   // The browser's layouts are only read once the file keeps boards: for a file with no board yet, or as an import the user picks.
-  const legacyKey = 'k9.board.legacy.v1.' + (space || 'main');
+  const legacyKey = 'k9.board.legacy.v1.' + spaceKey(space);
   const legacyDone = () => { try { return Boolean(storage.getItem(legacyKey)); } catch { return true; } };
   const setLegacyDone = () => { try { storage.setItem(legacyKey, '1'); } catch { /* storage blocked */ } };
   const hasLegacy = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
   let edited = Boolean(kept); // a layout the user changed (or chose to import): only that is held across a redraw
-  let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy(); // a save of it brings the browser's layouts into the file
-  let st = kept?.st ?? fromFile ?? loadLayouts(storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  // Once the user chose (kept the file's, or imported), the browser's layouts never come back: a file whose board is gone draws the default.
+  let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !legacyDone(); // a save of it brings the browser's layouts into the file
+  let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
@@ -245,6 +246,8 @@ export async function mountK9(outer, opts = {}) {
   // a change made while one is on its way goes after it, from the board that save left (never a conflict with itself).
   const sendBoard = async (confirm = false) => {
     clearTimeout(boardT); boardT = null;
+    // The space was deleted since this board was drawn: a space made again under its name is a new one, read afresh.
+    if ((deletes.get(space ?? '') ?? 0) !== born) { edited = false; drawNote(null, null, true); return void remount(); }
     if (sending) { again = confirm || again === true; return; }
     const board = structuredClone(st), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }

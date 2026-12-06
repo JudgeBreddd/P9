@@ -16,7 +16,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem } from './mission-fields.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem, boardNameKey } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -297,8 +297,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
       }
       const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
-      const name = layout?.trim() ?? board.active ?? board.layouts[0].name;
-      let at = board.layouts.find((entry) => entry.name.trim() === name);
+      const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
+      let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
       if (!at) {
         if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
         at = { name, items: {}, hidden: [], sections: [] };
@@ -308,7 +308,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
         if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
         const place = { ...old, ...Object.fromEntries(Object.entries(box).filter(([, n]) => n !== undefined)) };
-        if (section === null) delete place.s;
+        if (section === null || section === 'main') delete place.s; // a tile with no s is in Main's own section
         else if (section !== undefined) {
           if (!(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
           place.s = section;

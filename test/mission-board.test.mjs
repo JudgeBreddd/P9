@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOARD, BOARD_EXAMPLE, boardProblem, placeProblem } from '../apps/server/mission-fields.mjs';
 import { parseSpace } from '../apps/server/mission.mjs';
-import { boardOf } from '../apps/web/src/k9/layout.mjs';
+import { boardOf, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey } from '../apps/web/src/k9/layout.mjs';
+import { viewsKey } from '../apps/web/src/k9/views.mjs';
+import { wsetKey } from '../apps/web/src/k9/settings.mjs';
 
 const one = (items, more = {}) => ({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [], ...more }] });
 
@@ -53,4 +55,16 @@ test('#661 board: every board the server lets in, Bento draws as it is', { timeo
   assert.deepEqual(drawn.layouts[0].items['section:ops'], { x: 8, y: 0, w: 16, h: 6, s: 's1' });
   assert.deepEqual(drawn.layouts[0].hidden, ['p9:usage']);
   assert.equal(boardOf(null), null);
+});
+
+test('board: names that differ only in spacing are one name to the server and to Bento; a scratch space named main keeps its own browser keys', { timeout: 5000 }, () => {
+  assert.match(boardProblem({ layouts: [{ name: 'Work  A', items: {} }, { name: 'Work A', items: {} }] }) ?? 'passed', /layout 2: another layout is already named Work A/);
+  assert.equal(boardProblem({ active: 'Work   A', layouts: [{ name: 'Work A', items: {} }] }), undefined, 'active is read with the same spacing rule');
+  assert.equal(boardOf({ active: 'Work  A', layouts: [{ name: 'Main', items: {} }, { name: 'Work A', items: {} }] }).active, 'Work A', 'Bento opens the layout the file names');
+  for (const key of [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey, viewsKey, wsetKey]) {
+    assert.equal(key(null), key(undefined));
+    assert.match(key(null), /\.main$/, 'Main keeps the keys it always had');
+    assert.notEqual(key('main'), key(null), 'a scratch space named main shares nothing with Main');
+    assert.match(key('ops'), /\.ops$/, 'other spaces keep theirs');
+  }
 });
