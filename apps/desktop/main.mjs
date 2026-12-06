@@ -829,6 +829,8 @@ export async function createDesktop({ state, open } = {}) {
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
     // Settings > New chats start in (O133): {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
+    // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
+    gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
     // Settings > Notices (O197): {} reads them, anything else saves them (the daemon checks the shape).
     notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
     // Settings > Chats (O302): {} reads the hours, anything else saves them (the daemon checks the shape).

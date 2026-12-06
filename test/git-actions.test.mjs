@@ -1106,6 +1106,15 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await dlg.locator('.git-files label').nth(1).waitFor({ timeout: 5000 });
   await dlg.locator('label', { hasText: 'b.txt' }).locator('input').uncheck();
   await shot(page, app, 'git-dialog');
+  // Write it: the chat's own agent writes a message from the ticked file only; it fills the box and nothing else.
+  const msg = dlg.locator('textarea[name=msg]');
+  await dlg.locator('[data-git-write]').click();
+  await page.waitForFunction(() => document.querySelector('#gitDlg textarea[name=msg]').value.startsWith('wrote '), null, { timeout: 30000 });
+  assert.deepEqual(JSON.parse((await msg.inputValue()).split('\n')[0].slice(6)).files, ['a.txt']);
+  assert.equal(await dlg.locator('[data-git-write]').isDisabled(), true, 'Write it is off while the box holds text');
+  await shot(page, app, 'git-dialog-written');
+  assert.equal(g('rev-list', '--count', 'HEAD').trim(), '1', 'Write it committed nothing');
+  await msg.fill(''); assert.equal(await dlg.locator('[data-git-write]').isDisabled(), false);
   // An empty message is refused in the dialog; nothing is sent.
   await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'Write a commit message.');

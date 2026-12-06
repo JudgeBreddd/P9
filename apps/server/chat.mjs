@@ -34,7 +34,7 @@ import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV, PROFILE_AGENT } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1366,6 +1366,65 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       return models({ provider, fresh: true }, null, created?.configOptions, false);
     } finally { clearTimeout(timer); await endTree(proc).catch(() => {}); }
   }
+  // Git text (SECURITY.md § Git actions, "Written text"): a commit message or a PR's title and body, written by one hidden
+  // session that sees only the prompt git-actions.mjs builds. Started as readLists is, in the agent's no-write mode (one the
+  // agent does not confirm ends it), with no MCP server, every permission refused and every question cancelled; ended after
+  // its one answer or WRITE_MS. who: { provider, model, effort } from Settings > Git, or the chat's own (ownWriter). A
+  // profile (profile:<id>) runs Claude with that profile's model and key, as its chats do. Not while the agent lock is on.
+  const WRITE_MS = 180_000, WRITE_MAX = 20_000, writers = new Set();
+  async function writeOnce(who, text, cwd) {
+    const pid = typeof who?.provider === 'string' && who.provider.startsWith('profile:') ? who.provider.slice(8) : null;
+    const provider = pid ? PROFILE_AGENT : who?.provider;
+    if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
+    if (locked) return { error: 'agent-lock-on' };
+    if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };
+    // Stop All waits only for the launch; after it the writer is in the set chat.stopAll() ends, so it never holds Stop All.
+    const release = lifecycle.begin();
+    if (!release) return { error: 'stopping' };
+    const model = pid ? profiles.get(pid).models.find((m) => m === who.model) ?? profiles.get(pid).models[0] : who.model;
+    const env = { ...ENV[provider], ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }) };
+    let proc;
+    try { proc = launchTree(command(provider), workspace, { instance, scope: true, env }); } finally { release(); }
+    writers.add(proc);
+    let timer, out = '';
+    const heard = { provider }; // repeated(): the adapter's copy of a reply it already streamed is not written twice
+    try {
+      proc.child.stderr.resume();
+      const gone = new Promise((_, no) => {
+        proc.child.once('exit', () => no(new Error('adapter-exited'))); proc.child.once('error', no);
+        timer = setTimeout(() => no(new Error('timeout')), WRITE_MS);
+      });
+      gone.catch(() => {});
+      const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), {
+        sessionUpdate: async ({ update }) => { if (!repeated(heard, update) && update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') out = (out + update.content.text).slice(0, WRITE_MAX); },
+        requestPermission: async (request) => reject(request), createElicitation: async () => ({ action: 'cancel' }) });
+      const hello = (protocolVersion) => agent.initialize({ protocolVersion, clientCapabilities, clientInfo: { name: 'p9', version: '0' } });
+      const ask = acpAsk(provider);
+      await Promise.race([ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1), gone]);
+      let _meta;
+      if (pid) { const creds = await Promise.race([profiles.credentials(pid), gone]); _meta = { claudeCode: { options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } }; }
+      const created = await Promise.race([agent.newSession({ cwd, mcpServers: [], ...(_meta && { _meta }) }), gone]);
+      const set = (configId, value) => Promise.race([agent.setSessionConfigOption({ sessionId: created.sessionId, configId, value }), gone]);
+      const narrow = await set('mode', NARROW[provider]);
+      if (narrow?.configOptions?.find((o) => o.id === 'mode')?.currentValue !== NARROW[provider]) return { error: 'writer-unavailable' };
+      // A model or effort the agent does not offer is left: it writes on its own default rather than not at all.
+      const opts = narrow.configOptions, offers = (o, v) => typeof v === 'string' && select(o).options.some((x) => x.value === v);
+      const m = opts.find((o) => o.id === 'model'), e = opts.find((o) => o.category === 'thought_level');
+      if (!pid && m && offers(m, model)) await set(m.id, model);
+      if (e && offers(e, who.effort)) await set(e.id, who.effort);
+      await Promise.race([agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }), gone]);
+      return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
+    } catch (error) {
+      return { error: error?.message === 'timeout' ? 'writer-timeout' : 'writer-failed' };
+    } finally { clearTimeout(timer); writers.delete(proc); await endTree(proc).catch(() => {}); }
+  }
+  // The chat's own agent, model and effort as its pickers last showed them (the "chat's own agent" choice in Settings > Git).
+  const ownWriter = (id) => {
+    const c = row(id), profile = c && profileOf(id), was = c ? lastPicks(id).config : null;
+    if (!c) return null;
+    return { provider: profile ? 'profile:' + profile.id : c.provider, model: profile ? profile.model : was?.model?.current ?? null,
+      effort: was?.pickers?.find((p) => p.category === 'thought_level')?.current ?? null };
+  };
   const freshLists = () => {
     if (locked || closing || reading.size) return;
     const release = lifecycle.begin(); // a start like any other: none during Stop All, and Stop All waits for one in flight
@@ -1754,6 +1813,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
+    await Promise.all([...writers].map((p) => endTree(p).catch(() => {})));
     const results = await Promise.all([...new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale])].map(stopConversation));
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
@@ -2114,6 +2174,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
+    writeOnce, ownWriter,
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     offeredModes: () => offered, // review 670 #6
     search, // O200
@@ -2911,6 +2972,25 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     setNewChatDefaults(patch, onlyEmpty = false) { const v = this.newChatDefaults(), rev = this.startDefaultsRev() + 1;
       for (const [a, f] of Object.entries(patch)) for (const [k, x] of Object.entries(f)) if (!onlyEmpty || !v[a][k]) { if (k === 'mode' && !x) delete v[a].mode; else v[a][k] = x; }
       db.prepare("INSERT INTO prefs (key, value) VALUES ('start-defaults', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ ...v, rev })); return this.newChatDefaults(); },
+    // Settings > Git: who writes a commit message or PR text (writeOnce), one P9-wide choice in prefs under 'git-writer'.
+    // provider null: the chat's own agent, model and effort (ownWriter). style: the person's own words on how to write it.
+    gitWriter: () => {
+      let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'git-writer'").get()?.value ?? '{}'); } catch { v = {}; }
+      const s = (x, n) => (typeof x === 'string' && x.length <= n ? x : null);
+      return { provider: s(v?.provider, 120), model: s(v?.model, 200), effort: s(v?.effort, 200), style: s(v?.style, 2000) ?? '' };
+    },
+    setGitWriter(body) {
+      const keys = ['provider', 'model', 'effort', 'style'], s = (x, n) => x === null || (typeof x === 'string' && x.length <= n);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !keys.includes(k))
+        || !s(body.provider ?? null, 120) || !s(body.model ?? null, 200) || !s(body.effort ?? null, 200) || !s(body.style ?? '', 2000)) return refused(400, 'request-refused');
+      const p = body.provider ?? null;
+      if (p !== null && !Object.hasOwn(MODES, p) && !(p.startsWith('profile:') && profiles.get(p.slice(8)))) return refused(400, 'unknown-provider');
+      const v = { provider: p, model: p === null ? null : body.model ?? null, effort: p === null ? null : body.effort ?? null, style: body.style ?? '' };
+      db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
+      return { status: 200, body: api.gitWriter() };
+    },
+    // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
+    gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },
     // O197: how each kind of P9 notice reaches a parent chat: 'note' (starts no turn) or 'message' (starts or joins its turn,
     // only in a parent that is open and not stopped; delegate.mjs notify). Kept in prefs under 'notices'; a save names only the kinds it changes.
     notices: () => { let v; try { v = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'notices'").get()?.value ?? '{}'); } catch { v = {}; }
