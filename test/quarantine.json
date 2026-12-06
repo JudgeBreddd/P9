@@ -4,11 +4,5 @@
     "name": "test 1: a Locate while the run looks up its folders refuses it (chat-changed), no session",
     "row": "O354",
     "since": "2026-12-05"
-  },
-  {
-    "file": "test/chat-bar.test.mjs",
-    "name": "pills: Mode, Model and Effort are menus in the message bar; keyboard and roles; an open menu survives streaming; a mode picked mid-turn queues; the narrowest pane keeps one line",
-    "row": "O368",
-    "since": "2026-12-06"
   }
 ]
