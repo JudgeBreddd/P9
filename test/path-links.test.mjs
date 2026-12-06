@@ -114,8 +114,9 @@ test('path links: on the phone a found path is a link; a file opens in Files, a 
   await page.waitForSelector('#fileState:text("Loaded")', { timeout: 10000 });
   assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
   assert.match(await page.locator('.cm-content').innerText(), /original/);
-  await page.click('#closeFile').catch(() => {});
-  await page.goto(server.origin + '/phone/#chat=' + CHAT);
+  // Back the way a person goes: the Chat tab (the same #chat= URL again is no hashchange, so it stayed on Files).
+  await page.click('#closeFile');
+  await page.click('[data-nav="chat"]');
   await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
   await page.click('#events [data-path="docs/sub"]');
   await page.waitForSelector('#fileList button[data-name="inner.txt"]', { timeout: 10000 });
