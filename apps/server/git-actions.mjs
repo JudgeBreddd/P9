@@ -462,7 +462,7 @@ export function createGit({ link }) {
       // ponytail: a switch in the milliseconds between this check and git merge's own locks is not caught.
       const again = await read(cwd);
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
-      const m = await run('git', ['merge', '--ff-only', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
+      const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
       if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
       const now = await read(cwd);
       return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };

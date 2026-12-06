@@ -745,6 +745,9 @@ test('Git actions: Pull fetches the upstream and only fast-forwards; diverged, t
   // Nothing new: up to date, nothing moves.
   const h0 = head(); let r = await pull(st);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.upToDate, true); assert.equal(head(), h0);
+  // The person's own merge settings do not change what Pull does: a squash set for the branch would stage without moving
+  // it, and autoStash would carry touched edits over and leave conflicts (Codex on #824).
+  g(repo, 'config', `branch.${st.branch}.mergeOptions`, '--squash'); g(repo, 'config', 'merge.autoStash', 'true');
   // New commits upstream, and an uncommitted change in a file they do not touch: fast-forward, the change stays.
   const t1 = await theirs('t1.txt', 't1\n'); await writeFile(path.join(repo, 'mine.txt'), 'mine\n');
   st = await git.status(id); r = await pull(st);
@@ -760,6 +763,7 @@ test('Git actions: Pull fetches the upstream and only fast-forwards; diverged, t
   st = await git.status(id); r = await pull(st);
   assert.equal(r.error, 'pull-dirty', JSON.stringify(r)); assert.deepEqual(r.done, ['fetch']); assert.equal(head(), t1);
   assert.equal(await readFile(path.join(repo, 'base.txt'), 'utf8'), 'local edit\n');
+  assert.equal(g(repo, 'stash', 'list'), '', 'nothing stashed');
   // Diverged: a local commit the upstream lacks; refused, the local commit stays, no merge commit.
   g(repo, 'checkout', '-q', '--', 'base.txt'); g(repo, 'add', 'mine.txt'); g(repo, 'commit', '-qm', 'mine'); const mine = head();
   st = await git.status(id); r = await pull(st);
