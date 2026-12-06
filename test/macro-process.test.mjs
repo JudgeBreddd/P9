@@ -128,7 +128,7 @@ test('macro process: a run ends when its shell ends, and so does what it left ru
   const kid = path.join(s.dir, 'left');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
   const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
-    : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & echo left-behind`;
+    : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & while [ ! -s "${kid}" ]; do sleep 0.05; done; echo left-behind`; // the shell ends only once the left process has said its pid
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
   assert.equal(r.status, 201, JSON.stringify(r));
