@@ -4,7 +4,8 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed, modes, LOOSE, imgSrc } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md } from '../helpers.mjs';
+import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
 import { fillAgents, sentMode, startMode } from '../security.mjs';
@@ -58,6 +59,20 @@ const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(
 // front and keeps the events it has, so an id there, a quote's link to its reply, does not move.
 const eventIds = new WeakMap();
 let eventNo = 0;
+// A reply's text cut at its artifact blocks (```<type> artifact …, artifact.mjs): text pieces, and each block as an
+// artifact the page draws as a chip (the block itself never runs in the chat). Top-level blocks only; null when the text
+// has none. Kept per reply and its length, so a redraw does not read the text again.
+const cuts = new WeakMap();
+const partsOf = e => {
+  const text = e.text ?? '', c = cuts.get(e); if (c?.n === text.length) return c.parts;
+  let parts = null, at = 0;
+  if (text.includes('artifact')) for (const t of md.lexer(text)) {
+    const a = t.type === 'code' && artifactInfo(t.lang), i = a ? text.indexOf(t.raw, at) : -1; if (i < 0) continue;
+    (parts ||= []).push(...(text.slice(at, i).trim() ? [{ text: text.slice(at, i).trim() }] : []), { artifact: { ...a, src: t.text } }); at = i + t.raw.length;
+  }
+  if (parts && text.slice(at).trim()) parts.push({ text: text.slice(at).trim() });
+  cuts.set(e, { n: text.length, parts }); return parts;
+};
 export function toMessages(s, titleOf = () => null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   let steps = null;
@@ -87,7 +102,7 @@ export function toMessages(s, titleOf = () => null) {
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) });
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
     else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
