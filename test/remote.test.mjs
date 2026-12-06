@@ -1022,6 +1022,8 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   await page.locator('#keepDlg[open]').waitFor({ timeout: 10000 });
   assert.equal(await page.locator('#keepT').textContent(), 'Connected to test-host');
   assert.equal(await page.locator('#keepAgentsRow').isVisible(), true);
+  // Only Claude and Codex have a package to download there; the row says the other agents must be installed on the machine.
+  assert.match(await page.locator('#keepAgentsRow').innerText(), /Other agents have no download: install them on that machine yourself/);
   assert.deepEqual([await page.locator('#keepClaude').isChecked(), await page.locator('#keepCodex').isChecked()], [false, false]);
   assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Done']);
   await page.locator('#keepClaude').check();

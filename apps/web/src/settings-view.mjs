@@ -32,6 +32,8 @@ function applySettings() {
 }
 // Pets in Settings: the library (add from a folder picker, remove), then one focus mode's pets at a time.
 const PET_WHY = { name: 'its folder name must be lowercase letters, digits and dashes', invalid: 'it is not a petdex pet (pet.json and a sheet)', exists: 'a pet with that name is already in P9', command: 'paste the install command from petdex.dev', unknown: 'petdex.dev has no pet by that name', offline: 'petdex.dev could not be reached' };
+// The pet picks: System, then one per agent the catalog names (outer.names, filled from GET /agents).
+const petRoles = () => ['system', ...Object.keys(outer.names)];
 function petSettings() {
   const mode = outer.petMode ||= outer.S.focus === 'bento' ? 'mission' : outer.S.focus, f = outer.settings.pet[mode], pick = (role, label, none) => `<label class="set-row"><span><strong>${label}</strong></span><span class="spacer"></span><select data-slot="input" id="setPet-${role}" data-pet-role="${role}"><option value="">${none}</option>${outer.pets.pets.map(p => `<option value="${esc(p.name)}" ${f[role] === p.name ? 'selected' : ''}>${esc(p.displayName)}</option>`).join('')}</select>${info('The pet shown while ' + (role === 'system' ? 'P9 itself' : label) + ' is working.', 'pets')}</label>`;
   return `<fieldset class="set-group"><legend>Pets ${info('A small animated character (a petdex pet) that shows while an agent works, in place of the spinner, in each chat.', 'pets')}</legend>`
@@ -42,8 +44,8 @@ function petSettings() {
     + `<div class="set-row" role="group" aria-label="Focus mode">${Object.entries(outer.focusNames).filter(([m]) => m in outer.settings.pet).map(([m, n]) => `<button data-slot="button" data-variant="${m === mode ? 'default' : 'outline'}" data-size="sm" data-pet-mode="${m}" aria-pressed="${m === mode}">${n}</button>`).join('')}</div>`
     + `<label class="set-row"><input type="checkbox" id="setPetOn" ${f.on ? 'checked' : ''}><span><strong>Show pets in ${outer.focusNames[mode]}</strong><span class="muted sm">Off: chats show no pet.</span></span><span class="spacer"></span>${info('Shows the pets in this focus mode\'s chats.', 'pets')}</label>`
     + `<label class="set-row"><span><strong>Size</strong></span><span class="spacer"></span><input type="range" id="setPetSize" min="24" max="128" step="4" value="${f.size}"><span class="mono">${f.size}px</span>${info('How big the pets are in this focus mode.', 'pets')}</label>`
-    + pick('system', 'System', 'None (spinner)') + pick('claude', 'Claude', 'Same as System') + pick('codex', 'Codex', 'Same as System')
-    + `<div class="set-row"><span class="muted sm">Show, size and positions stay per focus.</span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="sm" id="petAll" ${Object.values(outer.settings.pet).every(o => outer.PET_ROLES.every(r => o[r] === f[r])) ? 'disabled' : ''}>Use these pets in all focus modes</button></div>`
+    + pick('system', 'System', 'None (spinner)') + Object.entries(outer.names).map(([id, n]) => pick(id, esc(n), 'Same as System')).join('')
+    + `<div class="set-row"><span class="muted sm">Show, size and positions stay per focus.</span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="sm" id="petAll" ${Object.values(outer.settings.pet).every(o => petRoles().every(r => o[r] == f[r])) ? 'disabled' : ''}>Use these pets in all focus modes</button></div>`
     + `<div class="set-row"><span class="muted sm">Drag a pet to move it.</span><span class="spacer"></span><button data-slot="button" data-variant="ghost" data-size="sm" id="petReset" ${f.top || f.pane || Object.keys(outer.petSpots).length ? '' : 'disabled'}>Reset positions</button></div></fieldset>`;
 }
 function wirePetSettings() {
@@ -54,8 +56,8 @@ function wirePetSettings() {
   outer.$('#setPetSize').onchange = e => setPet({ size: +e.target.value });
   outer.$('#setPetSize').oninput = e => { e.target.nextElementSibling.textContent = e.target.value + 'px'; };
   outer.$('#petReset').onclick = () => { for (const k in outer.petSpots) delete outer.petSpots[k]; localStorage.removeItem('p9-pet-spots'); setPet({ top: null, pane: null }); };
-  // Copy this focus's three pet picks to every focus; show, size and positions stay per focus.
-  outer.$('#petAll').onclick = () => saveSettings({ ...outer.settings, pet: Object.fromEntries(Object.entries(outer.settings.pet).map(([m, o]) => [m, { ...o, ...Object.fromEntries(outer.PET_ROLES.map(r => [r, outer.settings.pet[mode][r]])) }])) });
+  // Copy this focus's pet picks (System and one per agent) to every focus; show, size and positions stay per focus.
+  outer.$('#petAll').onclick = () => saveSettings({ ...outer.settings, pet: Object.fromEntries(Object.entries(outer.settings.pet).map(([m, o]) => [m, { ...o, ...Object.fromEntries(petRoles().map(r => [r, outer.settings.pet[mode][r] ?? null])) }])) });
   const refresh = async () => { outer.pets = await window.p9.listPets().catch(() => outer.pets); renderSettings(); };
   const addWith = add => async () => {
     const r = await add().catch(none);
@@ -72,7 +74,7 @@ function wirePetSettings() {
     if (!confirm(`Remove ${shown} from P9? Any copy in ~/.codex/pets stays.`)) return;
     if (!(await window.p9.removePet(name).catch(none))) return outer.toast({ kind: 'pets', txt: shown + ' not removed', level: 'bad' }, true);
     outer.IND.looks.delete(name);
-    const clear = f => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, ['claude', 'codex', 'system'].includes(k) && v === name ? null : v]));
+    const clear = f => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v === name ? null : v]));
     await saveSettings({ ...outer.settings, pet: Object.fromEntries(Object.entries(outer.settings.pet).map(([m, f]) => [m, clear(f)])) });
     refresh();
   }; });

@@ -130,6 +130,12 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   assert.equal(await page.locator('#setPet-claude option').count(), 3);
   assert.equal(await page.locator('#setDlg img').count(), 0, 'the pet name stays text');
   await page.selectOption('#setPet-codex', 'other-pet');
+  // Every agent of the catalog has its own pick, named as GET /agents names it, not only the two built in.
+  assert.match(await page.locator('#setPet-agy').locator('xpath=ancestor::label').innerText(), /AGY/);
+  await page.selectOption('#setPet-agy', 'good-pet');
+  await page.waitForFunction(() => window.p9.getSettings().then(s => s.pet.chat.agy === 'good-pet'), null, { timeout: 5000 }).catch(() => null);
+  assert.equal((await settingsNow()).pet.chat.agy, 'good-pet', 'the AGY pet is saved under its own key');
+  await page.selectOption('#setPet-agy', '');
   await page.click('#setClose');
   // Claude waits with only a Codex pet, then with its own pet: the spinner either way.
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'permission' });
