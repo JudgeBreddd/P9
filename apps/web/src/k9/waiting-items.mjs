@@ -81,6 +81,37 @@ export function groupWaiting(queue, limit, today) {
 export const oneLine = (text) => String(text ?? '').split(/\r\n|\r|\n|\u2028|\u2029/)
   .map((l) => l.replace(/[\x00-\x1f\x7f]/g, ' ').trim()).filter(Boolean).join(' / ');
 
+// The choices an item offers, read from its text: a **Options:** line split into
+// numbered options ("1. ... 2. ..."), the agent's pick from a **Pick:** line starting with a number, else the first
+// option saying "my pick" / "(recommended)" / "recommended:". With no options, a **Do:** line asking for "yes or no"
+// gives the options yes and no, the pick from a Pick line starting with yes or no. -> { options: [{ n, text }], pick
+// (an option's n or null), pickText (the Pick line's words), yesNo }. The answer a choice sends: the word for yes/no, else the option's number.
+const FIELD = /^\*\*(Do|Options|Then I'll):\*\*(.*(?:\n(?![ \t]*$)(?!\*\*[^*\n]+:\*\*).*)*)/gm;
+const OPTION = /(?:^|(?<=\s))(\d{1,2})[.)]\s+/g;
+const PICK_LINE = /^\*\*Pick:\*\*[ \t]*(.*)$/m;
+const PICKED = /\bmy pick\b|\(recommended\)|\brecommended:|^\*\*Pick:\*\*\s*\S/im;
+const FIXED = /\byes or no\b|\byes\/no\b|\breply "?ok\b|"(?:apply|skip|all fine|signed off)"/i;
+export function choicesOf(content) {
+  const text = String(content ?? ''), fields = {};
+  for (const m of text.matchAll(FIELD)) fields[m[1]] = m[2].split(/\s+/).filter(Boolean).join(' ');
+  const raw = fields.Options ?? '', marks = [...raw.matchAll(OPTION)];
+  let options = marks.map((m, i) => ({ n: Number(m[1]),
+    text: raw.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : raw.length).trim().replace(/\s*\bnone of these\.?$/, '') }));
+  const pickText = text.match(PICK_LINE)?.[1].trim() ?? '';
+  let pick = null;
+  if (options.length) {
+    const lead = pickText.match(/^(\d{1,2})\b/);
+    pick = lead ? Number(lead[1]) : options.find((o) => PICKED.test(o.text))?.n ?? null;
+  } else if (FIXED.test(fields.Do ?? '') && /\byes\b/i.test(fields.Do ?? '')) {
+    options = [{ n: 1, text: 'yes' }, { n: 2, text: 'no' }];
+    const low = pickText.toLowerCase();
+    pick = low.startsWith('yes') ? 1 : low.startsWith('no') ? 2 : null;
+  }
+  if (pick !== null && !options.some((o) => o.n === pick)) pick = null;
+  return { options, pick, pickText, yesNo: options.length > 0 && options.every((o) => o.text === 'yes' || o.text === 'no') };
+}
+export const choiceAnswer = (c, n) => { const o = c?.options?.find((x) => x.n === n); return !o ? '' : c.yesNo ? o.text : String(o.n); };
+
 export const DECISIONS = [['agent', 'Hand to Claude'], ['park', `Park ${PARK_DAYS / 7} weeks`], ['drop', 'Drop']];
 // A decision as the one-line answer written into the file.
 export function decisionText(kind, today) {

@@ -12,7 +12,7 @@ import { answerOf, head, list, minLine, panel } from './data.mjs';
 import { askAgent } from '../omakase.mjs';
 import {
   WAIT_LIMIT, LIMIT_DEFAULT, ANSWER_MAX, DECISIONS, groupWaiting, titleOf, oneLine, decisionText, claudePrompt, chatTitleFor,
-  RECORD_TILE, recordOf, recordSummary, SWEEP_BUTTON, nextSweep, sweepWhen,
+  RECORD_TILE, recordOf, recordSummary, SWEEP_BUTTON, nextSweep, sweepWhen, choicesOf, choiceAnswer,
 } from '../waiting-items.mjs';
 
 const NORM_ROWS = 6;
@@ -61,7 +61,7 @@ let panels = 0;
 // Typed answers and pressed decisions by file name, kept across a repaint of the tile (Refresh, a view change, a new
 // limit) until they are saved. In memory only: a reload starts clean. Keyed by file name alone: P9 shows one space at a
 // time and a file name is unique in its _waiting folder, so two spaces would only share text for two same-named files.
-const answers = new Map(), decided = new Map();
+const answers = new Map(), decided = new Map(), chosen = new Map(); // chosen: a pressed choice's number
 // The question itself (A07): its Q. line on show, the whole file (escaped, as text) behind a fold, so an answer is never
 // written to a title alone.
 const askOf = (it, id) => {
@@ -97,19 +97,30 @@ function mountWaiting(box, inst, ctx) {
     const note = s?.kind === 'conflict' ? '<p class="k9-q-st is-bad" role="alert">Changed on disk since it was shown. Close this panel: the board reads it again within half a minute. Then answer again.</p>'
       : s?.kind === 'error' ? `<p class="k9-q-st is-bad" role="alert">${esc(s.why)}</p>` : '';
     if (it.answerable === false) return `<div class="k9-q" data-q="${esc(it.name)}">${top}${askOf(it, id)}<p class="k9-note">This file has no empty A. line, so it can't be answered here. Open it in P9.</p></div>`;
-    return `<div class="k9-q${it.due ? ' is-due' : ''}${dec ? ' is-decided' : ''}" data-q="${esc(it.name)}">${top}${askOf(it, id)}`
-      + `<textarea class="k9-q-ans" data-k9w="ans" data-n="${esc(it.name)}" aria-labelledby="${id}-t" aria-describedby="${id}-q" placeholder="${it.due ? 'Your answer (or decide below)' : 'Your answer (leave empty to skip)'}"${dec ? ' disabled' : ''}>${esc(answers.get(it.name) ?? '')}</textarea>`
+    // Its choices: Yes / No, or the numbered options, the agent's pick marked but never
+    // pressed for you. A pressed choice is the answer; typed words in "Something else" go instead of it.
+    const c = choicesOf(it.content), got = dec ? undefined : chosen.get(it.name), n = esc(it.name); // a decision wins at save, so its card shows no choice
+    const pickTag = '<small class="k9-pick">the agent\'s pick</small>';
+    const choices = c.options.length ? `<div class="k9-q-opts${c.yesNo ? ' is-yn' : ''}" role="group" aria-label="${c.yesNo ? 'Yes or no' : 'Pick one'}: ${esc(t)}">`
+      + c.options.map((o) => `<button type="button" class="k9-action k9-opt${o.n === c.pick ? ' is-pick' : ''}" data-k9w="opt" data-c="${o.n}" data-n="${n}" aria-pressed="${got === o.n}"${dec ? ' disabled' : ''}>`
+        + (c.yesNo ? `<span>${o.text === 'yes' ? 'Yes' : 'No'}</span>` : `<b>${o.n}.</b><span>${esc(o.text)}</span>`) + (o.n === c.pick ? pickTag : '') + '</button>').join('')
+      + '</div>' + (c.pick !== null && c.pickText && !/^\d{1,2}\.?$/.test(c.pickText) ? `<p class="k9-q-why">The agent's pick: ${esc(c.pickText)}</p>` : '') : '';
+    const hint = c.options.length ? 'Something else… (sent instead of the choice)' : it.due ? 'Your answer (or decide below)' : 'Your answer (leave empty to skip)';
+    return `<div class="k9-q${it.due ? ' is-due' : ''}${dec ? ' is-decided' : ''}${got ? ' is-chosen' : ''}" data-q="${n}">${top}${askOf(it, id)}${choices}`
+      + `<textarea class="k9-q-ans" data-k9w="ans" data-n="${n}" aria-labelledby="${id}-t" aria-describedby="${id}-q" placeholder="${hint}"${dec ? ' disabled' : ''}>${esc(answers.get(it.name) ?? '')}</textarea>`
       + (it.due ? `<div class="k9-q-dec" role="group" aria-label="Or decide: ${esc(t)}"><span class="k9-or">or</span>${DECISIONS.map(([k, l]) => `<button type="button" class="k9-action" data-k9w="dec" data-d="${k}" data-n="${esc(it.name)}" aria-pressed="${dec === k}">${l}</button>`).join('')}</div>` : '')
       + note + '</div>';
   };
   // Past-limit items an answer or a decision is still missing from (the ones that can be saved).
   const missing = () => (snap?.items ?? []).filter((it) => it.due && it.answerable !== false && !state.get(it.name)
-    && !decided.get(it.name) && !oneLine(answers.get(it.name)));
+    && !decided.get(it.name) && !answerFor(it));
+  // What an item sends without a decision: its typed words, else its pressed choice (yes / no, or the option's number).
+  function answerFor(it) { return oneLine(answers.get(it.name)) || (chosen.has(it.name) ? choiceAnswer(choicesOf(it.content), chosen.get(it.name)) : ''); }
   const left = () => {
     const el = side?.querySelector('.k9-side-left'); if (!el) return;
     const n = missing().length, due = (snap?.items ?? []).some((it) => it.due);
     const todo = (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
-    const nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && oneLine(answers.get(it.name))).length;
+    const nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
     const what = na + nd ? `Save sends ${[na && plural(na, 'answer'), nd && plural(nd, 'decision')].filter(Boolean).join(' and ')}`
       + (side.querySelector('[data-k9w="send"]')?.checked ? ', then starts 1 Claude chat'
         : side.querySelector('[data-k9w="sweep"]')?.checked ? `; the next sweep runs at ${sweepAt(today())}` : '') : '';
@@ -137,7 +148,7 @@ function mountWaiting(box, inst, ctx) {
     left();
     // A phone opens the keyboard (and may zoom in on a box with small text) when a box gets focus: there the panel itself takes it, the boxes wait for a tap.
     const touch = globalThis.matchMedia?.('(pointer: coarse)').matches;
-    if (focus) ((typeof focus === 'string' && side.querySelector(focus)) || (touch ? side : side.querySelector('textarea:not(:disabled), [data-k9w="save"]')))?.focus({ preventScroll: touch });
+    if (focus) ((typeof focus === 'string' && side.querySelector(focus)) || (touch ? side : side.querySelector('[data-k9w="opt"]:not(:disabled), textarea:not(:disabled), [data-k9w="save"]')))?.focus({ preventScroll: touch });
   };
   const show = (name, focus = true) => {
     if (busy) return; // a save names its project: nothing moves until it is done
@@ -207,6 +218,12 @@ function mountWaiting(box, inst, ctx) {
     show(ps[(from + dir + ps.length * 2) % ps.length].name);
   };
 
+  // A saved choice says what it was ("2. Drop it"); typed words are not repeated.
+  const savedWhy = (it, answer) => {
+    if (oneLine(answers.get(it.name)) || !chosen.has(it.name)) return '';
+    const c = choicesOf(it.content), o = c.options.find((x) => x.n === chosen.get(it.name));
+    return !o ? answer : c.yesNo ? (o.text === 'yes' ? 'Yes' : 'No') : o.n + '. ' + o.text;
+  };
   async function save() {
     if (busy || !snap) return;
     const err = side.querySelector('.k9-side-err'); err.textContent = '';
@@ -216,8 +233,8 @@ function mountWaiting(box, inst, ctx) {
       err.textContent = `${plural(miss.length, 'old item')} still need${miss.length === 1 ? 's' : ''} a decision: answer it, hand it to Claude, park it or drop it.`;
       return side.querySelector(`[data-q="${CSS.escape(miss[0].name)}"] textarea`)?.focus();
     }
-    const out = open.map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), today()) : oneLine(answers.get(it.name)) })).filter((x) => x.answer);
-    if (!out.length) { err.textContent = 'Write at least one answer first.'; return side.querySelector('textarea:not(:disabled)')?.focus(); }
+    const out = open.map((it) => ({ it, answer: decided.get(it.name) ? decisionText(decided.get(it.name), today()) : answerFor(it) })).filter((x) => x.answer);
+    if (!out.length) { err.textContent = 'Choose or write at least one answer first.'; return side.querySelector('textarea:not(:disabled)')?.focus(); }
     const long = out.find((x) => x.answer.length > ANSWER_MAX);
     if (long) { err.textContent = `That answer is too long: keep it under ${ANSWER_MAX} characters.`; return side.querySelector(`[data-q="${CSS.escape(long.it.name)}"] textarea`)?.focus(); }
     // The choice for after the save is read now: Esc during the save closes the panel and its radio buttons with it.
@@ -226,7 +243,7 @@ function mountWaiting(box, inst, ctx) {
     const saved = [];
     for (const { it, answer } of out) { // one at a time: a refusal on one never stops the others
       const r = await Promise.resolve().then(() => bridge.mission('answer', { name: it.name, hash: it.hash, answer })).catch(() => null);
-      if (r?.status === 200) { state.set(it.name, { kind: 'saved', why: decided.get(it.name) ? answer.replace(/^Decision: /, '') : '' }); saved.push(it.name); answers.delete(it.name); decided.delete(it.name); }
+      if (r?.status === 200) { state.set(it.name, { kind: 'saved', why: decided.get(it.name) ? answer.replace(/^Decision: /, '') : savedWhy(it, answer) }); saved.push(it.name); answers.delete(it.name); decided.delete(it.name); chosen.delete(it.name); }
       else if (r?.status === 409) state.set(it.name, { kind: 'conflict' });
       else state.set(it.name, { kind: 'error', why: `Not saved (${r?.body?.error || r?.status || 'no answer from P9'}).` });
     }
@@ -261,8 +278,23 @@ function mountWaiting(box, inst, ctx) {
       const n = b.dataset.n; if (decided.get(n) === b.dataset.d) decided.delete(n); else decided.set(n, b.dataset.d);
       return draw(`[data-k9w="dec"][data-d="${b.dataset.d}"][data-n="${CSS.escape(n)}"]`);
     }
+    if (a === 'opt') { // press a choice: it is the answer, the typed words go; press it again: nothing chosen
+      const n = b.dataset.n, v = Number(b.dataset.c);
+      if (chosen.get(n) === v) chosen.delete(n); else { chosen.set(n, v); answers.delete(n); }
+      return draw(`[data-k9w="opt"][data-c="${v}"][data-n="${CSS.escape(n)}"]`);
+    }
   }
-  function onInput(e) { if (e.target.dataset?.k9w === 'ans') answers.set(e.target.dataset.n, e.target.value); left(); }
+  function onInput(e) {
+    const t = e.target;
+    if (t.dataset?.k9w === 'ans') {
+      answers.set(t.dataset.n, t.value);
+      if (oneLine(t.value) && chosen.delete(t.dataset.n)) { // typing replaces the choice: unpress it in place (a redraw would move the caret)
+        const q = t.closest('.k9-q'); q?.classList.remove('is-chosen');
+        for (const o of q?.querySelectorAll('[data-k9w="opt"]') ?? []) o.setAttribute('aria-pressed', 'false');
+      }
+    }
+    left();
+  }
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); return close(); }
     if (e.key === 'Tab') { // the panel keeps focus while it shows (it covers the board's right side)
