@@ -163,7 +163,7 @@ function fillMenu(menu, s) {
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
   menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
-  menu.querySelector('[data-pc-sched]').onclick = done(async () => { const S = await sched(); if (S) S.open(s); else outer.toast({ kind: 'load', txt: 'Reload P9 (Ctrl R) to finish loading it.', level: 'bad' }); });
+  menu.querySelector('[data-pc-sched]').onclick = done(async () => { const S = await sched(); if (S) S.edit(s); else outer.toast({ kind: 'load', txt: 'Reload P9 (Ctrl R) to finish loading it.', level: 'bad' }); });
   menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));

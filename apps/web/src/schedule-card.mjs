@@ -46,7 +46,7 @@ export function installSchedules(outer, { renderChats }) {
   }
   function wire(p, s) {
     const of = b => one(s.id).list?.find(x => x.id === b.dataset.sch);
-    p.querySelectorAll('[data-sch-edit]').forEach(b => b.onclick = () => { const x = of(b); if (x) open(s, x); });
+    p.querySelectorAll('[data-sch-edit]').forEach(b => b.onclick = () => { const x = of(b); if (x) edit(s, x); });
     p.querySelectorAll('[data-sch-pause]').forEach(b => b.onclick = async () => {
       b.disabled = true; const r = await call('saveSchedule', { id: s.id, schedule: { id: b.dataset.sch, by: b.dataset.by, paused: b.dataset.schPause === 'true' } });
       if (r.status !== 200) say(r, 'Not changed'); refresh(s); });
@@ -55,7 +55,7 @@ export function installSchedules(outer, { renderChats }) {
       if (r.status !== 200) say(r, 'Not removed'); refresh(s); });
   }
   // The dialog: a new one, or one of the person's own (x) to change.
-  function open(s, x) {
+  function edit(s, x) {
     const dlg = document.getElementById('schDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'schDlg', className: 'pj-dlg mf-dlg' }));
     const every = !!x?.everyMinutes, soon = local(Date.now() + 3600000);
     dlg.setAttribute('aria-labelledby', 'schT');
@@ -85,5 +85,5 @@ export function installSchedules(outer, { renderChats }) {
     };
     dlg.showModal(); el('text').focus();
   }
-  return { section, wire, open, refresh };
+  return { section, wire, edit, refresh };
 }
