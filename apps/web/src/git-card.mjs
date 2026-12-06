@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark, prRow, prTask } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark, prRow, prTask, METHOD } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -205,7 +205,7 @@ export function installGit(outer, { renderChats }) {
   // Merge asks first: the PR, its base and the method; the merge is pinned to the head shown here.
   function mergeConfirm(s, act, c) {
     const dlg = dialog(); if (!dlg) return busyDialog('Merge');
-    const how = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' }[c.method] ?? 'Merge';
+    const how = METHOD[c.method] ?? 'Merge';
     dlg.innerHTML = `<form novalidate><h2 id="gitT">${esc(how)} #${c.number}?</h2>
       <p class="body2"><b>${esc(c.title)}</b> goes into <b>${esc(c.base)}</b> on <b>${esc(c.repo)}</b>, at commit <code>${esc(c.prHead.slice(0, 7))}</code>. GitHub refuses it if new commits landed since. GitHub's merge only: the repository's own merge scripts do not run.</p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(how)}</button></div></form>`;

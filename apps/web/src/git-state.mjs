@@ -98,7 +98,7 @@ export function prMark(p) {
 // The card's PR row: the open PR's checks, and its one action by what holds it: conflicts -> Resolve, a draft -> Ready,
 // failing checks -> Fix (both put a task in the chat's box), checks still running -> none, else Merge. null: no row
 // (no open PR, or GitHub's state not read yet). p: the card's PR read for this status (prFor).
-const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
+export const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
 export function prRow(st, p) {
   const pr = prFor(st, p), x = pr?.gh === 'ok' ? pr.pr : null, d = x?.detail;
   if (!d || d.state !== 'OPEN') return null;
