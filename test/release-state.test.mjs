@@ -167,6 +167,7 @@ test('release r2 R2-3: Stop All sweeps a conversation still cleanup-failed from 
   const { createLifecycle } = await import('../apps/server/lifecycle.mjs');
   const dir = mkdtempSync(path.join(os.tmpdir(), 'p9-stopall-')), bin = path.join(dir, 'bin'), runtime = path.join(dir, 'runtime');
   mkdirSync(bin); mkdirSync(runtime, { mode: 0o700 }); writeFileSync(path.join(runtime, 'bus'), '');
+  mkdirSync(path.join(runtime, 'systemd')); writeFileSync(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
   writeFileSync(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });  // a user bus that does not answer
   const saved = { PATH: process.env.PATH, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR };
   process.env.PATH = bin + ':' + process.env.PATH; process.env.XDG_RUNTIME_DIR = runtime;

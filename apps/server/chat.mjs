@@ -17,10 +17,10 @@ import { childEnv } from './child-env.mjs';
 import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
-import { launchTree, endTree, hasUserBus } from './process-tree.mjs';
-export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this machine has no user session bus '
-  + '($XDG_RUNTIME_DIR/bus). A tool that grows very large can make P9 stop answering. Fix: install the dbus-user-session '
-  + 'package (the name on Debian, Ubuntu and Proxmox containers), then restart P9.';
+import { launchTree, endTree, hasUserManager, memoryDelegated } from './process-tree.mjs';
+export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
+  + '($XDG_RUNTIME_DIR/systemd/private), or it has no memory controller. A tool that grows very large can make P9 stop answering. '
+  + 'Fix: run "loginctl enable-linger" as this user; in a container, also let it pass the memory controller to its users. Then restart P9.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { createProfiles } from './profiles.mjs';
@@ -94,7 +94,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // agents read, write and run under their own permission checks.
 // The ACP version P9 asks each agent for (0.1.9 O52). ACP 2 is still a draft to its authors, so each agent has its own
 // number here and P9_ACP_VERSION=1 in the daemon's environment puts every agent back on 1 if a v2 change breaks a chat.
-// Claude asks for 1 (0.1.9 phase 4.5, OPEN-ITEMS "A message cannot be sent while a turn runs"): its adapter (0.106.0 to 0.113.0)
+// Claude asks for 1: its adapter (0.106.0 to 0.114.0)
 // has `_session/steering` only on 1, and without it a message sent mid-turn waited for the turn's end instead of going
 // in at the next tool-call boundary (session.steering, hold() and toolStep() below). Steer goes to the agent
 // between tool calls and never cancels a running tool call. Back to 2 once the adapter
@@ -1443,9 +1443,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   };
 
   // Stops every scope of this daemon instance that no live or failed conversation owns, and confirms none is left.
-  // ponytail: without a systemd user bus a restarted daemon cannot find old process groups, so it reports stopped.
+  // ponytail: without a systemd user manager a restarted daemon cannot find old process groups, so it reports stopped.
   async function sweep() {
-    if (!hasUserBus()) return 'stopped';
+    if (!hasUserManager()) return 'stopped';
     const owned = new Set([...[...live.values()].map((s) => s.proc), ...failed.values()].map((proc) => proc.unit + '.scope'));
     const orphans = async () => {
       try {
@@ -1508,9 +1508,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
-    // #653: on Linux a chat without its scope runs in the daemon's own cgroup, with no 4 GB cap, so a runaway tool can freeze
-    // P9. Said once per chat per daemon run, to the user only (not parked for the agent).
-    if (process.platform === 'linux' && !proc.unit && !uncapped.has(conversation.id)) {
+    // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
+    // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
+    if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
       uncapped.add(conversation.id);
       emit(conversation.id, 'uncapped', { from: 'p9', text: UNCAPPED }); // its own type: not a note the agent reads or a test counts
     }

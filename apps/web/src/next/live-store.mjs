@@ -175,7 +175,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
   const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
-  const onFocus = () => card.refresh();
+  // The window came back: every chat's folder is due again (a checkout removed or restored outside P9 has no event until
+  // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
+  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); };
   globalThis.addEventListener?.('focus', onFocus);
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
@@ -224,6 +226,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
   const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] } };
+  // The card with no open chat: the git line says why there is no status (the list or a chat still loading, or none open).
+  const noCard = () => ({ ...NO_CARD, workspace: { ...NO_CARD.workspace, status: active || !ready ? 'Loading…' : 'No chat open' } });
   // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).
   const asked = (chatId, messageId, t) => { const req = String(messageId).split(':ask:')[1]; return chats.get(chatId)?.events.find(x => x.t === t && String(x.request) === req); };
   const answerOnce = (chatId, e, answer) => {
@@ -240,7 +244,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     });
     return true;
   };
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? NO_CARD), chats: order().map(thread), activeChatId: active, projects, live: { error: error ?? newSay }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), chats: order().map(thread), activeChatId: active, projects, live: { error: error ?? newSay }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -357,6 +361,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); }
+    if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {

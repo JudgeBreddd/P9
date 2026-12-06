@@ -535,8 +535,9 @@ export async function createDesktop({ state, open } = {}) {
     daemonRequest(state, 'POST', '/stop-all', {}, randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/, '$1-$2-$3-$4-$5'))
       .catch(() => {}).finally(() => app.quit());
   });
+  // The status bar: the old screen's and /next's (the loaded page's address, as p9:usage).
   ipcMain.handle('p9:get-status', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL || args.length) throw new Error('ipc-sender-refused');
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     // savedWorkspace: the saved folder was not there at the daemon's start, so it runs on the default (apps/server/main.mjs).
     // Server mode: mode and host for the title-bar badge; error says why it is not connected yet (remote.mjs codes).
     if (serverHost) {
@@ -840,7 +841,7 @@ export async function createDesktop({ state, open } = {}) {
   // The chat row's menu: move, rename, pin, archive, questions and delete (a full delete after the page's confirm, as on the old screen).
   // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
   // New chat reads the saved New chats defaults (newChatDefaults with no fields, a GET); saving them stays the old screen's.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat'];
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
@@ -907,7 +908,8 @@ export async function createDesktop({ state, open } = {}) {
   // This computer first, then the stop: stopped while still in use, the dropped tunnel would reconnect, find no P9 there
   // and start it again (setUp, U6). The window reloads with the switch, so a failed stop is said in a dialog.
   ipcMain.handle('p9:server-off', async (event, ...args) => {
-    if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
+    // Disconnect is on both status bars, so the loaded page may ask.
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     const host = serverHost;
     if (!host) return { ok: false };
     ++intent;

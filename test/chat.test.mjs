@@ -16,7 +16,7 @@ import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelc
 import { zElicitationSchema } from '../node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
-const userBus = process.env.XDG_RUNTIME_DIR && existsSync(path.join(process.env.XDG_RUNTIME_DIR, 'bus'))
+const userBus = process.env.XDG_RUNTIME_DIR && existsSync(path.join(process.env.XDG_RUNTIME_DIR, 'systemd', 'private'))
   && spawnSync('systemctl', ['--user', 'show-environment'], { timeout: 1000, stdio: 'ignore' }).status === 0;
 const start = (t, env = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env }));
 const call = (instance, route, method = 'GET', body, headers = {}) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -1221,6 +1221,7 @@ test('a failed scope query makes Stop report cleanup-failed, never stopped', asy
     await mkdir(bin);
     await mkdir(runtime, { mode: 0o700 });
     await writeFile(path.join(runtime, 'bus'), '');
+    await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
     // systemd-run runs the command unscoped; systemctl fails with no output, as with a dead user bus.
     await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
     await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
@@ -1254,6 +1255,7 @@ test('a Stop that ends cleanup-failed while a prompt reads its project note refu
     await mkdir(bin);
     await mkdir(runtime, { mode: 0o700 });
     await writeFile(path.join(runtime, 'bus'), '');
+    await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
     await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
     await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
     await chmod(path.join(bin, 'systemd-run'), 0o755);

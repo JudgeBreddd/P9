@@ -10,7 +10,7 @@ import { childEnv } from './child-env.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
-import { hasUserBus } from './process-tree.mjs';
+import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -54,7 +54,7 @@ export function macroError(m, stored = false) {
 
 // db: the ledger's (prefs is createChat's). home: <ownership>/projects. record: projects.mjs's (a project's record, or null).
 // link: chat.macroLink. tmux, ensureServer, serverState: terminals.mjs's; none (off Linux, or no tmux) refuses every run, and
-// so does a unit that is not active once ensureServer is done (no user bus, a failed query): a run's tmux server must be
+// so does a unit that is not active once ensureServer is done (no user manager, a failed query): a run's tmux server must be
 // P9's systemd unit, whose state is the proof of "no server". settleMs: how long a deleted chat's settle run may clean up
 // before the poll stops it (B3). proc: macro-process.mjs's runner, where P9 has no tmux (Windows): it stands in for tmux
 // in launch, the pane list, capture and kill, and needs no unit.
@@ -356,7 +356,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       else {
         if (!tmux) return refused(503, 'macros-need-tmux');
         try { await ready(); await ensureServer(); } catch (error) { return refused(503, error.message === 'tmux-not-found' ? 'macros-need-tmux' : 'tmux-unavailable'); }
-        // Only a server P9's unit owns (no user bus or a failed query is not active): tmux would otherwise start one of its own.
+        // Only a server P9's unit owns (no user manager or a failed query is not active): tmux would otherwise start one of its own.
         if (await serverState().catch(() => 'query-failed') !== 'active') return refused(503, 'macros-need-tmux');
       }
       const at = link.row(chat) ?? hook?.at;
@@ -483,13 +483,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     runOf: (id) => { const row = get(id); return row ? view(row) : null; },
     stop,
     hooks,
-    // refused: why no command can run here, known without starting anything (no tmux, or no user bus, so P9's
+    // refused: why no command can run here, known without starting anything (no tmux, or no user manager, so P9's
     // tmux unit cannot be asked; never with proc). saved: runs are proc's, whose output is shown once they end. A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
     // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
     // ponytail: at most 100 rows, live ones first (8 at most run at once); past 100 macros ever run here, the oldest ended drop.
     runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (state IN ('starting', 'running', 'ending')
       OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
-      ...(!proc && (!tmux || !hasUserBus()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
+      ...(!proc && (!tmux || !hasUserManager()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
     // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
     // saved (runs above): with proc there is no terminal to attach; a run's output is its kept tail once it ends.
