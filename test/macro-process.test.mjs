@@ -39,13 +39,15 @@ async function saved(s, macros, command) {
   return result.macro;
 }
 const row = (s, id) => s.db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
+// A failure says what the run showed, so a Windows-only red can be read from the CI log alone.
+const said = async (s, id) => { const r = row(s, id); return JSON.stringify({ state: r?.state, code: r?.code, out: await s.proc?.capture(r).catch((e) => String(e)) }); };
 async function ended(s, macros, id) {
   for (let i = 0; i < 200; i++) {
     await macros.tick().catch(() => {});
     if (!['starting', 'running', 'ending'].includes(row(s, id).state)) return row(s, id);
     await wait(100);
   }
-  throw new Error('the run never ended');
+  throw new Error('the run never ended: ' + await said(s, id));
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pidIn = async (file) => { for (let i = 0; i < 100; i++) { const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim()) || 0; if (pid) return pid; await wait(100); } return 0; };
@@ -53,7 +55,7 @@ const pidIn = async (file) => { for (let i = 0; i < 100; i++) { const pid = Numb
 const ender = (t, proc) => t.after(async () => { for (const session of await proc.sessions()) await proc.kill(session).catch(() => {}); });
 
 test('macro process: exit 0 ends exited, exit 3 ends failed with its output noted; the list says saved, never refused', async (t) => {
-  const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
+  const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
   ender(t, proc);
   const ok = await saved(s, macros, 'echo "all-good"'), bad = await saved(s, macros, 'echo broke-here; exit 3'); // the same in sh and PowerShell
   const a = await macros.run(s.chat, ok.id, 'click', ok.rev);
@@ -81,7 +83,7 @@ test('macro process: exit 0 ends exited, exit 3 ends failed with its output note
 });
 
 test('macro process: Stop ends the run and what it started, keeping its output; the daemon stop ends runs; a restart finds a run lost', async (t) => {
-  const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
+  const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
   ender(t, proc);
   const kid = path.join(s.dir, 'kid');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
@@ -92,7 +94,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
   assert.equal(r.status, 201, JSON.stringify(r));
   const pid = await pidIn(kid);
-  assert.ok(pid && alive(pid), 'the started process runs');
+  assert.ok(pid && alive(pid), 'the started process runs: ' + await said(s, r.run.id));
   await wait(300); // its echo reaches the kept output
   await macros.tick();
   assert.equal(row(s, r.run.id).state, 'running');
@@ -123,7 +125,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
 });
 
 test('macro process: a run ends when its shell ends, and so does what it left running', async (t) => {
-  const s = await setup(), proc = createProcessRunner(), macros = make(s, proc);
+  const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
   ender(t, proc);
   const kid = path.join(s.dir, 'left');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
@@ -133,7 +135,7 @@ test('macro process: a run ends when its shell ends, and so does what it left ru
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
   assert.equal(r.status, 201, JSON.stringify(r));
   const pid = await pidIn(kid);
-  assert.ok(pid, 'the left process started');
+  assert.ok(pid, 'the left process started: ' + await said(s, r.run.id));
   const end = await ended(s, macros, r.run.id);
   assert.equal(end.state, 'exited');
   assert.match(end.tail, /left-behind/);
