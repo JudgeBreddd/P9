@@ -573,7 +573,7 @@ export default function NextApp() {
     return () => document.removeEventListener("click", click)
   }, [])
   // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
-  // off) and phone-link.mjs's body, loaded on the first open (it carries the QR code library). A failed load offers Try again.
+  // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
   const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
   const openPhone = async (id: string) => {
     const r = await Promise.resolve().then(() => (window as any).p9.chat("missionFiles", {})).catch(() => null)
