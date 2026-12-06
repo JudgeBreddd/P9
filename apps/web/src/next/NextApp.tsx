@@ -78,7 +78,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
-import { mountFrame, KIND_NAMES } from "../artifact.mjs"
+import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -98,15 +98,17 @@ type Artifact = { kind: string; lang: string; mode: string; title: string; src: 
 
 // An artifact in the old screen's sandboxed frame (artifact.mjs mountFrame: scripts only, no same-origin, its own page:
 // p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
-function ArtifactFrame({ artifact }: { artifact: Artifact }) {
+function ArtifactFrame({ artifact, onSelection }: { artifact: Artifact; onSelection: (text: string) => void }) {
   const box = React.useRef<HTMLDivElement>(null)
+  const pick = React.useRef(onSelection)
+  pick.current = onSelection
   const [error, setError] = React.useState("")
   React.useEffect(() => {
     const el = box.current
     if (!el) return
     setError("")
     const page = location.protocol === "p9:" ? "p9://frame/" : "/frame/"
-    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: undefined, onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
+    const frame = mountFrame(el, artifact, { page, base: new URL("/frame/", location.href).href, onSelection: (text: string) => pick.current(text), onHeight: undefined, onOpen: undefined, onState: (kind: string, text: string) => setError(kind === "error" ? text || "The artifact could not be drawn." : "") })
     frame.className = "h-full w-full rounded-md border border-border bg-background"
     return () => frame.remove()
   }, [artifact])
@@ -115,6 +117,57 @@ function ArtifactFrame({ artifact }: { artifact: Artifact }) {
       <div ref={box} className="min-h-0 flex-1" />
       {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
     </div>
+  )
+}
+
+// Comments on an artifact, as the old screen's artifact view takes them: select text in the frame, write a comment, Add;
+// collect several; Send comments sends them as one ordinary message to the artifact's chat, each under its quote. Cancel
+// clears them. They stay while the dialog is closed and opened again, until sent or cancelled, or another artifact opens.
+type ArtNotes = { key: string; comments: { quote: string; text: string }[]; sel: string; draft: string; say: string; sent?: boolean }
+function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: ArtNotes) => ArtNotes) => void; onSend: () => void }) {
+  const field = React.useRef<HTMLTextAreaElement>(null)
+  const add = () => {
+    const text = notes.draft.trim()
+    if (!text) return field.current?.focus()
+    set((n) => ({ ...n, comments: [...n.comments, { quote: n.sel, text }], sel: "", draft: "", say: "" }))
+  }
+  const count = notes.comments.length
+  return (
+    <form data-slot="artifact-notes" className="flex shrink-0 flex-col gap-2" onSubmit={(e) => { e.preventDefault(); add() }}>
+      {notes.sel && <blockquote data-slot="artifact-pick" className="max-h-16 overflow-auto border-l-2 border-ring pl-2 text-[12px] whitespace-pre-wrap text-muted-foreground">{notes.sel}</blockquote>}
+      <Textarea
+        ref={field}
+        rows={2}
+        value={notes.draft}
+        aria-label="Comment"
+        placeholder="Select text above, then comment on it"
+        onChange={(e) => { const draft = e.target.value; set((n) => ({ ...n, draft })) }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
+        className="min-h-0 resize-none text-[13px]"
+      />
+      <div className="flex items-center gap-2">
+        <Button type="submit" variant="secondary" size="sm">Add comment</Button>
+        {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
+        <span className="flex-1" />
+        <Button type="button" variant="ghost" size="sm" disabled={!count} onClick={() => set((n) => ({ ...n, comments: [], sel: "", draft: "", say: "" }))}>Cancel</Button>
+        <Button type="button" size="sm" disabled={!count} onClick={onSend}>{count > 1 ? `Send ${count} comments` : "Send comments"}</Button>
+      </div>
+      {count > 0 && (
+        <ol className="flex max-h-32 flex-col gap-1 overflow-auto">
+          {notes.comments.map((c, i) => (
+            <li key={i} className="flex items-start gap-2 rounded-md border border-border px-2 py-1 text-[12.5px]">
+              <div className="min-w-0 flex-1">
+                {c.quote && <blockquote className="truncate border-l-2 border-ring pl-2 text-muted-foreground">{c.quote}</blockquote>}
+                <p className="whitespace-pre-wrap">{c.text}</p>
+              </div>
+              <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove this comment" title="Remove this comment" onClick={() => set((n) => ({ ...n, comments: n.comments.filter((_, k) => k !== i) }))}>
+                <XIcon />
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </form>
   )
 }
 
@@ -786,11 +839,27 @@ export default function NextApp() {
   // A sent picture shown full size; its address stays while the dialog fades out.
   const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  const [artifact, setArtifact] = React.useState<{ a: Artifact; open: boolean } | null>(null)
+  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean } | null>(null)
+  // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
+  const [notes, setNotes] = React.useState<ArtNotes | null>(null)
+  const openArtifact = (a: Artifact) => {
+    const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
+    setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
+    setArtifact({ a, chat, open: true })
+  }
+  const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
+  // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
+  const sendNotes = () => {
+    if (!artifact || !notes?.comments.length) return
+    const text = commentsText(artifact.a.title, notes.comments)
+    if (text.length > MAX_TEXT) return setNote((n) => ({ ...n, say: `Not sent: over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`, sent: false }))
+    const sent = store.sendMessage(artifact.chat, text)
+    setNote((n) => (sent ? { ...n, comments: [], sel: "", say: "Sent to the chat.", sent: true } : { ...n, say: "Not sent: that chat takes no messages now.", sent: false }))
+  }
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   const chip = (a: Artifact, key: React.Key) => (
-    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+    <Button key={key} type="button" variant="outline" size="sm" onClick={() => openArtifact(a)} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
       <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
@@ -1201,7 +1270,7 @@ export default function NextApp() {
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
-                    onClick={() => (art.open ? setArtifact({ a: art.open, open: true }) : handleAttachChip(art.title))}
+                    onClick={() => (art.open ? openArtifact(art.open) : handleAttachChip(art.title))}
                     className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -1792,8 +1861,9 @@ export default function NextApp() {
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
             <DialogTitle ref={artifactTitle} tabIndex={-1} className="truncate pr-8 outline-none">{artifact?.a.title}</DialogTitle>
-            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame.</DialogDescription>
-            {artifact && <ArtifactFrame artifact={artifact.a} />}
+            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
+            {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}
+            {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
           </DialogContent>
         </Dialog>
         {/* The row menu's Rename and Delete, in the old screen's words. */}
