@@ -59,6 +59,8 @@ export const CATALOG = Object.freeze([
 const each = (pick) => Object.freeze(Object.fromEntries(CATALOG.map((a) => [a.id, pick(a)])));
 // An id is a-z 0-9 - only: the desktop puts it in HTML attributes and drops any other.
 export const AGENT_IDS = Object.freeze(CATALOG.map((a) => a.id));
+// The agent a provider profile (Settings > Profiles: a model and key of its own) runs on.
+export const PROFILE_AGENT = 'claude';
 // The tables the server reads, keyed by agent id.
 export const MODES = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).map(([name, m]) => [name, m.value]))));
 export const TIER = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).sort((x, y) => x[1].tier - y[1].tier).map(([name, m]) => [name, m.tier]))));

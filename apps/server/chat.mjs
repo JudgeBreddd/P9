@@ -34,7 +34,7 @@ import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV, PROFILE_AGENT } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1371,7 +1371,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const WRITE_MS = 180_000, WRITE_MAX = 20_000;
   async function writeOnce(who, text, cwd) {
     const pid = typeof who?.provider === 'string' && who.provider.startsWith('profile:') ? who.provider.slice(8) : null;
-    const provider = pid ? 'claude' : who?.provider;
+    const provider = pid ? PROFILE_AGENT : who?.provider;
     if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
     if (locked) return { error: 'agent-lock-on' };
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };

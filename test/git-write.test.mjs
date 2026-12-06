@@ -35,7 +35,7 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-gitw-')), repo = path.join(top, 'repo');
   t.after(() => rm(top, { recursive: true, force: true }));
   const g = await repoAt(repo, top), id = randomUUID(), asked = [];
-  let who = { provider: 'claude', model: 'opus', effort: 'high', style: 'Use the imperative mood.' }, answer = { text: 'Add the thing\n\nBecause.' };
+  let who = { provider: 'claude', model: 'model-a', effort: 'high', style: 'Use the imperative mood.' }, answer = { text: 'Add the thing\n\nBecause.' };
   const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo }, writer: { who: () => who, write: async (w, prompt, cwd) => { asked.push({ w, prompt, cwd }); return answer; } } });
   const before = g('status', '--porcelain=v2', '-z'), head = g('rev-parse', 'HEAD');
   // Commit: base.txt, the new file and the rename (its old name with it); b.txt is not picked, so its diff is not sent.
@@ -87,11 +87,11 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   let w = said(r.message);
   assert.equal(w.mode, NARROW.claude); assert.equal(w.mcp, 0); assert.deepEqual(w.files.sort(), ['base.txt', 'new.txt']); assert.equal(w.style, null);
   // Settings > Git: Codex on a model and effort, with a style.
-  const set = { provider: 'codex', model: 'opus', effort: 'high', style: 'Short and plain.' };
+  const set = { provider: 'codex', model: 'model-a', effort: 'high', style: 'Short and plain.' };
   assert.deepEqual((await call(instance, '/git-writer', 'POST', set)).body, set);
   assert.deepEqual((await call(instance, '/git-writer')).body, set);
   w = said((await write('commit', ['new.txt'])).message);
-  assert.deepEqual({ mode: w.mode, model: w.model, effort: w.effort, mcp: w.mcp, style: w.style }, { mode: NARROW.codex, model: 'opus', effort: 'high', mcp: 0, style: 'Short and plain.' });
+  assert.deepEqual({ mode: w.mode, model: w.model, effort: w.effort, mcp: w.mcp, style: w.style }, { mode: NARROW.codex, model: 'model-a', effort: 'high', mcp: 0, style: 'Short and plain.' });
   // A PR: the title is the first line, the body the rest; the prompt held the template and the branch's commits.
   r = await write('pr');
   w = said(r.title); assert.equal(w.template, true); assert.equal(w.log, true); assert.equal(r.body, 'written body');
