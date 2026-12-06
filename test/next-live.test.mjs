@@ -2532,8 +2532,8 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const box = page.getByLabel('Message composer');
   const list = page.locator('[data-slot="slash-list"]');
-  const shown = () => list.getByRole('option').evaluateAll(els => els.map(e => e.querySelector('b').textContent));
-  const marked = () => list.locator('[aria-selected="true"] b').textContent();
+  const shown = () => list.getByRole('button').evaluateAll(els => els.map(e => e.querySelector('b').textContent));
+  const marked = () => list.locator('[aria-current="true"] b').textContent();
   await box.fill('/');
   await list.waitFor();
   assert.deepEqual(await shown(), ['/compact', '/review', '/pr-comments'], 'the agent\'s own list, in its order');
@@ -2550,7 +2550,7 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt' && c[1].text === '/pr-comments'));
   await box.fill('/co');
-  await list.getByRole('option', { name: /^\/compact/ }).click();
+  await list.getByRole('button', { name: /^\/compact/ }).click();
   assert.equal(await box.inputValue(), '/compact ', 'a click fills it in');
   assert.equal(await box.evaluate(el => el === document.activeElement), true, 'the box keeps the focus');
   for (const text of ['/zz', 'see /r', '/r x']) { await box.fill(text); assert.equal(await list.count(), 0, `no list for "${text}"`); }

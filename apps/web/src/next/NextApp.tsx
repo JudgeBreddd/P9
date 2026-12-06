@@ -1443,15 +1443,14 @@ export default function NextApp() {
 
               {slashList.length > 0 && (
                 <div className="relative">
-                  <div data-slot="slash-list" role="listbox" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+                  <div data-slot="slash-list" role="group" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
                     {slashList.map((c, k) => (
                       <Button
                         key={c.name}
                         type="button"
                         variant="ghost"
                         size="sm"
-                        role="option"
-                        aria-selected={k === 0}
+                        aria-current={k === 0 || undefined}
                         onMouseDown={(e) => { e.preventDefault(); setDraft(`/${c.name} `) }}
                         className={cn("h-auto shrink-0 justify-start gap-2 truncate px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-accent")}
                       >
