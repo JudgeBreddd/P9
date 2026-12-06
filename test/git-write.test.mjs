@@ -40,7 +40,7 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   const before = g('status', '--porcelain=v2', '-z'), head = g('rev-parse', 'HEAD');
   // Commit: base.txt, the new file and the rename (its old name with it); b.txt is not picked, so its diff is not sent.
   let r = await git.act(id, { action: 'write', kind: 'commit', files: ['base.txt', 'new.txt', 'moved.txt'] });
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.body.message, 'Add the thing\n\nBecause.');
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.message, 'Add the thing\n\nBecause.');
   const p = asked.at(-1).prompt;
   assert.deepEqual([...p.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).sort(), ['base.txt', 'new.txt', 'old.txt']);
   assert.match(p, /^rename from old\.txt$/m, 'a rename is sent as a move, not a delete and a new file');
@@ -49,21 +49,21 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   assert.equal(asked.at(-1).cwd, g('rev-parse', '--show-toplevel').trim()); assert.deepEqual(asked.at(-1).w, who);
   // A fenced answer comes back without the fence.
   answer = { text: '```\nFenced line\n```' };
-  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.message, 'Fenced line');
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).message, 'Fenced line');
   // PR: the branch's commits past the remote's default and its template; the first line is the title.
   answer = { text: '# The title\n\nThe body\nmore' };
   r = await git.act(id, { action: 'write', kind: 'pr' });
-  assert.deepEqual(r.body, { title: 'The title', body: 'The body\nmore' });
+  assert.deepEqual(r, { status: 200, title: 'The title', body: 'The body\nmore' });
   assert.match(asked.at(-1).prompt, /LOG-MARK the feature/); assert.match(asked.at(-1).prompt, /PR-TEMPLATE-MARK/); assert.match(asked.at(-1).prompt, /^Branch: feat, into main$/m);
   // No style: no instructions line.
   who = { ...who, style: '' }; await git.act(id, { action: 'write', kind: 'pr' });
   assert.doesNotMatch(asked.at(-1).prompt, /own instructions/);
   // Refusals: no files, an unknown kind, a file with no changes, the writer's own error, no writer.
-  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: [] })).body.error, 'no-files');
-  assert.equal((await git.act(id, { action: 'write', kind: 'push' })).body.error, 'bad-kind');
-  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['not-here.txt'] })).body.error, 'nothing-to-write');
-  answer = { error: 'writer-timeout' }; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.error, 'writer-timeout');
-  who = null; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.error, 'writer-unavailable');
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: [] })).error, 'no-files');
+  assert.equal((await git.act(id, { action: 'write', kind: 'push' })).error, 'bad-kind');
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['not-here.txt'] })).error, 'nothing-to-write');
+  answer = { error: 'writer-timeout' }; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).error, 'writer-timeout');
+  who = null; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).error, 'writer-unavailable');
   assert.equal((await git.act(randomUUID(), { action: 'write', kind: 'pr' })).status, 404);
   // Nothing was staged, committed or moved by any of it.
   assert.equal(g('status', '--porcelain=v2', '-z'), before); assert.equal(g('rev-parse', 'HEAD'), head);
