@@ -423,6 +423,22 @@ test('Phase 11: phone editor, offline cursor replay, operation retry and usage s
   await fastBody();
   assert.equal(busy.length, 2); assert.notEqual(busy[0], busy[1]);
   await page.unroute('**/files');
+
+  // A gateway error with no body of the daemon's (a proxy's 502) is not an answer: the retry keeps the same ID, so a
+  // request that did reach the daemon is replayed, not run twice.
+  await edit('retry after gateway');
+  const gateway = [];
+  await page.route('**/files', async (route) => {
+    gateway.push(route.request().headers()['x-p9-op']);
+    if (gateway.length === 1) await route.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' });
+    else await route.continue();
+  });
+  await Promise.all([put(502), page.click('#save')]);
+  await page.waitForFunction((op) => Object.values(JSON.parse(localStorage.getItem('p9-pending') ?? '{}')).some((p) => p.id === op), gateway[0]);
+  await Promise.all([put(409), page.click('#save')]);
+  await page.waitForSelector('#fileState:text-is("Conflict")');
+  assert.equal(gateway.length, 2); assert.equal(gateway[1], gateway[0], 'a gateway error keeps the ID');
+  await page.unroute('**/files');
   // A reopened app has its cookie but no CSRF token: it sends nothing and goes to log in (R1-4).
   const csrfKept = await page.evaluate(() => sessionStorage.getItem('p9-csrf'));
   await page.evaluate(() => sessionStorage.removeItem('p9-csrf'));

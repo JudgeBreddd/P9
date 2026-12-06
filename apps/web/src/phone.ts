@@ -209,7 +209,10 @@ async function mutate(path: string, body: Json, deadline = 0, op = '') {
   if (response.status === 401) throw relogin();
   // Any answer, 503 included, is final for this ID (the daemon replays it); only a lost request keeps it for the retry (R1-7).
   // 'outcome-unknown' is the daemon still running the first try of this ID: not an answer, so the ID stays for the next retry.
-  if (!op && result.error !== 'outcome-unknown') keepPending(key);
+  // A 5xx with no error of its own (a proxy's bad gateway, an HTML page) is not the daemon's answer either: the request
+  // may still have run, so the ID stays and a retry replays it instead of making a second chat.
+  const daemon = response.status < 500 || typeof result.error === 'string';
+  if (!op && daemon && result.error !== 'outcome-unknown') keepPending(key);
   return { status: response.status, body: result };
 }
 let openId = ''; // the chat on the chat screen; '' is the Chats list
