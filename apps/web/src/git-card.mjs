@@ -228,7 +228,7 @@ export function installGit(outer, { renderChats }) {
     const was = prDrafts.get(draftKey(s, c));
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
       <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
-      ${WRITE("Settings > Git's agent writes these from this branch's changes. Edit them before you open it.")}
+      ${WRITE("Drafts these from this branch's changes (agent: Settings > Git).")}
       <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
       <label>Description<textarea data-slot="textarea" name="body" rows="5" maxlength="60000">${esc(was?.body ?? c.text)}</textarea></label>
       <label class="git-check"><input type="checkbox" name="draft"${was?.draft === false ? '' : ' checked'}> Open as a draft</label>
@@ -266,7 +266,7 @@ export function installGit(outer, { renderChats }) {
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
-      ${WRITE("Settings > Git's agent writes a message for the ticked files. Edit it before you commit.")}
+      ${WRITE("Drafts a message from the ticked files (agent: Settings > Git).")}
       <label>New branch <span class="note">(optional: commit there and switch to it; ${esc(st.branch)} stays where it is)</span><input data-slot="input" name="nb" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Leave empty to commit on ${esc(st.branch)}" value="${esc(was?.nb ?? '')}"></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
