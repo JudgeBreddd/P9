@@ -70,7 +70,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore } from "./live-store.mjs"
-import { pastedFiles, quoted, overCap, MAX_TEXT } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -113,7 +113,29 @@ type ChatMessage = {
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 type Quote = { key: number; msg: string; text: string; comment: string; back?: true }
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[] }
+// waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
+// whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
+type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
+
+// A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
+// kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
+// the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
+function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Draft {
+  const text = kept ? kept.typed : sentText
+  const keep = !!was.back && was.text.startsWith(was.back), broke = !!was.back && !keep
+  const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
+  const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
+  const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
+  const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
+  const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
+  if (!text) return d
+  // A line of the block the user went on typing stays whole: the next comes after the end of that line.
+  const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
+  const back = keep ? `${d.text.slice(0, end)}\n${text}` : text
+  const rest = keep ? d.text.slice(end) : d.text ? `\n${d.text}` : ""
+  return { ...d, text: back + rest, back }
+}
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
@@ -369,7 +391,18 @@ export default function NextApp() {
   const chips = drafts[activeId]?.chips ?? []
   const files = drafts[activeId]?.files ?? []
   const quotes = drafts[activeId]?.quotes ?? []
+  const waitingN = drafts[activeId]?.waiting?.length ?? 0
   const draftsRef = React.useRef(drafts)
+  const overBox = (d: Draft) => overCap(d.quotes ?? [], d.text.trim()) || overLimit(d.files ?? [])
+  // An empty box (text, files and quote chips all none) takes the next waiting one whole, even over a limit, so a
+  // refused send too big on its own comes back to be cut, and nothing waits behind a box that cannot be sent.
+  const empty = (d: Draft) => !d.text && !d.files?.length && !d.quotes?.length
+  const promote = (d: Draft): Draft => {
+    let n: Draft = { ...d, waiting: undefined }
+    const w = [...(d.waiting ?? [])]
+    while (w.length) { const t = mergeBack(n, w[0]); if (!empty(n) && overBox(t)) break; n = t; w.shift() }
+    return w.length ? { ...n, waiting: w } : n
+  }
   draftsRef.current = drafts
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
@@ -395,26 +428,18 @@ export default function NextApp() {
     movedRef.current.set(old, id)
   }), [store])
   const quoteNo = React.useRef(0)
-  // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
-  // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
-  React.useEffect(() => store.onPutBack?.((id: string, sentText: string, back_files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) => {
-    const text = kept ? kept.typed : sentText
+  // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
+  React.useEffect(() => store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) =>
     setDrafts((all) => {
-      const was = all[id] ?? { text: "", chips: [] }, keep = !!was.back && was.text.startsWith(was.back)
-      const broke = !!was.back && !keep
-      const files = broke ? (was.files ?? []).map(({ back: _, ...f }): Att => f) : was.files ?? [], n = files.findIndex((f) => !f.back)
-      const at = n < 0 ? files.length : n, came = back_files.map((f): Att => ({ ...f, back: true }))
-      const qs = broke ? (was.quotes ?? []).map(({ back: _, ...q }): Quote => q) : was.quotes ?? [], m = qs.findIndex((q) => !q.back)
-      const qat = m < 0 ? qs.length : m, qcame = (kept?.quotes ?? []).map((q): Quote => ({ ...q, back: true }))
-      const d = { ...was, files: [...files.slice(0, at), ...came, ...files.slice(at)], quotes: [...qs.slice(0, qat), ...qcame, ...qs.slice(qat)], ...(broke ? { back: undefined } : {}) }
-      if (!text) return { ...all, [id]: d }
-      // A line of the block the user went on typing stays whole: the next comes after the end of that line.
-      const end = keep ? (d.text.indexOf("\n", d.back!.length) + 1 || d.text.length + 1) - 1 : 0
-      const back = keep ? `${d.text.slice(0, end)}\n${text}` : text
-      const rest = keep ? d.text.slice(end) : d.text ? `\n${d.text}` : ""
-      return { ...all, [id]: { ...d, text: back + rest, back } }
-    })
-  }), [store])
+      const was0 = all[id] ?? { text: "", chips: [] }, was = empty(was0) && was0.waiting?.length ? promote(was0) : was0
+      const b = { sentText, files, kept }, d = mergeBack(was, b)
+      return { ...all, [id]: !empty(was) && (was.waiting?.length || overBox(d)) ? { ...was, waiting: [...(was.waiting ?? []), b] } : d }
+    })), [store])
+  // A box emptied by hand (or by a send) takes the next waiting one.
+  React.useEffect(() => {
+    if (Object.values(drafts).some((d) => empty(d) && d.waiting?.length))
+      setDrafts((all) => Object.fromEntries(Object.entries(all).map(([k, d]) => [k, empty(d) && d.waiting?.length ? promote(d) : d])))
+  }, [drafts])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
   // Quote a reply, or the part of it selected, with a comment: a chip over the box, sent as '> ' lines and the comment
   // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
@@ -673,7 +698,8 @@ export default function NextApp() {
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
-    patchDraft((d) => ({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [] }))
+    // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
+    patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting }))
     if (isLive) return // a refusal comes back through onPutBack
 
     store.sendMessage(
@@ -1289,6 +1315,12 @@ export default function NextApp() {
               {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
                   {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
+                </div>
+              )}
+              {/* Its own line, so a refusal's reason above never hides that more wait. */}
+              {waitingN > 0 && (
+                <div data-slot="waiting-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
+                  {waitingN === 1 ? "1 more handed-back message waits. It goes in the box after this one is sent." : `${waitingN} more handed-back messages wait. Each goes in the box after the one before it is sent.`}
                 </div>
               )}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}

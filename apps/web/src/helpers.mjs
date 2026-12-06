@@ -210,6 +210,10 @@ export const quoteNow = (q) => { while (q && quoteFate.get(q)) q = quoteFate.get
 // F10 C2 selection: the daemon takes a message of up to MAX_TEXT characters (server/chat.mjs), counted on what is sent, so
 // the one check is on the message as quoted() builds it: the typed text, every chip, each chip's '> ' per line.
 export const MAX_TEXT = 100_000;
+// What one message may carry (attach.mjs checks each file against them). A box over them: a hand-back that would put it
+// there waits as its own message instead (chat-view.mjs and /next put-back).
+export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1024;
+export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ') + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
