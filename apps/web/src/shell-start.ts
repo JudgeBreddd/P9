@@ -1,18 +1,12 @@
 // The desktop shell's startup (list 29): index.astro inlines shell.html and runs this once. Plain DOM code, no React.
 import { mountShell } from './controller.mjs';
-import { REMOTE_WHY, daemonLabel } from './daemon-label.mjs';
+import { REMOTE_WHY, daemonLabel, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, agentsLine, elapsed } from './daemon-label.mjs';
 
 declare global {
   interface Window { p9?: { getStatus(): Promise<{ status: 'ok' | 'unavailable'; reason?: 'task-missing' | 'task-stale' | 'not-answering' | 'missing-library'; library?: string; savedWorkspace?: string; workspace?: string; mode?: 'server'; host?: string; error?: string; knownHosts?: { file: string; line: number }; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agents?: Agents }>; remoteKeep?(yes: boolean, remember: boolean): Promise<unknown>; remoteAgents?(names: Agent[] | null): Promise<unknown>; sshAnswer?(answer: string | null): Promise<unknown>; sshKey?(yes: boolean, never: boolean): Promise<{ ok?: boolean; error?: string }>; sshKeySetting?(host: string): Promise<unknown>; remoteAdmin?(password: string): Promise<{ ok?: boolean; error?: string }>; remoteDepsCheck?(): Promise<{ command?: string; error?: string }>; remoteDeps?(password: string): Promise<{ ok?: boolean; error?: string }>; usage(): Promise<unknown>; serverOff?(): Promise<{ ok: boolean; stopped?: 'ok' | 'none' | 'failed' | 'kept' }>; server?(...host: (string | null)[]): Promise<{ host?: string | null; last?: string | null }> } }
 }
 
 // Row 78 (desktop/ssh-login.mjs): the password the waiting ssh login asks for. A new host key is never asked (accept-new).
-// Row 78: a changed host key, said plainly, with the known_hosts line ssh pointed at. P9 never edits known_hosts itself.
-const keyChanged = (host: string, kh?: { file: string; line: number }) => 'The ssh host key of ' + host + ' is not the one your known_hosts file has for it, '
-  + 'so P9 will not connect and will not ask for your password. A reinstalled remote gets a new key; so does another machine answering in its place. '
-  + 'If you know why it changed, remove the old key' + (kh ? ' (' + kh.file + ' line ' + kh.line + ')' : '') + ' with ssh-keygen -R ' + host + ', then press Try again.';
-// Windows (0.1.6: keys only, no password window): the remote refused every key. How to add one, so nobody has to look it up.
-const keyNeeded = (host: string) => host + ' needs an ssh key from this computer: on Windows, P9 connects with an ssh key only, never a password. To add one:';
 const keySteps = (host: string, show: boolean) => {
   const steps = document.getElementById('connSteps')!, add = document.getElementById('connAddKey')!;
   steps.hidden = !show; if (!show) return;
@@ -47,51 +41,16 @@ const askSsh = (host: string, ask: SshAsk) => {
   pw.focus();
 };
 
-// Row 79, since U6 (threat model row 50 U6): the key offer is a checkbox on the keep window (below). When adding the key
-// fails, the status bar says so for 30 s; success says nothing.
-const KEY_SAID: Record<string, string> = {
-  'key-not-made': 'This computer could not make the key, so P9 asks for your password on HOST next time',
-  'key-not-accepted': 'HOST did not accept P9\'s key, so P9 asks for your password there next time',
-};
-
 // D15a (desktop/remote-install.mjs), since U6 run by main on Connect (main.mjs setUp): starting is main trying the start
 // first, then the install, as the status poll reports it. Plain words; the steps stay in connStep and, on a failure, connLog.
 type RemoteInstall = { phase: 'starting' | 'running' | 'done' | 'failed' | 'already-there' | 'admin'; line?: string; tail?: string; error?: string; started?: number; need?: string[]; command?: string; server?: string };
-// P9_INSTALL and P9_ADMIN lines are for main, not for people.
-const lastLine = (text = '') => text.split('\n').filter(l => l.trim() && !l.startsWith('P9_')).pop() ?? '';
-const needNames = (need: string[] = []) => need.map(n => n.split(':')[0]).join(', ');
-const installWhy = (host: string, i: RemoteInstall) => ({
-  starting: 'Starting P9 on ' + host + '…',
-  running: 'Setting up P9 on ' + host + '. The first time takes a few minutes.',
-  done: 'P9 is ready on ' + host + '. Connecting…',
-  admin: host + ' needs ' + (needNames(i.need) || 'a few tools') + ' before P9 can run there, and only an admin can add ' + ((i.need?.length ?? 0) > 1 ? 'them' : 'it') + '. Press Continue.',
-  'already-there': host + ' has a ~/p9 folder this app did not make, so P9 leaves it alone. Rename or remove that folder there, then press Try again.',
-  failed: 'Setting up P9 on ' + host + ' stopped' + ({ 'timed-out': ' after 30 minutes', 'not-answering': ': P9 started there but did not answer', 'server-unreachable': ': the connection was lost', 'ssh-failed': ': ssh did not start', 'install-failed': '', 'missing-tools': ': ' + host + ' is missing ' + (needNames(i.need) || 'tools P9 needs') + ' and has no package manager P9 knows', 'not-allowed': ': your account there cannot install software', 'newer-there': ': ' + host + ' has P9 ' + (i.server ?? '') + ', newer than this app, and P9 never replaces it with an older one. Update this app first' }[i.error ?? ''] ?? ' (' + i.error + ')')
-    + '. ' + (i.error === 'not-allowed' || i.error === 'missing-tools' ? 'Someone who administers ' + host + ' must install ' + (needNames(i.need) || 'them') + ', then press Try again.' : (i.tail ? 'Its last lines are below. ' : '') + 'Press Try again.'),
-}[i.phase]);
 // Row I1: P9 on a remote in background mode stops when nobody uses it. One line in the status bar says so, with Make it
 // always on; after the first connect there, one question (Temporary or Always on, U6). keeping: the last switch main ran there (desktop main.mjs applyKeep).
 // full (U8): Always on asked on the slim Temporary P9, so main installs the full one (the connecting screen shows it).
 type Keeping = { action: 'keep' | 'release'; phase: 'running' | 'ok' | 'refused' | 'no-start' | 'failed' | 'wrong-password' | 'not-allowed' | 'full'; command?: string };
-// slim (U8): the small Temporary P9 there has no Mission Control; Always on installs the full P9, which has it.
-const keepLine = (host: string, background?: boolean, k?: Keeping, slim?: boolean): [string, string] | null => {
-  if (k?.phase === 'full' && background) return ['Installing the full P9 on ' + host + ' for Always on…', ''];
-  if (k?.phase === 'running') return [k.action === 'keep' ? 'Making P9 always on on ' + host + '…' : 'Making P9 on ' + host + ' temporary…', ''];
-  if (k?.phase === 'refused') return ['Always on for ' + host + ' needs an admin password', 'Use admin password'];
-  if (k?.phase === 'wrong-password') return ['That admin password did not work on ' + host, 'Use admin password'];
-  if (k?.phase === 'not-allowed') return ['Your account on ' + host + ' cannot make P9 always on; someone who administers it can allow it', ''];
-  if (k?.phase === 'no-start') return ['P9 on ' + host + ' was installed before this choice existed, so it cannot switch', ''];
-  if (k?.phase === 'failed') return ['Could not change how P9 runs on ' + host, 'Try again'];
-  return background ? ['P9 on ' + host + ' is temporary' + (slim ? ' (no Mission Control)' : '') + ': it stops when you disconnect', 'Make it always on'] : null;
-};
 // The agents downloading on the slim Temporary P9 there after connecting (desktop main.mjs fetchAgents).
 type Agent = 'claude' | 'codex';
 type Agents = { phase: 'running' | 'done' | 'failed'; names: Agent[]; error?: string };
-const agentNames = (names: Agent[]) => names.map(n => n === 'claude' ? 'Claude' : 'Codex').join(' and ');
-const agentsLine = (host: string, a: Agents): [string, string] => a.phase === 'running'
-  ? ['Downloading ' + agentNames(a.names) + ' on ' + host + '… the editor and terminal work meanwhile', '']
-  : a.phase === 'done' ? [agentNames(a.names) + (a.names.length > 1 ? ' are' : ' is') + ' ready on ' + host, '']
-  : [agentNames(a.names) + ' could not be downloaded on ' + host + (a.error === 'daemon-outdated' ? ': P9 there is older than this app' : ' (' + a.error + ')'), 'Try again'];
 // Row I2: the password window for one admin step on host. need: "name: reason" lines; command: exactly what runs as admin.
 // The password goes to main once (p9:remote-admin) and the field is emptied whenever the window closes.
 // send: where the password goes (Keep it running and the install: p9:remote-admin; row 61 on a remote: p9:remote-deps).
@@ -125,10 +84,6 @@ const askAdmin = (host: string, title: string, lead: string, need: string[], com
   };
   dialog.showModal();
   pw.focus();
-};
-const elapsed = (started?: number) => {
-  const s = started ? Math.max(0, Math.round((Date.now() - started) / 1000)) : 0;
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 };
 
 export function startShell() {

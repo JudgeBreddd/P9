@@ -82,6 +82,10 @@ import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
+import type { RemoteStatus } from "./remote-connect"
+
+// Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
+const RemoteConnect = React.lazy(() => import("./remote-connect"))
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -514,9 +518,12 @@ export default function NextApp() {
   // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
   // already shown connected keeps its line through a slow poll, as main reconnects on its own. No bridge (the browser
   // build): no line.
-  type Status = { status: string; mode?: string; host?: string; error?: string; background?: boolean }
+  type Status = RemoteStatus
   const [daemon, setDaemon] = React.useState<{ text: string; title: string; remote?: string; background?: boolean } | null>(null)
   const [leaving, setLeaving] = React.useState(false)
+  // Remote mode: each answer, for the connecting layer and its asks; askNow asks at once after one of them is answered.
+  const [remote, setRemote] = React.useState<Status | null>(null)
+  const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus) return
@@ -529,9 +536,13 @@ export default function NextApp() {
         setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
       }
       if (remote && ok) shown = r.host ?? ""
+      // One timer: an ask now that answers while a timed ask is out does not start a second loop.
+      clearTimeout(timer)
+      if (remote) setRemote(r)
       if (remote) timer = setTimeout(ask, ok ? 5000 : 1000)
       else if (!ok) timer = setTimeout(ask, 5000)
     })
+    askNow.current = () => { clearTimeout(timer); ask() }
     ask()
     return () => { gone = true; clearTimeout(timer) }
   }, [])
@@ -2139,6 +2150,7 @@ export default function NextApp() {
           <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
             title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
         )}
+        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
       </footer>
     </div>
     </TooltipProvider>

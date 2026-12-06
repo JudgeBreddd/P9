@@ -171,7 +171,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // good read of the saved New chats defaults.
   let newSay = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
-  const pause = ms => new Promise(res => setTimeout(res, ms));
+  // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
+  const pause = ms => new Promise(res => {
+    const done = () => { clearTimeout(timer); globalThis.removeEventListener?.('p9:remote-up', done); res(); };
+    const timer = setTimeout(done, ms);
+    globalThis.addEventListener?.('p9:remote-up', done);
+  });
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
   const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
