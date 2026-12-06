@@ -33,7 +33,11 @@ test('Codex shares one process: two chats run in it with their own sessions and 
   assert.equal(Number(await said(a, 'pid', 'pid:')), pid, 'the stopped chat resumed in another process');
 
   // The process dies: both chats are stopped, and the next send starts one new process.
+  const exits = async (id) => (await events(instance, id)).filter((e) => e.type === 'exited').length;
+  const [ea, eb] = [await exits(a), await exits(b)];
   process.kill(pid, 'SIGKILL');
+  // The kill returns before the daemon reads the exit: wait for each chat's exited event before reading its state.
+  for (let i = 0; i < 100 && (await exits(a) === ea || await exits(b) === eb); i += 1) await pause(100);
   assert.deepEqual([await state(a), await state(b)], ['stopped', 'stopped'], 'a crash of the shared process left a chat running');
   const next = Number(await said(b, 'pid', 'pid:'));
   assert.notEqual(next, pid);
