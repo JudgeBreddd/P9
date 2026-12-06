@@ -1151,6 +1151,36 @@ test('live store: a sent picture is read once from the daemon\'s copy and drawn;
   assert.equal(store.imageOf(A, gone), 'data:image/png;base64,iVBO');
 });
 
+test('live store: the agent\'s and a tool\'s pictures reach the transcript; a place is read with shot, once', async (t) => {
+  const b = bridge({ act: (a, body) => a !== 'shot' ? null
+    : body.shot === '41/0' ? { status: 200, body: { mimeType: 'image/png', data: 'iVBO' } }
+    : body.shot === '41/1' ? { status: 200, body: { mimeType: 'text/html', data: 'PGI+' } }
+    : { status: 404, body: { error: 'not-found' } } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  b.push(
+    ev(41, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'image', mimeType: 'image/png', shot: '41/0' }, messageId: 'mp' }),
+    ev(42, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'image', mimeType: 'image/png', shot: '41/1' }, messageId: 'mp' }),
+    ev(43, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'shot1', title: 'Took a screenshot', status: 'completed', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'iVBO' } }] }),
+    ev(44, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'image', mimeType: 'image/png', shot: '44/0' }, messageId: 'mq' }));
+  await b.polled(44);
+  const msgs = store.getState().chats.find(c => c.id === A).messages;
+  assert.deepEqual(msgs.find(m => m.role === 'assistant' && m.images?.includes('shot:41/0')).images, ['shot:41/0', 'shot:41/1'], 'the agent\'s two pictures on its reply');
+  assert.deepEqual(msgs.find(m => m.role === 'steps' && m.steps?.some(x => x.id === 'shot1')).images, ['data:image/png;base64,iVBO'], 'the tool\'s under its steps');
+  assert.equal(store.imageOf(A, 'data:image/png;base64,iVBO'), 'data:image/png;base64,iVBO', 'a data: picture is drawn as it is, nothing asked');
+  assert.equal(store.imageOf(A, 'shot:41/0'), '', 'nothing yet while it reads');
+  await until(store, () => store.imageOf(A, 'shot:41/0'));
+  assert.equal(store.imageOf(A, 'shot:41/0'), 'data:image/png;base64,iVBO');
+  store.imageOf(A, 'shot:41/1'); store.imageOf(A, 'shot:44/0');
+  await waitFor(() => b.calls.filter(([a]) => a === 'shot').length === 3, 'the other two asked');
+  await new Promise(r => setTimeout(r, 1100)); // past the first retry wait: a gone place and data that is not a picture are not asked again
+  store.imageOf(A, 'shot:41/0'); store.imageOf(A, 'shot:41/1'); store.imageOf(A, 'shot:44/0');
+  assert.equal(store.imageOf(A, 'shot:41/1'), '', 'data that is not a picture stays a tag');
+  assert.equal(store.imageOf(A, 'shot:44/0'), '', 'a gone place stays a tag');
+  assert.deepEqual(b.calls.filter(([a]) => a === 'shot').map(([, x]) => [x.id, x.shot]), [[A, '41/0'], [A, '41/1'], [A, '44/0']], 'each asked once, with its chat');
+  assert.equal(b.calls.filter(([a]) => a === 'image').length, 0, 'never as a sent picture');
+});
+
 // Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.
 test('live store: a picture sent again while its old read is on its way is read again and drawn', async (t) => {
   const h = 'd'.repeat(64);
