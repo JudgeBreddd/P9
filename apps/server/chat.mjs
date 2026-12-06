@@ -1027,8 +1027,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // ponytail: async_task_* updates are read for this only, not stored or shown.
   const marked = (session, id, update) => {
     // #646: any other task (a background command) is held in session.tasks until its final state, so the idle stop
-    // (idle-stop.mjs) leaves its chat running. ponytail: an agent that sends no task marks (Codex) has none held.
-    if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
+    // (idle-stop.mjs) leaves its chat running.
+    // An ACP v2 agent (Codex) names its whole background list with each state instead (acp-v2.mjs async_task_background).
+    if (update?.sessionUpdate === 'async_task_background') session.tasks = new Set(update.ids);
+    else if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
     else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
