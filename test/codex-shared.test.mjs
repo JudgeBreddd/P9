@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { writeFile, unlink } from 'node:fs/promises';
 import { call, pause, events, rows } from './delegate-helpers.mjs';
 import { daemon, root } from './helpers.mjs';
 
@@ -42,6 +43,17 @@ test('Codex shares one process: two chats run in it with their own sessions and 
   const next = Number(await said(b, 'pid', 'pid:'));
   assert.notEqual(next, pid);
   assert.equal(Number(await said(a, 'pid', 'pid:')), next, 'after the crash the chats share the new process');
+
+  // A Stop while the shared process is still making the chat's session: the session it makes after is closed, not left in it.
+  const c = await make();
+  await writeFile(path.join(instance.workspace, 'slow-new'), '');
+  assert.equal((await call(instance, `/chat/${c}/prompt`, 'POST', { text: 'hello' })).status, 202);
+  await pause(300);
+  assert.equal((await call(instance, `/chat/${c}/stop`, 'POST', {})).status, 200);
+  await pause(2500);
+  await unlink(path.join(instance.workspace, 'slow-new'));
+  assert.equal(await state(c), 'stopped');
+  assert.equal(await said(b, 'slow', 'slow:'), '[true]', 'a session made after its chat was stopped stayed open in the shared process');
 
   // The last chat out ends the process.
   for (const id of [a, b]) assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
