@@ -1336,14 +1336,25 @@ export async function createDesktop({ state, open } = {}) {
   const trust = async on => { const next = setTrust(await trustText(), trustPlace(), on); if (next) await writeFile(trustFile, next, { mode: 0o600 }).catch(() => {}); };
   // Dev Focus's Open Folder (threat model rows 41/50): dev-folder.mjs's openFolder; the editor page opens again after the reply,
   // so the reply is not sent to the page being replaced.
+  const folderSide = {
+    get server() { return serverHost; }, health: async () => state && health(state), request: (...a) => daemonRequest(state, ...a), failedReply, realpath,
+    pick: options => dialog.showOpenDialog(window, options), ask: options => dialog.showMessageBox(window, options),
+    get folder() { return devFolder; }, setFolder: next => { devFolder = next; }, loose: looseNow, trustAll, trust,
+    platform: process.platform, sep: path.sep, reopen: () => setTimeout(reopenDev),
+  };
   ipcMain.handle('p9dev:open-folder', async (event, ...args) => {
     if (!fromDev(event) || args.length > 1 || (args.length && (!serverHost || typeof args[0] !== 'string'))) throw new Error('ipc-sender-refused');
-    return openFolder({
-      get server() { return serverHost; }, health: async () => state && health(state), request: (...a) => daemonRequest(state, ...a), failedReply, realpath,
-      pick: options => dialog.showOpenDialog(window, options), ask: options => dialog.showMessageBox(window, options),
-      get folder() { return devFolder; }, setFolder: next => { devFolder = next; }, loose: looseNow, trustAll, trust,
-      platform: process.platform, sep: path.sep, reopen: () => setTimeout(reopenDev),
-    }, args);
+    return openFolder(folderSide, args);
+  });
+  // The project menu's Open in Dev Focus (F10 a): the chat's folder, as the daemon reads it, through the same checks as Open
+  // Folder. Dev Focus's folder changes only on this click; the page switches to Dev Focus after the reply.
+  ipcMain.handle('p9:dev-open-chat', async (event, ...args) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+      || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
+    const where = await daemonRequest(state, 'GET', `/chat/${args[0]}/folder`).catch(failedReply);
+    if (where.status !== 200) return { error: where.body?.error ?? 'daemon-unavailable', server: Boolean(serverHost) };
+    const { folder, workspace } = where.body, join = serverHost ? path.posix : path;
+    return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
   });
   ipcMain.handle('p9:dev-view', async (event, ...args) => {
     const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;

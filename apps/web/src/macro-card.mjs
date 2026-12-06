@@ -152,7 +152,7 @@ function fillMenu(menu, s) {
     + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
     + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
-    + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
+    + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Open this chat\'s folder in Dev Focus"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
     + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`;
   const done = fn => () => { outer.closeMenu(true); fn(); };
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
@@ -161,7 +161,23 @@ function fillMenu(menu, s) {
   menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
-  menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
+  menu.querySelector('[data-pc-dev]').onclick = done(() => openInDev(s));
+}
+// Open in Dev Focus (F10 a): the chat's folder becomes Dev Focus's folder, with Open Folder's checks (main's p9:dev-open-chat),
+// then Dev Focus shows. A host without the bridge (the browser) only switches. Cancel on the outside-folder ask stays put.
+const DEV_WHY = {
+  'folder-unavailable': 'this chat\'s folder is not there any more',
+  'root-refused': 'it holds the workspace, your home folder or P9\'s own files. Turn on Unrestricted mode in Settings to open it',
+  'root-not-found': 'the folder is not there any more',
+  'daemon-unavailable': 'P9\'s background service is not answering. Try again in a few seconds',
+  'daemon-outdated': 'the P9 on the server is older than this app. Update it first',
+};
+async function openInDev(s) {
+  const devOpen = globalThis.window?.p9?.devOpenChat;
+  if (!devOpen) return outer.setFocus('dev');
+  const r = await devOpen(s.id).catch(() => ({ error: 'daemon-unavailable' }));
+  if (r?.ok) return outer.setFocus('dev');
+  if (r?.error) outer.toast({ kind: 'macro', txt: 'Dev Focus did not open this chat\'s folder: ' + (DEV_WHY[r.error] ?? r.error) + '.', level: 'warn' }, true);
 }
 function macroMenu(s, b) {
   if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu(true);

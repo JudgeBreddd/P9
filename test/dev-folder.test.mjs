@@ -136,3 +136,28 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   assert.deepEqual(asked, ['/wider', '/x', '/x'], 'the mode is asked only for a new chat\'s outside folder');
   console.log('PASS U2: Trust this folder? with Don\'t ask again in the mode, the old confirm without it; U4 picker gated the same way');
 });
+
+// The project menu's Open in Dev Focus: a given folder in place of the picker or the typed path, with every other check the same;
+// the folder already open opens nothing again.
+test('Open in Dev Focus from the project menu: the chat\'s folder, no picker, the same checks', { timeout: 10000 }, async () => {
+  const open = (options, given) => { const fake = side(options); return folder.openFolder(fake.o, [], given).then(reply => ({ reply, ...fake })); };
+  let r = await open({}, '/w/src');
+  assert.deepEqual(r.reply, { ok: true });
+  assert.deepEqual(r.calls.slice(1), [['setFolder', { path: '/w/src', outside: false, tail: '/src' }], ['reopen']], 'inside: no picker, no ask');
+  r = await open({ folder: { path: '/w/src', outside: false, tail: '/src' } }, '/w/src');
+  assert.deepEqual([r.reply, r.kinds()], [{ ok: true }, ['health']], 'already open: nothing again');
+  assert.deepEqual((await open({}, '/w')).kinds(), ['health'], 'the workspace while it is open: nothing again');
+  r = await open({ folder: { path: '/x', outside: true } }, '/x');
+  assert.deepEqual(r.kinds(), ['health'], 'the outside folder already open: no second ask');
+  r = await open({}, '/x');
+  assert.equal(r.calls.find(c => c[0] === 'ask')[1].message, 'Open /x in Dev Focus?', 'outside still asks');
+  assert.deepEqual(r.calls.slice(-2), [['setFolder', { path: '/x', outside: true, tail: '' }], ['reopen']]);
+  r = await open({ answer: { response: 0 } }, '/x');
+  assert.deepEqual(r.reply, { ok: false });
+  assert.ok(!r.kinds().includes('setFolder'), 'Cancel keeps the open folder');
+  r = await open({ server: 'srv', found: { status: 200, body: { workspace: '/srv/w', root: '/srv/w/app' } } }, '/srv/w/app');
+  assert.deepEqual(r.calls[1], ['request', 'POST', '/dev/root', { path: '/srv/w/app', check: true }], 'Server mode: the server checks the given path');
+  assert.deepEqual(r.calls.slice(2), [['setFolder', { path: '/srv/w/app', outside: false, tail: '/app' }], ['reopen']]);
+  assert.deepEqual((await open({ server: 'srv' }, 'rel')).reply, { error: 'path-not-absolute', server: true });
+  console.log('PASS Open in Dev Focus: the chat\'s folder with no picker, inside at once, outside asked, an open folder not reopened, Server mode checked on the server');
+});

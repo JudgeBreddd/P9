@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   lifecycle: (action, payload) => ipcRenderer.invoke('p9:lifecycle', action, payload),
   devView: (bounds) => ipcRenderer.invoke('p9:dev-view', bounds),
   devStill: () => ipcRenderer.invoke('p9:dev-still'),
+  devOpenChat: (chat) => ipcRenderer.invoke('p9:dev-open-chat', chat),
   onDevFiles: (callback) => { ipcRenderer.on('p9:dev-files', (_event, state) => callback(state)); },
   onToChat: (callback) => { ipcRenderer.on('p9:to-chat', (_event, item) => callback(item)); },
   cards: (cards) => ipcRenderer.invoke('p9:cards', cards),

@@ -268,11 +268,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from
   // the page of a folder Dev Focus has since left is refused, never written into the new one.
   let devRoot = null;
+  const ownProjectFiles = async (root) => {
+    const home = (ownership || state) && path.join(ownership || state, 'projects');
+    const rel = home && path.relative(await realpath(home).catch(() => home), root).split(path.sep);
+    if (rel?.length !== 2 || rel[1] !== 'files' || !/^[0-9a-f-]{36}$/i.test(rel[0])) return false;
+    const own = await chat.projects?.filesStart?.(rel[0])?.catch(() => null);
+    return !!own && await realpath(own).catch(() => null) === root;
+  };
   const devCheck = async (folder) => {
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     const also = [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean);
-    if (!(await stat(root)).isDirectory() || await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
+    if (!(await stat(root)).isDirectory()) return { status: 403, error: 'root-refused' };
+    // An In P9 project's own files/ sits in P9's state, which rootRefused refuses: exactly that
+    // folder, found again from its project id (filesStart: a real folder, no link), is allowed; nothing else inside the state.
+    if (await ownProjectFiles(root)) return { root, privateRoot: true };
+    if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
     // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
     return { root };
@@ -357,7 +368,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
     // Read-only names are workspace paths; the second root has none.
     if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized);
+    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
@@ -833,7 +844,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== 'content,path' || typeof input.path !== 'string' || typeof input.content !== 'string') return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
     if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return c.json(await createFile(target.root, input.path, input.content), 201); }
+    try { return c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
