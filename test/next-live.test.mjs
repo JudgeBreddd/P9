@@ -1914,7 +1914,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
   assert.ok(!/Choose a folder/.test(chat(E).pickNote ?? ''), 'a cancelled pick clears the last refusal');
   await store.pickFolder(E);
   assert.match(chat(E).pickNote, /on the server is on the old screen/, 'an agent on the server: not here yet, said');
-  store.setModelConfig({ modelId: 'n' });
+  await until(store, s => s.models.some(m => /(^|\n)n$/.test(m.id))); store.setModelConfig({ modelId: 'n' });
   await store.pickFolder(E);
   assert.ok(!b.calls.some(([a]) => a === 'create'), 'nothing made for either, nor for the folder it is already in');
   await store.pickFolder(E);
