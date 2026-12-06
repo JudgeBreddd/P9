@@ -168,9 +168,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // an agent lists only once it has run show without a reload.
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
+  const lastCommands = {};
   const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
-    modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); } };
+    modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
+    commands: (agent, list) => { lastCommands[agent] = list; } };
   // Busy: a turn runs, a question waits, a send is out or a message is held, so a pick of what the
   // chat is on now may still be needed (a held message can change it before the next send).
   const sendNo = new Map();
@@ -194,7 +196,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
     canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
-    commands: s.commands?.map(c => c.name), // the agent's slash commands: one goes without the box's quotes
+    // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
+    // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
+    commands: s.commands ?? lastCommands[s.agent],
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });

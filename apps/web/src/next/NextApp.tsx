@@ -214,7 +214,7 @@ type ChatThread = {
   sendError?: string | null
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
-  commands?: string[]
+  commands?: { name: string; desc: string }[]
   pickNote?: string | null
 }
 
@@ -783,11 +783,21 @@ export default function NextApp() {
     return `${agent?.name ?? "Agent"} · ${model?.name ?? "Model"}`
   }
 
+  // The agent's slash commands while the box holds only "/name", as the old screen lists them: prefix matches first, then
+  // anywhere, 60 at most, the first one marked. Tab, Enter (unless the box is that command already) or a click fills it in.
+  const slashFor = /^\/(\S*)$/.exec(draft)?.[1]
+  const slashAll = slashFor === undefined ? [] : activeChat?.commands ?? []
+  const slashList = [...slashAll.filter((c) => c.name.startsWith(slashFor!)), ...slashAll.filter((c) => !c.name.startsWith(slashFor!) && c.name.includes(slashFor!))].slice(0, 60)
+  const onSlashKey = (e: React.KeyboardEvent) => {
+    const first = slashList[0]
+    if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
+    if (e.key === "Tab" || (e.key === "Enter" && draft !== `/${first.name}`)) { e.preventDefault(); e.stopPropagation(); setDraft(`/${first.name} `) }
+  }
   const handleSend = (text: string) => {
     const trimmed = text.trim()
     if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
-    const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.includes(cmd))
+    const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.some((c) => c.name === cmd))
     const going = bare ? [] : quotes
     if (going.length && overCap(going, trimmed))
       return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
@@ -1402,6 +1412,7 @@ export default function NextApp() {
             data-slot="chat-dock"
             onPaste={onPasteFiles}
             onKeyDown={onDockKey}
+            onKeyDownCapture={onSlashKey}
             onKeyUp={onDockKey}
             onBlur={() => { plainPaste.current = false }}
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
@@ -1430,6 +1441,27 @@ export default function NextApp() {
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}
 
+              {slashList.length > 0 && (
+                <div className="relative">
+                  <div data-slot="slash-list" role="listbox" aria-label="Commands" className="absolute inset-x-0 bottom-0 z-10 flex max-h-[260px] flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+                    {slashList.map((c, k) => (
+                      <Button
+                        key={c.name}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        role="option"
+                        aria-selected={k === 0}
+                        onMouseDown={(e) => { e.preventDefault(); setDraft(`/${c.name} `) }}
+                        className={cn("h-auto shrink-0 justify-start gap-2 truncate px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-accent")}
+                      >
+                        <b className="font-semibold">/{c.name}</b>
+                        <span className="truncate text-muted-foreground">{c.desc}</span>
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <Composer
                 value={draft}
                 onValueChange={setDraft}
