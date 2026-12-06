@@ -728,7 +728,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // ponytail: the server folder browser is not on /next yet, so an agent on the server says so instead.
       const note = picked?.remote ? 'Choosing a folder on the server is on the old screen for now.' : picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
-      if (typeof picked === 'string' && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
+      if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
     },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
     // the chat itself reported it is on clears the pick. Another agent's model (or another of a profile's) on an empty chat
