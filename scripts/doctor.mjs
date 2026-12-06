@@ -232,10 +232,12 @@ export const issue = (lines, text, platform = process.platform) => issueLink({ t
   what: 'p9 doctor found a problem it could not fix (the output is below).', version: VERSION,
   install: platform === 'win32' ? 'Windows installer (x64)' : 'Other', doctor: sanitize(text) }, 'doctor', '[cut to fit a link]').link;
 
-// The agents on PATH that can take the doctor's text as their first prompt (P9 covers every agent it runs).
+// Every agent P9 runs, and the arguments before the first prompt of an interactive session (agy's -i: its bare
+// prompt would be a print run that exits). agentsOnPath offers those on PATH.
+export const FIRST_PROMPT = { claude: [], codex: [], agy: ['-i'] };
 export async function agentsOnPath(env = process.env, platform = process.platform, exists = (file) => access(file).then(() => true, () => false)) {
   const found = [];
-  for (const name of ['claude', 'codex']) {
+  for (const name of Object.keys(FIRST_PROMPT)) {
     for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean)) {
       const hits = await Promise.all((platform === 'win32' ? ['.exe', '.cmd'] : ['']).map((ext) => exists(path.join(dir, name + ext))));
       if (hits.some(Boolean)) { found.push(name); break; }
@@ -276,7 +278,7 @@ export async function startAgent(agent, text, platform = process.platform) {
   await writeFile(file, text, { mode: 0o600 });
   const prompt = `P9's doctor (p9 doctor) found problems on this computer. Its output is in ${file}. Read it, explain each problem `
     + 'in plain words, propose the fix, and ask before you change anything.';
-  return new Promise((resolve) => spawn(agent, [platform === 'win32' ? `"${prompt}"` : prompt], { stdio: 'inherit', shell: platform === 'win32' })
+  return new Promise((resolve) => spawn(agent, [...FIRST_PROMPT[agent], platform === 'win32' ? `"${prompt}"` : prompt], { stdio: 'inherit', shell: platform === 'win32' })
     .on('exit', resolve).on('error', (error) => { process.stderr.write(`p9: ${agent} did not start: ${error.message}\n`); resolve(); }));
 }
 

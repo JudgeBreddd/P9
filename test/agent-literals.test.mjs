@@ -16,8 +16,6 @@ const ALLOW = {
   'apps/server/claude-usage.mjs': 2, 'apps/server/codex-usage.mjs': 2, 'apps/server/deps.mjs': 1,
   // Saved shapes: the setup wizard's claudeCli/codexCli answer (telemetry.mjs and memory.mjs now read AGENT_IDS from agents.mjs).
   'apps/server/setup-routes.mjs': 2,
-  // p9 doctor: the agents whose own CLI takes the doctor's text as its first prompt on the command line.
-  'scripts/doctor.mjs': 2,
   // Web: the sample view's two agents, pet roles, Claude-only buttons (handoff, cache timer) and the remote-install
   // checkboxes; moving them to GET /agents costs startup bytes (CAT-2).
   'apps/web/src/chat-view.mjs': 10, 'apps/web/src/phone.ts': 12, 'apps/web/src/shell-start.ts': 7, 'apps/web/src/controller.mjs': 3,

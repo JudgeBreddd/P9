@@ -225,7 +225,8 @@ export async function stageDaemon(source, share) {
 // ponytail: tmux missing means no unit (install-service.mjs refuses); the log says so, the page says daemon-unreachable.
 // AU5: the AppImage itself is kept as appimage/<version>.AppImage, with the one before it, for a rollback (p9-launch.sh).
 // p9 on PATH (p9 doctor, scripts/doctor.mjs): ~/.local/bin/p9 runs the staged daemon's scripts/p9.mjs with its own node,
-// whichever version daemon/current names, so an update needs no new file. install.sh writes a source install's. Another
+// whichever version daemon/current names, so an update needs no new file. That copy has no Electron: p9, p9 edit and
+// p9 diff open the AppImage kept for that version (P9_APP, scripts/p9.mjs). install.sh writes a source install's. Another
 // program's p9 there is left alone; uninstall-service.mjs removes P9's.
 export const COMMAND_MARK = '# Written by P9';
 export async function writeCommand(home = os.homedir()) {
@@ -233,8 +234,8 @@ export async function writeCommand(home = os.homedir()) {
   const now = await readFile(file, 'utf8').catch(() => null);
   if (now !== null && !now.split('\n')[1]?.startsWith(COMMAND_MARK)) return 'left as is: ' + file + ' is not P9\'s';
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file + '.new', '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names.\n"
-    + 'd="$HOME/.local/share/p9/daemon/$(cat "$HOME/.local/share/p9/daemon/current")"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', { mode: 0o755 });
+  await writeFile(file + '.new', '#!/bin/sh\n' + COMMAND_MARK + "'s AppImage: p9 doctor, run by the daemon copy daemon/current names; the app from the AppImage kept for it.\n"
+    + 's="$HOME/.local/share/p9"; v="$(cat "$s/daemon/current")"; d="$s/daemon/$v"\nexport P9_APP="$s/appimage/$v.AppImage"\nexec "$d/node" "$d/scripts/p9.mjs" "$@"\n', { mode: 0o755 });
   await rename(file + '.new', file);
   return 'written: ' + file;
 }

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -132,8 +132,9 @@ test('doctor fixes: going back waits for the app to quit; the agent offer names 
   await runDoctor({ c: f.c, out: () => {}, agents: ['codex'], ask: async (q) => { asked.push(q); return /agent/.test(q) ? 'codex' : 'n'; }, launch: async (a, text) => launched.push([a, text]) });
   assert.equal(asked.at(-1), 'Fix with an agent? (codex/n) ');
   assert.equal(launched[0][0], 'codex'); assert.match(launched[0][1], /✗ The server runs P9 0\.0\.1/);
-  const bins = new Set([path.join('/a', 'codex'), path.join('/w', 'claude.cmd')]);
-  assert.deepEqual(await agentsOnPath({ PATH: ['/a', '/b'].join(path.delimiter) }, 'linux', async (f) => bins.has(f)), ['codex']);
+  const bins = new Set([path.join('/a', 'codex'), path.join('/b', 'agy'), path.join('/w', 'claude.cmd')]);
+  assert.deepEqual(await agentsOnPath({ PATH: ['/a', '/b'].join(path.delimiter) }, 'linux', async (f) => bins.has(f)), ['codex', 'agy']);
+  assert.deepEqual(FIRST_PROMPT.agy, ['-i'], 'agy takes the first prompt of an interactive session after -i');
   assert.deepEqual(await agentsOnPath({ Path: '/w' }, 'win32', async (f) => bins.has(f)), ['claude']);
 });
 
@@ -197,7 +198,7 @@ test('p9 command: the AppImage and install.sh write it once, the same each time,
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-command-')), file = path.join(home, '.local', 'bin', 'p9');
   assert.match(await writeCommand(home), /^written/);
   const first = await readFile(file, 'utf8');
-  assert.ok(first.split('\n')[1].startsWith(COMMAND_MARK)); assert.match(first, /daemon\/current.*\n.*scripts\/p9\.mjs" "\$@"/);
+  assert.ok(first.split('\n')[1].startsWith(COMMAND_MARK)); assert.match(first, /daemon\/current.*\nexport P9_APP="\$s\/appimage\/\$v\.AppImage"\n.*scripts\/p9\.mjs" "\$@"/);
   await writeCommand(home);
   assert.equal(await readFile(file, 'utf8'), first);
   // install.sh's write_command, run on its own with a fake HOME: the node and the clone's p9.mjs, quoted.

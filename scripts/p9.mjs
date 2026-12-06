@@ -4,6 +4,7 @@
 // Checked here for a clear error, and again in the desktop, which is the boundary.
 import { spawn } from 'node:child_process';
 import { realpath, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -42,8 +43,14 @@ if (verb === 'edit') {
   if (!(open.line >= 1 && open.line <= 10000000)) fail('line must be 1 to 10,000,000');
 } else if (verb === 'diff') open = { open: 'diff', a: await check(files[0]), b: await check(files[1]) };
 // A running app takes the request over Electron's single-instance lock and this process exits; otherwise it becomes the app.
-const electron = createRequire(import.meta.url)('electron');
+// The AppImage's p9 (teh.mjs writeCommand) runs from the daemon copy, which has no Electron: it opens the AppImage kept
+// for that version, P9_APP, which reads the same arguments (start.cjs).
+const app = process.env.P9_APP;
+let start;
+try { start = app ? [app] : [createRequire(import.meta.url)('electron'), fileURLToPath(new URL('../apps/desktop/start.cjs', import.meta.url))]; }
+catch { fail('this p9 runs only p9 doctor here; open P9 from its app'); }
+if (app && !existsSync(app)) fail('P9\'s app is not kept at ' + app + '; open P9 from its AppImage');
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
-spawn(electron, [fileURLToPath(new URL('../apps/desktop/start.cjs', import.meta.url)), '--state', state, ...(open ? ['--p9-open', JSON.stringify(open)] : [])],
+spawn(start[0], [...start.slice(1), '--state', state, ...(open ? ['--p9-open', JSON.stringify(open)] : [])],
   { detached: true, stdio: 'ignore', env }).unref();
