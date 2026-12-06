@@ -76,8 +76,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
-import { createLiveStore } from "./live-store.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteContext, nearestAt } from "../helpers.mjs"
+import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
 import { mountFrame, KIND_NAMES } from "../artifact.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -553,7 +553,7 @@ export default function NextApp() {
     const a = reply(r.startContainer)
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
-    // The pick's words, where they start in the reply's text, and the sentence around them (helpers.mjs quoteContext).
+    // The pick's words, where they start in the reply's text, and the sentence around them (live-store.mjs quoteContext).
     let full = "", start = -1, words = ""
     for (const n of replyNodes(a)) {
       if (full) full += "\n\n" // the text parts a blank line apart, as the reply reads

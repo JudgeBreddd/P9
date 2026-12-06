@@ -230,25 +230,6 @@ export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
   + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
-// The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the
-// whole sentence before, when the pick starts one), and after it up to the next (or the sentence after). ponytail: a
-// sentence ends at . ! ? before a space, or a line break; each side at most 300 characters.
-const SENT = /[.!?]["')\]]*\s+|\n+/g;
-export const quoteContext = (full, at, n) => {
-  const pre = full.slice(Math.max(0, at - 600), at), post = full.slice(at + n, at + n + 600);
-  const ends = [...pre.matchAll(SENT)].map(m => m.index + m[0].length);
-  let from = ends.at(-1) ?? 0; if (!pre.slice(from).trim()) from = ends.at(-2) ?? 0;
-  const first = [...post.matchAll(SENT)], k = first[0] && !post.slice(0, first[0].index + 1).replace(/[.!?"')\]]/g, '').trim() ? 1 : 0;
-  const to = first[k] ? first[k].index + first[k][0].length : post.length;
-  const before = pre.slice(from).replace(/^\s+/, '').slice(-300), after = post.slice(0, to).replace(/\s+$/, '').slice(0, 300);
-  return { ...(before && { before }), ...(after && { after }) };
-};
-// Where a quote's text is in a reply now: the match nearest where it was picked (the reply may have changed since), or -1.
-export const nearestAt = (full, text, at = 0) => {
-  let best = -1;
-  for (let i = full.indexOf(text); i >= 0; i = full.indexOf(text, i + 1)) if (best < 0 || Math.abs(i - at) < Math.abs(best - at)) best = i;
-  return best;
-};
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
