@@ -1120,17 +1120,18 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
   const a = await agent(t, instance, { project }), kids = [];
-  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: [] });
+  // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, { agent: 'claude', model: 'opus', effort: 'high' }) });
   for (const title of ['One', 'Two']) { const k = await a.tool('open_chat', { text: 'hello', title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
   const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
   assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
   for (const [i, id] of kids.entries()) assert.match(over.detail, new RegExp(id + ' \\(' + ['One', 'Two'][i] + ', '), 'the refusal did not name ' + id);
   // An idle worker keeps its process (its state is not stopped) when archived; it still gives up its place.
   assert.equal((await a.tool('archive_chat', { chat: kids[1] })).action, 'archived');
-  const room = await a.tool('open_chat', { text: 'hello', title: 'Room' });
+  const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: 'opus', effort: 'high' });
   assert.equal(room.error, undefined, 'an archived worker still held a place: ' + JSON.stringify(room));
   await a.done(room.chat);
-  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place');
+  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.

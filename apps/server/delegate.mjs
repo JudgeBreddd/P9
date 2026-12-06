@@ -304,7 +304,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // A call still being started (the user is being asked, the chat is being made) counts as a worker: two calls at once
     // never pass the limit together.
     if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return sprintCall ? tooManySprint(caller) : tooMany(set, caller);
-    const kids = family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state));
+    const kids = holders(caller, family);
     // Settings > Delegation has one row per worker. A new worker takes the first row no running worker of this chat holds.
     // A sprint's chat holds none (-1, what chat.slot reads for a chat that never had one).
     const taken = new Set([...kids.map((c) => chat.slot(c.id)), ...(holding.get(caller) ?? [])]);
