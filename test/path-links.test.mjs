@@ -173,10 +173,12 @@ test('path links: in the window a found path is a link; a file opens at its line
 
 // F10 b reopened (2026-12-06): every path P9 finds in a reply opens. These three cover the four gaps.
 test('path links: a markdown link to a path is marked, a program is text, an svg is a picture', async () => {
-  assert.deepEqual(['setup.exe', 'run.AppImage', 'lib.so', 'x.lnk', 'z.zip', 'p.pdf'].map((f) => kindOf(f, false)), ['text', 'text', 'text', 'text', 'other', 'pdf'], 'a program opens as text, never runs');
-  const html = mdReply.parse('[the notes](docs/a.md), [far](file:///srv/x/b.txt), [bad](javascript:alert(1)) and [mail](mailto:a@b.co)');
+  assert.deepEqual(['setup.exe', 'run.AppImage', 'lib.so', 'x.lnk', 'payload.pyw', 'a.xyz', 'r.docx', 'z.zip', 'p.pdf'].map((f) => kindOf(f, false)),
+    ['text', 'text', 'text', 'text', 'text', 'text', 'other', 'other', 'pdf'], 'only a listed document goes to an app; a program or an unknown kind opens as text');
+  const html = mdReply.parse('[the notes](docs/a.md), [far](file:///srv/x/b.txt), [win](file:///C:/Users/me/x.txt), [bad](javascript:alert(1)) and [mail](mailto:a@b.co)');
   assert.match(html, /<span class="link" title="docs\/a\.md" data-path="docs\/a\.md">the notes<\/span>/, 'a link to a path is a path');
   assert.match(html, /<span class="link" title="file:\/\/\/srv\/x\/b\.txt" data-path="\/srv\/x\/b\.txt">far<\/span>/, 'file:// is its path');
+  assert.match(html, /data-path="C:\/Users\/me\/x\.txt">win</, 'a Windows file URL is its drive path');
   assert.doesNotMatch(html, /data-path="(javascript|mailto)/, 'another scheme is no path');
   assert.doesNotMatch(html, /<a /, 'and never a live link');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-svg-'));
@@ -225,11 +227,12 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   await writeFile(path.join(pl, 'notes.txt'), 'the notes\n');
   await writeFile(path.join(pl, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#8CA6EC"/></svg>');
   await writeFile(path.join(pl, 'doc.pdf'), '%PDF-1.4\n'); await writeFile(path.join(pl, 'pack.zip'), 'PK');
+  await writeFile(path.join(pl, 'payload.pyw'), 'print(1)\n'); await writeFile(path.join(pl, 'r.docx'), 'PK');
   const far = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-far-'))), farFile = path.join(far, 'far.txt');
   await writeFile(farFile, 'far away\n');
   await call('/file-protection', 'POST', { on: false });
   const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
-  await call('/chat/' + id + '/prompt', 'POST', { text: `see [the notes](notes.txt), pic.svg, doc.pdf, pack.zip and ${farFile}` });
+  await call('/chat/' + id + '/prompt', 'POST', { text: `see [the notes](notes.txt), pic.svg, doc.pdf, pack.zip, payload.pyw, r.docx and ${farFile}` });
   for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), profile = path.join(top, 'profile'), opener = path.join(top, 'open');
   await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(opener, 0o755);
@@ -241,7 +244,7 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   await waitStartup(page, watch, page.locator('#navList .row[data-chat="' + id + '"]'), { what: 'paths row', chat: id, timeout: 15000 });
   await page.locator('#nav .row[data-chat="' + id + '"]').click();
   const pane = page.locator('.pane[data-id="' + id + '"]'), link = (p) => pane.locator(`.msg.agent [data-path="${p}"][data-path-link]`).first();
-  for (const p of ['notes.txt', 'pic.svg', 'doc.pdf', 'pack.zip', farFile]) await link(p).waitFor({ timeout: 10000 });
+  for (const p of ['notes.txt', 'pic.svg', 'doc.pdf', 'pack.zip', 'payload.pyw', 'r.docx', farFile]) await link(p).waitFor({ timeout: 10000 });
   await link('notes.txt').click();
   await page.locator('#mdlEd').waitFor({ timeout: 10000 });
   assert.equal(await page.locator('#mdlEd').inputValue(), 'the notes\n', 'a markdown link to a path opens the file');
@@ -259,9 +262,13 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   assert.equal(await readFile(farFile, 'utf8'), 'far edited\n', 'and saves there');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-outside ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   await page.keyboard.press('Escape');
-  await link('doc.pdf').click(); await link('pack.zip').click();
+  await link('payload.pyw').click();
+  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#mdlEd').inputValue(), 'print(1)\n', 'a script type no list names opens as words, never runs');
+  await page.keyboard.press('Escape');
+  await link('doc.pdf').click(); await link('pack.zip').click(); await link('r.docx').click();
   const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');
-  for (let i = 0; i < 100 && (await opened()).split('\n').filter(Boolean).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
-  assert.deepEqual((await opened()).split('\n').filter(Boolean).sort(), ['other:' + path.join(pl, 'pack.zip'), 'pdf:' + path.join(pl, 'doc.pdf')], 'a pdf and another kind go to main by the daemon\'s path');
+  for (let i = 0; i < 100 && (await opened()).split('\n').filter(Boolean).length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual((await opened()).split('\n').filter(Boolean).sort(), ['other:' + path.join(pl, 'pack.zip'), 'other:' + path.join(pl, 'r.docx'), 'pdf:' + path.join(pl, 'doc.pdf')], 'a pdf and listed documents go to main by the daemon\'s path');
   console.log('PASS path links window, every kind: markdown link, svg picture, outside file read and saved, pdf and zip opened by main');
 });

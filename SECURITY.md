@@ -1616,18 +1616,19 @@ is not opened. Opening is reading: text, code and scripts open in the editor and
 
 What a click opens, by kind (F10 b reopened, 2026-12-06):
 
-- Text, code, scripts and programs (`.exe`, `.dll`, `.AppImage`, `.lnk` and the like) open as words in P9's editor. A
-  program is never handed to anything that would run it.
+- Only listed document and media kinds (docx, xlsx, pptx, OpenDocument, rtf, epub, common audio and video, fonts and
+  archives; no format that can carry macros) go to a default app. Everything else, including every script and program
+  type and any unknown kind, opens as words in P9's editor, where a binary file shows as not readable.
 - A picture or an `.svg` shows in an `<img>`, so an svg's scripts never run and it fetches nothing. The daemon only
   calls a file an svg when its name ends `.svg`, it has no zero byte and its first 4 KB hold an `<svg` tag.
 - A pdf opens in its own window with the built-in viewer. That window has no preload, its own session (`p9-pdf`), every
   permission refused, no navigation and no new windows.
-- Any other kind opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
+- A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
   sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
   execute bit (outside Windows).
 - A chat running on a remote daemon has the file on that server, so a pdf or another kind is refused there, with a
   message that says why.
-- A markdown link whose target is a path (or `file://`) is a path like the rest. Any other scheme (`javascript:`,
+- A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
   absolute path through `GET`/`PUT /files`, which ask for Unrestricted mode again at every read and save. The folder

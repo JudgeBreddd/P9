@@ -16,7 +16,8 @@ const pathCode = t => pathLike(t.text) ? `<code data-path="${esc(t.text)}">${esc
 // A markdown link that is not a web address (helpers.mjs's textLink, the fallback, until this file loads): dead text with its target as a
 // title, and when the target is a path (file:// too) marked like the rest, so a found one is a link. Any other scheme
 // (javascript:, mailto:...) stays dead; one letter before the colon is a Windows drive.
-const pathLink = function (t) { let p = t.href; try { p = /^file:\/\//i.test(p) ? decodeURI(p.slice(7)) : p; } catch {}
+// A file URL's path: file:///C:/x is the Windows path C:/x (a drive letter after the slash), file:///srv/x stays /srv/x.
+const pathLink = function (t) { let p = t.href; try { p = /^file:\/\//i.test(p) ? decodeURI(p.slice(7)).replace(/^\/([a-z]:[\\/])/i, '$1') : p; } catch {}
   const at = !/^[a-z][a-z\d+.-]+:/i.test(p) && pathLike(p) ? ` data-path="${esc(p)}"` : '';
   return `<span class="link" title="${esc(t.href)}"${at}>${this.parser.parseInline(t.tokens)}</span>`; };
 // Each chat's answers, by the path as written: a found entry ({ type, rel, project, line... }), false (not there, or not
