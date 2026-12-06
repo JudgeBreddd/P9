@@ -525,7 +525,7 @@ test('Setup wizard workspace change: only through the picker, never home or P9 s
     state, run, '/', path.join(home, 'a-file')]) assert.deepEqual(await change(folder), { error: 'workspace-refused', workspace: first }, folder);
   assert.deepEqual(await change(second, 0), { workspace: first }, 'Cancel in the confirm changes nothing');
   assert.equal(await readFile(unitFile, 'utf8'), before);
-  assert.deepEqual(await change(second), { workspace: second });
+  assert.deepEqual(await change(second), { workspace: second, changed: true });
   const moved = await readFile(unitFile, 'utf8');
   assert.equal(moved, before.replace('"' + first + '"', '"' + second + '"'), 'only --workspace changed');
   assert.equal((await health(state)).workspace, second);
