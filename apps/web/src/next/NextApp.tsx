@@ -116,6 +116,13 @@ type Quote = { key: number; msg: string; text: string; comment: string; back?: t
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
+// Why a dropped folder did not go in (dropped-folder.mjs's refusals).
+const FOLDER_SAY: Record<string, string> = {
+  remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
+  "not-folder": "Not added: that is not a folder.",
+  missing: "Not added: that folder is not there any more.",
+  "no-path": "Not added: P9 could not read where that folder is.",
+}
 type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
@@ -501,12 +508,14 @@ export default function NextApp() {
   const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
   React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
-  const addFiles = (picked: File[]): Promise<boolean> => {
-    if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
+  const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
+  // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
+  const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
+    if (!isLive || !activeChat) return Promise.resolve(false)
     let id = activeChat.id
     while (movedRef.current.has(id)) id = movedRef.current.get(id)!
     const adding = addingRef.current
-    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
+    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
     adding.set(id, run)
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
     return run
@@ -559,10 +568,29 @@ export default function NextApp() {
       })
     })
   }
+  // A dropped folder goes in the box as one line, "Folder: <path>", so the agent reads it where it is (no upload, no size
+  // limit). Only the desktop app can read a drop's path (preload droppedFolder); main says no in Server mode, where the
+  // agent cannot see this computer's folders. Dropped files keep the upload.
+  const addFolder = async (id: string, f: File) => {
+    const bridge = (window as { p9?: { droppedFolder?: (f: File) => Promise<{ path?: string; error?: string }> } }).p9
+    if (!bridge?.droppedFolder) return setAttachSay("Folders can be dropped in the desktop app.")
+    const r = await bridge.droppedFolder(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
+    if (!r.path) return setAttachSay(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
+    const line = `Folder: ${r.path}`
+    const add = (all: Record<string, Draft>) => {
+      const d = all[id] ?? { text: "", chips: [] }
+      return { ...all, [id]: { ...d, text: d.text + (d.text && !d.text.endsWith("\n") ? "\n" : "") + line } }
+    }
+    draftsRef.current = add(draftsRef.current) // a chat swap moves draftsRef's box, so the line is there before it moves
+    setDrafts(add)
+  }
   const onDropFiles = (e: React.DragEvent) => {
-    if (!isLive || !e.dataTransfer?.files?.length) return
+    if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
     e.preventDefault()
-    void addFiles([...e.dataTransfer.files])
+    const got = [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => ({ dir: !!i.webkitGetAsEntry?.()?.isDirectory, file: i.getAsFile() }))
+    const files = got.filter((g) => !g.dir && g.file).map((g) => g.file!)
+    if (files.length) void addFiles(files)
+    for (const g of got) if (g.dir && g.file) void queueAdd((id) => addFolder(id, g.file!).then(() => true))
   }
 
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in

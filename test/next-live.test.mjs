@@ -1969,7 +1969,9 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   // The bridge in the page: the same answers, the long-poll never answering.
   await page.addInitScript(({ LIST, HISTORY }) => {
-    window.p9 = { chat: async (action, body) => {
+    // Row 100: a dropped File typed inode/directory stands for a folder (a page cannot make a real folder entry).
+    DataTransferItem.prototype.webkitGetAsEntry = function () { return { isDirectory: this.getAsFile()?.type === 'inode/directory' }; };
+    window.p9 = { droppedFolder: async f => f.name === 'slow' ? new Promise(r => { window.__slow = () => r({ path: '/data/slow', name: 'slow' }); }) : f.name === 'gone' ? { error: 'missing' } : { path: '/data/' + f.name, name: f.name }, chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
@@ -2286,6 +2288,27 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await back.setFiles({ name: 'old.md', mimeType: 'text/markdown', buffer: Buffer.from('# old') });
   await page.getByText('old.md', { exact: true }).waitFor({ timeout: 5000 });
   assert.deepEqual(await page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim())), ['old.md']);
+  // Row 100: a dropped folder goes in the box as its path line, a file dropped with it is still attached, a refused one
+  // says why, and the line goes with the send.
+  await box.fill('look here');
+  await put('drop', [{ name: 'proj', type: 'inode/directory', text: '' }, { name: 'note.txt', type: 'text/plain', text: 'n' }]);
+  await boxHas('Folder: /data/proj');
+  await page.getByText('note.txt', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await box.inputValue(), 'look here\nFolder: /data/proj');
+  await put('drop', [{ name: 'gone', type: 'inode/directory', text: '' }]);
+  await page.getByText('Not added: that folder is not there any more.').waitFor();
+  assert.equal(await box.inputValue(), 'look here\nFolder: /data/proj', 'a refused folder adds nothing');
+  // A send made while a folder's path is still being looked up waits for it, like a file still being read.
+  const folderSends = (await prompts()).length;
+  await put('drop', [{ name: 'slow', type: 'inode/directory', text: '' }]);
+  await page.waitForFunction(() => window.__slow);
+  await box.press('Enter');
+  await page.getByText('Still attaching a file. Send again in a moment.').waitFor();
+  assert.equal((await prompts()).length, folderSends, 'nothing sent while the folder is looked up');
+  await page.evaluate(() => window.__slow());
+  await boxHas('Folder: /data/slow');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt' && c[1].text === 'look here\nFolder: /data/proj\nFolder: /data/slow'));
   assert.deepEqual(errors, []);
 });
 
@@ -2489,7 +2512,7 @@ test('/next live: a chat starts with no sample chips and its artifact rows add n
 test('/next in the desktop app reads the real daemon when started with P9_NEXT=1', { timeout: 120000 }, async t => {
   const { _electron } = await import('@playwright/test');
   const { daemon, http, authenticated } = await import('./helpers.mjs');
-  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
   const os = await import('node:os');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -2547,6 +2570,14 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await box.press('Enter');
   await page.getByText(/^echo:with a picture\[image image\/png \d+\]$/).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => [...document.querySelectorAll('img[alt="Sent picture"]')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 30000 });
+  // Row 100: the folder bridge reads a path only off a File the system gave; one the page made has none, and a file is not a folder.
+  assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(new File(['x'], 'made'))), { error: 'no-path' });
+  const dropDir = await mkdtemp(path.join(os.tmpdir(), 'p9-drop-'));
+  t.after(() => rm(dropDir, { recursive: true, force: true }));
+  await writeFile(path.join(dropDir, 'a.txt'), 'x');
+  await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
+  await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
+  assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
   assert.equal(await page.evaluate(() => window.p9.chat('delegation', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
