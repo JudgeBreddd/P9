@@ -394,7 +394,7 @@ export default function NextApp() {
   const waitingN = drafts[activeId]?.waiting?.length ?? 0
   const draftsRef = React.useRef(drafts)
   const overBox = (d: Draft) => overCap(d.quotes ?? [], d.text.trim()) || overLimit(d.files ?? [])
-  // #828 r1: an empty box (text, files and quote chips all none) takes the next waiting one whole, even over a limit, so a
+  // An empty box (text, files and quote chips all none) takes the next waiting one whole, even over a limit, so a
   // refused send too big on its own comes back to be cut, and nothing waits behind a box that cannot be sent.
   const empty = (d: Draft) => !d.text && !d.files?.length && !d.quotes?.length
   const promote = (d: Draft): Draft => {
@@ -1317,7 +1317,7 @@ export default function NextApp() {
                   {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
                 </div>
               )}
-              {/* Row 98: its own line, so a refusal's reason above never hides that more wait. */}
+              {/* Its own line, so a refusal's reason above never hides that more wait. */}
               {waitingN > 0 && (
                 <div data-slot="waiting-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
                   {waitingN === 1 ? "1 more handed-back message waits. It goes in the box after this one is sent." : `${waitingN} more handed-back messages wait. Each goes in the box after the one before it is sent.`}

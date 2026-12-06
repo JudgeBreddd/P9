@@ -605,6 +605,7 @@ const crumb = s => { const p = s.project && outer.S.projects?.find(x => x.id ===
 const tool = (k, label, keys) => `<button data-slot="button" data-variant="ghost" data-size="icon-sm" data-tool="${k}" title="${label}${keys ? ' (' + keys + ')' : ''}" aria-label="${label}"${k === 'search' ? '' : ` aria-pressed="${!!{ files: outer.S.files, split: outer.S.split, term: outer.S.termOpen?.chat }[k]}"`}>${svg[k]}</button>`;
 const tools = () => `<span class="tools">${tool('files', 'Files')}${tool('search', 'Search files')}${tool('split', 'Split: the last two chats side by side')}${tool('term', 'Terminal', 'Ctrl `')}</span>`;
 function pane(s, i, bare) {
+  if (s.waiting?.length && !filled(s)) nextWaiting(s);
   const working = busy(s);
   // D14: a chat on its way to the server, or gone there, takes no messages here.
   const away = s.state === 'moving' || s.state === 'moved', frozen = s.readonly || away || !!s.leaving;
@@ -1078,8 +1079,9 @@ function finished(s) {
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
 // first ones come into the emptied box, as many as fit together, in the order handed back. An empty box (filled false) takes
-// the next one whole even over a limit (#828 r1: a refused 100k paste comes back to be cut, not out of reach), and a box
-// emptied by hand takes it at once, so nothing waits behind a box that cannot be sent.
+// the next one whole even over a limit (a refused 100k paste comes back to be cut, not out of reach), and a box emptied
+// by hand takes it at once (pane checks on every draw, the box's input on each keystroke), so nothing waits behind a box
+// that cannot be sent.
 const filled = s => !!(s.draft || s.images?.length || s.quotes?.length);
 const fits = (s, text, imgs) => !overLimit([...imgs, ...s.images || []]) && !overCap(s.quotes, [text, s.draft].filter(Boolean).join('\n').trim());
 const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if (filled(s) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = [s.draft, w.text].filter(Boolean).join('\n'); s.images = [...s.images || [], ...w.images]; } };

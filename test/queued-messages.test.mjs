@@ -556,6 +556,17 @@ test('Row 98: a hand-back that would put the box over what one message may carry
   await chat.pane.locator('[data-waiting]').waitFor({ timeout: 10000 });
   await ta.fill('');
   await until(async () => (await box()) === C, 'the waiting one came into the box emptied by hand');
+  // One waiting behind a box whose last chip is removed comes in too (the chip's x, not a keystroke, empties it).
+  await ta.fill('x'.repeat(60000));
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), chat.pane.locator('[data-attach]').click()]);
+  await chooser.setFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('n') });
+  await chat.pane.locator('.attach .att-file', { hasText: 'note.txt' }).waitFor({ timeout: 10000 });
+  add2({ id: 'w-e', text: 'e'.repeat(60000), why: 'cancelled' });
+  await chat.pane.locator('[data-waiting]').waitFor({ timeout: 10000 });
+  await ta.fill('');
+  assert.equal(await chat.pane.locator('[data-waiting]').count(), 1, 'the chip still fills the box');
+  await chat.pane.getByRole('button', { name: 'Remove note.txt' }).click();
+  await until(async () => (await box()) === 'e'.repeat(60000), 'the waiting one came in when the last chip went');
   await ta.fill('');
   add2({ id: 'w-big', text: BIG, why: 'cancelled' });
   db2.close();
