@@ -1,4 +1,4 @@
-// #653: a Linux chat that starts without its memory-capped scope (no systemd user manager) tells the user once per daemon run,
+// A Linux chat that starts without its memory-capped scope (no systemd user manager) tells the user once per daemon run,
 // as its own event type, so the agent's notes and the tests that count P9 notes are untouched.
 import test from 'node:test';
 import assert from 'node:assert/strict';

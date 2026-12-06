@@ -1505,7 +1505,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
-    // #653: on Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
+    // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
     // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
       uncapped.add(conversation.id);

@@ -68,7 +68,7 @@ if [ -z "$background" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     exit 1
   fi
 fi
-# #653: each chat gets a memory-capped systemd scope only when this user's systemd manager is reachable on its own socket
+# Each chat gets a memory-capped systemd scope only when this user's systemd manager is reachable on its own socket
 # and has the memory controller; without them a chat runs uncapped, where one runaway tool can freeze the daemon. A
 # warning, not a stop: P9 still works. The same tests as hasUserManager and memoryDelegated (apps/server/process-tree.mjs),
 # so the installer and the chat's warning never disagree.
