@@ -216,6 +216,7 @@ export function createGit({ link }) {
   async function act(id, body) {
     const b = Object(body);
     if (b.action === 'push') return push(id, b);
+    if (b.action === 'pull') return pull(id, b);
     if (b.action === 'open-pr') return openPr(id, b);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
@@ -418,6 +419,53 @@ export function createGit({ link }) {
       }
       const now = await read(cwd);
       return { status: 200, body: { done: ['push'], remote, ref, tracked, git: now.error ? null : now } };
+    } finally { busy.delete(cwd); }
+  }
+
+  // body: { action: 'pull', root, branch, head (what the card showed) }. Fetches the upstream's branch, then moves this
+  // branch to it only by a fast-forward (git merge --ff-only, as a terminal pull --ff-only: changes in the working tree
+  // that the new commits touch make git refuse, the rest are carried). Never a merge commit or a rebase: a branch with
+  // its own commits the upstream lacks is refused (409 diverged) and keeps everything.
+  async function pull(id, b) {
+    if (!str(b.branch, 255) || !b.branch) return refuse(400, 'bad-branch');
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    if (b.head !== null && !(typeof b.head === 'string' && /^[0-9a-f]{40,64}$/.test(b.head))) return refuse(400, 'bad-head');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const cwd = st.root;
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    try {
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch === null) return refuse(409, 'detached');
+      if (st.branch !== b.branch || st.head !== b.head) return refuse(409, 'branch-moved', { now: st.branch });
+      if (st.op) return refuse(409, 'in-progress', { op: st.op });
+      if (st.unmerged) return refuse(409, 'unmerged');
+      if (st.upLocal) return refuse(409, 'local-upstream');
+      if (!st.upRemote || !st.upBranch) return refuse(409, 'no-upstream');
+      // The upstream's branch by its full name, so no tag or other ref of that name is taken; git moves the tracking
+      // ref by the remote's own fetch refspec, and FETCH_HEAD names what came.
+      const env = { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+      const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', st.upRemote, 'refs/heads/' + st.upBranch], { cwd, timeout: LIMITS.actionMs, env });
+      if (fe.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'fetch', output: fe.out, done: [] } };
+      const fh = await look(cwd, ['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}']);
+      if (fh.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'fetch', output: fh.out, done: ['fetch'] } };
+      const tip = fh.stdout.trim();
+      if (tip === st.head || (st.head && (await look(cwd, ['merge-base', '--is-ancestor', tip, st.head])).code === 0)) {
+        const now = await read(cwd); return { status: 200, body: { done: ['fetch'], upToDate: true, git: now.error ? null : now } };
+      }
+      if (st.head && (await look(cwd, ['merge-base', '--is-ancestor', st.head, tip])).code !== 0) {
+        const now = await read(cwd); return { status: 409, body: { error: 'diverged', done: ['fetch'], git: now.error ? null : now } };
+      }
+      // Read again just before: the checkout must still be the branch and commit the card saw.
+      // ponytail: a switch in the milliseconds between this check and git merge's own locks is not caught.
+      const again = await read(cwd);
+      if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
+      const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
+      if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
+      const now = await read(cwd);
+      return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };
     } finally { busy.delete(cwd); }
   }
 
