@@ -4,6 +4,7 @@ import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-fi
 import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 import { bentoOff } from './k9-mount.mjs';
+const none = () => null; // a failed call that is read as no answer
 
 export function installSettings(outer) {
 async function saveSettings(next) {
@@ -53,7 +54,7 @@ function wirePetSettings() {
   outer.$('#petAll').onclick = () => saveSettings({ ...outer.settings, pet: Object.fromEntries(Object.entries(outer.settings.pet).map(([m, o]) => [m, { ...o, ...Object.fromEntries(outer.PET_ROLES.map(r => [r, outer.settings.pet[mode][r]])) }])) });
   const refresh = async () => { outer.pets = await window.p9.listPets().catch(() => outer.pets); renderSettings(); };
   const addWith = add => async () => {
-    const r = await add().catch(() => null);
+    const r = await add().catch(none);
     if (!r) return outer.toast({ kind: 'pets', txt: 'Pets not added', level: 'bad' }, true);
     if (r.added.length || r.refused.length) outer.toast({ kind: 'pets', level: r.refused.length ? 'warn' : 'ok', txt: [r.added.length && 'Added ' + r.added.map(p => p.name).join(', ') + '.', ...r.refused.map(p => `${p.name} not added: ${PET_WHY[p.why] || p.why}.`)].filter(Boolean).join(' ') }, true);
     refresh();
@@ -65,7 +66,7 @@ function wirePetSettings() {
   document.querySelectorAll('[data-pet-remove]').forEach(b => { b.onclick = async () => {
     const name = b.dataset.petRemove, shown = outer.pets.pets.find(p => p.name === name)?.displayName || name;
     if (!confirm(`Remove ${shown} from P9? Any copy in ~/.codex/pets stays.`)) return;
-    if (!(await window.p9.removePet(name).catch(() => null))) return outer.toast({ kind: 'pets', txt: shown + ' not removed', level: 'bad' }, true);
+    if (!(await window.p9.removePet(name).catch(none))) return outer.toast({ kind: 'pets', txt: shown + ' not removed', level: 'bad' }, true);
     outer.IND.looks.delete(name);
     const clear = f => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, ['claude', 'codex', 'system'].includes(k) && v === name ? null : v]));
     await saveSettings({ ...outer.settings, pet: Object.fromEntries(Object.entries(outer.settings.pet).map(([m, f]) => [m, clear(f)])) });
@@ -175,7 +176,7 @@ async function setUnrestricted(on) {
 // Attempt 2 items 6 and 7 (the owner): five pages, picked on the left; every row moves, unchanged, to the page it mainly
 // affects. The wiring below finds rows by id in #setBody, so it does not care which page holds them.
 const SET_PAGES = ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect'];
-const SET_PAGE_OF = { Git: 'Git', 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
+const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
 // Settings opened at one row (Add a machine, a send limit): show the page that holds it, then the row.
 const settingsAt = el => { if (!el) return; outer.$('[data-set-page="' + el.closest('.set-page').dataset.page + '"]').click(); el.scrollIntoView({ block: 'center' }); };
 function settingsPages() {
@@ -297,13 +298,13 @@ function bindArchive(ask = true) {
     Promise.all([archive || window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
       idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? 'Stop idle chats: the P9 this window is on does not have it yet.' : 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; }, () => { idleNote = 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; })]).then(() => { archiveAsking = false; drawArchive(); }); }
   el.querySelector('[data-archive-after]').onchange = async e => {
-    const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(() => null);
+    const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(none);
     if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? `Archived ${r.body.archived} chat${r.body.archived === 1 ? '' : 's'} unused for ${hoursText(r.body.hours)}. They are on the Archived page.` : ''; }
     else archiveNote = 'Not saved: P9 did not take it. Try again in a moment.';
     drawArchive();
   };
   el.querySelector('[data-stop-after]').onchange = async e => {
-    const r = await window.p9.chat('idleStop', { minutes: +e.target.value }).catch(() => null);
+    const r = await window.p9.chat('idleStop', { minutes: +e.target.value }).catch(none);
     if (r?.status === 200) { idle = r.body; idleNote = r.body.stopped ? `Stopped ${r.body.stopped} idle chat${r.body.stopped === 1 ? '' : 's'}. A message starts one again.` : ''; }
     else idleNote = 'Not saved: P9 did not take it. Try again in a moment.';
     drawArchive();
@@ -330,7 +331,7 @@ function bindNotices() {
   el.querySelectorAll('[data-notice]').forEach(x => { x.onchange = () => {
     const k = x.dataset.notice, v = x.value, n = ++noticesSeq; noticesWant[k] = [v, n]; noticesNote = ''; el.dataset.noticeSaving = '';
     noticesSaves = noticesSaves.then(async () => {
-      const r = await window.p9.chat('notices', { set: { [k]: v } }).catch(() => null);
+      const r = await window.p9.chat('notices', { set: { [k]: v } }).catch(none);
       if (noticesWant[k]?.[1] === n) delete noticesWant[k];
       if (r?.status === 200) notices = r.body; else noticesNote = 'Not saved: P9 did not take it. Try again in a moment.';
       drawNotices();
@@ -348,12 +349,12 @@ function bindDelegation() {
     const max = Number(v('[data-dg-max]')), changed = x.dataset.dgAgent;
     const want = { start: v('[data-dg-start]'), max, workers: Array.from({ length: max }, (_, i) => { const agent = v(`[data-dg-agent="${i}"]`), keep = agent && String(i) !== changed;
       return { agent, model: keep ? v(`[data-dg-model="${i}"]`) : profileModel(outer, agent), effort: keep ? v(`[data-dg-effort="${i}"]`) : '' }; }) };
-    const r = await window.p9.chat('delegation', want).catch(() => null);
+    const r = await window.p9.chat('delegation', want).catch(none);
     if (r?.status === 200) { delegation = r.body; delegationNote = ''; } else delegationNote = 'Not saved: P9 did not take it. Try again in a moment.';
     drawDelegation();
   }; });
 }
-const drawGit = () => outer.$('#setGit') && import('./git-write.mjs').then(m => m.refreshGit(outer), () => {});
+const drawGit = () => outer.$('[data-page=Git]') && import('./git-write.mjs').then(m => m.refreshGit(outer), () => {});
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
   const secret = { key: 'Key saved', command: 'Key from a command', none: 'No key yet' };
@@ -376,7 +377,7 @@ function bindProfiles() {
   if (outer.$('#profileAdd')) outer.$('#profileAdd').onclick = () => { profileForm = 'new'; profileNote = ''; renderSettings(); outer.$('#profileName')?.focus(); };
   g.querySelectorAll('[data-profile-edit]').forEach(b => { b.onclick = () => { profileForm = b.dataset.profileEdit; profileNote = ''; renderSettings(); }; });
   g.querySelectorAll('[data-profile-remove]').forEach(b => { b.onclick = async () => {
-    const id = b.dataset.profileRemove, r = await window.p9.chat('profileRemove', { id }).catch(() => null);
+    const id = b.dataset.profileRemove, r = await window.p9.chat('profileRemove', { id }).catch(none);
     if (r?.status === 200) for (const s of outer.S.sessions) if (s.profile?.id === id) s.profile = { ...s.profile, gone: true }; // its chats can be read, not continued
     if (profileForm === id) profileForm = null;
     await redraw(); outer.renderChats();
@@ -391,7 +392,7 @@ function bindProfiles() {
     // A saved key belongs to the address it was typed for: the daemon drops it when the address changes, so ask here.
     const was = outer.profiles.find(x => x.id === profileForm), same = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
     if (was && was.secret !== 'none' && !key && !command && !same(body.baseUrl, was.baseUrl)) { profileNote = 'The base URL changed, so the saved key is not sent to the new address. Type the key for it, or the command that prints it.'; outer.$('#profileNote').textContent = profileNote; return; }
-    const r = await window.p9.chat('profileSave', body).catch(() => null);
+    const r = await window.p9.chat('profileSave', body).catch(none);
     if (r?.status !== 200) { profileNote = 'Not saved. It needs a name, an http or https address with no sign-in or query in it, 1 to 20 model names (letters, digits and . _ : / @ + -), and a key without spaces.'; outer.$('#profileNote').textContent = profileNote; return; }
     profileForm = null; profileNote = ''; await redraw();
   };
@@ -456,7 +457,7 @@ function renderSettings() {
     + `<fieldset class="set-group" id="setStartsIn"><legend>New chats start in ${info('The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don\'t show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins.', 'settings')}</legend>${Object.keys(modes).map(defaultsRow).join('')}</fieldset>`
     + archiveGroup()
     + profilesGroup()
-    + delegationGroup() + sprintGroup() + noticesGroup() + '<p id="setGit"></p>'
+    + delegationGroup() + sprintGroup() + noticesGroup()
     + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and Mission Control, plus Bento, a widget board of Mission Control\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
     + (outer.pets ? petSettings() : '')
     + securityGroup(box)
@@ -484,15 +485,15 @@ function renderSettings() {
     // One change at a time (the box is off until the daemon answers), so two quick changes cannot land out of order. When it
     // settles only this row changes: a whole redraw would drop a Your name edit not yet committed.
     tabSaving = e.target.checked; e.target.disabled = true;
-    const r = await window.p9.telemetryTab(tabSaving).catch(() => null); tabFailed = r?.status !== 200; tabSaving = null;
+    const r = await window.p9.telemetryTab(tabSaving).catch(none); tabFailed = r?.status !== 200; tabSaving = null;
     if (!tabFailed) Object.assign(outer.usage, { telemetryTab: r.body.show, tabSetAt: Date.now() });
     const b = outer.$('#setUsageTabs'); if (!b) return;
     b.checked = outer.usage.telemetryTab !== false; b.disabled = false; b.closest('label').querySelector('.muted.sm').textContent = tabNote();
   };
-  if (outer.$('#setGreeting')) outer.$('#setGreeting').onchange = async e => { const r = await window.p9.terminal('greeting', { show: e.target.checked }).catch(() => null); outer.termGreeting = r?.status === 200 ? r.body.show : null; renderSettings(); };
+  if (outer.$('#setGreeting')) outer.$('#setGreeting').onchange = async e => { const r = await window.p9.terminal('greeting', { show: e.target.checked }).catch(none); outer.termGreeting = r?.status === 200 ? r.body.show : null; renderSettings(); };
   bindDefaults(); bindProfiles(); bindDelegation(); drawGit(); bindNotices(); bindArchive();
   // 0.1.8: Open P9 on, kept by main in p9-server.json (openOn) and read the next time P9 starts.
-  if (outer.$('#setOpenOn')) outer.$('#setOpenOn').onchange = async e => { const v = e.target.value, r = await window.p9.remotes('open-on', v === 'last' ? null : v === 'local' ? '' : v).catch(() => null); if (r) outer.serverInfo.openOn = r.openOn;
+  if (outer.$('#setOpenOn')) outer.$('#setOpenOn').onchange = async e => { const v = e.target.value, r = await window.p9.remotes('open-on', v === 'last' ? null : v === 'local' ? '' : v).catch(none); if (r) outer.serverInfo.openOn = r.openOn;
     else outer.toast({ kind: 'settings', txt: 'Not saved. P9 will open where it did before.', level: 'bad' }, true);
     // Saved or not, the row shows what is really kept: a failed save goes back, and a later save that lands after it shows its own value.
     const kept = outer.serverInfo.openOn; e.target.value = kept == null ? 'last' : kept === '' ? 'local' : kept; };
@@ -500,15 +501,15 @@ function renderSettings() {
   if (outer.missionFiles?.settings) wireMission();
   // Main reloads the window onto the chosen daemon, so nothing here re-renders.
   outer.$('#setBody').querySelectorAll('[data-remote-go]').forEach(b => { b.onclick = () => window.p9.server(b.dataset.remoteGo); });
-  const remotesNow = async (action, name) => { const r = await window.p9.remotes(action, name).catch(() => null); if (r) outer.serverInfo.remotes = r.remotes; renderSettings(); outer.serverMenu(); };
+  const remotesNow = async (action, name) => { const r = await window.p9.remotes(action, name).catch(none); if (r) outer.serverInfo.remotes = r.remotes; renderSettings(); outer.serverMenu(); };
   outer.$('#setBody').querySelectorAll('[data-remote-remove]').forEach(b => { b.onclick = () => remotesNow('remove', b.dataset.remoteRemove); });
   outer.$('#setBody').querySelectorAll('[data-remote-keep]').forEach(s => { s.onchange = async () => {
-    const r = await window.p9.remoteKeepSetting(s.dataset.remoteKeep, s.value === 'keep' ? true : s.value === 'stop' ? false : null).catch(() => null);
+    const r = await window.p9.remoteKeepSetting(s.dataset.remoteKeep, s.value === 'keep' ? true : s.value === 'stop' ? false : null).catch(none);
     if (r) outer.serverInfo.keep = r.keep;
   }; });
   // Row 79: a remote's key offer said Don't ask again; this offers it again after the next password login.
   outer.$('#setBody').querySelectorAll('[data-key-again]').forEach(b => { b.onclick = async () => {
-    const r = await window.p9.sshKeySetting(b.dataset.keyAgain).catch(() => null);
+    const r = await window.p9.sshKeySetting(b.dataset.keyAgain).catch(none);
     if (r) { outer.serverInfo.noKey = r.noKey; renderSettings(); }
   }; });
   if (outer.$('#setRemoteAdd')) outer.$('#setRemoteAdd').onsubmit = e => {
@@ -522,7 +523,7 @@ function renderSettings() {
   Object.keys(outer.focusNames).forEach(f => { outer.$('#setF-' + f).onchange = e => saveSettings({ ...outer.settings, focus: { ...outer.settings.focus, [f]: e.target.checked } }); });
   if (outer.$('#setLock')) outer.$('#setLock').onchange = async e => { const r = await outer.liveChat.call('setLock', { on: e.target.checked }); outer.agentLock = r.status === 200 ? r.body.on : outer.agentLock; renderSettings(); };
   // Main shows the warning when this turns it off; the box then shows what the daemon says, so a "Keep" answer re-checks it.
-  if (outer.$('#setProtect')) outer.$('#setProtect').onchange = async e => { const r = await window.p9.fileProtection(e.target.checked).catch(() => null); outer.fileProtect = r?.status === 200 && typeof r.body.on === 'boolean' ? r.body.on : outer.fileProtect; renderSettings(); };
+  if (outer.$('#setProtect')) outer.$('#setProtect').onchange = async e => { const r = await window.p9.fileProtection(e.target.checked).catch(none); outer.fileProtect = r?.status === 200 && typeof r.body.on === 'boolean' ? r.body.on : outer.fileProtect; renderSettings(); };
   outer.$('#setWarn').onchange = e => { setWarnsLoose(e.target.checked); renderSettings(); };
   if (outer.$('#setLinks')) outer.$('#setLinks').onchange = e => { e.target.checked ? localStorage.removeItem('p9-link-ok') : localStorage.setItem('p9-link-ok', '1'); renderSettings(); };
   if (outer.$('#setFree')) outer.$('#setFree').onchange = e => setUnrestricted(e.target.checked);
@@ -546,11 +547,11 @@ function renderSettings() {
 async function loadSetup(paths) {
   if (!window.p9?.chat) return null;
   // D15a: a remote that is not answering (no P9 there yet) has no setup to read: none is asked, and no toast.
-  const st = await window.p9.getStatus?.().catch(() => null);
+  const st = await window.p9.getStatus?.().catch(none);
   outer.setupMode = st?.mode ?? '';
   if (st?.mode === 'server' && st.status !== 'ok') return null;
   // No toast either when this computer's P9 does not answer: the wizard shows the failure, the status line the daemon.
-  const r = await outer.liveChat.call('setup', paths || {}, { quiet: true }).catch(() => null);
+  const r = await outer.liveChat.call('setup', paths || {}, { quiet: true }).catch(none);
   return r?.status === 200 ? r.body : null;
 }
 // The four checks the card counts. Off Linux tmux is null and counts as done: the dock's terminals are tmux there only.
@@ -628,7 +629,7 @@ function wizMissing(at, agent, stale) {
   if (!$('#welDlg').open) $('#welDlg').showModal();
 }
 async function wizRefresh() {
-  const [s, l] = await Promise.all([loadSetup(W.paths && wizPaths()), window.p9.agentLogin('state').catch(() => null), wizAgents()]);
+  const [s, l] = await Promise.all([loadSetup(W.paths && wizPaths()), window.p9.agentLogin('state').catch(none), wizAgents()]);
   W.s = s; W.login = l?.status === 200 ? l.body : {};
   const began = W.login[W.began];
   if (began && !began.running) { if (began.exit === 0 && W.stale === W.began) W.stale = null; W.began = null; }

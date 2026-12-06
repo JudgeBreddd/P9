@@ -38,7 +38,13 @@ function gitGroup(outer) {
     + `<label class="set-row"><span><strong>How to write it</strong><span class="muted sm">Your own words, for example "Conventional commits, present tense". Empty: a short first line, then why if it helps.</span></span><span class="spacer"></span><textarea data-slot="input" id="setGitStyle" rows="3" maxlength="2000" style="width:22em"${off}>${esc(g?.style ?? '')}</textarea></label>`
     + (gitNote ? `<p class="sm" role="alert" style="color:var(--destructive)">${esc(gitNote)}</p>` : '') + '</fieldset>';
 }
-export function drawGit(outer) { const el = outer.$('#setGit'); if (el) { el.outerHTML = gitGroup(outer); bindGit(outer); } }
+// The Git page of Settings holds nothing until this module draws the group into it, so the startup bundle carries no
+// placeholder for it.
+export function drawGit(outer) {
+  const el = outer.$('#setGit'), html = gitGroup(outer), page = outer.$('.set-page[data-page="Git"]');
+  if (el) el.outerHTML = html; else if (html && page) page.innerHTML = html; else return;
+  bindGit(outer);
+}
 // Settings > Git: settings-view.mjs loads this file with the group's first draw; the group is not redrawn while it has the focus.
 export const refreshGit = (outer) => { if (!outer.$('#setGit')?.contains(document.activeElement)) drawGit(outer); };
 function bindGit(outer) {

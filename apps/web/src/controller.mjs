@@ -30,6 +30,7 @@ import { written, morph, addHalos, sync, attrs, setHTML } from './morph.mjs'; //
 
 // The admin password window (shell-start.ts, row I2), for row 61 on a remote.
 let adminAsk = null;
+const none = () => null; // a failed call that is read as no answer
 export function mountShell({ askAdmin } = {}) {
 // The sample data lives in the test folder and never ships (sample data is never part of the app).
 // Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
@@ -157,11 +158,11 @@ const isDefault = (a, id, v) => {
 let starts = null;
 const defaultModel = a => starts?.[a]?.model || '', defaultEffort = a => starts?.[a]?.effort || '';
 async function loadStarts() {
-  const n = ++startsSeq, r = await window.p9?.chat?.('newChatDefaults', {}).catch(() => null); if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return;
+  const n = ++startsSeq, r = await window.p9?.chat?.('newChatDefaults', {}).catch(none); if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return;
   const keys = a => ({ model: 'p9-model-default:' + a, effort: 'p9-effort-default:' + a });
   const set = Object.fromEntries(Object.keys(r.body).filter(a => a !== 'rev').map(a => [a, Object.fromEntries(Object.entries(keys(a)).filter(([k, key]) => !r.body[a][k] && localStorage.getItem(key)).map(([k, key]) => [k, localStorage.getItem(key)]))]).filter(([, f]) => Object.keys(f).length));
   if (!startsOut || Number.isSafeInteger(r.body.rev)) takeStarts(n, r.body); // with rev a read is kept by what the daemon applied
-  if (Object.keys(set).length) { const m = ++startsSeq; startsOut++; const w = await window.p9.chat('newChatDefaults', { set, onlyEmpty: true }).catch(() => null).finally(() => startsOut--); if (w?.status !== 200) return; takeStarts(m, w.body); }
+  if (Object.keys(set).length) { const m = ++startsSeq; startsOut++; const w = await window.p9.chat('newChatDefaults', { set, onlyEmpty: true }).catch(none).finally(() => startsOut--); if (w?.status !== 200) return; takeStarts(m, w.body); }
   for (const a of Object.keys(r.body).filter(a => a !== 'rev')) Object.values(keys(a)).forEach(k => localStorage.removeItem(k));
 }
 // Sends only the field picked; the daemon merges it. O133 FIX1: every read and save of them is numbered when it goes out, and an
@@ -174,12 +175,12 @@ let startsSeq = 0, startsTook = 0, startsOut = 0;
 let startsRev = -1;
 const takeStarts = (n, body) => { const rev = Number.isSafeInteger(body?.rev) ? body.rev : null;
   if (rev !== null ? rev < startsRev : n < startsTook) return false; if (rev !== null) startsRev = rev; startsTook = Math.max(startsTook, n); starts = body; return true; };
-async function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(() => null).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; } // O131: the open chats' "(Default)" pills follow at once
+async function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(none).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; } // O131: the open chats' "(Default)" pills follow at once
 const fresh = [];
 // O48 provider profiles (threat model "Provider profiles"): what the daemon lists, never a key: { id, name, baseUrl, models,
 // secret: 'key' | 'command' | 'none' }. Read at the first chat list and after each Settings change.
 let profiles = [];
-async function loadProfiles() { const r = await window.p9?.chat?.('profiles', {}).catch(() => null); if (r?.status === 200 && Array.isArray(r.body?.profiles)) profiles = r.body.profiles; return profiles; }
+async function loadProfiles() { const r = await window.p9?.chat?.('profiles', {}).catch(none); if (r?.status === 200 && Array.isArray(r.body?.profiles)) profiles = r.body.profiles; return profiles; }
 function claimFresh(s, op) {
   const i = fresh.findIndex(f => f.id === s.id || op && f.op === op); if (i < 0) return;
   const [f] = fresh.splice(i, 1); f.id = s.id; startDefaults(s, f.model);
@@ -791,7 +792,7 @@ async function devFreeze() {
   if (want === devFrozen) return;
   const mine = ++devFreezing;
   if (want) {
-    const src = await window.p9.devStill().catch(() => null);
+    const src = await window.p9.devStill().catch(none);
     if (mine !== devFreezing) return;
     if (src) { devStill.src = src; Object.assign(devStill.style, { left: devRect.x + 'px', top: devRect.y + 'px', width: devRect.width + 'px', height: devRect.height + 'px' }); devStill.hidden = false; }
     devFrozen = true; placeDev();
@@ -853,13 +854,13 @@ const openDock = target => {
 const openNow = async target => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
   if (target) return attachDock(target);
-  const list = await window.p9.terminal('list').catch(() => null);
+  const list = await window.p9.terminal('list').catch(none);
   if (list?.body?.error === 'tmux-not-found') return noTmux();
   if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
   if (list?.status !== 200) return dockTerm.show('Terminals are unavailable');
   let id = list.body.terminals.filter(x => x.state === 'running').at(-1)?.id;
   if (!id) {
-    const made = await window.p9.terminal('create').catch(() => null);
+    const made = await window.p9.terminal('create').catch(none);
     if (made?.body?.error === 'terminal-unavailable') return noTerminal(made.body.reason);
     if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? noTmux() : dockTerm.show('Not started: ' + (made?.body?.error ?? 'daemon unavailable'));
     id = made.body.terminal;
@@ -1011,13 +1012,13 @@ const setLoad = () => {
   // The reads go out together (window-4, O16): one after another, each daemon call is a round trip over a remote's tunnel.
   const status = (p, key) => p.then(r => r?.status === 200 ? r.body[key] : null, () => null), edits = ++setEdits;
   return Promise.all([
-    window.p9?.listPets ? window.p9.listPets().catch(() => null) : pets,
+    window.p9?.listPets ? window.p9.listPets().catch(none) : pets,
     window.p9?.chat ? status(liveChat.call('lock', {}, { quiet: true }), 'on') : agentLock, // quiet: it goes out on every load (Settings shows the unknown)
     window.p9?.fileProtection ? status(window.p9.fileProtection(), 'on') : fileProtect,
     window.p9?.terminal ? status(window.p9.terminal('greeting', {}), 'show') : termGreeting,
-    window.p9?.server ? window.p9.server().catch(() => null) : null,
+    window.p9?.server ? window.p9.server().catch(none) : null,
     window.p9?.chat ? window.p9.chat('missionFiles', {}).then(r => r?.status === 200 ? r.body : null, () => null) : missionFiles,
-    window.p9?.updates ? window.p9.updates().catch(() => null) : null,
+    window.p9?.updates ? window.p9.updates().catch(none) : null,
     loadStarts()]) // O133: the Default model and effort as the daemon keeps them now (a failed first read, or another window's save)
     .then(v => { if (edits < setEdits) return; [pets, agentLock, fileProtect, termGreeting, serverInfo, missionFiles, updates] = v; if ($('#setDlg').open) renderSettings(); });
 };
@@ -1280,7 +1281,7 @@ function renderServerMenu() {
     + (host ? '<button class="item" role="menuitem" id="serverDisconnect" title="Back to this computer, and P9 on ' + esc(host) + ' turns off. Pick another machine above to leave it running.">Disconnect and turn off P9 on ' + esc(host) + '</button>' : '')
     + '<button class="item" role="menuitem" id="serverAdd">Add a machine…</button>';
   pop.querySelectorAll('[data-server-go]').forEach(b => { b.onclick = () => { serverPop.close(); if (b.getAttribute('aria-current') !== 'true') window.p9.server(b.dataset.serverGo || null); }; });
-  pop.querySelectorAll('[data-server-rm]').forEach(b => { b.onclick = async () => { const r = await window.p9.remotes('remove', b.dataset.serverRm).catch(() => null); if (r) { setEdits++; serverInfo.remotes = r.remotes; renderServerMenu(); } }; });
+  pop.querySelectorAll('[data-server-rm]').forEach(b => { b.onclick = async () => { const r = await window.p9.remotes('remove', b.dataset.serverRm).catch(none); if (r) { setEdits++; serverInfo.remotes = r.remotes; renderServerMenu(); } }; });
   // Each check fills the row it started on: after a close and reopen, an older check's answer lands on the old, gone rows.
   const put = (h, say) => { const b = pop.querySelector('[data-server-go="' + CSS.escape(h) + '"]'); return x => [b.querySelector('.srv-dot').dataset.s, b.querySelector('.muted').textContent] = say(x); };
   all.filter(probed).forEach(h => window.p9.remoteState?.(h).then(put(h, st => PROBE_STATE[st] ?? PROBE_STATE.unreachable), () => {}));
