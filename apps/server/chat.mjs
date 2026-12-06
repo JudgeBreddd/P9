@@ -34,7 +34,7 @@ import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV, PROFILE_AGENT } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -292,7 +292,7 @@ function trim(update) {
 }
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
-export function createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath, state, ownership }) {
+export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {
   let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
@@ -325,6 +325,10 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   const stops = new Map(); // conversation -> the Stop in progress
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
+  // O316: a shared agent (SHARED) runs one adapter process for all its chats. provider -> { proc, agent, users: Set(session),
+  // sessions: Map(sessionId -> session), early: Map(sessionId -> [calls]), stderr, init, ready, end }.
+  // ponytail: one crash or memory kill of that process stops every chat of the agent, and they share one scope's cap.
+  const pools = new Map();
   // preview: the list's second line for a chat whose events the phone has not read, by its own rule (digest() in phone.ts):
   // the newest prompt or reply, the reply being its run of chunks since the prompt or tool call before it, warnings left
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
@@ -1549,6 +1553,55 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     return result;
   }
 
+  // The shared process's messages go to the chat whose session they name. One for a session not yet known (sent before
+  // session/new answers) waits for it; a question for none is cancelled.
+  function poolOf(provider, env) {
+    const had = pools.get(provider);
+    if (had) return had;
+    const pool = { provider, proc: launchTree(command(provider), workspace, { instance, scope: true, env }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
+    pool.proc.child.setMaxListeners(0); // each chat in it waits for its exit
+    pool.proc.child.stderr.on('data', (chunk) => { pool.stderr = (pool.stderr + chunk).slice(-4096); });
+    pool.proc.child.once('exit', () => { if (pools.get(provider) === pool) pools.delete(provider); });
+    const to = (name, none) => (params) => {
+      const session = pool.sessions.get(params?.sessionId);
+      if (session) return session.handlers[name]?.(params);
+      if (none) return none;
+      const held = pool.early.get(params?.sessionId) ?? [];
+      if (held.length < 500) held.push([name, params]);
+      pool.early.set(params?.sessionId, held);
+      for (const key of [...pool.early.keys()].slice(0, -20)) pool.early.delete(key); // held for a session never named
+    };
+    pool.agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(pool.proc.child.stdin), Readable.toWeb(pool.proc.child.stdout)), {
+      sessionUpdate: to('sessionUpdate'), asyncTask: to('asyncTask'), promptTaken: to('promptTaken'), sdkMessage: to('sdkMessage'),
+      requestPermission: to('requestPermission', Promise.resolve({ outcome: { outcome: 'cancelled' } })), createElicitation: to('createElicitation', Promise.resolve({ action: 'cancel' })),
+    });
+    pools.set(provider, pool);
+    return pool;
+  }
+  function joinPool(pool, session) {
+    pool.sessions.set(session.sessionId, session);
+    const held = pool.early.get(session.sessionId) ?? [];
+    pool.early.delete(session.sessionId);
+    for (const [name, params] of held) session.handlers[name]?.(params);
+  }
+  // A chat leaves its shared process; the last one out ends it, as a Stop ends an unshared one.
+  async function leavePool(pool, session) {
+    pool.users.delete(session);
+    if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
+    if (pool.users.size) return 'stopped';
+    return retirePool(pool);
+  }
+  async function retirePool(pool) {
+    if (pools.get(pool.provider) === pool) pools.delete(pool.provider);
+    const child = pool.proc.child;
+    pool.end ??= (async () => { // once, however many of its chats end it at the same time
+      child.stdin.end();
+      await Promise.race([new Promise((resolve) => (child.exitCode !== null || child.signalCode ? resolve() : child.once('exit', resolve))), wait(1000)]);
+      return endTree(pool.proc);
+    })();
+    return pool.end;
+  }
+
   async function connect(conversation) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
@@ -1563,20 +1616,25 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
     let tmp = null; try { tmp = tmpRoot ? tmpOf(conversation.id) : null; } catch {} // #633: no folder (a link, a full disk): the agent starts on the system's own temp
-    const env = { ...ENV[conversation.provider], ...(tmp && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
+    // O316: a shared process has no one chat's temp folder in its environment; each chat is told its own (tmpText below).
+    const shared = !profile && share[conversation.provider] === true;
+    const env = { ...ENV[conversation.provider], ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
-    const proc = launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    const pool = shared ? poolOf(conversation.provider, env) : null;
+    const proc = pool ? pool.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
     // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
     // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
       uncapped.add(conversation.id);
       emit(conversation.id, 'uncapped', { from: 'p9', text: UNCAPPED }); // its own type: not a note the agent reads or a test counts
     }
-    let stderr = '';
-    proc.child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4096); });
+    let errText = '';
+    if (!pool) proc.child.stderr.on('data', (chunk) => { errText = (errText + chunk).slice(-4096); });
+    const stderr = () => (pool ? pool.stderr : errText);
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }) };
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }) };
+    pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
     const mcpServers = () => (!socketPath ? []
@@ -1596,7 +1654,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
         emit(conversation.id, 'exited', { code, signal });
         session.stopping = true;
         setState(conversation.id, 'stopping');
-        stops.set(conversation.id, endTree(proc).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
+        stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc)).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
       });
       proc.child.once('error', () => { if (!proc.child.pid) resolve(); });
     });
@@ -1618,14 +1676,13 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (!session.solo && session.pending.has(id)) for (const hook of askedHooks) { try { hook(conversation.id, { kind, request: id, text: String(kind === 'approval' ? request.toolCall?.title ?? '' : request.message ?? ''), options: request.options, form }); } catch {} }
     });
     session.approve = ask('approval');
-    const stream = acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout));
     // P5: claude-agent-acp sends usage_update.size as the model's whole window (1,000,000 on a 1M model), but Claude Code
     // compacts at CLAUDE_CODE_AUTO_COMPACT_WINDOW and its /context shows that. The adapter gets childEnv() and reads its
     // settings from HOME, so the window is read the same way, once per start (Claude Code reads it at its start too).
     // Every meter (desktop, phone, /usage) reads the stored event, so it is sized here, once. session.window is set
     // before the first ACP request, so no update can arrive ahead of it.
     const sizing = conversation.provider === 'claude' ? claudeWindow(agentDirs(os.homedir(), childEnv()).claudeDir, childEnv()).catch(() => null) : null;
-    session.agent = acp.connectClient(stream, {
+    session.handlers = {
       sessionUpdate: async ({ update: raw }) => {
         // max(): a reading past the window still shows full, and stays a valid context for the ledger (used <= size).
         let update = session.window && raw?.sessionUpdate === 'usage_update' && raw.size > session.window ? { ...raw, size: Math.max(session.window, Number(raw.used) || 0) } : raw;
@@ -1677,7 +1734,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       },
       requestPermission: async (request) => (await ownRead(conversation.id, request).catch(() => null)) ?? session.approve(request),
       createElicitation: ask('question'),
-    });
+    };
+    session.agent = pool ? pool.agent : acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), session.handlers);
     live.set(conversation.id, session);
     let timer;
     const limit = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('adapter-start-timeout')), START_MS); });
@@ -1691,7 +1749,9 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       // An agent that errors on the ask instead of answering lower is asked once more for 1.
       const hello = (protocolVersion) => session.agent.initialize({ protocolVersion, clientCapabilities, clientInfo: { name: 'p9', version: '0' } });
       const ask = acpAsk(conversation.provider);
-      const init = await bounded(ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1));
+      const start = () => (ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1));
+      const init = await bounded(pool ? (pool.init ??= start()) : start());
+      if (pool) pool.ready = true;
       // The chat's folder, checked again at every start like a file path (threat model row 24): a folder since swapped for a link fails.
       const cwd = await bounded(startOf(conversation));
       session.cwd = cwd; // MC-15: where a turn's shell edits are looked for (shell-edits.mjs)
@@ -1716,6 +1776,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
       else if (tmp) session.tmpNote = tmpText(tmp);
       if (conversation.session) {
+        if (pool) { session.sessionId = conversation.session; joinPool(pool, session); }
         const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
         session.sessionId = conversation.session;
@@ -1740,6 +1801,7 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       } else {
         const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.sessionId = created.sessionId;
+        if (pool) joinPool(pool, session);
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
         // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
@@ -1757,16 +1819,18 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
       if (session.stopping) throw Object.assign(new Error('stopping'), { status: 409 });
       session.stopping = true;
       live.delete(conversation.id);
-      proc.child.stdin.end();
-      await Promise.race([session.exited, wait(1000)]);
-      const result = await endTree(proc);
+      // A shared process that never answered its start is ended with every chat waiting on it; else only this chat leaves.
+      if (pool && !pool.ready) pool.users.clear();
+      let result;
+      if (pool) result = await leavePool(pool, session);
+      else { proc.child.stdin.end(); await Promise.race([session.exited, wait(1000)]); result = await endTree(proc); }
       // Review 670 #2, r3 2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary. A start that failed
       // because it is missing says so plainly, on the failed start's own path (no lookup before the start, so nothing waits there).
       // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).
       const missing = !adapterOverride && !ADAPTER[conversation.provider] && !(await found(BINARY[conversation.provider]).catch(() => true));
       recordLimitHit(session, error);
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
-        : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr.slice(-1000) });
+        : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
       emit(conversation.id, 'stopped', { result });
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
@@ -1780,8 +1844,11 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
     session.stopping = true;
     live.delete(id);
     for (const pending of session.pending.values()) pending.resolve(null);
+    // O316: in a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
+    if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null)
       await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).catch(() => {}), session.exited, wait(800)]);
+    if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);
     return endTree(session.proc);
