@@ -248,3 +248,23 @@ body {
 ::highlight(p9-quote-flash) {
   background-color: color-mix(in srgb, var(--ring) 45%, transparent);
 }
+
+/* A reply drawn as Markdown (NextApp Markdown): blocks a line apart, lists indented, tables and code blocks framed with the
+   design tokens. Colours for code come from code-colours.css. */
+[data-md] > * + *, [data-md] :is(li, blockquote) > * + * { margin-top: .6em; }
+[data-md] :is(ul, ol) { padding-left: 1.4em; }
+[data-md] ul { list-style: disc; }
+[data-md] ol { list-style: decimal; }
+[data-md] :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+[data-md] h1 { font-size: 1.25em; } [data-md] h2 { font-size: 1.15em; } [data-md] h3 { font-size: 1.05em; }
+[data-md] blockquote { border-left: 2px solid var(--border); padding-left: .75em; color: var(--muted-foreground); }
+[data-md] :not(pre) > code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .9em; background: var(--muted); border-radius: 4px; padding: .1em .3em; }
+[data-md] pre { position: relative; overflow-x: auto; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: .6em .8em; font-size: 12.5px; line-height: 1.5; }
+[data-md] pre code { font-family: var(--font-mono, ui-monospace, monospace); white-space: pre; }
+[data-md] pre [data-copycode] { position: absolute; top: .3em; right: .3em; font-size: 11px; padding: .1em .5em; border-radius: 4px; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border); cursor: pointer; }
+[data-md] table { border-collapse: collapse; display: block; overflow-x: auto; }
+[data-md] :is(th, td) { border: 1px solid var(--border); padding: .25em .6em; text-align: left; }
+[data-md] th { font-weight: 600; background: var(--muted); }
+[data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }
+[data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
+[data-md] hr { border-color: var(--border); }

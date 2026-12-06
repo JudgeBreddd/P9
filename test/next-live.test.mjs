@@ -2486,6 +2486,93 @@ test('quote context: the sentence around a pick, the nearest match, and the line
   assert.equal(quoted([{ text: 'all of it', comment: '' }], 'go'), '> all of it\n\ngo', 'a quote with no context sends as before');
 });
 
+// A reply is drawn as Markdown (helpers.mjs mdReply, as the old screen draws it): bold, a list, a table, a coloured code
+// block with Copy, a link that opens through main with its host shown, and raw HTML as text. A pick across the bold word
+// reads as drawn ("Here is bold text."), not as the separate pieces the page holds.
+test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes the words as they read', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const reply = 'Here is **bold** text.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\nSee [the docs](https://example.com/docs) <img src=x onerror="window.__pwned=1">';
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, reply), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, history }) => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { (window.__copied ||= []).push(s); } } });
+    window.p9 = {
+      openLink: async (url) => { (window.__opened ||= []).push(url); },
+      chat: async (action, body) => {
+        (window.__calls ||= []).push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'prompt') return { status: 202, body: {} };
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const md = page.locator('[data-reply] [data-md]');
+  await md.locator('strong').waitFor({ timeout: 15000 });
+  assert.equal(await md.locator('strong').innerText(), 'bold');
+  assert.deepEqual(await md.locator('li').allInnerTexts(), ['one', 'two']);
+  assert.deepEqual(await md.locator('td').allInnerTexts(), ['1', '2']);
+  await md.locator('pre code [class^="cc-"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await md.locator('a.link').getAttribute('href'), 'https://example.com/docs');
+  assert.equal(await md.locator('.link-host').innerText(), '(example.com)');
+  assert.equal(await page.locator('[data-reply] img').count(), 0, 'raw HTML is not drawn');
+  assert.match(await md.innerText(), /<img src=x onerror=/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT markdown ' + (await page.locator('[data-reply]').screenshot()).toString('base64'));
+  // Copy copies the block and says so; the link asks first, showing the whole address, then opens through main.
+  await md.locator('[data-copycode]').click();
+  await page.waitForFunction(() => window.__copied?.length === 1);
+  assert.equal((await page.evaluate(() => window.__copied[0])).trimEnd(), 'const x = 1');
+  await md.getByText('Copied', { exact: true }).waitFor();
+  const ask = page.locator('[data-slot="link-ask"]');
+  await md.locator('a.link').click();
+  await ask.getByText('https://example.com/docs', { exact: true }).waitFor();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__opened?.length ?? 0), 0, 'Cancel opens nothing');
+  await md.locator('a.link').click();
+  await ask.getByRole('button', { name: "Open, don't ask again" }).click();
+  await page.waitForFunction(() => window.__opened?.length === 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-link-ok')), '1');
+  await md.locator('a.link').click();
+  await page.waitForFunction(() => window.__opened?.length === 2);
+  assert.equal(await ask.count(), 0, 'no question once told not to ask');
+  assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs', 'https://example.com/docs']);
+  // A pick from "Here" to "text." spans three text nodes; the chip and the sent quote read it as one sentence.
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-reply]'), w = document.createTreeWalker(el.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
+    const r = document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes.at(-1), nodes.at(-1).data.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  await boxIn.fill('why bold?');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').first().waitFor();
+  assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“Here is bold text.” · why bold?');
+  await page.getByTitle('Show the quoted reply').click();
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Here is bold text.', 'the flash covers the words as drawn');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('go');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
+  assert.match(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text), /^> Here is bold text\.\n\n/);
+  assert.equal(await page.evaluate(() => window.__pwned), undefined);
+  assert.deepEqual(errors, []);
+});
+
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -2530,7 +2617,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
   // Part of a reply selected: a Comment button over it, which opens the same box; Esc closes it adding nothing.
   const pick = () => page.evaluate(() => {
-    const el = document.querySelector('[data-reply]'), node = el.firstChild, r = document.createRange();
+    const el = document.querySelector('[data-reply]'), node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange();
     r.setStart(node, 0); r.setEnd(node, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
