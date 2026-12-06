@@ -198,7 +198,9 @@ export const pathAsk = { ask: null, usable: () => false, redraw: () => {} };
 const pathSeen = new Map(), unesc = v => v.replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]);
 export const pathFound = (chat, text) => pathSeen.get(chat)?.get(text) || null;
 // A click found it gone: no link from the next draw on.
-export const pathGone = (chat, text) => { pathSeen.get(chat)?.set(text, false); pathAsk.redraw(chat); };
+// Goes up whenever an answer changes what a draw links, so a screen that keeps unchanged blocks (the phone) draws them again.
+export let pathsVersion = 0;
+export const pathGone = (chat, text) => { pathSeen.get(chat)?.set(text, false); pathsVersion++; pathAsk.redraw(chat); };
 export function pathLinks(html, chat) {
   if (!chat || !pathAsk.ask || !html.includes(' data-path="')) return html;
   const seen = pathSeen.get(chat) || pathSeen.set(chat, new Map()).get(chat), want = new Set();
@@ -212,7 +214,7 @@ export function pathLinks(html, chat) {
       if (!Array.isArray(found)) return setTimeout(() => list.forEach(t => seen.get(t) === null && seen.delete(t)), 30000);
       const by = new Map(found.map(f => [f.text, f]));
       list.forEach(t => seen.set(t, by.has(t) && pathAsk.usable(by.get(t)) ? by.get(t) : false));
-      if (found.length) pathAsk.redraw(chat);
+      if (found.length) { pathsVersion++; pathAsk.redraw(chat); }
     });
   }
   return out;
