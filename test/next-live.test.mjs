@@ -1902,7 +1902,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
     { id: P, provider: 'codex', title: 'In a project', folder: '/a', project: 'p1', created: T0, used: T0 + 5000, state: 'idle' },
     { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
   const b = swapBridge({ list, history: [ev(1, S, 'user', { text: 'hi' }), ev(2, S, 'turn-end', { stopReason: 'end_turn' })] });
-  const answers = [null, { remote: true }, '/elsewhere']; let asked = 0;
+  const answers = [null, undefined, { remote: true }, '/elsewhere']; let asked = 0;
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async () => (asked++, answers.shift())).start();
   t.after(() => { store.stop(); b.push(); });
   const chat = id => store.getState().chats.find(c => c.id === id);
@@ -1910,6 +1910,8 @@ test('live store: an empty chat outside a project starts again in a picked folde
   assert.equal(chat(E).folderPick, true);
   await store.pickFolder(E);
   assert.match(chat(E).pickNote, /Choose a folder inside the workspace/, 'refused by the window: its words');
+  await store.pickFolder(E);
+  assert.ok(!/Choose a folder/.test(chat(E).pickNote ?? ''), 'a cancelled pick clears the last refusal');
   await store.pickFolder(E);
   assert.match(chat(E).pickNote, /on the server is on the old screen/, 'an agent on the server: not here yet, said');
   assert.ok(!b.calls.some(([a]) => a === 'create'), 'nothing made for either');
@@ -1922,7 +1924,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
   store.selectChat(S); await until(store, s => s.activeChatId === S && chat(S).loading === false);
   assert.equal(chat(S).folderPick, false, 'a started chat keeps its folder');
   await store.pickFolder(P); await store.pickFolder(S);
-  assert.equal(asked, 3, 'no picker for either');
+  assert.equal(asked, 4, 'no picker for either');
 });
 
 test('live store: an agent change on an empty project chat in the workspace itself keeps that folder', async (t) => {

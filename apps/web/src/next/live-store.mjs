@@ -723,6 +723,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
+      if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
       const picked = await pickFolder?.().catch(() => undefined);
       // ponytail: the server folder browser is not on /next yet, so an agent on the server says so instead.
       const note = picked?.remote ? 'Choosing a folder on the server is on the old screen for now.' : picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
