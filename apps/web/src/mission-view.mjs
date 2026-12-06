@@ -635,11 +635,11 @@ function liveFileModal(m, body) {
   outer.$('#mdlT').textContent = project ? project[2] : m.name;
   if (!m.asked && !outer.dirty(key)) {
     m.asked = true;
-    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2], ...(folder && { folder }) } : { path: m.name }).then(r => {
+    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2], ...(folder && { folder }) } : { path: m.name }).then(async r => {
       if (folderOf() !== folder) { m.asked = false; return redraw(m); }
       const ok = r.status === 200, e = r.body?.error, clean = !outer.dirty(key);
       // Another window moved the project (Locate) since this one listed it: list again, once, and read from the new folder.
-      if (e === 'project-moved' && !m.re) { m.re = 1; m.asked = false; return (async () => { await outer.loadProjects(); redraw(m); })(); }
+      if (e === 'project-moved' && !m.re) { m.re = 1; m.asked = false; await outer.loadProjects(); return redraw(m); }
       // A link with :line opens with the caret at that line's start.
       const at = m.line && ok ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
       // A clean copy whose file is now unreadable (deleted meanwhile) is dropped, so the 'Not readable' line shows instead.
