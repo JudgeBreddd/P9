@@ -3448,7 +3448,7 @@ test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ LIST, HISTORY }) => {
     // One saved by the old screen, in its shape: words, a quote's text and comment, no reply link.
-    localStorage.setItem('p9-drafts', JSON.stringify([{ id: 'old1', text: 'from the old screen', at: Date.now() - 120000, quotes: [{ text: 'Some quoted', comment: 'note' }] }]));
+    localStorage.setItem('p9-drafts', JSON.stringify([{ id: 'old1', text: 'from the old screen', at: Date.now() - 120000, quotes: [{ text: 'Some quoted', comment: 'note', file: 'a.ts' }] }]));
     const into = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (o) { if (this.dataset?.reply) (window.__jumps ||= []).push(this.textContent); return into.call(this, o); };
     window.p9 = { chat: async (action, body) => {
@@ -3504,6 +3504,14 @@ test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or
   await btn.click();
   await page.locator('.drafts-menu .draft-del').click();
   await page.waitForFunction(() => !document.querySelector('.drafts-menu') && !document.querySelector('[data-slot="drafts-button"]'));
+  assert.deepEqual(await stored(), []);
+  // Saved again from here, the old screen's file chip keeps its file; then taken back for the next step.
+  await box.press('Control+s');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === '');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-drafts'))[0].quotes[0].file), 'a.ts');
+  await box.press('Control+s');
+  await page.locator('.drafts-menu .draft-take').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'from the old screen');
   assert.deepEqual(await stored(), []);
   // A full store changes nothing and says so.
   await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('full'); }; });

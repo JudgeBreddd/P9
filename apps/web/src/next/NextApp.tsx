@@ -234,7 +234,7 @@ function Markdown({ text }: { text: string }) {
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
-type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true }
+type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
@@ -249,7 +249,7 @@ const FOLDER_SAY: Record<string, string> = {
 // A saved draft as the old screen stores it (chat-view.mjs DRAFTS): one list for both screens.
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
-const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment }) => ({ text, comment })) } : {}) })
+const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
 type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[] }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
@@ -671,7 +671,7 @@ export default function NextApp() {
           setAttachSay("The window storage is full, so nothing changed: the box and the drafts are as they were.")
           return false
         }
-        const quotes = (x.quotes ?? []).map((q, i): Quote => ({ ...(links?.[i] ?? { msg: "" }), text: q.text, comment: q.comment, key: ++quoteNo.current, back: undefined }))
+        const quotes = (x.quotes ?? []).map((q, i): Quote => ({ ...(links?.[i] ?? { msg: "" }), text: q.text, comment: q.comment, ...(q.file ? { file: q.file } : {}), key: ++quoteNo.current, back: undefined }))
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), text: x.text, back: undefined, quotes } }))
         setAttachSay(cur && filesStay(d))
         requestAnimationFrame(() => { const b = composerBox(); b?.focus(); b?.setSelectionRange(x.text.length, x.text.length) })
