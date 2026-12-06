@@ -574,6 +574,65 @@ test('U11 card on the real daemon: a prompt macro sent from the card carries its
 
 // #650 r1 B3: an approval's text keeps every space as it was sent (white-space: pre-wrap), so a quoted argument with
 // two spaces in it reads as it will run.
+// O140: the person schedules a prompt from the card's menu; the card lists it with its next time and pauses, resumes and
+// removes it, each read back from the daemon.
+test('O140 card: Schedule a prompt… adds a repeat the card lists with its next time; Pause, Resume and Remove act on the daemon', { timeout: 150000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  assert.equal((await call(instance, `/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Build', kind: 'command', command: 'true' })).status, 200);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-sched-')), 'profile');
+  await mkdir(profile, { recursive: true });
+  await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: false, mission: true }, name: '' }));
+  await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  const errors = []; page.on('pageerror', (error) => errors.push(error.message));
+  await sizeTo(app, 1600, 900);
+  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  const zone = page.locator(`#navList [data-zone="${project}"]`);
+  await zone.locator(`[data-proj="${project}"]`).waitFor({ timeout: 15000 });
+  if (await zone.locator(`[data-chat="${chat}"]`).count() === 0) await zone.locator(`[data-toggle="${project}"]`).click();
+  await zone.locator(`[data-chat="${chat}"]`).click({ timeout: 10000 });
+  const card = page.locator(`.pane[data-id="${chat}"] > .pcard`), menu = page.locator('.lp-menu.pc-menu'), dlg = page.locator('#schDlg');
+  await card.locator('.pc-main[data-pc-run]').waitFor({ timeout: 15000 });
+  assert.equal(await card.locator('.pc-sch').count(), 0, 'a chat with no schedules showed a Scheduled row');
+  await card.locator('[data-pc-menu]').click(); await menu.waitFor({ timeout: 5000 });
+  await menu.locator('[data-pc-sched]').click();
+  await dlg.waitFor({ timeout: 5000 });
+  // Nothing written: refused in the form, nothing sent.
+  await dlg.locator('button:not([type])').click();
+  assert.equal(await dlg.locator('.err').innerText(), 'Write the prompt it sends.');
+  await dlg.locator('textarea[name=text]').fill('Check the nightly and say what broke');
+  await dlg.locator('input[value=every]').check();
+  assert.equal(await dlg.locator('[data-sch-once]').isHidden(), true, 'Repeat still showed the time to send it once');
+  await dlg.locator('input[name=every]').fill('30');
+  await shotAt(page, app, 'o140-schedule-dialog');
+  await dlg.locator('button:not([type])').click();
+  await dlg.waitFor({ state: 'hidden', timeout: 10000 });
+  const row = card.locator('.pc-sch');
+  await row.waitFor({ timeout: 10000 });
+  const kept = (await call(instance, `/chat/${chat}/schedules`)).body.schedules;
+  assert.deepEqual(kept.map((x) => [x.text, x.everyMinutes, x.by, x.paused]), [['Check the nightly and say what broke', 30, 'you', false]], JSON.stringify(kept));
+  assert.match(await row.innerText(), /every 30 min · next \S/);
+  await shotAt(page, app, 'o140-scheduled-row');
+  await row.locator('[data-sch-pause]').click();
+  await row.locator('[data-sch-pause]', { hasText: 'Resume' }).waitFor({ timeout: 10000 });
+  assert.equal((await call(instance, `/chat/${chat}/schedules`)).body.schedules[0].paused, true, 'Pause did not reach the daemon');
+  assert.match(await row.innerText(), /Paused/);
+  await row.locator('[data-sch-pause]').click();
+  await row.locator('[data-sch-pause]', { hasText: 'Pause' }).waitFor({ timeout: 10000 });
+  assert.equal((await call(instance, `/chat/${chat}/schedules`)).body.schedules[0].paused, false, 'Resume did not reach the daemon');
+  await row.locator('[data-sch-remove]').click();
+  await row.waitFor({ state: 'detached', timeout: 10000 });
+  assert.deepEqual((await call(instance, `/chat/${chat}/schedules`)).body.schedules, []);
+  assert.deepEqual(errors, []);
+  console.log('PASS O140 card: scheduled from the menu (every 30 min), listed with its next time, paused, resumed and removed on the daemon');
+});
+
 test('U11 PR6a desktop: an approval keeps two spaces inside a quoted argument (dark, light)', { timeout: 120000 }, async (t) => {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-card-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
