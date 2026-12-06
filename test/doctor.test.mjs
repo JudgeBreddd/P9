@@ -283,7 +283,7 @@ test('the service and its files: crash loop with its last lines, linger on a ser
   const bad = systemLines({ ...well, restarts: 5, linger: false, lock: { pid: 4242, name: 'node' }, owners: [{ dir: '/s', uid: 0 }],
     disk: [{ dir: '/s', free: 2e8, size: 2 ** 40 }, { dir: '/t', free: 2e8, size: 2 ** 40 }] }, { unit: 'p9.service', headless: true, user: 'u' });
   assert.deepEqual(bad.map((l) => l.text.split(':')[0].split(',')[0]), ["P9's service has restarted 5 times on its own", 'P9 stops when you log out of this server',
-    'Another process (node', "P9's folder /s belongs to another user, so P9 cannot write to it.", 'The disk holding /s has 191 MB free'], 'one disk line for one disk');
+    'Another process (node', "P9's folder /s belongs to another user", 'The disk holding /s has 191 MB free'], 'one disk line for one disk');
   assert.ok(bad.every((l) => /Confirm: /.test(l.fix)), 'every ✗ says how to confirm');
   assert.match(bad[1].fix, /^Run: sudo loginctl enable-linger u\./);
   // The crash loop shows the journal's last lines; the lock's fix ends that process and restarts the service.
