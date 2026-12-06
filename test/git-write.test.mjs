@@ -52,12 +52,23 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   answer = { text: '```\nFenced line\n```' };
   assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).message, 'Fenced line');
   // PR: the branch's commits past the remote's default and its template; the first line is the title.
+  // The base is the Open PR dialog's target, read under the remote whose URL is that repository: the source (o/r), or a
+  // fork's parent (up/r) whose main already holds the feature's first commit, so only the second is the PR's.
+  g('remote', 'add', 'gh', 'https://github.com/o/r.git'); g('update-ref', 'refs/remotes/gh/main', 'main');
+  g('remote', 'add', 'up', 'git@github.com:Up/R.git'); g('update-ref', 'refs/remotes/up/main', 'HEAD~1');
+  const pr = { action: 'write', kind: 'pr', base: 'o/r', baseBranch: 'main' };
   answer = { text: '# The title\n\nThe body\nmore' };
-  r = await git.act(id, { action: 'write', kind: 'pr' });
+  r = await git.act(id, pr);
   assert.deepEqual(r, { status: 200, title: 'The title', body: 'The body\nmore' });
-  assert.match(asked.at(-1).prompt, /LOG-MARK the feature/); assert.match(asked.at(-1).prompt, /PR-TEMPLATE-MARK/); assert.match(asked.at(-1).prompt, /^Branch: feat, into main$/m);
+  assert.match(asked.at(-1).prompt, /LOG-MARK the feature/); assert.match(asked.at(-1).prompt, /PR-TEMPLATE-MARK/); assert.match(asked.at(-1).prompt, /^Branch: feat, into o\/r main$/m);
+  await git.act(id, { ...pr, base: 'up/r' });
+  assert.doesNotMatch(asked.at(-1).prompt, /LOG-MARK/, "a parent's own commit was written up as the PR's"); assert.match(asked.at(-1).prompt, /^b$/m);
+  // A target this clone has no copy of, or none at all: nothing to compare.
+  assert.equal((await git.act(id, { ...pr, base: 'other/r' })).error, 'base-unfetched');
+  assert.equal((await git.act(id, { ...pr, baseBranch: 'dev' })).error, 'base-unfetched');
+  assert.equal((await git.act(id, { action: 'write', kind: 'pr' })).error, 'no-base');
   // No style: no instructions line.
-  who = { ...who, style: '' }; await git.act(id, { action: 'write', kind: 'pr' });
+  who = { ...who, style: '' }; await git.act(id, pr);
   assert.doesNotMatch(asked.at(-1).prompt, /own instructions/);
   // Refusals: no files, an unknown kind, a file with no changes, the writer's own error, no writer.
   assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: [] })).error, 'no-files');
@@ -65,7 +76,7 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
   assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['not-here.txt'] })).error, 'nothing-to-write');
   answer = { error: 'writer-timeout' }; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).error, 'writer-timeout');
   who = null; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).error, 'writer-unavailable');
-  assert.equal((await git.act(randomUUID(), { action: 'write', kind: 'pr' })).status, 404);
+  assert.equal((await git.act(randomUUID(), pr)).status, 404);
   // Nothing was staged, committed or moved by any of it.
   assert.equal(g('status', '--porcelain=v2', '-z'), before); assert.equal(g('rev-parse', 'HEAD'), head);
 });
@@ -100,7 +111,8 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const repo = path.join(instance.workspace, 'repo'), g = await repoAt(repo, instance.workspace);
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', folder: 'repo' })).body.conversation;
-  const write = async (kind, files) => (await call(instance, `/chat/${chat}/git`, 'POST', { action: 'write', kind, ...(files && { files }) })).body;
+  g('remote', 'add', 'gh', 'https://github.com/o/r.git'); g('update-ref', 'refs/remotes/gh/main', 'main');
+  const write = async (kind, files) => (await call(instance, `/chat/${chat}/git`, 'POST', { action: 'write', kind, ...(files ? { files } : { base: 'o/r', baseBranch: 'main' }) })).body;
   const said = (text) => JSON.parse(text.split('\n')[0].replace(/^wrote /, ''));
   assert.deepEqual((await call(instance, '/git-writer')).body, { provider: null, model: null, effort: null, style: '' });
   // The chat's own agent: Claude, in its no-write mode, no MCP server, only the picked files.
@@ -132,6 +144,10 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'writer-silent\n'); await writeFile(path.join(repo, 'writer-silent'), '');
   assert.equal((await write('commit', ['new.txt'])).error, 'writer-empty');
   await rm(path.join(repo, 'writer-silent'));
+  // Claude's adapter sends the streamed answer again under its result's id: written once.
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'writer-twice\n'); await writeFile(path.join(repo, 'writer-twice'), '');
+  assert.equal((await write('commit', ['new.txt'])).message, 'Done, merged.');
+  await rm(path.join(repo, 'writer-twice'));
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await write('commit', ['new.txt'])).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });

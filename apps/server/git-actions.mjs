@@ -437,14 +437,21 @@ export function createGit({ link, writer = null }) {
           if (!diff.trim()) return refuse(409, 'nothing-to-write');
           facts = `Branch: ${st.branch ?? '(detached)'}\n\nThe changes (git diff):\n${cut(diff, DIFF_MAX)}`;
         } else {
-          if (!st.branch || !st.remote || !st.defaultBranch) return refuse(409, 'no-base');
-          const base = `refs/remotes/${st.remote}/${st.defaultBranch}`;
+          // The base is the one the Open PR dialog targets (a fork's parent, else the source's default branch), read
+          // from this clone's copy of it under the remote whose URL is that repository: never a guess at another branch.
+          if (!st.branch || !str(b.base, 256) || !str(b.baseBranch, 255)) return refuse(409, 'no-base');
+          let base = null;
+          for (const name of (await look(st.root, ['remote'])).stdout.split('\n').filter(Boolean)) {
+            const u = await look(st.root, ['remote', 'get-url', name]), ref = `refs/remotes/${name}/${b.baseBranch}`;
+            if (githubRepo(u.stdout)?.toLowerCase() === b.base.toLowerCase() && (await look(st.root, ['rev-parse', '--verify', '--quiet', ref + '^{commit}'])).code === 0) { base = ref; break; }
+          }
+          if (!base) return refuse(409, 'base-unfetched');
           const log = await g(['log', '--no-color', '--format=%s%n%n%b%n---', `${base}..HEAD`]);
           if (!log.trim()) return refuse(409, 'nothing-to-write');
           const diff = await g([...D, `${base}...HEAD`]);
           let template = '';
           for (const t of TEMPLATES) { const r = await look(st.root, ['show', `HEAD:${t}`], fz.env); if (r.code === 0 && r.stdout.trim()) { template = r.stdout; break; } }
-          facts = `Branch: ${st.branch}, into ${st.defaultBranch}\n\nIts commits (newest first):\n${cut(log, 20_000)}\n\n`
+          facts = `Branch: ${st.branch}, into ${b.base} ${b.baseBranch}\n\nIts commits (newest first):\n${cut(log, 20_000)}\n\n`
             + (template ? `The repository's PR template (fill it in; keep its headings):\n${cut(template, 8000)}\n\n` : '')
             + `The changes (git diff):\n${cut(diff, DIFF_MAX)}`;
         }

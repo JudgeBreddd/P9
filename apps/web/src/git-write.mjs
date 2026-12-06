@@ -10,6 +10,7 @@ const WHY = {
   'agent-lock-on': 'The agent lock is on, so no agent starts. Write it yourself, or turn the lock off.',
   'nothing-to-write': 'There are no changes to write about.',
   'no-base': 'P9 cannot tell which branch this one goes into, so it has nothing to compare. Write it yourself.',
+  'base-unfetched': 'This clone has no copy of the branch the PR goes into, so there is nothing to compare. Fetch it, then press Write it again.',
   'writing': 'Already writing for this chat; wait for that one.',
 };
 

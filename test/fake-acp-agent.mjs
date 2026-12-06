@@ -285,6 +285,12 @@ const connection = acp.connectAgent(stream, {
     if (/^Write (a git commit message|a pull request title)/.test(text)) {
       if (existsSync(path.join(folder, 'writer-silent'))) return { stopReason: 'end_turn' };
       if (existsSync(path.join(folder, 'writer-slow'))) await new Promise(() => {});
+      // The adapter's result copy (twice early, below): the streamed answer again under the result's uuid before the end.
+      if (existsSync(path.join(folder, 'writer-twice'))) {
+        const piece = (messageId, reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: reply } } });
+        await piece('S1', 'Done, '); await piece('S1', 'merged.'); await piece('5b0e5d55-ffc2-4f6b-9a39-2d0c0f3c6b11', 'Done, merged.');
+        return { stopReason: 'end_turn' };
+      }
       const files = [...text.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
       await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');

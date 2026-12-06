@@ -237,7 +237,7 @@ export function installGit(outer, { renderChats }) {
     const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err');
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     dlg.querySelector('[data-git-write]').onclick = (e) => { const t0 = f.title.value, b0 = f.body.value;
-      writeInto(s, e.currentTarget, { kind: 'pr' }, (w) => { if (f.title.value === t0 && f.body.value === b0) { f.title.value = w.title; f.body.value = w.body; f.title.focus(); } }); };
+      writeInto(s, e.currentTarget, { kind: 'pr', base: c.base, baseBranch: c.baseBranch }, (w) => { if (f.title.value === t0 && f.body.value === b0) { f.title.value = w.title; f.body.value = w.body; f.title.focus(); } }); };
     f.onsubmit = e => {
       e.preventDefault();
       // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
