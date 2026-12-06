@@ -36,17 +36,24 @@ export function createProcessRunner({ platform = process.platform, shell = child
     child.stdout.setEncoding('utf8').on('data', keep); child.stderr.setEncoding('utf8').on('data', keep);
     run.closed = new Promise((done) => child.once('close', done));
     // Closed pipes are not the end: a process outside the tree could hold them, and one inside could close them early.
-    child.once('exit', async (code, signal) => {
-      run.code = code ?? 128 + (constants.signals[signal] ?? 0);
-      if (await end(tree) !== 'stopped') return; // still live: the next Stop or poll tries again
-      await Promise.race([run.closed, wait(1000)]); // the last of its output
-      run.dead = true;
-    });
+    child.once('exit', (code, signal) => { run.code = code ?? 128 + (constants.signals[signal] ?? 0); settle(run); });
     child.on('error', (error) => { if (!runs.has(session)) reject(error); }); // after the start, exit follows and ends it
     child.once('spawn', () => { runs.set(session, run); resolve(run.pane); });
   });
+  // The shell has ended: end what it left and mark the run dead once that is confirmed. Not confirmed (cleanup-failed):
+  // the next poll tries again, one try at a time.
+  async function settle(run) {
+    if (run.dead || run.code === null || run.settling) return;
+    run.settling = true;
+    try {
+      if (await end(run.tree) !== 'stopped') return;
+      await Promise.race([run.closed, wait(1000)]); // the last of its output
+      run.dead = true;
+    } finally { run.settling = false; }
+  }
   // The same answer as tmux's list-panes: a run that has ended is dead with its code until it is killed (removed).
-  const panes = async () => ({ sessions: new Set(runs.keys()),
+  const panes = async () => { for (const r of runs.values()) settle(r); return answer(); };
+  const answer = () => ({ sessions: new Set(runs.keys()),
     panes: new Map([...runs].map(([session, r]) => [r.pane, { session, dead: r.dead, exited: r.dead, code: r.code ?? 0 }])) });
   const capture = async (row) => { const r = runs.get(row.session); if (!r || r.pane !== row.pane) throw new Error('not-this-run'); return r.out; };
   // Resolves with the run's kept output once it and what it started are gone; rejects while that cannot be confirmed.

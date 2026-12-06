@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
 import { createProcessRunner } from '../apps/server/macro-process.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
+import { endTree } from '../apps/server/process-tree.mjs';
 
 const W = process.platform === 'win32';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -156,4 +157,18 @@ test('macro process: the daemon stop waits for a launch already admitted, then s
   assert.equal(await stopping, 'stopped');
   assert.equal(row(s, r.run.id).state, 'stopped');
   assert.deepEqual(await proc.sessions(), [], 'no run is left once the daemon stop answers');
+});
+
+// Codex on #813: the shell's end found its tree not yet confirmed stopped (cleanup-failed): the poll tries again, so the
+// run still ends with its code and output instead of staying Running.
+test('macro process: a cleanup that fails once at the shell\'s end is tried again by the poll, and the run ends', async (t) => {
+  let tries = 0;
+  const s = await setup(), proc = createProcessRunner({ end: async (tree) => (++tries === 1 ? 'cleanup-failed' : endTree(tree)) }), macros = make(s, proc);
+  ender(t, proc);
+  const m = await saved(s, macros, 'echo done-once; exit 3');
+  const r = await macros.run(s.chat, m.id, 'click', m.rev);
+  assert.equal(r.status, 201, JSON.stringify(r));
+  const end = await ended(s, macros, r.run.id);
+  assert.equal(end.state, 'failed'); assert.match(end.tail, /done-once/);
+  assert.ok(tries >= 2, `cleanup tried ${tries} time(s)`);
 });
