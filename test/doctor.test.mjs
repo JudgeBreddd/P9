@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -16,7 +16,7 @@ const run = promisify(execFile);
 // A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
-  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null } = {}) {
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '' } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -32,9 +32,9 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
     exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
     service: async () => ({ name: 'the service', detail: 'failed', ...service }),
-    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job, memory: async () => memory,
+    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job, memory: async () => memory, system: async () => system, journal: async () => journal,
     watch: async () => watch, appRunning: async () => appRunning,
-    fixes: Object.fromEntries(['restart', 'repair', 'rollback'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
+    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
   };
   return { c, done, share, profile };
 }
@@ -57,6 +57,10 @@ test('doctor lines: a service not installed, stopped, or a server not answering,
   lines = (await diagnose((await fake({ service: { installed: true, running: false }, health: new Error('timeout') })).c)).slice(1);
   assert.equal(lines[0].act, 'repair'); assert.match(lines[0].text, /installed but not running \(failed\)/); assert.equal(lines[0].log, 'the daemon log');
   assert.match(lines[1].text, /no answer in 2 s/); assert.equal(lines[1].fix, 'Fix the service above first.');
+  // Every ✗ with a fix says how to confirm it worked.
+  for (const options of [{ service: { installed: true, running: false } }, { health: new Error('timeout') }, { health: { version: '0.0.1' } }, { service: { installed: false }, health: code('ENOENT'), workspace: '/w' }])
+    for (const l of (await diagnose((await fake(options)).c)).filter((l) => !l.ok && l.fix && l.fix !== 'Fix the service above first.'))
+      assert.match(l.confirm ? 'Confirm: ' + l.confirm : l.fix, /Confirm: p9 doctor shows "The server answers: P9 /, l.text);
   lines = (await diagnose((await fake({ health: new Error('timeout') })).c)).slice(1);
   assert.equal(lines[1].act, 'restart', 'a running service that does not answer is restarted');
   lines = (await diagnose((await fake({ health: { version: '0.0.1' } })).c)).slice(1);
@@ -267,4 +271,27 @@ test('memory: a cap nearly full, pressure, swap, programs outside the chats\' ca
   const { c } = await fake({ health: new Error('timeout'), memory: { ...well, some: 41 } });
   const slow = (await diagnose(c)).find((l) => /server on this computer/.test(l.text));
   assert.equal(slow.text, 'The server on this computer is answering slowly: memory pressure 41%.'); assert.equal(slow.act, 'restart');
+});
+
+test('the service and its files: crash loop with its last lines, linger on a server, a lock held by another process, folder owner, free disk, the version kept to go back to', async () => {
+  const well = { restarts: 0, mainPid: 10, uid: 1000, linger: true, lock: null, owners: [{ dir: '/s', uid: 1000 }], disk: [{ dir: '/s', free: 50 * 2 ** 30, size: 2 ** 40 }], previous: null };
+  assert.deepEqual(systemLines(well, { unit: 'p9.service', headless: true, user: 'u' }), []);
+  assert.deepEqual(systemLines(null), [], 'Windows: none');
+  assert.deepEqual(systemLines({ ...well, linger: false }, { headless: false }), [], 'a desktop: logging out may stop P9');
+  assert.equal(format(systemLines({ ...well, previous: '0.1.9-beta.21' }, {})), '✓ P9 0.1.9-beta.21 is kept here to go back to if an update goes wrong.\n');
+  const bad = systemLines({ ...well, restarts: 5, linger: false, lock: { pid: 4242, name: 'node' }, owners: [{ dir: '/s', uid: 0 }],
+    disk: [{ dir: '/s', free: 2e8, size: 2 ** 40 }, { dir: '/t', free: 2e8, size: 2 ** 40 }] }, { unit: 'p9.service', headless: true, user: 'u' });
+  assert.deepEqual(bad.map((l) => l.text.split(':')[0].split(',')[0]), ["P9's service has restarted 5 times on its own", 'P9 stops when you log out of this server',
+    'Another process (node', "P9's folder /s belongs to another user, so P9 cannot write to it.", 'The disk holding /s has 191 MB free'], 'one disk line for one disk');
+  assert.ok(bad.every((l) => /Confirm: /.test(l.fix)), 'every ✗ says how to confirm');
+  assert.match(bad[1].fix, /^Run: sudo loginctl enable-linger u\./);
+  // The crash loop shows the journal's last lines; the lock's fix ends that process and restarts the service.
+  const f = await fake({ system: { ...well, restarts: 4, lock: { pid: 4242, name: 'node' } }, journal: 'Error: Cannot find module x\nnode exited 1' });
+  const lines = await diagnose(f.c);
+  assert.match(format(lines), /keeps crashing\.\n.*\n {6}Error: Cannot find module x\n {6}node exited 1/);
+  let out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.deepEqual(f.done, [['end', 4242]]);
+  // The issue carries the service's last lines with the doctor's text.
+  assert.match(new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor'), /Service log, last lines:\nError: Cannot find module x/);
 });
