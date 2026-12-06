@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
 import { NARROW } from '../apps/server/agents.mjs';
+import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
@@ -115,4 +116,40 @@ test('Git write: the writer runs in its agent\'s no-write mode with no MCP serve
   await call(instance, '/agent-lock', 'POST', { on: false });
   // Nothing was committed.
   assert.equal(g('log', '--format=%s', '-1').trim(), 'b');
+});
+
+// Settings > Git in the window: picking a provider, a model and a style saves them to the daemon; "The chat's own agent"
+// clears the provider and hides Model and Effort. Shots of the page in both themes.
+test('Git write: Settings > Git picks the writer\'s provider, model and style, and the daemon keeps them', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    await writeFile(path.join(workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'model-a', name: 'Model A' }]));
+    return { args: ['--acp-override', fake] };
+  });
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + await mkdtemp(path.join(os.tmpdir(), 'p9-gw-'))], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow(); await page.locator('#rChat').waitFor();
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); } };
+  const saved = async (want, what) => { for (const end = Date.now() + 10000; ; await new Promise((r) => setTimeout(r, 100))) { const got = (await call(instance, '/git-writer')).body; if (Object.entries(want).every(([k, v]) => got[k] === v)) return; if (Date.now() > end) assert.fail(what + ': ' + JSON.stringify(got)); } };
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Git"]');
+  const agent = page.locator('#setGit [data-gw-agent]');
+  await page.locator('#setGit [data-gw-agent]:not([disabled])').waitFor({ timeout: 10000 });
+  assert.equal(await agent.inputValue(), '', 'it starts on the chat\'s own agent');
+  assert.equal(await page.locator('#setGit [data-gw-model]').count(), 0, 'no Model while the chat\'s own agent writes');
+  await agent.selectOption('codex'); await saved({ provider: 'codex' }, 'Codex saved');
+  const model = page.locator('#setGit [data-gw-model]');
+  await page.locator('#setGit [data-gw-model] option[value="model-a"]').waitFor({ state: 'attached', timeout: 20000 });
+  await model.selectOption('model-a'); await saved({ provider: 'codex', model: 'model-a' }, 'the model saved');
+  await page.fill('#setGitStyle', 'Short and plain.'); await page.locator('#setGitStyle').blur();
+  await saved({ provider: 'codex', model: 'model-a', style: 'Short and plain.' }, 'the style saved');
+  for (const theme of ['event-horizon-prime', 'daylight']) {
+    await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
+    await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Git"]');
+    assert.equal(await page.locator('#setGit [data-gw-model]').inputValue(), 'model-a', 'the saved model shows when Settings opens again');
+    await shot('g3-settings-git-' + theme);
+  }
+  await page.locator('#setGit [data-gw-agent]').selectOption(''); await saved({ provider: null, model: null, effort: null, style: 'Short and plain.' }, 'back to the chat\'s own');
+  assert.equal(await page.locator('#setGit [data-gw-model]').count(), 0, 'Model hides again');
 });
