@@ -2529,14 +2529,25 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.equal(await page.locator('[data-reply] img').count(), 0, 'raw HTML is not drawn');
   assert.match(await md.innerText(), /<img src=x onerror=/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT markdown ' + (await page.locator('[data-reply]').screenshot()).toString('base64'));
-  // Copy copies the block and says so; the link opens through main.
+  // Copy copies the block and says so; the link asks first, showing the whole address, then opens through main.
   await md.locator('[data-copycode]').click();
   await page.waitForFunction(() => window.__copied?.length === 1);
   assert.equal((await page.evaluate(() => window.__copied[0])).trimEnd(), 'const x = 1');
   await md.getByText('Copied', { exact: true }).waitFor();
+  const ask = page.locator('[data-slot="link-ask"]');
   await md.locator('a.link').click();
+  await ask.getByText('https://example.com/docs', { exact: true }).waitFor();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__opened?.length ?? 0), 0, 'Cancel opens nothing');
+  await md.locator('a.link').click();
+  await ask.getByRole('button', { name: "Open, don't ask again" }).click();
   await page.waitForFunction(() => window.__opened?.length === 1);
-  assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs']);
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-link-ok')), '1');
+  await md.locator('a.link').click();
+  await page.waitForFunction(() => window.__opened?.length === 2);
+  assert.equal(await ask.count(), 0, 'no question once told not to ask');
+  assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs', 'https://example.com/docs']);
   // A pick from "Here" to "text." spans three text nodes; the chip and the sent quote read it as one sentence.
   await page.evaluate(() => {
     const el = document.querySelector('[data-reply]'), w = document.createTreeWalker(el.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = [];

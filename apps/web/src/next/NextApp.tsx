@@ -541,18 +541,28 @@ export default function NextApp() {
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   React.useEffect(() => setAttachSay(null), [activeId])
-  // A reply's link opens outside P9 through main (p9:open-link checks the address again); a browser with no preload follows
-  // it. A code block's Copy copies the block and says so on the button.
+  // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
+  // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
+  // no preload follows it. A code block's Copy copies the block and says so on the button.
+  const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
+  const openLink = (href: string) => Promise.resolve().then(() => (window as any).p9.openLink(href)).catch(() => setAttachSay("Link not opened."))
+  const answerLink = (a: "no" | "yes" | "never") => {
+    const href = linkAsk
+    setLinkAsk(null)
+    if (!href || a === "no") return
+    if (a === "never") localStorage.setItem("p9-link-ok", "1")
+    openLink(href)
+  }
   React.useEffect(() => {
     const click = (e: MouseEvent) => {
       const t = e.target as Element | null
       const btn = t?.closest?.("[data-md] [data-copycode]") as HTMLElement | null
       if (btn) return void copy(btn.parentElement?.querySelector("code")?.textContent ?? "", btn)
       const a = t?.closest?.("[data-md] a.link[href]") as HTMLAnchorElement | null
-      const open = (window as any).p9?.openLink
-      if (!a || !open) return
+      if (!a || !(window as any).p9?.openLink) return
       e.preventDefault()
-      Promise.resolve().then(() => open(a.href)).catch(() => setAttachSay("Link not opened."))
+      if (localStorage.getItem("p9-link-ok")) openLink(a.href)
+      else setLinkAsk(a.href)
     }
     document.addEventListener("click", click)
     return () => document.removeEventListener("click", click)
@@ -1892,6 +1902,18 @@ export default function NextApp() {
               </DialogContent>
             </Dialog>
           ) })()}
+        <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
+          <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
+            <DialogTitle>Open this link in your browser?</DialogTitle>
+            <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{linkAsk}</DialogDescription>
+            <p className="text-[12px] text-muted-foreground">An agent wrote it. Check the address before you open it.</p>
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
+              <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
+              <Button onClick={() => answerLink("yes")}>Open</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {/* A sent picture full size, as the old screen opens it: a click anywhere or Esc closes it. */}
         <Dialog open={!!picture?.open} onOpenChange={(open) => { if (!open) setPicture((p) => p && { ...p, open: false }) }}>
           <DialogContent data-slot="picture-view" showCloseButton={false} onClick={() => setPicture((p) => p && { ...p, open: false })} className="w-auto max-w-[96vw] bg-transparent p-0 ring-0 sm:max-w-[96vw]">
