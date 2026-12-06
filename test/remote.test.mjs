@@ -1948,7 +1948,7 @@ test('ssh-missing, and a dropped connection is a notification', { timeout: 10000
   const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-nossh-'));
   await assert.rejects(connectServer({ host: 'remote-a', ssh: path.join(runtime, 'no-such-ssh'), runtime }), { message: 'ssh-missing' });
   // In the window: the next test (Before F10 and O12; these were text checks of main.mjs and controller.mjs).
-  const shell = await readFile(path.join(root, 'apps/web/src/shell-start.ts'), 'utf8');
+  const shell = await readFile(path.join(root, 'apps/web/src/daemon-label.mjs'), 'utf8'); // the words both status bars share
   assert.match(shell, /'ssh-missing': 'This computer has no ssh program[^']*Try again\.'/);
   await rm(runtime, { recursive: true, force: true });
   console.log('PASS ssh-missing: a missing ssh program names itself; drops notify');

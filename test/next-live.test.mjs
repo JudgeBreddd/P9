@@ -3061,6 +3061,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
+  // Row 181: the status bar asks main for the daemon's state, and main answers /next as it does the old screen.
+  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 15000 });
   // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('second from next');
@@ -3574,4 +3576,75 @@ test('/next Continue on phone: the QR and link for this chat, or how to turn rem
   await page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached' });
   assert.deepEqual(errors, ['console: Failed to load resource: net::ERR_FAILED'], 'only the load the test failed');
+});
+
+test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async (status) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ LIST, HISTORY, status }) => {
+      // getStatus answers whatever window.__status holds when asked; every ask is counted.
+      window.__status = status; window.__asks = 0; window.__off = 0;
+      window.p9 = {
+        getStatus: async () => { window.__asks++; return window.__status; },
+        serverOff: async () => { window.__off++; },
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        },
+      };
+    }, { LIST, HISTORY, status });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    return page;
+  };
+  const line = page => page.locator('[data-slot="daemon-status"]');
+  const bar = page => page.locator('[data-slot="status-bar"]');
+
+  // This computer, the daemon not installed: the old bar's words and hover text; asked again every 5 s until it answers.
+  let page = await open({ status: 'unavailable', reason: 'task-missing' });
+  await line(page).getByText('Daemon not installed: reinstall P9', { exact: true }).waitFor();
+  assert.match(await line(page).getAttribute('title'), /^No P9 Foundation task, and P9 could not add it/);
+  assert.match(await bar(page).innerText(), /Chat live\s+0 running/);
+  assert.equal(await page.getByRole('button', { name: 'Disconnect' }).count(), 0);
+  await page.evaluate(() => { window.__status = { status: 'ok' }; });
+  await line(page).getByText('Daemon connected', { exact: true }).waitFor({ timeout: 8000 });
+  const asked = await page.evaluate(() => window.__asks);
+  // A sent message runs: the count follows the live list.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('go'); await box.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-slot="run-count"]')?.textContent === '1 running');
+  await page.waitForTimeout(5500);
+  assert.equal(await page.evaluate(() => window.__asks), asked, 'connected on this computer: not asked again');
+  await page.close();
+
+  // A remote: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
+  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' });
+  await line(page).getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
+  assert.match(await line(page).getAttribute('title'), /^Remote mode: chats, Mission Control and the terminal run on box\./);
+  await page.evaluate(() => { window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
+  await line(page).getByText('Connected to box', { exact: true }).waitFor({ timeout: 3000 });
+  const off = page.getByRole('button', { name: 'Disconnect' });
+  assert.equal(await off.getAttribute('title'), 'Back to this computer, and turns P9 off on box.');
+  const before = await page.evaluate(() => window.__asks);
+  await page.evaluate(() => { window.__status = { status: 'unavailable', mode: 'server', host: 'box', error: 'server-dropped' }; });
+  await page.waitForFunction(n => window.__asks > n, before, { timeout: 8000 });
+  assert.equal(await line(page).innerText(), 'Connected to box', 'a slow poll keeps the line');
+  await off.click();
+  assert.equal(await page.evaluate(() => window.__off), 1);
+  assert.equal(await off.isDisabled(), true);
+  await page.close();
+  assert.deepEqual(errors, []);
 });

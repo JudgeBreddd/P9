@@ -81,6 +81,7 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { daemonLabel } from "../daemon-label.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -509,6 +510,36 @@ export default function NextApp() {
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
+  // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
+  // already shown connected keeps its line through a slow poll, as main reconnects on its own. No bridge (the browser
+  // build): no line.
+  type Status = { status: string; mode?: string; host?: string; error?: string; background?: boolean }
+  const [daemon, setDaemon] = React.useState<{ text: string; title: string; remote?: string; background?: boolean } | null>(null)
+  const [leaving, setLeaving] = React.useState(false)
+  React.useEffect(() => {
+    const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
+    if (!bridge?.getStatus) return
+    let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
+    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
+      if (gone) return
+      const ok = r.status === "ok", remote = r.mode === "server"
+      if (!remote || ok || shown !== r.host) {
+        const [text, title] = daemonLabel(r)
+        setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
+      }
+      if (remote && ok) shown = r.host ?? ""
+      if (remote) timer = setTimeout(ask, ok ? 5000 : 1000)
+      else if (!ok) timer = setTimeout(ask, 5000)
+    })
+    ask()
+    return () => { gone = true; clearTimeout(timer) }
+  }, [])
+  const disconnect = () => {
+    setLeaving(true)
+    const p9 = (window as { p9?: { serverOff?: () => Promise<unknown>; server?: (h: null) => Promise<unknown> } }).p9
+    void (p9?.serverOff ? p9.serverOff() : p9?.server?.(null))
+  }
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showWorkspace
@@ -2098,6 +2129,17 @@ export default function NextApp() {
           </DialogContent>
         </Dialog>
       </div>
+      {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. */}
+      <footer data-slot="status-bar" className="next-status">
+        <span>{isLive ? "Chat live" : "Sample data"}</span>
+        <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
+        <span className="flex-1" />
+        {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
+        {daemon?.remote && (
+          <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
+            title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+        )}
+      </footer>
     </div>
     </TooltipProvider>
   )
