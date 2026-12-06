@@ -1274,13 +1274,13 @@ export default function NextApp() {
               {"live" in snap && activeChat && !activeChat.loading && !activeChat.loadError && activeChat.messages.length === 0 && !activeChat.more && (() => {
                 const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
                 return (
-                  <p data-slot="chat-folder" className="self-center text-[12.5px] text-muted-foreground">
-                    Working directory ·{" "}
+                  <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
+                    <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
-                      <Button type="button" variant="link" size="xs" title="Click to start this chat in another folder" onClick={() => void (store as { pickFolder?: (id: string) => Promise<void> }).pickFolder?.(activeChat.id)} className="h-auto p-0 text-[12.5px]">
-                        {folder}
+                      <Button type="button" variant="link" size="xs" title="Click to start this chat in another folder" onClick={() => void (store as { pickFolder?: (id: string) => Promise<void> }).pickFolder?.(activeChat.id)} className="h-auto min-w-0 max-w-full shrink p-0 text-[12.5px]">
+                        <span className="truncate">{folder}</span>
                       </Button>
-                    ) : folder}
+                    ) : <span className="truncate">{folder}</span>}
                   </p>
                 )
               })()}
