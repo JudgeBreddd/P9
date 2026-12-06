@@ -12,7 +12,12 @@ import { health } from './teh.mjs';
 import { windowsStateRoot } from '../apps/server/windows.mjs';
 
 const fail = message => { console.error('p9: ' + message); process.exit(2); };
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { state: { type: 'string' }, yes: { type: 'boolean', default: false } } });
+const USAGE = 'usage: p9 | p9 doctor [--yes] [--state <folder>] | p9 edit <file>[:line] | p9 diff <a> <b>';
+// A typing slip (--state with no folder, an unknown option) gets the usage line, never a stack trace.
+let args;
+try { args = parseArgs({ allowPositionals: true, options: { state: { type: 'string' }, yes: { type: 'boolean', default: false } } }); }
+catch (error) { fail(error.message.split('\n')[0].replace(/^Option '(?:-\w, )?(--\w+)[^']*' argument missing.*/, '$1 needs a value').replace(/^Unknown option '([^']+)'.*/, 'unknown option $1') + '\n' + USAGE); }
+const { values, positionals } = args;
 const state = values.state ?? (process.platform === 'win32' ? path.join(windowsStateRoot(), 'runtime')
   : process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'p9-foundation'));
 const [verb, ...files] = positionals;
@@ -21,7 +26,7 @@ if (verb === 'doctor' && !files.length) {
   process.exit(await (await import('./doctor.mjs')).main({ state, yes: values.yes }));
 }
 if (values.yes) fail('--yes goes with p9 doctor');
-if (verb !== undefined && !(verb === 'edit' && files.length === 1) && !(verb === 'diff' && files.length === 2)) fail('usage: p9 | p9 edit <file>[:line] | p9 diff <a> <b> | p9 doctor [--yes]');
+if (verb !== undefined && !(verb === 'edit' && files.length === 1) && !(verb === 'diff' && files.length === 2)) fail(USAGE);
 if (!state) fail('no daemon state folder; pass --state');
 let workspace, open;
 if (verb) try { workspace = await realpath((await health(state)).workspace); } catch { fail('the P9 daemon is not answering'); }

@@ -163,3 +163,14 @@ test('p9 command on Windows: p9.cmd, the PATH entry added once and unexpanded, a
   assert.ok(uninstall.indexOf("'\\P9\\bin'") > uninstall.indexOf('${ifNot} ${isUpdated}'), 'only a real uninstall, not an update');
   assert.match(uninstall, /TrimEnd\('\\'\) -ne \$\$b/); assert.match(uninstall, /RMDir \/r "\$LOCALAPPDATA\\P9\\bin"/);
 });
+
+// Owner's first try over SSH (2026-12-05): `p9 doctor --state` with no folder printed a Node stack trace.
+test('p9 with a typing slip prints what is wrong and the usage line, never a stack trace', async () => {
+  for (const [args, first] of [[['doctor', '--state'], 'p9: --state needs a value'], [['doctor', '--bogus'], 'p9: unknown option --bogus'], [['frob'], 'p9: usage: ']]) {
+    const error = await run(process.execPath, [path.join(root, 'scripts/p9.mjs'), ...args]).then(() => null, e => e);
+    assert.equal(error?.code, 2, args.join(' '));
+    assert.ok(error.stderr.startsWith(first), error.stderr);
+    assert.match(error.stderr, /usage: p9 \| p9 doctor \[--yes\] \[--state <folder>\]/);
+    assert.doesNotMatch(error.stderr, /\n\s+at |ERR_PARSE_ARGS|Node\.js v/);
+  }
+});
