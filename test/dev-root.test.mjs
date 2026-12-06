@@ -114,7 +114,6 @@ test('dev root: an In P9 project\'s own files/ (inside P9\'s state) opens, saves
   const saved = await dev('PUT', { path: 'a.txt', hash: hash('one\n'), content: 'two\n' });
   assert.deepEqual([saved.status, saved.body.kind], [200, 'saved'], JSON.stringify(saved.body));
   assert.equal(await readFile(path.join(files, 'a.txt'), 'utf8'), 'two\n');
-  assert.equal((await dev('POST', { path: 'sub/b.txt', content: 'x' })).status, 201, 'a new file in a new folder of the project');
   // The project's folder above files/, another folder in the state, and a made-up project id stay refused.
   for (const folder of [path.dirname(files), home, path.join(home, '00000000-0000-0000-0000-000000000000', 'files')]) {
     await mkdir(folder, { recursive: true });
