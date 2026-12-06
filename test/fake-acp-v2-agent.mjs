@@ -16,7 +16,7 @@ const usage = { totalTokens: 120, inputTokens: 100, cachedReadTokens: 0, cachedW
 let v2 = false, next = 0, made = 0;
 const sessions = new Map(), of = (sessionId) => sessions.get(sessionId) ?? sessions.set(sessionId, { mode: 'agent', model: 'default', mcp: [] }).get(sessionId);
 const asked = new Map(), cancels = new Map();
-const slow = [], ended = new Set(); // "slow-new" in the folder: session/new answers late; "slow" says which of those were cancelled or closed
+const slow = [], ended = new Set(); // "slow-new" in the folder: session/new answers late; "slowids" says which of those were cancelled or closed
 const ask = (method, params) => new Promise((resolve) => { asked.set('a' + (next += 1), resolve); send({ id: 'a' + next, method, params }); });
 const key = () => (v2 ? 'configId' : 'id');
 const configOptions = (sessionId) => [{ [key()]: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: of(sessionId).mode,
@@ -44,7 +44,7 @@ async function turn(id, params) {
   }
   if (said.endsWith('compactecho')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' }); // O215
   if (said.endsWith('echo') || said.includes('[p9] ')) { chunk('said:' + said); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
-  if (said === 'slow') { chunk('slow:' + JSON.stringify(slow.map((id) => ended.has(id)))); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
+  if (said === 'slowids') { chunk('slow:' + JSON.stringify(slow.map((id) => ended.has(id)))); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('pid')) { chunk('pid:' + process.pid); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('mcp')) { chunk('mcp:' + JSON.stringify(mcp)); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('compactfail')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' });

@@ -53,7 +53,7 @@ test('Codex shares one process: two chats run in it with their own sessions and 
   await pause(2500);
   await unlink(path.join(instance.workspace, 'slow-new'));
   assert.equal(await state(c), 'stopped');
-  assert.equal(await said(b, 'slow', 'slow:'), '[true]', 'a session made after its chat was stopped stayed open in the shared process');
+  assert.equal(await said(b, 'slowids', 'slow:'), '[true]', 'a session made after its chat was stopped stayed open in the shared process');
 
   // The last chat out ends the process.
   for (const id of [a, b]) assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
