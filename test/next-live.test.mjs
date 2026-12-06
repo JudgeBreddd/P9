@@ -2684,6 +2684,10 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.getByTitle('Show the quoted reply').click();
   const lit = await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join());
   assert.ok(lit.startsWith('Here:') && lit.endsWith('That'), 'the pick flashes: ' + JSON.stringify(lit));
+  await page.locator('[data-slot="chat-dock"] textarea').first().fill('quoted');
+  await page.locator('[data-slot="chat-dock"] textarea').first().press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  assert.match(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt')[1][1].text), /^> Here:\n> \n> That\n/, 'the parts a blank line apart, as the reply reads');
   assert.deepEqual(errors, []);
 });
 
