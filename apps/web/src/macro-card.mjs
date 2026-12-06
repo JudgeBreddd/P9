@@ -8,6 +8,7 @@ import { SHUT, reportKey } from './pinned.mjs';
 import { macroForm, keyHint } from './macro-form.mjs';
 import { openPreview } from './preview-panel.mjs';
 import { installGit } from './git-card.mjs';
+import { installSchedules } from './schedule-card.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
 
 // outer: the shell's names (chat-view.mjs's own); the rest are chat-view's: redraw, a chat by id, a chat's workers, open a
@@ -46,6 +47,7 @@ const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e &
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
 const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
+const SCHED = installSchedules(outer, { renderChats }); // O140: the card's scheduled prompts (schedule-card.mjs)
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
@@ -150,6 +152,7 @@ function fillMenu(menu, s) {
     + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button>${m.url ? `<button class="pc-gear" data-pc-preview="${esc(m.id)}" data-pc-key="preview:${esc(m.id)}" title="Open preview: ${esc(m.url)}" aria-label="Open preview of ${esc(m.name)}">${svg.ext}</button>` : ''}<button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
     + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
+    + `<button role="menuitem" data-pc-key="sched" data-pc-sched${s.live ? ' title="A prompt P9 sends to this chat at a time, once or on repeat"' : ' disabled title="This chat is not running in P9"'}>${svg.send}<span>Schedule a prompt…</span></button>`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
     + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
     + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Open this chat\'s folder in Dev Focus"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
@@ -158,6 +161,7 @@ function fillMenu(menu, s) {
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
   menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
+  menu.querySelector('[data-pc-sched]').onclick = done(() => SCHED.open(s));
   menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
@@ -188,7 +192,7 @@ function macroMenu(s, b) {
   const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
   if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
   else { const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - 240, innerWidth - m.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.height - 8)) + 'px'; }
-  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
+  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); SCHED.refresh(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
 }
 function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
@@ -244,7 +248,7 @@ function macroCard(s, bare) {
     <div class="sp-headbar">${bare ? '' : `<span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span>`}<button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
     <div class="sp-body">${!bare && (s.live || outer.sampleView) ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
-    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
+    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? SCHED.section(s) + GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
@@ -281,7 +285,7 @@ function placeSprints() {
 }
 // The card's buttons in pane p (chat-view.mjs paint calls it on every redraw); bare: the chat dialog.
 function wire(p, s, bare) {
-  if (!bare) GIT.wire(p, s);
+  if (!bare) { GIT.wire(p, s); SCHED.wire(p, s); }
   // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
   const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
   p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });

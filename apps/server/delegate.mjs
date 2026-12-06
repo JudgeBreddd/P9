@@ -1031,7 +1031,16 @@ export function createDelegate({ chat, allowed, usage }) {
   // per chat as send_chat's start does. To another chat it goes as that chat's send_chat with when: queue, checked then.
   // No database (a test's chat without the ledger): no schedules, and the three tools say so.
   // O141 review 5: a one-shot due while its sprint is being closed waits in place (schedules.mjs), checked before it is taken.
-  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => Boolean(asleep(s.owner)?.again || asleep(s.chat)?.again), fire: async (s) => {
+  // A prompt the person scheduled on the Macro card (owner USER + its chat) goes as their own queued message, not marked
+  // as P9's: no agent lock or Workers place, as when they press Send; a closed sprint's or archived chat gets none.
+  const USER = 'user:';
+  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s) => {
+    if (s.owner.startsWith(USER)) {
+      const stop = asleep(s.chat) ?? (shelved(s.chat) ? SHELVED : null);
+      if (stop) return stop;
+      const sent = await chat.prompt(s.chat, { text: s.text, when: 'queue' });
+      return sent.status === 202 || sent.status === 200 ? { sent: true } : { error: sent.error ?? 'refused' };
+    }
     const shut = asleep(s.owner) ?? asleep(s.chat); // the owner, or a chat elsewhere whose schedule names a sprint's worker
     if (shut) return shut;
     if (s.chat !== s.owner) return sendChat(s.owner, { chat: s.chat, text: s.text, when: 'queue' });
@@ -1044,6 +1053,25 @@ export function createDelegate({ chat, allowed, usage }) {
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
   } }) : null;
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
+  // The Macro card (server.mjs /chat/:id/schedules): the person's own schedules for a chat, and its agent's, each marked
+  // by who set it. They set, change, pause and remove their own; of the agent's they pause, resume or remove (by: agent).
+  const ownerOf = (id, by) => (by === 'agent' ? id : USER + id);
+  const ownerSchedules = {
+    list: (id) => (!chat.info(id) ? { status: 404, error: 'unknown-conversation' } : schedules
+      ? { schedules: [...schedules.list(USER + id).map((x) => ({ ...x, by: 'you' })), ...schedules.list(id).map((x) => ({ ...x, by: 'agent' }))] } : NO_SCHEDULES),
+    save: (id, args) => {
+      if (!chat.info(id)) return { status: 404, error: 'unknown-conversation' };
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'by', 'text', 'at', 'every', 'paused'].includes(k))
+        || (args.by !== undefined && !['you', 'agent'].includes(args.by)) || (args.by === 'agent' && (args.id === undefined || Object.keys(args).some((k) => !['id', 'by', 'paused'].includes(k)))))
+        return { status: 400, error: 'request-refused' };
+      const { by, ...rest } = args;
+      // None set, nor one turned back on, in a closed sprint's chat (pausing stays allowed), as for an agent.
+      const shut = rest.paused === true && rest.id !== undefined ? null : asleep(id);
+      if (shut) return shut;
+      return schedules ? schedules.save(ownerOf(id, by), rest, id) : NO_SCHEDULES;
+    },
+    remove: (id, sid, by) => (!chat.info(id) ? { status: 404, error: 'unknown-conversation' } : schedules ? schedules.remove(ownerOf(id, by), sid) : NO_SCHEDULES),
+  };
   function schedulePrompt(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     const target = args.chat ?? caller;
@@ -1629,6 +1657,8 @@ export function createDelegate({ chat, allowed, usage }) {
     sprint_event: (args, caller) => hooks.event(caller, args),
     // Not tools: the project page's Pause and Resume, the owner's press.
     ownerPause: (sprint) => pauseSprint(sprint, true),
+    // Not tools (O140): the Macro card's scheduled prompts, the person's own.
+    ownerSchedules,
     ownerResume: (sprint) => resumeSprint(sprint, true),
     // Not a tool: the desktop's Start button (setup-routes.mjs), the owner's press.
     ownerStart: (sprint, signal, hooksHash) => startSprint(sprint, null, signal, hooksHash),
