@@ -232,6 +232,7 @@ export function createGit({ link }) {
     if (b.action === 'push') return push(id, b);
     if (b.action === 'pull') return pull(id, b);
     if (b.action === 'open-pr') return openPr(id, b);
+    if (b.action === 'merge' || b.action === 'ready') return prAct(id, b);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
@@ -518,21 +519,85 @@ export function createGit({ link }) {
     const st = await read(f.cwd);
     if (st.error) return refuse(409, st.error);
     const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
-    // A found PR's state for the sidebar's hover, in one GraphQL call by variables: open/closed/merged, the head's checks,
-    // the review decision and whether it merges cleanly. A failed call leaves it out (the PR still shows).
-    if (r.pr) {
-      const [o, n] = r.pr.repo.split('/');
-      const det = await r.api(['graphql', '-f', 'query=query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){pullRequest(number:$k){state mergeable reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}',
-        '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`, '--jq', '.data.repository.pullRequest | [.state, .mergeable, (.reviewDecision // ""), (.commits.nodes[0].commit.statusCheckRollup.state // "")] | join(" ")']);
-      const [state, mergeable, review, checks] = det.code === 0 ? det.stdout.trim().split(' ') : [];
-      if (/^(OPEN|CLOSED|MERGED)$/.test(state ?? '')) r.pr.detail = { state, mergeable: mergeable || null, review: review || null, checks: checks || null };
-      r.pr.hover = prHover(r.pr);
-    }
+    // A found PR's state (the sidebar's hover, the card's PR row): one GraphQL read; a failed read leaves it out.
+    if (r.pr) { const det = await detail(r); if (det) r.pr.detail = det; r.pr.hover = prHover(r.pr); }
     // The answer holds only for the destination it was asked about: once GitHub has answered, the chat's folder, its
     // status and the push destination are resolved again, and anything changed meanwhile (a switch, a remote repointed,
     // the chat's folder) is refused (the card reads its status again and asks anew).
     const m = await movedFrom(id, f.cwd, d); if (m) return refuse(409, 'branch-moved', m);
     return { status: 200, body: { ...r.key, repo: r.repo, gh: r.gh, pr: r.pr, head: st.head } };
+  }
+
+  // A found PR's state, in one GraphQL call by variables (the values never enter the query text), parsed strictly:
+  // { id, state, isDraft, mergeable, review, checks (the head's rollup), failing: [{ name, url }] (at most 20), headOid,
+  // base, methods (the repository's allowed merge methods, squash first) }, or null when GitHub did not answer as expected.
+  const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+  const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}}}';
+  async function detail(r) {
+    const [o, n] = r.pr.repo.split('/');
+    const x = await r.api(['graphql', '-f', 'query=' + DETAIL, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
+    if (x.code !== 0) return null;
+    try {
+      const repo = JSON.parse(x.stdout).data.repository, p = repo.pullRequest, roll = p.commits?.nodes?.[0]?.commit?.statusCheckRollup ?? null;
+      const word = (v, re) => typeof v === 'string' && re.test(v) ? v : null;
+      if (!word(p.state, /^(OPEN|CLOSED|MERGED)$/) || typeof p.id !== 'string' || !/^[0-9a-f]{40,64}$/.test(p.headRefOid ?? '')) return null;
+      const url = (u) => typeof u === 'string' && /^https:\/\//.test(u) ? u : null;
+      const failing = (roll?.contexts?.nodes ?? []).filter(c => FAILED.has(c?.conclusion ?? c?.state))
+        .map(c => ({ name: String(c.name ?? c.context ?? '').slice(0, 200), url: url(c.detailsUrl ?? c.targetUrl) })).slice(0, 20);
+      const methods = [repo.squashMergeAllowed && 'squash', repo.mergeCommitAllowed && 'merge', repo.rebaseMergeAllowed && 'rebase'].filter(Boolean);
+      return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
+        checks: word(roll?.state, /^[A-Z_]+$/), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
+    } catch { return null; }
+  }
+
+  // body: { action: 'merge' | 'ready', root, branch (what the card showed), number, prHead (the PR's head commit the row
+  // showed), confirm? (merge: the token of the 'confirm-merge' refusal) }. Acts on the branch's open PR as View PR finds
+  // it, only while it is still that number at that head (new commits since the row was drawn refuse). Ready marks a
+  // draft ready for review. Merge asks first ('confirm-merge' names the PR, its base and the method: the repository's
+  // allowed one, squash first), then merges by GitHub's own merge pinned to the confirmed head (its sha field, as
+  // gh pr merge --match-head-commit): GitHub refuses if new commits landed, and its required checks and rules hold.
+  // This repository's own merge scripts do not run.
+  async function prAct(id, b) {
+    if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
+    if (!str(b.root, 4096)) return refuse(400, 'bad-root');
+    if (!(Number.isInteger(b.number) && b.number > 0)) return refuse(400, 'bad-pr');
+    if (!(typeof b.prHead === 'string' && /^[0-9a-f]{40,64}$/.test(b.prHead))) return refuse(400, 'bad-head');
+    if (b.confirm !== undefined && !str(b.confirm, 64)) return refuse(400, 'bad-confirm');
+    const f = await folderOf(id); if (!f.cwd) return f;
+    const st = await read(f.cwd);
+    if (st.error) return refuse(409, st.error);
+    const cwd = st.root;
+    if (busy.has(cwd)) return refuse(409, 'busy');
+    busy.add(cwd);
+    try {
+      if (st.root !== b.root) return refuse(409, 'folder-moved', { now: st.root });
+      if (st.branch === null) return refuse(409, 'detached');
+      if (st.branch !== b.branch) return refuse(409, 'branch-moved', { now: st.branch });
+      const d = await dest(st), r = await prRead(st, d, Date.now() + LIMITS.prMs);
+      if (r.gh !== 'ok') return refuse(409, 'gh-' + r.gh);
+      if (!r.pr || r.pr.number !== b.number) return refuse(409, 'pr-changed', { now: r.pr?.number ?? null });
+      const det = await detail(r);
+      if (!det) return refuse(409, 'gh-error');
+      if (det.state !== 'OPEN') return refuse(409, 'pr-closed', { state: det.state });
+      if (det.headOid !== b.prHead) return refuse(409, 'pr-moved');
+      const m = await movedFrom(id, f.cwd, d); if (m) return refuse(409, 'branch-moved', m);
+      if (b.action === 'ready') {
+        if (!det.isDraft) return { status: 200, body: { ready: true, number: b.number, repo: r.pr.repo } };
+        const x = await r.api(['graphql', '-f', 'query=mutation($i:ID!){markPullRequestReadyForReview(input:{pullRequestId:$i}){pullRequest{isDraft}}}', '-f', `i=${det.id}`], undefined, LIMITS.prMs);
+        return x.code === 0 ? { status: 200, body: { ready: true, number: b.number, repo: r.pr.repo } } : refuse(502, 'step-failed', { step: 'ready', output: x.out });
+      }
+      if (det.isDraft) return refuse(409, 'pr-draft');
+      if (det.mergeable === 'CONFLICTING') return refuse(409, 'pr-conflicts');
+      const method = det.methods[0]; if (!method) return refuse(409, 'no-merge-method');
+      const token = createHash('sha256').update([r.pr.repo, b.number, b.prHead, method].join('\0')).digest('hex').slice(0, 32);
+      if (b.confirm !== token) return refuse(409, 'confirm-merge', { number: b.number, title: r.pr.title, repo: r.pr.repo, base: det.base, method, prHead: b.prHead, token });
+      const c = await r.api(['--method', 'PUT', `repos/${r.pr.repo}/pulls/${b.number}/merge`, '--input', '-'], JSON.stringify({ sha: b.prHead, merge_method: method }), LIMITS.prMs);
+      if (c.code === 0) return { status: 200, body: { merged: true, number: b.number, repo: r.pr.repo, method } };
+      // 409: the head is no longer the confirmed commit; 405: GitHub will not merge it now (checks, reviews, rules), in its words.
+      if (/HTTP 409/.test(c.out)) return refuse(409, 'pr-moved');
+      if (c.code === 'killed' || !/HTTP 4\d\d/.test(c.out)) return refuse(502, 'merge-unknown', { output: c.out });
+      return refuse(409, 'step-failed', { step: 'merge-pr', output: c.out });
+    } finally { busy.delete(cwd); }
   }
 
   // Null while the chat's folder, its status and its push destination are still d's (and the head, when given);

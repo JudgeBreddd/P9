@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark, prRow, prTask } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -59,7 +59,9 @@ export function installGit(outer, { renderChats }) {
     else if (r.status === 409 && r.body?.error === 'branch-moved') { g.pr = null; g.prMoved = true; if (!g.prAgain) refresh(s); }
     else if (r.status !== 403) g.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
     if (g.prAgain) return readPr(s);
-    refillMenu(s); outer.renderTabs?.(); // the side panel's row shows the PR
+    refillMenu(s); outer.renderTabs?.(); renderChats(); // the side panel's row and the card's PR row show the PR
+    // Checks still running: read again in 30 s while this chat's PR row is on screen (one timer per chat).
+    if (prRow(g.st, g.pr)?.running && !g.prTimer) g.prTimer = outer.setTimeout(() => { g.prTimer = null; if (document.querySelector(`[data-git-pr="${CSS.escape(s.id)}"]`)) readPr(s); }, 30000);
     return g.pr;
   }
   const prShown = g => (g.prReading ? null : g.pr);
@@ -79,8 +81,26 @@ export function installGit(outer, { renderChats }) {
     const sync = st.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
     return `<section class="pc-git" data-git>
       <div class="pc-gitrow"><span class="pc-gico">${BRANCH}</span><b class="truncate" title="${esc(branch)}">${esc(branch)}</b>${sync ? `<span class="pc-gsync" title="Commits ahead and behind its upstream">${sync}</span>` : ''}<span class="pc-gn" data-git-changes="${n}">${n ? n + more + ' changed' : 'No changes'}</span></div>
-      <span class="pc-split pc-gsplit"><button type="button" class="pc-gmain" data-git-go="${esc(q.action ?? '')}"${q.disabled ? ` disabled title="${esc(q.why)}"` : q.confirmDefault ? ` title="On ${esc(st.branch)}${st.isDefault ? ', the default branch' : ', maybe the default branch'}"` : ''}>${ICON[q.action] ?? COMMIT}<span>${esc(q.label)}</span></button><button type="button" class="pc-gmore" data-git-menu data-more="pgit-${esc(s.id)}" aria-haspopup="menu" aria-label="Git actions">${svg.chev}</button></span>
+      ${prRowHtml(s, g)}<span class="pc-split pc-gsplit"><button type="button" class="pc-gmain" data-git-go="${esc(q.action ?? '')}"${q.disabled ? ` disabled title="${esc(q.why)}"` : q.confirmDefault ? ` title="On ${esc(st.branch)}${st.isDefault ? ', the default branch' : ', maybe the default branch'}"` : ''}>${ICON[q.action] ?? COMMIT}<span>${esc(q.label)}</span></button><button type="button" class="pc-gmore" data-git-menu data-more="pgit-${esc(s.id)}" aria-haspopup="menu" aria-label="Git actions">${svg.chev}</button></span>
     </section>`;
+  }
+
+  // The open PR's row: #N, its checks, and one action (prRow).
+  function prRowHtml(s, g) {
+    const row = g.run ? null : prRow(g.st, prShown(g)); if (!row) return '';
+    const a = row.act;
+    return `<div class="pc-gitrow pc-gpr" data-git-pr="${esc(s.id)}"><span class="pc-gico">${PR}</span><b class="truncate" title="${esc(`#${row.number} ${row.title}`)}">#${row.number}</b><span class="pc-gn" data-git-checks>${esc(row.checks)}</span>${a ? `<button type="button" class="pc-gpra" data-git-pr-go="${esc(a.action ?? '')}"${a.disabled ? ` disabled title="${esc(a.why)}"` : ` title="${esc(a.tip)}"`}>${esc(a.label)}</button>` : ''}</div>`;
+  }
+  // Fix and Resolve put the task in the chat's box (after what is typed there); the person sends it.
+  function prGo(s, action) {
+    const g = one(s.id), st = g.st, p = prShown(g), row = prRow(st, p); if (!row || g.run) return;
+    if (action === 'pr-fix' || action === 'pr-resolve') {
+      const t = prTask(row, p.pr.detail, action); s.draft = (s.draft ? s.draft + '\n' : '') + t; s.recall = null; renderChats();
+      return document.querySelector('.composer textarea')?.focus();
+    }
+    const base = { root: st.root, branch: st.branch, number: row.number, prHead: p.pr.detail.headOid };
+    if (action === 'pr-ready') return send(s, { action: 'ready', ...base });
+    if (action === 'pr-merge') return send(s, { action: 'merge', ...base });
   }
 
   // One action: Commit opens the dialog; Push sends the commit the card shows.
@@ -108,7 +128,7 @@ export function installGit(outer, { renderChats }) {
   }
 
   async function send(s, act) {
-    const g = one(s.id); g.run = act.action === 'push' ? 'Pushing…' : act.action === 'pull' ? 'Pulling…' : act.action === 'open-pr' ? (act.confirm ? 'Opening PR…' : 'Asking GitHub…') : 'Committing…';
+    const g = one(s.id); g.run = act.action === 'merge' ? (act.confirm ? 'Merging…' : 'Asking GitHub…') : act.action === 'ready' ? 'Marking ready…' : act.action === 'push' ? 'Pushing…' : act.action === 'pull' ? 'Pulling…' : act.action === 'open-pr' ? (act.confirm ? 'Opening PR…' : 'Asking GitHub…') : 'Committing…';
     renderChats();
     const r = await call('gitAct', { id: s.id, act });
     g.run = null;
@@ -123,6 +143,14 @@ export function installGit(outer, { renderChats }) {
       } else if (r.body?.error === 'confirm-pr') { renderChats(); prDialog(s, act, r.body); return r; }
       else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
       refresh(s);
+      return r;
+    }
+    if (act.action === 'merge' || act.action === 'ready') {
+      if (r.body?.error === 'confirm-merge') { renderChats(); mergeConfirm(s, act, r.body); return r; }
+      if (r.status === 200) outer.toast({ kind: 'git', txt: r.body.merged ? `Merged pull request #${r.body.number} on ${r.body.repo}.` : `Pull request #${r.body.number} is ready for review.`, level: 'ok' }, true);
+      else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      // Done or refused, the row reads GitHub again (new commits, a closed PR, checks that changed).
+      g.pr = null; refresh(s);
       return r;
     }
     if (act.action === 'pull') {
@@ -159,7 +187,7 @@ export function installGit(outer, { renderChats }) {
     const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
     return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
       : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
-      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : `The ${b.step} step failed: ${said}`);
+      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
   // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
@@ -169,6 +197,18 @@ export function installGit(outer, { renderChats }) {
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Push to ${esc(c.ref)}?</h2>
       <p class="body2">${c.isDefault ? `<b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : c.isDefault === null ? `P9 cannot tell whether <b>${esc(c.ref)}</b> is the default branch of <b>${esc(c.remote)}</b>.` : `This sends <b>${esc(c.ref)}</b> to <b>${esc(c.remote)}</b>.`} The push goes to <code class="git-root" title="${esc(c.label)}">${esc(c.label)}</code>.</p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc('Push to ' + c.ref)}</button></div></form>`;
+    dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    dlg.querySelector('form').onsubmit = e => { e.preventDefault(); dlg.close(); send(s, { ...act, confirm: c.token }); };
+    dlg.showModal(); dlg.querySelector('[data-git-ok]').focus();
+  }
+
+  // Merge asks first: the PR, its base and the method; the merge is pinned to the head shown here.
+  function mergeConfirm(s, act, c) {
+    const dlg = dialog(); if (!dlg) return busyDialog('Merge');
+    const how = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' }[c.method] ?? 'Merge';
+    dlg.innerHTML = `<form novalidate><h2 id="gitT">${esc(how)} #${c.number}?</h2>
+      <p class="body2"><b>${esc(c.title)}</b> goes into <b>${esc(c.base)}</b> on <b>${esc(c.repo)}</b>, at commit <code>${esc(c.prHead.slice(0, 7))}</code>. GitHub refuses it if new commits landed since. GitHub's merge only: the repository's own merge scripts do not run.</p>
+      <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(how)}</button></div></form>`;
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
     dlg.querySelector('form').onsubmit = e => { e.preventDefault(); dlg.close(); send(s, { ...act, confirm: c.token }); };
     dlg.showModal(); dlg.querySelector('[data-git-ok]').focus();
@@ -271,6 +311,7 @@ export function installGit(outer, { renderChats }) {
 
   function wire(p, s) {
     p.querySelectorAll('[data-git-go]').forEach(b => b.onclick = () => b.dataset.gitGo && go(s, b.dataset.gitGo));
+    p.querySelectorAll('[data-git-pr-go]').forEach(b => b.onclick = () => b.dataset.gitPrGo && prGo(s, b.dataset.gitPrGo));
     p.querySelectorAll('[data-git-menu]').forEach(b => b.onclick = () => openMenu(s, b));
   }
 
