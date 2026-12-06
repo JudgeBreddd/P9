@@ -318,5 +318,25 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     list = () => listed;
   });
 
+  await t.test('inputs: a macro that asks for them shows a box or list per input in its row; what was typed survives a redraw and Run sends them', async () => {
+    if (await page.evaluate(() => document.querySelector('#sheet').open)) await page.keyboard.press('Escape');
+    const merge = randomUUID();
+    runs = []; runAnswer = null; runState = 'running';
+    list = () => ({ ...listed, macros: [...listed.macros, { id: merge, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', args: ['PR number', { label: 'Row', choices: ['G2', 'G3'] }], rev: 'rm', trusted: true }] });
+    await page.click('#chips [data-macros]');
+    await page.waitForSelector(`#sheetBody [data-macro-in="${merge}"][data-i="0"]`);
+    await page.fill(`#sheetBody input[data-macro-in="${merge}"]`, '829; touch x');
+    await page.selectOption(`#sheetBody select[data-macro-in="${merge}"]`, 'G3');
+    await page.click(`#sheetBody [data-macro-run="${serve}"]`); // another row's run redraws the sheet
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${serve}"]`);
+    assert.equal(await page.inputValue(`#sheetBody input[data-macro-in="${merge}"]`), '829; touch x', 'a redraw dropped what was typed');
+    await shot(page, 'o334-phone-inputs-dark');
+    sent.length = 0;
+    await page.click(`#sheetBody [data-macro-run="${merge}"]`);
+    await page.waitForSelector(`#sheetBody [data-macro-stop="${merge}"]`);
+    assert.deepEqual(sent.filter((x) => x[1] === merge), [['run', merge, { rev: 'rm', inputs: ['829; touch x', 'G3'] }]]);
+    list = () => listed; runs = [];
+  });
+
   console.log('PASS U11 PR6 phone: PUT, new PUT and DELETE 403 desktop-only; sheet listed 2 command macros (prompt left out), ran with rev, stopped the shown run, said why a run was refused');
 });
