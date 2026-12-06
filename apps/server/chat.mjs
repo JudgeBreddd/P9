@@ -456,7 +456,8 @@ export function createChat({ ledger, workspace, adapterOverride, instance, lifec
   // archived chat can still be messaged: one whose agent runs or is starting a turn keeps its folder until a later sweep.
   const sweepTmp = () => {
     if (!tmpRoot || !lstatSync(tmpRoot, { throwIfNoEntry: false })?.isDirectory()) return;
-    const keep = new Set(db.prepare("SELECT id FROM conversations WHERE archived = 0 OR state IN ('running', 'turn', 'stopping', 'moving')").all()
+    // A chat moved to another machine never runs here again, so its folder goes like an archived one's.
+    const keep = new Set(db.prepare("SELECT id FROM conversations WHERE (archived = 0 AND state != 'moved') OR state IN ('running', 'turn', 'stopping', 'moving')").all()
       .map((c) => c.id).concat([...live.keys()]).map(tmpName));
     for (const name of readdirSync(tmpRoot)) {
       if (/^[0-9a-f]{12}$/.test(name) && !keep.has(name)) trash(name);
