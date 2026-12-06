@@ -178,11 +178,16 @@ export function v1Stream(stream) {
     const kind = u?.sessionUpdate;
     if (DROPPED_UPDATES.has(kind)) return [];
     if (kind === 'state_update') {
+      // Each state names the session's background work (codex-acp: a command left running in a terminal). It goes on as
+      // an async_task update of P9's own, read with Claude's task marks (acp.mjs, chat.mjs marked), so the idle stop
+      // leaves a chat with one running. null: the agent is still listing them; nothing is said.
+      const bg = Array.isArray(u.background) ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'async_task_background',
+        ids: u.background.map((item) => String(item?.terminalId ?? JSON.stringify(item))) } } }] : [];
       const turn = turns.get(sessionId);
-      if (u.state === 'running') { if (turn) turn.live = true; return []; }
+      if (u.state === 'running') { if (turn) turn.live = true; return bg; }
       // An idle with no prompt taken is not a turn's end: both agents send one after session/resume.
-      if (u.state !== 'idle') return [];
-      const held = flush(sessionId, undefined, true);
+      if (u.state !== 'idle') return bg;
+      const held = [...bg, ...flush(sessionId, undefined, true)];
       for (const key of early.keys()) if (key.startsWith(sessionId + '\n')) early.delete(key);
       if (!turn?.live) return held;
       turns.delete(sessionId);

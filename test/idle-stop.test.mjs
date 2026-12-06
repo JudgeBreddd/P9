@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
+import { daemon, root } from './helpers.mjs';
 
 test('#646: a save stops the running chats idle past the set minutes, quietly, and leaves the ones in use, waiting, with a background task or a running worker; a message resumes one', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -27,7 +28,7 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   for (const id of [old, fresh]) await said(id, 'hello');
   await said(waiting, 'ask', 'question');
   await said(bg, 'bg-hold');
-  // Codex sends no background-task marks, so its chats are left to run.
+  // A Codex chat with no background work: stopped like a Claude one.
   const codex = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
   await said(codex, 'hello');
   // A chat and the worker its agent opened, both idle: they stop together.
@@ -46,8 +47,8 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   assert.equal(await state(old), 'live', 'Never stopped a chat');
 
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
-  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 3], JSON.stringify(saved.body));
-  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 4], JSON.stringify(saved.body));
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'stopped', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
   // The next check finds nothing new.
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
   assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');
@@ -57,7 +58,7 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   await said(old, 'again', 'resumed');
   for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
-  console.log('PASS #646: 3 of 11 chats stopped (old, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead a Codex chat and a sprint ran on; a message resumed one');
+  console.log('PASS #646: 4 of 11 chats stopped (old, a Codex chat, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead and a sprint ran on; a message resumed one');
 });
 
 test('#646: archiving a chat stops its agent once it is idle, at once or at its turn\'s end, never mid-turn, with the setting at Never too; a message resumes it', { timeout: 60000 }, async (t) => {
@@ -89,4 +90,24 @@ test('#646: archiving a chat stops its agent once it is idle, at once or at its 
   for (let i = 0; i < 300 && !(await has(idle, 'resumed')); i += 1) await pause(100);
   assert.ok(await has(idle, 'resumed'), 'resumed after unarchive');
   console.log('PASS #646 archive: an idle archived chat stopped at once, a busy one at its turn\'s end with its turn whole, both under Never; a message resumed one');
+});
+
+test('Codex in the idle stop: a chat with a command left running in the background is kept, and stopped once it ends', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-v2-agent.mjs')] }));
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const has = async (id, n) => (await events(instance, id)).filter((e) => e.type === 'turn-end').length >= n;
+  const said = async (id, text, n) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); for (let i = 0; i < 300 && !(await has(id, n)); i += 1) await pause(100); assert.ok(await has(id, n), text + ': no turn-end'); };
+  const age = (id) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(3 * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(3 * 3600_000, id); };
+  const state = async (id) => { for (let i = 0; i < 100; i += 1) { const s = (await rows(instance)).find((c) => c.id === id).state; if (s !== 'stopping') return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; await pause(100); } return 'stopping'; };
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  const quiet = await make(), busy = await make();
+  await said(quiet, 'echo', 1);
+  await said(busy, 'bgkeep', 1);
+  for (const id of [quiet, busy]) age(id);
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 1);
+  assert.deepEqual([await state(quiet), await state(busy)], ['stopped', 'live'], 'the chat with a background command keeps running');
+  await said(busy, 'bgdone', 2);
+  age(busy);
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 1);
+  assert.equal(await state(busy), 'stopped', 'its command ended: stopped');
 });
