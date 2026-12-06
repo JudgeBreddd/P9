@@ -16,6 +16,6 @@ test('a dropped folder comes back with its path; a file, a missing path, no path
   assert.deepEqual(await droppedFolder(link, false), { path: link, name: 'link' }, 'a link to a folder is the folder');
   assert.deepEqual(await droppedFolder(file, false), { error: 'not-folder' });
   assert.deepEqual(await droppedFolder(path.join(dir, 'gone'), false), { error: 'missing' });
-  for (const p of ['', 'rel/dir', `${dir}\0x`, 7, undefined]) assert.deepEqual(await droppedFolder(p, false), { error: 'no-path' }, String(p));
+  for (const p of ['', 'rel/dir', `${dir}\0x`, `${dir}\nx`, `${dir}\rx`, 7, undefined]) assert.deepEqual(await droppedFolder(p, false), { error: 'no-path' }, String(p));
   assert.deepEqual(await droppedFolder(dir, true), { error: 'remote' }, 'Server mode: refused before the path is looked at');
 });

@@ -11,6 +11,7 @@ import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-stor
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
+import { MAX_TEXT } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
@@ -2236,7 +2237,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.deepEqual(await chipNames(), ['keep.txt', 'a.txt', 'b.txt', 'c.txt'], 'the four files stay');
   assert.equal(await pasteText(LONG, true), true, 'Ctrl+Shift+V leaves it to paste as text');
   for (const n of ['keep.txt', 'a.txt', 'b.txt', 'c.txt']) await page.getByRole('button', { name: 'Remove ' + n }).click();
-  // A send while a file still reads is refused with the old screen's words, so the text never leaves without it.
+  // A send while a file still reads is refused, so the text never leaves without it.
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL, held = new Promise(r => { window.__release = r; });
     FileReader.prototype.readAsDataURL = function (blob) { held.then(() => read.call(this, blob)); };
@@ -2245,7 +2246,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await put('paste', [{ name: 'slow.txt', type: 'text/plain', text: 'slow' }]);
   const before = await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length);
   await box.press('Enter');
-  await page.getByText('Still attaching a file. Send again in a moment.').waitFor();
+  await page.getByText('Still adding a file or folder. Send again in a moment.').waitFor();
   assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length), before, 'nothing sent while it reads');
   assert.equal(await box.inputValue(), 'see the log', 'the text stays in the box');
   await page.evaluate(() => window.__release());
@@ -2297,12 +2298,22 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await put('drop', [{ name: 'gone', type: 'inode/directory', text: '' }]);
   await page.getByText('Not added: that folder is not there any more.').waitFor();
   assert.equal(await box.inputValue(), 'look here\nFolder: /data/proj', 'a refused folder adds nothing');
+  // A folder that goes in clears the old folder refusal; one over the text cap is refused, like a quote.
+  await put('drop', [{ name: 'docs', type: 'inode/directory', text: '' }]);
+  await boxHas('Folder: /data/docs');
+  await page.getByText('Not added: that folder is not there any more.').waitFor({ state: 'detached' });
+  const full = 'x'.repeat(MAX_TEXT - 5);
+  await box.fill(full);
+  await put('drop', [{ name: 'proj', type: 'inode/directory', text: '' }]);
+  await page.getByText(/^Not added: with what is in the box, it would be over the/).waitFor();
+  assert.equal(await box.inputValue(), full, 'a folder over the cap adds nothing');
+  await box.fill('look here\nFolder: /data/proj');
   // A send made while a folder's path is still being looked up waits for it, like a file still being read.
   const folderSends = (await prompts()).length;
   await put('drop', [{ name: 'slow', type: 'inode/directory', text: '' }]);
   await page.waitForFunction(() => window.__slow);
   await box.press('Enter');
-  await page.getByText('Still attaching a file. Send again in a moment.').waitFor();
+  await page.getByText('Still adding a file or folder. Send again in a moment.').waitFor();
   assert.equal((await prompts()).length, folderSends, 'nothing sent while the folder is looked up');
   await page.evaluate(() => window.__slow());
   await boxHas('Folder: /data/slow');
