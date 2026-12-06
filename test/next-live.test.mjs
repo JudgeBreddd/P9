@@ -2517,6 +2517,7 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const D = '44444444-4444-4444-8444-444444444444';
   const CMDS = [ev(0, A, 'update', { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Shrink the chat' }, { name: 'review', description: 'Review a PR' }, { name: 'pr-comments', description: 'Read PR comments' }] }), ...HISTORY];
   await page.addInitScript(({ LIST, CMDS }) => {
     window.p9 = { chat: async (action, body) => {
@@ -2527,7 +2528,7 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
       if (action === 'events' && body.only) return { status: 200, body: { events: CMDS.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
       return new Promise(() => {});
     } };
-  }, { LIST, CMDS });
+  }, { LIST: [...LIST, { id: D, provider: 'claude', title: 'Fresh chat', folder: '/w', project: null, created: T0, used: T0 + 1000, state: 'idle' }], CMDS });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const box = page.getByLabel('Message composer');
@@ -2554,6 +2555,14 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   assert.equal(await box.inputValue(), '/compact ', 'a click fills it in');
   assert.equal(await box.evaluate(el => el === document.activeElement), true, 'the box keeps the focus');
   for (const text of ['/zz', 'see /r', '/r x']) { await box.fill(text); assert.equal(await list.count(), 0, `no list for "${text}"`); }
+  await box.fill('/');
+  assert.equal(await list.getByRole('button').first().getAttribute('tabindex'), '-1', 'the rows take no focus: the keys stay in the box');
+  // A chat of the same agent that has not sent its own list gets the last one its agent sent.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Fresh chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea'));
+  await box.fill('/');
+  await list.waitFor();
+  assert.deepEqual(await shown(), ['/compact', '/review', '/pr-comments'], 'the agent\'s last list');
   assert.deepEqual(errors, []);
 });
 

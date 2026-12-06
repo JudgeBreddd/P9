@@ -784,7 +784,8 @@ export default function NextApp() {
   }
 
   // The agent's slash commands while the box holds only "/name", as the old screen lists them: prefix matches first, then
-  // anywhere, 60 at most, the first one marked. Tab, Enter (unless the box is that command already) or a click fills it in.
+  // anywhere, 60 at most, the first one marked. Tab, Enter (unless the box is that command already) or a click fills it in;
+  // the keys stay in the box (more letters narrow the list), so the rows take no focus.
   const slashFor = /^\/(\S*)$/.exec(draft)?.[1]
   const slashAll = slashFor === undefined ? [] : activeChat?.commands ?? []
   const slashList = [...slashAll.filter((c) => c.name.startsWith(slashFor!)), ...slashAll.filter((c) => !c.name.startsWith(slashFor!) && c.name.includes(slashFor!))].slice(0, 60)
@@ -1451,6 +1452,7 @@ export default function NextApp() {
                         variant="ghost"
                         size="sm"
                         aria-current={k === 0 || undefined}
+                        tabIndex={-1}
                         onMouseDown={(e) => { e.preventDefault(); setDraft(`/${c.name} `) }}
                         className={cn("h-auto shrink-0 justify-start gap-2 truncate px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-foreground/10")}
                       >
