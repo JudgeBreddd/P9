@@ -77,7 +77,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
+import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
@@ -200,12 +201,35 @@ type Att = { name: string; data: string; mimeType?: string; file?: true; back?: 
 // A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote), each with its place in
 // full, the reply's text with its parts a blank line apart (as it reads): what a quote's text, its place and its context
 // are read from, and where its flash is drawn.
+// A reply is drawn as Markdown, so one sentence can be several text nodes (a bold word): nodes in the same block run on,
+// a line break is one newline, and a new block (paragraph, list item, cell, code block) starts after a blank line. The
+// newlines the renderer puts between tags are not words.
+const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,[data-part]"
 const replyNodes = (el: Element) => {
-  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) })
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (n) => (n.nodeType === 1 ? ((n as Element).closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : (n as Element).tagName === "BR" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : n.parentElement?.closest("[data-no-quote]") || (/^\s*\n\s*$/.test((n as Text).data) && !n.parentElement?.closest("pre")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  })
   const nodes: { n: Text; at: number }[] = []
-  let full = ""
-  for (let n = w.nextNode(); n; n = w.nextNode()) { if (full) full += "\n\n"; nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data }
+  let full = "", block: Element | null = null
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n.nodeType === 1) { full += "\n"; continue }
+    const b = n.parentElement?.closest(BLOCK) ?? el
+    if (full && b !== block && !full.endsWith("\n\n")) full += full.endsWith("\n") ? "\n" : "\n\n"
+    block = b
+    nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data
+  }
   return { nodes, full }
+}
+// A reply's text as Markdown (helpers.mjs mdReply: escaped text, raw HTML shown as text, links only plain http(s)), drawn
+// again when a late code colour or the path marks arrive. Parsed once per text, so a streaming reply re-parses only the
+// part that changed.
+const colourSubs = new Set<() => void>()
+onCodeColours(() => colourSubs.forEach((f) => f()))
+const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
+function Markdown({ text }: { text: string }) {
+  const v = React.useSyncExternalStore(subscribeColours, codeColoursVersion)
+  const html = React.useMemo(() => copyCode(mdReply.parse(text) as string).replaceAll("data-copycode", "data-copycode data-no-quote"), [text, v])
+  return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
@@ -517,6 +541,22 @@ export default function NextApp() {
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   React.useEffect(() => setAttachSay(null), [activeId])
+  // A reply's link opens outside P9 through main (p9:open-link checks the address again); a browser with no preload follows
+  // it. A code block's Copy copies the block and says so on the button.
+  React.useEffect(() => {
+    const click = (e: MouseEvent) => {
+      const t = e.target as Element | null
+      const btn = t?.closest?.("[data-md] [data-copycode]") as HTMLElement | null
+      if (btn) return void copy(btn.parentElement?.querySelector("code")?.textContent ?? "", btn)
+      const a = t?.closest?.("[data-md] a.link[href]") as HTMLAnchorElement | null
+      const open = (window as any).p9?.openLink
+      if (!a || !open) return
+      e.preventDefault()
+      Promise.resolve().then(() => open(a.href)).catch(() => setAttachSay("Link not opened."))
+    }
+    document.addEventListener("click", click)
+    return () => document.removeEventListener("click", click)
+  }, [])
   const patchDraft = (fn: (d: Draft) => Draft) =>
     setDrafts((all) => ({ ...all, [activeId]: fn(all[activeId] ?? { text: "", chips: [] }) }))
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
@@ -1493,8 +1533,8 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.ask ? undefined : msg.id} className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
-                      {msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <div key={k}>{p.text}</div>)) : msg.text}
+                    <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} />)) : <Markdown text={msg.text ?? ""} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
