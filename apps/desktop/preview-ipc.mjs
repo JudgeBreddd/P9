@@ -1,5 +1,5 @@
-// U11 macro preview (SECURITY.md § Macros S8, S9): the Preview panel's view and its IPC, p9:preview. Sandboxed like the cards
-// view (cards-ipc.mjs): no preload, every permission, popup and download denied, and the page held to the origin it was
+// U11 macro preview (SECURITY.md § Macros S8, S9): the Preview panel's view and its IPC, p9:preview. Sandboxed:
+// no preload, every permission, popup and download denied, and the page held to the origin it was
 // opened on. Only http(s) on this machine loads (previewUrl). On a remote P9 the page is the server's: the open's own session
 // gets a SOCKS5 proxy (preview-sock.mjs previewProxy) that carries its loopback connections over the tunnel's pv.sock
 // forward (remote.mjs), so the view loads the saved address unchanged and nothing else on this computer goes through it.
