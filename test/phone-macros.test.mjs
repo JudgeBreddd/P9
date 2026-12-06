@@ -338,6 +338,8 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
     // Changed on the desktop while the sheet is open: a kept choice no longer listed is not sent, nor are inputs it no longer has.
     const reread = () => page.evaluate(() => { const b = document.createElement('button'); b.dataset.macroReread = ''; document.body.append(b); b.click(); b.remove(); }); // the list read again, as after a run
     const runWith = async (args, rev) => {
+      // The last run still shows Stop in its row; stop it so the row offers Run again.
+      await page.click(`#sheetBody [data-macro-stop="${merge}"]`); await page.waitForSelector(`#sheetBody [data-macro-run="${merge}"]`);
       runs = []; sent.length = 0; list = () => ({ ...listed, macros: [...listed.macros, { id: merge, name: 'Merge', kind: 'command', command: 'bash merge.sh "$@"', ...(args && { args }), rev, trusted: true }] });
       await reread(); await page.waitForSelector(`#sheetBody [data-macro-run="${merge}"][data-rev="${rev}"]`);
       await page.click(`#sheetBody [data-macro-run="${merge}"]`); await page.waitForSelector(`#sheetBody [data-macro-stop="${merge}"]`);
