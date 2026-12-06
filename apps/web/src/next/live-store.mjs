@@ -8,7 +8,7 @@ import { chatFailed, modes, LOOSE, imgSrc, md } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
-import { fillAgents, sentMode, startMode } from '../security.mjs';
+import { fillAgents, sentMode, startMode, NO_MOVE } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -679,6 +679,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!imgs.has(hash)) { const me = {}; imgs.set(hash, ''); reads.set(hash, me); call(shot ? 'shot' : 'image', shot ? { id: chatId, shot } : { id: chatId, hash }).then(r => { if (reads.get(hash) !== me) return; reads.delete(hash); const src = r?.status === 200 && r.body?.data && (shot ? imgSrc({ type: 'image', ...r.body }) : `data:${r.body.mimeType};base64,${r.body.data}`); if (src) { imgs.set(hash, src); emit(); } else if (r?.status === 404 || (shot && r?.status === 200 && r.body?.data)) gone.add(hash); /* gone, or a place whose data is not a picture */ else { const n = (tries.get(hash) ?? 0) + 1; tries.set(hash, n); setTimeout(() => { imgs.delete(hash); if (!stopped) emit(); }, Math.min(1000 * 2 ** (n - 1), 60000)); } }); }
       return imgs.get(hash);
     },
+    // Send to remote (next/move.tsx): the fields the old screen's button reads, and its notices under the chat.
+    // leaving: a send from this window is between the press and main's answer (one notice, the button off).
+    moveOf(chatId) {
+      const s = chats.get(chatId);
+      return s && { session: s.session ?? null, state: s.state, moves: !NO_MOVE.has(s.agent), movedTo: s.movedTo ?? '', profile: !!s.profile, title: s.title, folder: s.folder ?? '',
+        busy: s.state === 'running' && !s.pending && !!s.working, leaving: !!s.leaving };
+    },
+    moveNote(chatId, text, on = true) {
+      const s = chats.get(chatId); if (!s) return;
+      if (on) s.events.push({ t: 'notice', text }); else s.events = s.events.filter(e => !(e.t === 'notice' && e.text === text));
+      if (!stopped) emit();
+    },
+    setLeaving(chatId, on) { const s = chats.get(chatId); if (s) { s.leaving = on; if (!stopped) emit(); } },
     // Stop: only a turn the daemon confirmed (working, or an ask open), never one our send only may start, so a send still on
     // its way never hides it. One per chat at a time. No turn (409 no-turn): it already ended, as the old screen reads it.
     // No answer or an error says so under the box: the turn may still be running.

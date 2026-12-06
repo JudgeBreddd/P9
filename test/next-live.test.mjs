@@ -3842,3 +3842,149 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await page.close();
   assert.deepEqual(errors, []);
 });
+
+// Send to remote on /next: the button beside Phone, the Send files ask for the chat's folder, the press's notice, main's
+// move events drawn as the chat falling into the black hole, "Open it on <host>?" and "Finish the move?" after a reload.
+// The chunk loads only on first use.
+test('/next send to remote: the button, the files ask, the move drawn with Cancel, Open it on the remote, refusals and Finish the move', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const D = '44444444-4444-4444-8444-444444444444';
+  const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
+    syncthing: { laptop: [], server: [] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
+  // after: the chat a reload must open (the mark "Open it" leaves); late: the chat list's first read fails, as on a remote
+  // whose list comes after this window loads.
+  const open = async (list, { after = null, late = false } = {}) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const scripts = [];
+    page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ LIST, HISTORY, A, plan, after, late }) => {
+      if (after) localStorage.setItem('p9-after-move', JSON.stringify({ id: after }));
+      window.__late = late;
+      // Every bridge call is kept in order; window.__plan and window.__sent are the next answers; window.__move is main's events.
+      window.__calls = []; window.__plan = plan; window.__sent = { status: 200, body: {} }; window.__move = null;
+      const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
+      window.p9 = {
+        getStatus: async () => ({ status: 'ok' }),
+        server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
+        xferPlan: keep('xferPlan', () => window.__plan), sendToServer: keep('sendToServer', () => window.__sent), cancelMove: keep('cancelMove', () => ({ ok: true })),
+        onMove: (fn) => { window.__move = fn; },
+        chat: async (action, body) => {
+          if (action === 'list') return window.__late ? (window.__late = false, { status: 503, body: { error: 'server-connecting' } }) : { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          // A was connected (a session) before its history.
+          if (action === 'events' && body.only) return { status: 200, body: { events: [{ cursor: 0, conversation: A, type: 'connected', at: 0, data: { session: 's1' } }, ...HISTORY].filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        },
+      };
+    }, { LIST: list, HISTORY, A, plan, after, late });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    if (!late) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    return { page, scripts };
+  };
+  const calls = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0] === n).map(c => c.slice(1)), name);
+  const move = (page, m) => page.evaluate(m => window.__move(m), m);
+  const chunk = scripts => scripts.filter(u => /\/move\.[^/]*\.js$/.test(u)).length;
+
+  let { page, scripts } = await open(LIST);
+  const btn = page.locator('[data-slot="send-remote"]');
+  await btn.waitFor();
+  assert.match(await btn.getAttribute('title'), /^Move this chat to box and carry on there/);
+  assert.equal(chunk(scripts), 0, 'the move chunk waits for its first use');
+
+  // A plan that asks: the files that differ and the delete, one choice for all; Keep the remote's with the delete ticked.
+  await btn.click();
+  const ask = page.locator('[data-slot="xfer-ask"]');
+  await ask.getByText('Files changed on both sides', { exact: true }).waitFor();
+  assert.equal(chunk(scripts), 1);
+  assert.ok(await ask.getByText('proj on box: 3 files to send (3.0 MiB). The chat moves once they are there.', { exact: true }).isVisible());
+  assert.ok(await ask.getByText('gone.txt', { exact: true }).isVisible());
+  // While the ask is open the press's notice is under the chat and the button is off.
+  await page.getByText(/^Moving this chat to box\. This takes about 30 seconds/).waitFor();
+  assert.equal(await btn.isDisabled(), true);
+  assert.match(await btn.getAttribute('title'), /^Moving this chat to the remote$/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT move-files-ask ' + (await page.screenshot()).toString('base64'));
+  await ask.getByRole('checkbox', { name: /Delete on the remote too/ }).click();
+  await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'sendToServer'));
+  assert.deepEqual(await calls(page, 'sendToServer'), [[A, plan.id, 'server', true]]);
+  assert.deepEqual(await calls(page, 'xferPlan'), [['/w']]);
+  // main answered: the notice goes and the button is back.
+  await page.getByText(/^Moving this chat to box\./).waitFor({ state: 'detached' });
+  assert.equal(await btn.isDisabled(), false);
+
+  // main's events: the chat falls into the hole with the bar; Cancel only while it can still stop.
+  await move(page, { id: A, phase: 'uploading', host: 'box', percent: 40, bytes: { sent: 1048576, total: 2621440 } });
+  const fx = page.locator('[data-slot="move-fx"]');
+  await fx.getByText('Sending the files and the chat to box', { exact: true }).waitFor();
+  assert.ok(await fx.getByText('40%', { exact: true }).isVisible());
+  assert.ok(await fx.getByText('· 1.0 MB of 2.5 MB', { exact: true }).isVisible());
+  assert.equal(await fx.getByRole('progressbar').getAttribute('aria-valuenow'), '40');
+  await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(1600); console.log('P9_SHOT move-fx ' + (await page.screenshot()).toString('base64')); }
+  await fx.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(await calls(page, 'cancelMove'), [[A]]);
+  await move(page, { id: A, phase: 'landing', host: 'box', percent: 90 });
+  await fx.getByText('box is setting it up…', { exact: true }).waitFor();
+  assert.equal(await fx.getByRole('button', { name: 'Cancel' }).count(), 0);
+  // Another chat's event during this move is not drawn.
+  await move(page, { id: B, phase: 'uploading', host: 'box', percent: 5 });
+  assert.ok(await fx.getByText('90%', { exact: true }).isVisible());
+  // Another chat shown: the hole is not drawn over it; back on the moving chat, it is again.
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await fx.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[data-slot="chat-main"][data-pulled]').count(), 0);
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await fx.getByText('90%', { exact: true }).waitFor();
+  await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
+
+  // Landed: Open it on box?, Don't show again kept with Open it; main switches the window.
+  await move(page, { id: A, phase: 'done', host: 'box', percent: 100 });
+  const after = page.locator('[data-slot="move-ask"]');
+  await after.getByText('Open it on box?', { exact: true }).waitFor();
+  await after.getByRole('checkbox', { name: 'Don\'t show again' }).click();
+  await after.getByRole('button', { name: 'Open it' }).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'server' && c.length === 2));
+  assert.deepEqual((await calls(page, 'server')).filter(c => c.length), [['box']]);
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('p9-after-move-ask'), localStorage.getItem('p9-after-move')]), ['open', JSON.stringify({ id: A })]);
+
+  // Refusals: the plan's own words under the chat; a limit in its window.
+  await page.evaluate(() => { localStorage.clear(); window.__plan = { error: 'pick-folder', message: 'The remote has no folder /w.' }; });
+  await move(page, { id: A, phase: 'failed', host: 'box' });
+  await fx.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[data-slot="chat-main"][data-pulled]').count(), 0);
+  await btn.click();
+  await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
+  await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
+  await btn.click();
+  await page.locator('[data-slot="xfer-ask"]').getByText('One file is over the 64 GiB limit.', { exact: true }).waitFor();
+  assert.deepEqual((await calls(page, 'sendToServer')).at(-1), [A, plan.id, null, false], 'a plan with nothing to ask sends at once');
+  await page.locator('[data-slot="xfer-ask"]').getByRole('button', { name: 'Close' }).click();
+  await page.close();
+
+  // A reload that left a chat moving: no move event in 6 s, so Finish the move? (Not now keeps it).
+  ({ page, scripts } = await open([...LIST, { id: D, provider: 'claude', title: 'Half moved', folder: '/w', project: null, created: T0, used: T0 + 100, state: 'moving' }]));
+  const finish = page.locator('[data-slot="move-ask"]');
+  await finish.getByText('Finish the move?', { exact: true }).waitFor({ timeout: 10000 });
+  assert.ok(await finish.getByText('"Half moved" was moving to box when the window closed.', { exact: false }).isVisible());
+  await finish.getByRole('button', { name: 'Not now' }).click();
+  await finish.waitFor({ state: 'hidden' });
+  assert.deepEqual(await calls(page, 'sendToServer'), []);
+  await page.close();
+
+  // After Open it: the window reloads on the remote, whose chat list comes 2 s later; the moved chat still opens then.
+  ({ page } = await open(LIST, { after: B, late: true }));
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Old chat' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-after-move')), null, 'the mark is used once');
+  await page.close();
+  assert.deepEqual(errors, []);
+});

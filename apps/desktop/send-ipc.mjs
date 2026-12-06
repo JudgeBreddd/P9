@@ -5,6 +5,7 @@ import { sendToServer } from './move.mjs';
 import { randomUUID } from 'node:crypto';
 
 export function sendIpc(outer) {
+  // Send to remote and Send files are on both screens (next/move.tsx), so the loaded page may ask; the server update stays the old screen's.
   // Send to server (D14, move.mjs): this computer's chat moves to the server used last. From Local only: in Server mode the
   // chats are on the server already. One move per chat at a time; each has its Cancel.
   // Its progress goes to the window on p9:move (specs/move-progress-events.md, threat row 3): phase, percent, bytes and the
@@ -16,7 +17,7 @@ export function sendIpc(outer) {
   ipcMain.handle('p9:send-to-server', async (event, ...args) => {
     const [id, planId, choice, deleteToo] = args;
     const ok = outer.uuid(id) && (args.length === 1 || args.length === 4 && outer.uuid(planId) && (choice === null || ['laptop', 'server', 'newer'].includes(choice)) && typeof deleteToo === 'boolean');
-    if (!outer.fromApp(event) || !ok) throw new Error('ipc-sender-refused');
+    if (!outer.fromPage(event) || !ok) throw new Error('ipc-sender-refused');
     if (outer.serverHost) return { status: 409, body: { error: 'server-mode', message: 'This window is on the remote already.' } };
     if (!outer.serverLast) return { status: 409, body: { error: 'no-server', message: 'No remote yet: add one in Settings > Remote Connect first.' } };
     if (!outer.localState || sending.has(id)) return { status: 409, body: { error: 'busy', message: 'This chat is moving already.' } };
@@ -46,7 +47,7 @@ export function sendIpc(outer) {
     finally { sending.delete(id); if (files) xferBusy = false; }
   });
   ipcMain.handle('p9:move-cancel', (event, ...args) => {
-    if (!outer.fromApp(event) || args.length !== 1 || !outer.uuid(args[0])) throw new Error('ipc-sender-refused');
+    if (!outer.fromPage(event) || args.length !== 1 || !outer.uuid(args[0])) throw new Error('ipc-sender-refused');
     sending.get(args[0])?.abort();
     return { cancelling: sending.has(args[0]) };
   });
@@ -80,7 +81,7 @@ export function sendIpc(outer) {
     const ok = action === 'plan' ? (args.length === 2 && (inWorkspace(a) || fullPath(a))) || (args.length === 3 && fullPath(a) && (inWorkspace(b) || fullPath(b)))
       : action === 'folders' ? args.length === 3 && ['folders', 'list'].includes(a) && typeof b === 'string' && b.length <= 4096 && !b.includes('\0')
       : action === 'run' && args.length === 4 && outer.uuid(a) && (b === null || ['laptop', 'server', 'newer'].includes(b)) && typeof c === 'boolean';
-    if (!outer.fromApp(event) || !ok) throw new Error('ipc-sender-refused');
+    if (!outer.fromPage(event) || !ok) throw new Error('ipc-sender-refused');
     if (action === 'folders') {
       if (outer.serverHost || !outer.serverLast || !outer.localState) return { status: 409, body: { error: 'no-server' } };
       return pickCall(a === 'folders' ? '/files/folders?' + new URLSearchParams({ path: b }) : '/files/list?' + new URLSearchParams({ path: b }));
