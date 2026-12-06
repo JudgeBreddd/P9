@@ -276,7 +276,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' }); // the setup toast would cover the line in the shot
+  await page.addStyleTag({ content: '#toasts{display:none!important}' }); // the setup toast would cover the line in the shot
   const size = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(360, 500); b.setContentSize(w, h); }, [w, h]);
   await size(1400, 900);
   const view = () => app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith(o))?.webContents.getURL() ?? null, url);
