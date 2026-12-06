@@ -297,7 +297,7 @@ test('the service and its files: crash loop with its last lines, linger on a ser
   assert.match(new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor'), /Service log, last lines:\nError: Cannot find module x/);
 });
 
-test('connections and setup: the server's setup answer, sign-ins with their commands, Server mode tested, the chat database, a release without its update file', async () => {
+test('connections and setup: the setup answer, sign-ins with their commands, Server mode tested, the chat database, a release without its update file', async () => {
   const well = { workspace: '/w', settingsFile: '/c/settings.json', writable: true, settingsInvalid: false, agentsFile: true, registryFile: true, proposed: { primary: 'AGENTS.md', registry: 'r.json' },
     claude: true, codex: false, agy: false, dependencies: [{ id: 'claude', ok: true }, { id: 'codex', ok: true }, { id: 'agy', ok: false }, { id: 'tmux', ok: true }] };
   assert.deepEqual(setupLines(null), []);
