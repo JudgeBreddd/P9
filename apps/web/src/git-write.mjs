@@ -39,6 +39,7 @@ function gitGroup(outer) {
     + (gitNote ? `<p class="sm" role="alert" style="color:var(--destructive)">${esc(gitNote)}</p>` : '') + '</fieldset>';
 }
 export function drawGit(outer) { const el = outer.$('#setGit'); if (el) { el.outerHTML = gitGroup(outer); bindGit(outer); } }
+// Settings > Git: settings-view.mjs loads this file with the group's first draw; the group is not redrawn while it has the focus.
 export const refreshGit = (outer) => { if (!outer.$('#setGit')?.contains(document.activeElement)) drawGit(outer); };
 function bindGit(outer) {
   const el = outer.$('#setGit'); if (!el) return;
