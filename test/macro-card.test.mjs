@@ -607,7 +607,7 @@ test('O140 card: Schedule a prompt… adds a repeat the card lists with its next
   await dlg.locator('button:not([type])').click();
   assert.equal(await dlg.locator('.err').innerText(), 'Write the prompt it sends.');
   await dlg.locator('textarea[name=text]').fill('Check the nightly and say what broke');
-  await dlg.locator('input[value=every]').check();
+  await dlg.locator('.mf-seg label:has-text("Repeat")').click(); // the segment's label takes the click (its radio is hidden)
   assert.equal(await dlg.locator('[data-sch-once]').isHidden(), true, 'Repeat still showed the time to send it once');
   await dlg.locator('input[name=every]').fill('30');
   await shotAt(page, app, 'o140-schedule-dialog');
