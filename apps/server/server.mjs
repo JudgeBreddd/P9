@@ -184,7 +184,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink }); // Git actions (SECURITY.md § Git actions)
+  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;

@@ -1,0 +1,116 @@
+// Git actions, written text (SECURITY.md § Git actions, "Written text"): Write it in the git card has the agent from
+// Settings > Git (or the chat's own) write a commit message or a PR's title and body. First the module on a real repository
+// with a stand-in writer (what the prompt holds, what it never does), then the daemon starting the real writer session
+// (the fake agent) in its no-write mode with no MCP server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { createGit } from '../apps/server/git-actions.mjs';
+import { NARROW } from '../apps/server/agents.mjs';
+import { daemon, http, authenticated, root } from './helpers.mjs';
+
+const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+// A repository on branch feat, one commit past main, with a bare remote whose HEAD names main, and a PR template on main.
+async function repoAt(repo, top) {
+  const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', env }), bare = path.join(top, 'remote.git');
+  await mkdir(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { env });
+  g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
+  g('remote', 'add', 'origin', bare);
+  await mkdir(path.join(repo, '.github')); await writeFile(path.join(repo, '.github/pull_request_template.md'), '## What\nPR-TEMPLATE-MARK\n');
+  await writeFile(path.join(repo, 'base.txt'), 'base\n'); await writeFile(path.join(repo, 'old.txt'), 'old\n'); g('add', '.'); g('commit', '-qm', 'base');
+  g('push', '-q', '-u', 'origin', 'main'); g('remote', 'set-head', 'origin', 'main');
+  g('switch', '-q', '-c', 'feat'); await writeFile(path.join(repo, 'base.txt'), 'base\nmore\n'); g('commit', '-qam', 'LOG-MARK the feature');
+  // Changes for a commit: two edited files, one new, one renamed.
+  await writeFile(path.join(repo, 'base.txt'), 'base\nmore\nand more\n'); await writeFile(path.join(repo, 'b.txt'), 'b\n'); g('add', 'b.txt'); g('commit', '-qm', 'b');
+  await writeFile(path.join(repo, 'b.txt'), 'b changed\n'); await writeFile(path.join(repo, 'new.txt'), 'new\n'); g('mv', 'old.txt', 'moved.txt');
+  return g;
+}
+
+test('Git write: the prompt holds only the picked files\' changes, or the branch\'s commits and template, and nothing changes', async (t) => {
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-gitw-')), repo = path.join(top, 'repo');
+  t.after(() => rm(top, { recursive: true, force: true }));
+  const g = await repoAt(repo, top), id = randomUUID(), asked = [];
+  let who = { provider: 'claude', model: 'opus', effort: 'high', style: 'Use the imperative mood.' }, answer = { text: 'Add the thing\n\nBecause.' };
+  const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo }, writer: { who: () => who, write: async (w, prompt, cwd) => { asked.push({ w, prompt, cwd }); return answer; } } });
+  const before = g('status', '--porcelain=v2', '-z'), head = g('rev-parse', 'HEAD');
+  // Commit: base.txt, the new file and the rename (its old name with it); b.txt is not picked, so its diff is not sent.
+  let r = await git.act(id, { action: 'write', kind: 'commit', files: ['base.txt', 'new.txt', 'moved.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.body.message, 'Add the thing\n\nBecause.');
+  const p = asked.at(-1).prompt;
+  assert.deepEqual([...p.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).sort(), ['base.txt', 'new.txt', 'old.txt']);
+  assert.match(p, /^rename from old\.txt$/m, 'a rename is sent as a move, not a delete and a new file');
+  assert.doesNotMatch(p, /b changed/); assert.match(p, /\+and more/); assert.match(p, /\+new/);
+  assert.match(p, /^The person's own instructions for how to write it: Use the imperative mood\.$/m);
+  assert.equal(asked.at(-1).cwd, g('rev-parse', '--show-toplevel').trim()); assert.deepEqual(asked.at(-1).w, who);
+  // A fenced answer comes back without the fence.
+  answer = { text: '```\nFenced line\n```' };
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.message, 'Fenced line');
+  // PR: the branch's commits past the remote's default and its template; the first line is the title.
+  answer = { text: '# The title\n\nThe body\nmore' };
+  r = await git.act(id, { action: 'write', kind: 'pr' });
+  assert.deepEqual(r.body, { title: 'The title', body: 'The body\nmore' });
+  assert.match(asked.at(-1).prompt, /LOG-MARK the feature/); assert.match(asked.at(-1).prompt, /PR-TEMPLATE-MARK/); assert.match(asked.at(-1).prompt, /^Branch: feat, into main$/m);
+  // No style: no instructions line.
+  who = { ...who, style: '' }; await git.act(id, { action: 'write', kind: 'pr' });
+  assert.doesNotMatch(asked.at(-1).prompt, /own instructions/);
+  // Refusals: no files, an unknown kind, a file with no changes, the writer's own error, no writer.
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: [] })).body.error, 'no-files');
+  assert.equal((await git.act(id, { action: 'write', kind: 'push' })).body.error, 'bad-kind');
+  assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['not-here.txt'] })).body.error, 'nothing-to-write');
+  answer = { error: 'writer-timeout' }; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.error, 'writer-timeout');
+  who = null; assert.equal((await git.act(id, { action: 'write', kind: 'commit', files: ['new.txt'] })).body.error, 'writer-unavailable');
+  assert.equal((await git.act(randomUUID(), { action: 'write', kind: 'pr' })).status, 404);
+  // Nothing was staged, committed or moved by any of it.
+  assert.equal(g('status', '--porcelain=v2', '-z'), before); assert.equal(g('rev-parse', 'HEAD'), head);
+});
+
+const fake = path.join(root, 'test/fake-acp-agent.mjs');
+const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+  headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
+  body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ status: r.status, body: r.text ? JSON.parse(r.text) : {} }));
+
+test('Git write: the writer runs in its agent\'s no-write mode with no MCP server, on the chat\'s agent or the one Settings > Git names', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const repo = path.join(instance.workspace, 'repo'), g = await repoAt(repo, instance.workspace);
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', folder: 'repo' })).body.conversation;
+  const write = async (kind, files) => (await call(instance, `/chat/${chat}/git`, 'POST', { action: 'write', kind, ...(files && { files }) })).body;
+  const said = (text) => JSON.parse(text.split('\n')[0].replace(/^wrote /, ''));
+  assert.deepEqual((await call(instance, '/git-writer')).body, { provider: null, model: null, effort: null, style: '' });
+  // The chat's own agent: Claude, in its no-write mode, no MCP server, only the picked files.
+  let r = await write('commit', ['base.txt', 'new.txt']);
+  assert.ok(r.message, JSON.stringify(r));
+  let w = said(r.message);
+  assert.equal(w.mode, NARROW.claude); assert.equal(w.mcp, 0); assert.deepEqual(w.files.sort(), ['base.txt', 'new.txt']); assert.equal(w.style, null);
+  // Settings > Git: Codex on a model and effort, with a style.
+  const set = { provider: 'codex', model: 'opus', effort: 'high', style: 'Short and plain.' };
+  assert.deepEqual((await call(instance, '/git-writer', 'POST', set)).body, set);
+  assert.deepEqual((await call(instance, '/git-writer')).body, set);
+  w = said((await write('commit', ['new.txt'])).message);
+  assert.deepEqual({ mode: w.mode, model: w.model, effort: w.effort, mcp: w.mcp, style: w.style }, { mode: NARROW.codex, model: 'opus', effort: 'high', mcp: 0, style: 'Short and plain.' });
+  // A PR: the title is the first line, the body the rest; the prompt held the template and the branch's commits.
+  r = await write('pr');
+  w = said(r.title); assert.equal(w.template, true); assert.equal(w.log, true); assert.equal(r.body, 'written body');
+  // A model or effort the agent does not offer is left: it writes on its own default.
+  await call(instance, '/git-writer', 'POST', { ...set, model: 'no-such-model', effort: 'max' });
+  w = said((await write('commit', ['new.txt'])).message); assert.equal(w.model, 'default'); assert.equal(w.effort, 'medium');
+  // Refused settings: an unknown provider, an unknown key, a style too long. The saved one stays.
+  assert.equal((await call(instance, '/git-writer', 'POST', { provider: 'nope' })).body.error, 'unknown-provider');
+  assert.equal((await call(instance, '/git-writer', 'POST', { provider: null, extra: 1 })).status, 400);
+  assert.equal((await call(instance, '/git-writer', 'POST', { provider: null, style: 'x'.repeat(2001) })).status, 400);
+  assert.equal((await call(instance, '/git-writer')).body.provider, 'codex');
+  // Back to the chat's own; a writer that answers nothing, and the agent lock, fill nothing.
+  await call(instance, '/git-writer', 'POST', { provider: null, style: '' });
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'writer-silent\n'); await writeFile(path.join(repo, 'writer-silent'), '');
+  assert.equal((await write('commit', ['new.txt'])).error, 'writer-empty');
+  await rm(path.join(repo, 'writer-silent'));
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.equal((await write('commit', ['new.txt'])).error, 'agent-lock-on');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  // Nothing was committed.
+  assert.equal(g('log', '--format=%s', '-1').trim(), 'b');
+});
