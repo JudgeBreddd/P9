@@ -633,8 +633,13 @@ function liveFileModal(m, body) {
   outer.$('#mdlT').textContent = project ? project[2] : m.name;
   if (!m.asked && !outer.dirty(key)) {
     m.asked = true;
-    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2] } : { path: m.name }).then(r => {
+    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2], ...(folder && { folder }) } : { path: m.name }).then(r => {
       if (folderOf() !== folder) { m.asked = false; if (outer.S.modal === m) outer.renderModal(); return; }
+      // Another window moved the project (Locate) since this one listed it: list again, once, and read from the new folder.
+      if (r.status === 409 && r.body?.error === 'project-moved' && !m.relisted) {
+        m.relisted = true; m.asked = false;
+        return Promise.resolve(outer.loadProjects?.()).then(() => { if (outer.S.modal === m) outer.renderModal(); });
+      }
       // F10 b: a link with :line opens with the caret at that line's start.
       const at = m.line && r.status === 200 ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
       if (r.status === 200 && !outer.dirty(key)) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [at, at], top: 0, ...(at && { line: m.line }), ...(project && { folder }) };

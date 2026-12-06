@@ -506,6 +506,10 @@ test('O309: a folder project at an absolute path lists and opens its files in Cu
   assert.equal(await treeRoot(page), again, 'the tree names the located folder');
   const traversal = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: '../x' }));
   assert.equal(traversal.status, 400, JSON.stringify(traversal));
+  // A window still holding the folder from before the Locate is refused, so its copy is never tagged with the old folder.
+  const stale = await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: 'third.txt', folder: moved }));
+  assert.deepEqual([stale.status, stale.error], [409, 'project-moved'], JSON.stringify(stale));
+  assert.equal((await call(instance, '/files?' + new URLSearchParams({ project: p.id, path: 'third.txt', folder: again }))).status, 200, 'the folder it holds now reads');
   // Outside Unrestricted an absolute folder is refused, as a chat start there is.
   assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
   const refused = await call(instance, '/files/list?' + new URLSearchParams({ project: p.id, path: '' }));
