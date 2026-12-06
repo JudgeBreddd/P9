@@ -72,7 +72,7 @@ fi
 # and has the memory controller; without them a chat runs uncapped, where one runaway tool can freeze the daemon. A
 # warning, not a stop: P9 still works. The same tests as hasUserManager and memoryDelegated (apps/server/process-tree.mjs),
 # so the installer and the chat's warning never disagree.
-controllers=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+controllers=/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers # bash's own UID: no id command needed
 if [ -z "$background" ] && [ "$(uname -s)" = Linux ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
   && { [ ! -e "$XDG_RUNTIME_DIR/systemd/private" ] || { [ -r "$controllers" ] && ! grep -qw memory "$controllers"; }; }; then
   echo "P9_INSTALL uncapped"
