@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -16,7 +16,7 @@ const run = promisify(execFile);
 // A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
-  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null } = {}) {
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '', setup = null, probe, database = null } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -32,9 +32,10 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
     read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
     exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
     service: async () => ({ name: 'the service', detail: 'failed', ...service }),
-    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job,
+    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job, memory: async () => memory, system: async () => system, journal: async () => journal,
+    setup: async () => setup, probe: async () => probe, database: async (deep) => (database ? { ...database, deep } : null),
     watch: async () => watch, appRunning: async () => appRunning,
-    fixes: Object.fromEntries(['restart', 'repair', 'rollback'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
+    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
   };
   return { c, done, share, profile };
 }
@@ -57,6 +58,10 @@ test('doctor lines: a service not installed, stopped, or a server not answering,
   lines = (await diagnose((await fake({ service: { installed: true, running: false }, health: new Error('timeout') })).c)).slice(1);
   assert.equal(lines[0].act, 'repair'); assert.match(lines[0].text, /installed but not running \(failed\)/); assert.equal(lines[0].log, 'the daemon log');
   assert.match(lines[1].text, /no answer in 2 s/); assert.equal(lines[1].fix, 'Fix the service above first.');
+  // Every ✗ with a fix says how to confirm it worked.
+  for (const options of [{ service: { installed: true, running: false } }, { health: new Error('timeout') }, { health: { version: '0.0.1' } }, { service: { installed: false }, health: code('ENOENT'), workspace: '/w' }])
+    for (const l of (await diagnose((await fake(options)).c)).filter((l) => !l.ok && l.fix && l.fix !== 'Fix the service above first.'))
+      assert.match(l.confirm ? 'Confirm: ' + l.confirm : l.fix, /Confirm: p9 doctor shows "The server answers: P9 /, l.text);
   lines = (await diagnose((await fake({ health: new Error('timeout') })).c)).slice(1);
   assert.equal(lines[1].act, 'restart', 'a running service that does not answer is restarted');
   lines = (await diagnose((await fake({ health: { version: '0.0.1' } })).c)).slice(1);
@@ -243,4 +248,98 @@ test('p9 with a typing slip prints what is wrong and the usage line, never a sta
     assert.match(error.stderr, /usage: p9 \| p9 doctor \[--yes\] \[--state <folder>\]/);
     assert.doesNotMatch(error.stderr, /\n\s+at |ERR_PARSE_ARGS|Node\.js v/);
   }
+});
+
+test('memory: a cap nearly full, pressure, swap, programs outside the chats\' capped space, /tmp in RAM, each with its fix and a Confirm line', async () => {
+  const G = 2 ** 30, well = { current: 2 * G, high: 8 * G, max: null, some: 1.5, full: 0.2, swap: { total: 8 * G, used: 1 * G }, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
+  assert.equal(format(memoryLines(well, false)), '✓ Memory is fine (pressure 2%, P9 uses 2.0 GB of 8.0 GB).\n');
+  assert.deepEqual(memoryLines(null, true), [], 'Windows and macOS: no memory lines');
+  // #653: an agent's Bash grew inside the service's own group to its cap; the daemon stopped answering.
+  const bad = memoryLines({ ...well, current: 7.8 * G, some: 23.4, full: 3, swap: { total: 8 * G, used: 7.5 * G }, outside: [{ name: 'bash', bytes: 3.7 * G }, { name: 'sleep', bytes: 1e6 }],
+    tmp: { used: 4.2 * G, size: 8 * G }, idle: 0 }, false);
+  assert.deepEqual(bad.map((l) => l.text.split(':')[0]), ["P9 (its service and chats) uses 7.8 GB of its 8.0 GB cap", 'This computer is short of memory', 'Swap is 94% full (7.5 GB of 8.0 GB)',
+    'Programs P9 started are using 3.7 GB outside the capped space each chat gets (bash 3.7 GB).', '/tmp is in RAM and holds 4.2 GB of 8.0 GB', '"Stop idle chats after" is Never']);
+  assert.ok(bad.every((l) => !l.ok && /Confirm: p9 doctor/.test(l.fix)), 'every ✗ says how to confirm the fix');
+  assert.deepEqual(bad.filter((l) => l.act).map((l) => l.act), ['restart', 'restart']);
+  // Never on a desktop with memory to spare is the user's choice; on a headless server it is flagged.
+  assert.equal(memoryLines({ ...well, idle: 0 }, false).length, 1);
+  assert.match(memoryLines({ ...well, idle: 0 }, true)[0].text, /is Never: chats nobody uses keep their memory on this server/);
+  // An agent outside its space with memory to spare, and chat temp folders on disk: notes, not ✗.
+  const notes = memoryLines({ ...well, outside: [{ name: 'claude', bytes: 0.2 * G }], chatTmp: 6 * G }, false);
+  assert.deepEqual(notes.map((l) => l.mark ?? '✓'), ['✓', '!', '!']);
+  assert.match(notes[1].text, /^1 chat agent runs outside the capped space each chat gets \(claude 0\.2 GB\)/);
+  // A daemon starved of memory answers late: the line says so, and the restart is still offered.
+  const { c } = await fake({ health: new Error('timeout'), memory: { ...well, some: 41 } });
+  const slow = (await diagnose(c)).find((l) => /server on this computer/.test(l.text));
+  assert.equal(slow.text, 'The server on this computer is answering slowly: memory pressure 41%.'); assert.equal(slow.act, 'restart');
+});
+
+test('the service and its files: crash loop with its last lines, linger on a server, a lock held by another process, folder owner, free disk, the version kept to go back to', async () => {
+  const well = { restarts: 0, mainPid: 10, uid: 1000, linger: true, lock: null, owners: [{ dir: '/s', uid: 1000 }], disk: [{ dir: '/s', free: 50 * 2 ** 30, size: 2 ** 40 }], previous: null };
+  assert.deepEqual(systemLines(well, { unit: 'p9.service', headless: true, user: 'u' }), []);
+  assert.deepEqual(systemLines(null), [], 'Windows: none');
+  assert.deepEqual(systemLines({ ...well, linger: false }, { headless: false }), [], 'a desktop: logging out may stop P9');
+  assert.equal(format(systemLines({ ...well, previous: '0.1.9-beta.21' }, {})), '✓ P9 0.1.9-beta.21 is kept here to go back to if an update goes wrong.\n');
+  const bad = systemLines({ ...well, restarts: 5, linger: false, lock: { pid: 4242, name: 'node' }, owners: [{ dir: '/s', uid: 0 }],
+    disk: [{ dir: '/s', free: 2e8, size: 2 ** 40 }, { dir: '/t', free: 2e8, size: 2 ** 40 }] }, { unit: 'p9.service', headless: true, user: 'u' });
+  assert.deepEqual(bad.map((l) => l.text.split(':')[0].split(',')[0]), ["P9's service has restarted 5 times on its own", 'P9 stops when you log out of this server',
+    'Another process (node', "P9's folder /s belongs to another user", 'The disk holding /s has 191 MB free'], 'one disk line for one disk');
+  assert.ok(bad.every((l) => /Confirm: /.test(l.fix)), 'every ✗ says how to confirm');
+  assert.match(bad[1].fix, /^Run: sudo loginctl enable-linger u\./);
+  // The crash loop shows the journal's last lines; the lock's fix ends that process and restarts the service.
+  const f = await fake({ system: { ...well, restarts: 4, lock: { pid: 4242, name: 'node' } }, journal: 'Error: Cannot find module x\nnode exited 1' });
+  const lines = await diagnose(f.c);
+  assert.match(format(lines), /keeps crashing\.\n.*\n {6}Error: Cannot find module x\n {6}node exited 1/);
+  let out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.deepEqual(f.done, [['end', 4242]]);
+  // The issue carries the service's last lines once: under the line that shows them, not again as "Service log".
+  const sent = new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor');
+  assert.equal(sent.split('Error: Cannot find module x').length, 2, 'the journal once');
+  assert.doesNotMatch(sent, /Service log, last lines/);
+});
+
+test('connections and setup: the setup answer, sign-ins with their commands, Server mode tested, the chat database, a release without its update file', async () => {
+  const well = { workspace: '/w', settingsFile: '/c/settings.json', writable: true, settingsInvalid: false, agentsFile: true, registryFile: true, proposed: { primary: 'AGENTS.md', registry: 'r.json' },
+    claude: true, codex: false, agy: false, dependencies: [{ id: 'claude', ok: true }, { id: 'codex', ok: true }, { id: 'agy', ok: false }, { id: 'tmux', ok: true }] };
+  assert.deepEqual(setupLines(null), []);
+  assert.equal(format(setupLines(well)), '✓ Signed in: Claude Code. Not signed in: Codex: codex login; Antigravity: agy.\n');
+  const bad = setupLines({ ...well, writable: false, settingsInvalid: true, settingsError: 'Unexpected token', registryFile: false, claude: false,
+    dependencies: [...well.dependencies.slice(0, 3), { id: 'tmux', ok: false, admin: true, command: 'sudo apt install tmux', why: 'tmux keeps a terminal running.' }] });
+  assert.deepEqual(bad.map((l) => l.mark ?? (l.ok ? '✓' : '✗')), ['✗', '✗', '!', '!', '✗']);
+  assert.equal(bad[3].text, 'No agent is signed in on this computer: only chats through a provider profile can start.', 'a note: a provider profile needs no sign-in here');
+  assert.match(bad[2].text, /registry file at \/w\/r\.json/, '#572: it says where it looked');
+  assert.match(bad[3].fix, /Claude Code: claude auth login; Codex: codex login/);
+  assert.equal(bad[4].fix, 'Run: sudo apt install tmux. Confirm: p9 doctor no longer shows this line.');
+  assert.ok(bad.filter((l) => !l.ok).every((l) => /Confirm: /.test(l.fix)));
+  // The database: schema and the rollback copy; a newer schema, a damaged file, a cut-off update.
+  assert.equal(format(databaseLines({ file: '/s/p9.db', version: 4, backups: ['p9.db.v2.bak', 'p9.db.v3.bak'], check: null })), "✓ P9's chat database opens (schema 4). The copy a rollback uses: p9.db.v3.bak.\n");
+  assert.match(databaseLines({ file: 'f', version: 99, backups: [] })[0].text, /schema 99; this P9 reads up to \d+/);
+  assert.match(databaseLines({ file: 'f', version: 4, backups: ['p9.db.v3.bak'], check: 'row 7 missing from index' })[0].fix, /copy p9\.db somewhere safe.*p9\.db\.v3\.bak/);
+  assert.deepEqual(databaseLines({ file: 'f', version: 4, backups: [], migrating: true, check: null }).map((l) => l.mark ?? '✓'), ['!', '✓']);
+  assert.match(databaseLines({ file: 'f', backups: [], error: 'file is not a database' })[0].text, /does not open: file is not a database/);
+  assert.ok([{ file: 'f', version: 99, backups: [] }, { file: 'f', version: 4, backups: [], check: 'bad' }, { file: 'f', backups: [], error: 'x' }].every((d) => /Confirm: /.test(databaseLines(d)[0].fix)));
+  // In diagnose: the setup answer only when the server answers; the full check only when it does not.
+  let f = await fake({ setup: well, database: { file: 'f', version: 4, backups: [], check: null } });
+  let lines = await diagnose(f.c);
+  assert.ok(lines.some((l) => /^Signed in: Claude Code/.test(l.text)));
+  f = await fake({ health: new Error('timeout'), setup: well, database: { file: 'f', version: 4, backups: [], check: 'ok' } });
+  f.c.database = async (deep) => ({ file: 'f', version: 4, backups: [], check: deep ? 'ok' : null });
+  lines = await diagnose(f.c);
+  assert.ok(!lines.some((l) => /Signed in/.test(l.text)), 'no setup line without an answer');
+  assert.ok(lines.some((l) => /checked in full/.test(l.text)));
+  // Server mode: the host is tested.
+  const server = (probe) => fake({ probe, state: { healthy: ['0.1.9'], failed: {} }, files: { '$profile/p9-server.json': '{"host":"box"}' } });
+  lines = await diagnose((await server('no-p9')).c);
+  const off = lines.find((l) => /Server mode/.test(l.text));
+  assert.match(off.text, /no P9 is running on box/, 'the probe sees a running P9: installed but stopped is not "no P9"');
+  assert.match(off.fix, /^Run p9 doctor on box \(it starts or repairs the service there\), or pick the right computer in Settings > Server\./);
+  lines = await diagnose((await server('p9')).c);
+  assert.ok(lines.some((l) => l.ok && /Server mode on box, and P9 is there/.test(l.text)));
+  lines = await diagnose((await server('unreachable')).c);
+  assert.equal(lines.find((l) => /Server mode/.test(l.text)).mark, '!');
+  // #807: the updater's last state is an error about a missing update file.
+  const log = (tail) => fake({ state: { healthy: ['0.1.9'], failed: {} }, files: { '$profile/p9-update.log': ['t state checking', 't Error: Cannot find latest-linux.yml in the latest release artifacts: HttpError: 404', ...tail].join('\n') } });
+  assert.ok((await diagnose((await log(['t state error'])).c)).some((l) => /broken on GitHub's side/.test(l.text)));
+  assert.ok(!(await diagnose((await log(['t state error', 't state idle'])).c)).some((l) => /GitHub's side/.test(l.text)), 'a later check that worked clears it');
 });

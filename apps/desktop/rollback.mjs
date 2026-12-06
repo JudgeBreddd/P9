@@ -181,6 +181,8 @@ export function sanitize(text, { home = os.homedir(), user = os.userInfo().usern
     for (const form of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(escape(form), flags), '~');
   }
   out = out
+    // The rollback log's launcher env line names every variable of the user's: an issue gets only how many.
+    .replace(/(env names: )([^\s,]+(?:,[^\s,]+)*)/g, (_, head, names) => `${head}${names.split(',').length} names, cut`)
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})/g, '<token>')
     .replace(/\b(bearer)\s+[^\s"',;]+/gi, '$1 <token>')
     .replace(/\b(token|cookie|authorization|password|passwd|secret|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi, '$1$2<token>')

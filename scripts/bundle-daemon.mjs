@@ -74,11 +74,13 @@ export async function bundleDaemon(root, out, platform) {
   // install-service.mjs) imports windows.mjs and child-env.mjs from here, and child-env.mjs imports deps.mjs (run8 caught
   // its absence: the doctor could not start). telemetry.mjs and memory.mjs are worker threads, loaded by path (memory.mjs imports secret-rules.mjs). All seven import
   // only Node's standard library and each other.
-  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
+  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs', 'ledger.mjs', 'process-tree.mjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
   // p9 doctor (scripts/doctor.mjs) runs from the daemon copy: it compares versions with update.mjs (which imports pieces.mjs,
   // windows.mjs and child-env.mjs) and reads the update state through rollback.mjs, which links an
-  // issue through anymouse.mjs. Both import only Node's standard library and each other.
-  await cp(path.join(root, 'apps', 'desktop', 'rollback.mjs'), path.join(out, 'apps', 'desktop', 'rollback.mjs'));
+  // issue through anymouse.mjs. Both import only Node's standard library and each other. It also reads the chat database's
+  // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name (process-tree.mjs, imports child-env.mjs) and
+  // tests Server mode (desktop/remote.mjs, imports scripts/teh.mjs, which every package puts beside it).
+  for (const file of ['rollback.mjs', 'remote.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
   const modulesDir = path.join(out, 'node_modules');
   const claudeAcp = await packageDir(root, '@agentclientprotocol/claude-agent-acp');
   modules.push(...await bundle(path.join(claudeAcp, 'dist', 'index.js'), path.join(modulesDir, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')));

@@ -593,7 +593,7 @@ export async function createDesktop({ state, open } = {}) {
     // box says so. A check that fails, or a note it would push past the 50,000 limit, sends the note as written.
     let note = payload;
     if (payload.kind === 'bug' && typeof payload.text === 'string' && payload.text.trim()) {
-      const report = await diagnose(doctorComputer({ state: localState, from: "the app's own" })).then(lines => sanitize(doctorText(lines)), () => '');
+      const report = await diagnose(doctorComputer({ state: localState, from: "the app's own", deep: false })).then(lines => sanitize(doctorText(lines)), () => '');
       const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
       if (report && text.length <= 50000) note = { ...payload, text };
     }

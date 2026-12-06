@@ -152,6 +152,7 @@
       "apps/dev/dist/**",
       "apps/server/child-env.mjs",
       "apps/server/anymouse.mjs",
+      "apps/server/ledger.mjs",
       "packages/protocol/**",
       "scripts/teh.mjs",
       "scripts/doctor.mjs",
