@@ -175,7 +175,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const macroBusy = new Set(), clicked = new Map(); // macroBusy: chat:macro with a run, stop or send still out; clicked: its last start
   const TWICE = 500; // ponytail: a second start of one macro this soon is a double click's second half, not a new run
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
-  const onFocus = () => card.refresh();
+  // The window came back: every chat's folder is due again (a checkout removed or restored outside P9 has no event until
+  // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
+  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); };
   globalThis.addEventListener?.('focus', onFocus);
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
