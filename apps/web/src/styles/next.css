@@ -243,3 +243,8 @@ body {
   background-color: color-mix(in srgb, var(--destructive) 85%, white);
   color: var(--ink-pure);
 }
+
+/* A quote chip clicked: its text in the reply flashes for about a second (NextApp jumpTo, CSS highlights). */
+::highlight(p9-quote-flash) {
+  background-color: color-mix(in srgb, var(--ring) 45%, transparent);
+}
