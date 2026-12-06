@@ -359,6 +359,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); }
+    if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {

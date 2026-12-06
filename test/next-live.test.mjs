@@ -213,6 +213,8 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   assert.ok(store.selectChat(A));
   await waitFor(() => gitA() > g0 && lists() > l0, 'a turn that ended while another chat was open: git and the macros are read again');
   assert.equal(reads, 1, 'a turn\'s end reads no usage while no card shows it');
+  const g1 = gitA(); b.push(ev(31, A, 'macro', { run: { id: 'r9', macro: 'm1', state: 'done', started: Date.now() - 1000 } }));
+  await waitFor(() => gitA() > g1, 'a macro run that ended reads the open chat\'s git again');
 });
 
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
