@@ -376,9 +376,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
     const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
-    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
+    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
-    for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists }); } catch {}
+    for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
