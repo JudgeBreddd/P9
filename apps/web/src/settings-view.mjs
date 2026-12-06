@@ -353,8 +353,8 @@ function bindDelegation() {
     drawDelegation();
   }; });
 }
-// Settings > Git (git-write.mjs) loads with its first draw.
-const drawGit = () => { if (outer.$('#setGit')) import('./git-write.mjs').then(m => m.drawGit(outer)).catch(() => {}); };
+// Settings > Git (git-write.mjs) loads with its first draw; it is not redrawn while it has the focus.
+const drawGit = () => outer.$('#setGit') && import('./git-write.mjs').then(m => m.refreshGit(outer), () => {});
 function profilesGroup() {
   if (!outer.liveChat?.on || !window.p9?.chat) return '';
   const secret = { key: 'Key saved', command: 'Key from a command', none: 'No key yet' };
@@ -435,7 +435,7 @@ function refreshDefaults() {
   outer.$('#setBody').querySelectorAll('.set-defaults').forEach(row => { if (!row.contains(document.activeElement)) row.outerHTML = defaultsRow(row.querySelector('[data-default-mode]').dataset.defaultMode); });
   bindDefaults();
   if (!outer.$('#setDelegation')?.contains(document.activeElement)) drawDelegation();
-  if (!outer.$('#setGit')?.contains(document.activeElement)) drawGit();
+  drawGit();
 }
 // The Show Tokens and Cost switch: the last change did not reach the daemon; the value being saved (null: none). Kept
 // here, not on the box, so a Settings reopened mid-save draws it saving too (one change at a time).
