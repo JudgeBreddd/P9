@@ -20,7 +20,8 @@ export const scrub = (value, key) => {
   if (Array.isArray(value)) return value.map((item) => scrub(item, key));
   if (!value || typeof value !== 'object') return value;
   if (value.type === 'image' && typeof value.data === 'string') return { ...value, data: PIXEL, mimeType: 'image/png', ...(value.uri ? { uri: word(value.uri) } : {}) };
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrub(v, k)]));
+  // A key that is not a plain field name (a path keying a patch tool's changes, an open _meta map) is scrubbed too.
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [/^\w+$/.test(k) ? k : word(k), scrub(v, k)]));
 };
 
 const db = new DatabaseSync(opt.db, { readOnly: true });

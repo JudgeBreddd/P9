@@ -3020,12 +3020,14 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
 // The replay fixture is scrubbed (scripts/export-chat.mjs): outside the fields that name a shape, no string holds a
 // letter other than x or a digit other than 0, and no MCP tool name (it names the user's own servers) is left.
 test('/next live: the replay fixture holds no words, only their shape', async () => {
-  const keep = new Set(['sessionUpdate', 'kind', 'status', 'type', 'mimeType', 'toolName', 'stopReason', 'toolCallId', 'messageId', 'role', 'priority', 'provider', 'data']);
+  const keep = new Set(['sessionUpdate', 'kind', 'status', 'type', 'mimeType', 'toolName', 'stopReason', 'toolCallId', 'messageId', 'role', 'priority', 'provider']);
   const left = [];
-  const walk = (v, key) => {
-    if (typeof v === 'string') { if (v.startsWith('mcp__') || (!keep.has(key) && /[\p{L}\p{N}]/u.test(v.replace(/[x0]/g, '')))) left.push(`${key}: ${v.slice(0, 40)}`); }
+  const words = (v) => /[\p{L}\p{N}]/u.test(v.replace(/[x0]/g, ''));
+  // A key is a plain field name or scrubbed like a value; data is the one-pixel picture, only inside an image.
+  const walk = (v, key, image) => {
+    if (typeof v === 'string') { if (v.startsWith('mcp__') || (!keep.has(key) && !(key === 'data' && image) && words(v))) left.push(`${key}: ${v.slice(0, 40)}`); }
     else if (Array.isArray(v)) v.forEach(item => walk(item, key));
-    else if (v && typeof v === 'object') for (const [k, item] of Object.entries(v)) walk(item, k);
+    else if (v && typeof v === 'object') for (const [k, item] of Object.entries(v)) { if (!/^\w+$/.test(k) && words(k)) left.push(`key ${k.slice(0, 40)}`); walk(item, k, v.type === 'image') }
   };
   walk(JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8')));
   assert.deepEqual(left, []);
