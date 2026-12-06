@@ -18,7 +18,9 @@ const ALLOW = {
   'apps/server/setup-routes.mjs': 2,
   // Web: the sample view's two agents, pet roles, Claude-only buttons (handoff, cache timer) and the remote-install
   // checkboxes; moving them to GET /agents costs startup bytes (CAT-2).
-  'apps/web/src/chat-view.mjs': 10, 'apps/web/src/phone.ts': 12, 'apps/web/src/shell-start.ts': 7, 'apps/web/src/controller.mjs': 3,
+  'apps/web/src/chat-view.mjs': 10, 'apps/web/src/phone.ts': 12, 'apps/web/src/shell-start.ts': 6, 'apps/web/src/controller.mjs': 3,
+  // The remote connect words both screens share, and /next's remote agents checkboxes.
+  'apps/web/src/daemon-label.mjs': 1, 'apps/web/src/next/remote-connect.tsx': 2,
   'apps/web/src/settings-view.mjs': 4, 'apps/web/src/cards-modal.mjs': 2, 'apps/web/src/onboarding.mjs': 2,
   'apps/web/src/helpers.mjs': 1, 'apps/web/src/mission-view.mjs': 1, 'apps/web/src/sprint-view.mjs': 1,
 };

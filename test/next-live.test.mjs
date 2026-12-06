@@ -3096,6 +3096,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
   assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'a full delete from /next reaches the daemon (the page asks first)');
+  // Remote mode's asks answer /next (here with nothing waiting); the old screen's other remote settings still refuse it.
+  const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
+  assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
+  assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
+  assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -3645,6 +3650,158 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   await off.click();
   assert.equal(await page.evaluate(() => window.__off), 1);
   assert.equal(await off.isDisabled(), true);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+// Remote mode on /next: the old screen's connecting layer and asks, drawn from the status bar's getStatus poll. Each
+// password goes to main once and its field is empty when its window opens again; the chunk loads only in remote mode.
+test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async (status) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const scripts = [];
+    page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ LIST, HISTORY, status }) => {
+      // Every bridge call is kept in order; sshKey answers what window.__key holds.
+      window.__status = status; window.__calls = []; window.__key = { ok: true };
+      const call = (name) => async (...args) => { window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
+      window.p9 = {
+        getStatus: async () => window.__status,
+        server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'), remoteAgents: call('remoteAgents'),
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        },
+      };
+    }, { LIST, HISTORY, status });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    return { page, scripts };
+  };
+  const set = (page, s) => page.evaluate(s => { window.__status = s; }, s);
+  const calls = page => page.evaluate(() => window.__calls);
+  const box = { mode: 'server', host: 'box' };
+
+  // This computer: the remote chunk is never fetched.
+  let { page, scripts } = await open({ status: 'ok' });
+  await page.locator('[data-slot="daemon-status"]').getByText('Daemon connected', { exact: true }).waitFor();
+  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 0, 'no remote chunk on this computer');
+  await page.close();
+
+  // Connecting: the layer, its title and the old words; Use this computer instead goes back.
+  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }));
+  const layer = page.locator('[data-slot="connecting"]');
+  await layer.getByText('Connecting to box', { exact: true }).waitFor();
+  await layer.getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
+  assert.equal(await layer.locator('svg.bh').count(), 1, 'the black hole');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-connecting ' + (await page.screenshot()).toString('base64')); }
+  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the remote chunk loads in remote mode');
+  await layer.getByRole('button', { name: 'Use this computer instead' }).click();
+  assert.deepEqual(await calls(page), [['server', null]]);
+
+  // The ssh password: Enter sends what was typed, once; the same ask is not opened again.
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-login-needed', sshAsk: { id: 1, prompt: 'me@box password:' } });
+  const ssh = page.locator('[data-slot="ssh-ask"]');
+  await ssh.getByText('Password for box', { exact: true }).waitFor();
+  await ssh.getByText('No ssh key works for box, so ssh needs your password to log in.', { exact: true }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-ssh ' + (await page.screenshot()).toString('base64')); }
+  const sshField = ssh.getByLabel('me@box password');
+  await sshField.fill('hunter2'); await sshField.press('Enter');
+  await ssh.waitFor({ state: 'detached' });
+  await page.waitForTimeout(2500);
+  assert.equal(await ssh.count(), 0, 'one window for one ask');
+  // A wrong password asks again with an empty field and says so; Esc sends null (the login stops).
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-login-needed', sshAsk: { id: 2, prompt: 'me@box password:', again: true } });
+  await ssh.getByRole('alert').getByText('That password did not work. Check it and try again.', { exact: true }).waitFor();
+  assert.equal(await ssh.getByLabel('me@box password').inputValue(), '', 'the field is empty');
+  await page.keyboard.press('Escape');
+  await ssh.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls(page)).slice(1), [['sshAnswer', 'hunter2'], ['sshAnswer', null]]);
+
+  // Cancelled: Try again starts over.
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-cancelled' });
+  await layer.getByText('Connecting stopped before the password was typed. Press Try again when you are ready.', { exact: true }).waitFor();
+  await layer.getByRole('button', { name: 'Try again' }).click();
+  assert.deepEqual((await calls(page)).at(-1), ['server', 'box']);
+
+  // The install's admin step: the window opens once with what is missing and the command; the password goes once.
+  await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'admin', need: ['git: to fetch P9'], command: 'sudo apt-get install -y git', started: 1 } });
+  const admin = page.locator('[data-slot="admin-ask"]');
+  await admin.getByText('P9 needs a few tools on box', { exact: true }).waitFor();
+  assert.equal(await admin.locator('pre').innerText(), 'sudo apt-get install -y git');
+  assert.match(await admin.locator('li').innerText(), /^git\s*to fetch P9$/);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-admin ' + (await page.screenshot()).toString('base64')); }
+  await admin.getByLabel('Admin password for your account on box').fill('s3cret');
+  await admin.getByRole('button', { name: 'Install' }).click();
+  await admin.waitFor({ state: 'detached' });
+  await page.waitForTimeout(1500);
+  assert.equal(await admin.count(), 0, 'the same stop opens it once');
+  assert.deepEqual((await calls(page)).filter(c => c[0] === 'remoteAdmin'), [['remoteAdmin', 's3cret']]);
+  // Continue opens it again, empty.
+  await layer.getByRole('button', { name: 'Continue' }).click();
+  assert.equal(await admin.getByLabel('Admin password for your account on box').inputValue(), '');
+  await admin.getByRole('button', { name: 'Cancel' }).click();
+  await admin.waitFor({ state: 'detached' });
+  assert.equal((await calls(page)).filter(c => c[0] === 'remoteAdmin').length, 1, 'Cancel sends nothing');
+
+  // Installing: the step and the time so far; a failed install shows its last lines and Try again.
+  await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'running', line: 'P9_INSTALL x\nFetching Node', started: Date.now() - 65000 } });
+  await layer.locator('[data-slot="conn-progress"]').getByText('Fetching Node', { exact: true }).waitFor();
+  assert.match(await layer.locator('[data-slot="conn-progress"]').innerText(), /1:0\d/);
+  await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'failed', error: 'install-failed', tail: 'P9_INSTALL y\nnpm ERR! boom', started: 1 } });
+  await layer.locator('[data-slot="conn-log"]').getByText('npm ERR! boom', { exact: true }).waitFor();
+  assert.equal(await layer.getByRole('button', { name: 'Try again' }).count(), 1);
+
+  // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
+  await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'] });
+  await layer.waitFor({ state: 'detached' });
+  const keep = page.locator('[data-slot="keep-ask"]');
+  await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
+  assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
+  assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
+  assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
+  await keep.getByRole('button', { name: 'Always on' }).click();
+  await keep.waitFor({ state: 'detached' });
+  // The key was refused: the Keep note says so (for 30 s).
+  const note = page.locator('[data-slot="keep-note"]');
+  await note.getByText("box did not accept P9's key, so P9 asks for your password there next time", { exact: true }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-note ' + (await page.screenshot()).toString('base64')); }
+  const after = (await calls(page)).filter(c => ['remoteAgents', 'remoteKeep', 'sshKey'].includes(c[0])).map(c => JSON.stringify(c)).sort();
+  assert.deepEqual(after, [['remoteAgents', ['claude']], ['remoteKeep', true, false], ['sshKey', true, false]].map(c => JSON.stringify(c)).sort());
+  await page.waitForTimeout(5500);
+  assert.equal(await keep.count(), 0, 'asked once');
+  await page.close();
+
+  // The Keep note: temporary there, Make it always on; refused, the admin window for it.
+  ({ page } = await open({ status: 'ok', ...box, background: true, slim: true }));
+  const note2 = page.locator('[data-slot="keep-note"]');
+  await note2.getByText('P9 on box is temporary (no Mission Control): it stops when you disconnect', { exact: true }).waitFor();
+  await note2.getByRole('button', { name: 'Make it always on' }).click();
+  assert.deepEqual((await calls(page)).at(-1), ['remoteKeep', true, false]);
+  await set(page, { status: 'ok', ...box, background: true, keeping: { action: 'keep', phase: 'refused', command: 'loginctl enable-linger me' } });
+  await note2.getByRole('button', { name: 'Use admin password' }).click({ timeout: 8000 });
+  const admin2 = page.locator('[data-slot="admin-ask"]');
+  await admin2.getByText('Make P9 always on for box', { exact: true }).waitFor();
+  assert.equal(await admin2.locator('pre').innerText(), 'loginctl enable-linger me');
+  await admin2.getByLabel('Admin password for your account on box').fill('pw2');
+  await admin2.getByLabel('Admin password for your account on box').press('Enter');
+  await admin2.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls(page)).at(-1), ['remoteAdmin', 'pw2']);
   await page.close();
   assert.deepEqual(errors, []);
 });

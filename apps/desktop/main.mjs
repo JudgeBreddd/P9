@@ -865,6 +865,8 @@ export async function createDesktop({ state, open } = {}) {
   // holds. One socket at a time; frames pass through as they are (the page stamps keys with the daemon's leases, like the
   // phone) and the daemon checks every one. Each socket has a serial, so the page can tell a new socket's frames from an old one's.
   const fromApp = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === APP_URL;
+  // The remote connecting asks (the password windows, Try again, the window after connecting) are on both screens, so the loaded page may answer.
+  const fromPage = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === PAGE_URL;
   // Test-only: the UI tests' sample data (test/sample-data.mjs), never in a packaged build (GitHub issue #4). JSON drops its helpers.
   const sample = !app.isPackaged && process.env.P9_SAMPLE_DATA === '1'
     ? JSON.parse(JSON.stringify((await import(new URL('../../test/sample-data.mjs', import.meta.url).href)).M)) : null;
@@ -891,7 +893,7 @@ export async function createDesktop({ state, open } = {}) {
   // Settings > Server: no argument reads the mode and the ~/.ssh/config hosts; null is Local; a host name connects there, and
   // the window reloads onto that daemon. Neither daemon is stopped.
   ipcMain.handle('p9:server', async (event, ...args) => {
-    if (!fromApp(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
     if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn };
     const mine = ++intent;
     endDock(); outer.closePreview(); // the preview's relay was the old machine's
@@ -979,7 +981,7 @@ export async function createDesktop({ state, open } = {}) {
   // Row I2: the admin password typed into the window, for the one admin step this remote is waiting on: the install's
   // (what it showed: P9_ADMIN need and command) or Keep it running's linger. One string, one line; never stored or logged.
   ipcMain.handle('p9:remote-admin', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
     if (serverHost && serverError === 'server-no-p9' && remoteInstall?.phase === 'admin' && remoteInstall.command) return runInstall(args[0]);
     if (serverHost && server && /^(refused|wrong-password)$/.test(keeper.status(serverHost, !!server.background).keeping?.phase ?? '') && keeper.admin(serverHost, !!server.background, args[0])) return { ok: true };
     return { error: 'remote-admin-refused' };
@@ -987,7 +989,7 @@ export async function createDesktop({ state, open } = {}) {
   // Row 78: the password window's answer for the ssh login waiting on it: a password, or null (Cancel).
   // Handed to the login once and kept nowhere.
   ipcMain.handle('p9:ssh-answer', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || (args[0] !== null && !PASSWORD(args[0]))) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || (args[0] !== null && !PASSWORD(args[0]))) throw new Error('ipc-sender-refused');
     if (!sshAsk) return { error: 'nothing-asked' };
     const { resolve } = sshAsk;
     sshAsk = null;
@@ -998,7 +1000,7 @@ export async function createDesktop({ state, open } = {}) {
   // P9's key (if it has none) and adds it there; never: Don't ask again for that remote. Nothing is made or sent without yes.
   ipcMain.handle('p9:ssh-key', async (event, ...args) => {
     const [yes, never] = args;
-    if (!fromApp(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof never !== 'boolean') throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof never !== 'boolean') throw new Error('ipc-sender-refused');
     if (!keyOffer || keyOffer.host !== serverHost) return { error: 'nothing-offered' };
     const { host } = keyOffer;
     keyOffer = null;
@@ -1056,7 +1058,7 @@ export async function createDesktop({ state, open } = {}) {
   // null asks again (the machine menu's AI agents). Picking fewer removes nothing already there.
   ipcMain.handle('p9:remote-agents', async (event, ...args) => {
     const [names] = args;
-    if (!fromApp(event) || args.length !== 1 || !(names === null || pickable(names))) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !(names === null || pickable(names))) throw new Error('ipc-sender-refused');
     if (!serverHost || !server) return { error: 'not-connected' };
     if (names === null) { agentsAgain.add(serverHost); return { ok: true }; }
     agentsAgain.delete(serverHost); agentsFor[serverHost] = names;
@@ -1067,7 +1069,7 @@ export async function createDesktop({ state, open } = {}) {
   // Row I1: the answer to Keep P9 running on this window's remote (yes: boolean), stored when remember is true, applied now.
   ipcMain.handle('p9:remote-keep', async (event, ...args) => {
     const [yes, remember] = args;
-    if (!fromApp(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof remember !== 'boolean') throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 2 || typeof yes !== 'boolean' || typeof remember !== 'boolean') throw new Error('ipc-sender-refused');
     if (!serverHost || !server) return { error: 'not-connected' };
     await keeper.answer(serverHost, !!server.background, yes, remember);
     return { ok: true, keep: keeper.keep };

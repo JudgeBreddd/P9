@@ -177,6 +177,11 @@
       "path": "apps/web/src/components/ui/context-menu.tsx",
       "source": "shadcn/base-nova/context-menu",
       "sha256": "4569d29bc499ad7b1192a2cc3972e43e295c39aefead235c4ef0b9b2cdc30511"
+    },
+    {
+      "path": "apps/web/src/components/ui/checkbox.tsx",
+      "source": "shadcn/base-nova/checkbox",
+      "sha256": "e9f062699d7b262f8eeaa06528a7fa10d973356c20fa4377e89e796a6b28f8fe"
     }
   ]
 }
