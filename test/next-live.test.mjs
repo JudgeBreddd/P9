@@ -7,11 +7,11 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { createLiveStore, toMessages, ago } from '../apps/web/src/next/live-store.mjs';
+import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
-import { MAX_TEXT } from '../apps/web/src/helpers.mjs';
+import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
@@ -2427,6 +2427,22 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   assert.deepEqual(errors, []);
 });
 
+test('quote context: the sentence around a pick, the nearest match, and the line it sends', () => {
+  const f = 'First one here. The second has the pick inside it, see. Third comes after.\nA new line.';
+  const at = (w) => f.indexOf(w);
+  assert.deepEqual(quoteContext(f, at('the pick'), 8), { before: 'The second has ', after: ' inside it, see.' });
+  // A pick that starts or ends a sentence takes the whole one next to it on that side.
+  assert.deepEqual(quoteContext(f, at('Third'), 5), { before: 'The second has the pick inside it, see. ', after: ' comes after.' });
+  assert.deepEqual(quoteContext(f, at('see.'), 4), { before: 'The second has the pick inside it, ', after: ' Third comes after.' });
+  assert.deepEqual(quoteContext(f, 0, f.length), {}, 'the whole reply has no context');
+  assert.equal(quoteContext('x'.repeat(900) + 'pick', 900, 4).before.length, 300, 'a side is at most 300 characters');
+  assert.equal(nearestAt('ab ab ab', 'ab', 4), 3);
+  assert.equal(nearestAt('ab ab ab', 'ab', 7), 6);
+  assert.equal(nearestAt('changed', 'gone', 0), -1);
+  assert.equal(quoted([{ text: 'the pick', before: 'The second has ', after: ' inside it.', comment: 'why?' }], 'go'), '> the pick\n\nContext: "The second has [quoted part] inside it."\n\nwhy?\n\ngo');
+  assert.equal(quoted([{ text: 'all of it', comment: '' }], 'go'), '> all of it\n\ngo', 'a quote with no context sends as before');
+});
+
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -2543,6 +2559,19 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 3);
   assert.equal((await prompts())[2], '> Reading it now.\n\nwhy now?\n\ngo on');
   assert.deepEqual(await chips(), [], 'the chips went with the message');
+  // A part picked out of a reply carries the sentence around it as context; its chip flashes that part in the reply.
+  await pick();
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('this one');
+  await boxIn.press('Enter');
+  await gone();
+  await page.getByTitle('Show the quoted reply').first().click();
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Reading', 'the picked part flashes');
+  await page.waitForFunction(() => !CSS.highlights.has('p9-quote-flash'), null, { timeout: 3000 });
+  await box.fill('and');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 4);
+  assert.equal((await prompts())[3], '> Reading\n\nContext: "[quoted part] it now."\n\nthis one\n\nand');
   // Two quoted sends refused late, while a newer chip of the same reply is being edited: the words come back in order,
   // the chips in send order ahead of the newer one, and the open pencil still saves the chip it was opened on.
   const quote = async (n, c) => { await page.getByRole('button', { name: 'Quote this reply' }).nth(n).click(); await boxIn.fill(c); await boxIn.press('Enter'); await gone(); };
@@ -2591,7 +2620,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
-  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -2635,6 +2664,30 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
   assert.equal(await page.getByText('Demo page', { exact: true }).count(), 2, 'no chip of it in the box, only its chip in the reply and its row');
+  // A pick across the artifact chips quotes the reply's words only, not a chip's label, and its quote chip flashes it.
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' }).catch(() => {});
+  await page.evaluate(() => {
+    const el = [...document.querySelectorAll('[data-reply]')].find(e => e.textContent.includes('That is all.')), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), ns = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) ns.push(n);
+    const r = document.createRange(), last = ns.findLast(n => n.data.includes('That is all.'));
+    r.setStart(ns.find(n => n.data.includes('Here:')), 0); r.setEnd(last, last.data.indexOf('That') + 4);
+    getSelection().removeAllRanges(); getSelection().addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  await page.locator('[data-slot="quote-box"] textarea').fill('both');
+  await page.locator('[data-slot="quote-box"] textarea').press('Enter');
+  const qchip = page.locator('[data-slot="quote-chip"]');
+  await qchip.waitFor();
+  const said = await qchip.innerText();
+  assert.ok(said.includes('Here:') && !/Demo page|Counter|HTML/.test(said), 'the quote has no chip label: ' + said);
+  await page.getByTitle('Show the quoted reply').click();
+  const lit = await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join());
+  assert.ok(lit.startsWith('Here:') && lit.endsWith('That'), 'the pick flashes: ' + JSON.stringify(lit));
+  await page.locator('[data-slot="chat-dock"] textarea').first().fill('quoted');
+  await page.locator('[data-slot="chat-dock"] textarea').first().press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  assert.match(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt')[1][1].text), /^> Here:\n> \n> That\n/, 'the parts a blank line apart, as the reply reads');
   assert.deepEqual(errors, []);
 });
 

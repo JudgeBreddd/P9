@@ -76,7 +76,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
-import { createLiveStore } from "./live-store.mjs"
+import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT } from "../helpers.mjs"
 import { mountFrame, KIND_NAMES } from "../artifact.mjs"
 
@@ -144,8 +144,19 @@ type ChatMessage = {
 // files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
 // a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
 type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
+// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote), each with its place in
+// full, the reply's text with its parts a blank line apart (as it reads): what a quote's text, its place and its context
+// are read from, and where its flash is drawn.
+const replyNodes = (el: Element) => {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) })
+  const nodes: { n: Text; at: number }[] = []
+  let full = ""
+  for (let n = w.nextNode(); n; n = w.nextNode()) { if (full) full += "\n\n"; nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data }
+  return { nodes, full }
+}
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
-type Quote = { key: number; msg: string; text: string; comment: string; back?: true }
+// at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
+type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true }
 // waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
@@ -486,13 +497,13 @@ export default function NextApp() {
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
   // Quote a reply, or the part of it selected, with a comment: a chip over the box, sent as '> ' lines and the comment
   // (helpers.mjs quoted, as the old screen sends it). ponytail: one length, 8000 characters, cut with an ellipsis.
-  const addQuote = (msg: string, raw: string, comment: string) => {
+  const addQuote = (msg: string, raw: string, comment: string, around?: { at: number; before?: string; after?: string }) => {
     const text = raw.length > 8000 ? `${raw.slice(0, 8000)}…` : raw
-    if (overCap([...quotes, { msg, text, comment }], draft.trim())) {
+    if (overCap([...quotes, { msg, text, comment, ...around }], draft.trim())) {
       setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
       return false
     }
-    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment }] }))
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment, ...around }] }))
     setAttachSay(null)
     window.getSelection()?.removeAllRanges()
     return true
@@ -509,15 +520,30 @@ export default function NextApp() {
   }
   // A reply keeps its id through Show earlier (live-store.mjs toMessages); one not drawn now (above what is loaded, or the
   // chat read again) says so instead.
+  // The quoted text flashes for about a second (the page's own highlight, nothing added to the reply), at the match nearest
+  // where it was picked; a reply changed since so the text is gone just scrolls into view.
   const jumpTo = (q: Quote) => {
     const at = document.querySelector(`[data-reply="${CSS.escape(q.msg)}"]`)
-    if (at) at.scrollIntoView({ block: "center", behavior: "smooth" })
-    else setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
+    if (!at) return setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
+    at.scrollIntoView({ block: "center", behavior: "smooth" })
+    const { nodes, full } = replyNodes(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
+    const i = nearestAt(full, want, q.at ?? 0)
+    if (i < 0 || typeof Highlight === "undefined") return
+    const range = document.createRange()
+    let started = false
+    for (const { n, at: seen } of nodes) {
+      const len = n.data.length
+      if (!started && i < seen + len) { range.setStart(n, Math.max(0, i - seen)); started = true }
+      if (started && i + want.length <= seen + len) { range.setEnd(n, Math.max(0, i + want.length - seen)); break }
+    }
+    const mark = new Highlight(range)
+    CSS.highlights.set("p9-quote-flash", mark)
+    setTimeout(() => { if (CSS.highlights.get("p9-quote-flash") === mark) CSS.highlights.delete("p9-quote-flash") }, 1100)
   }
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
   // button is pressed, so Copy still works; it goes when the selection does, or the history scrolls.
-  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number } | null>(null)
+  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string } | null>(null)
   const boxOpenRef = React.useRef(false)
   const readSel = () => {
     if (boxOpenRef.current) return
@@ -528,7 +554,17 @@ export default function NextApp() {
     const a = reply(r.startContainer)
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
-    setSel({ msg: a.getAttribute("data-reply")!, text, top: at.top, left: at.left })
+    // The pick's words, where they start in the reply's text, and the sentence around them (live-store.mjs quoteContext).
+    const { nodes, full } = replyNodes(a)
+    let start = -1, words = ""
+    for (const { n, at: place } of nodes) {
+      if (r.intersectsNode(n)) {
+        const from = n === r.startContainer ? r.startOffset : 0, to = n === r.endContainer ? r.endOffset : n.data.length
+        if (from < to) { if (start < 0) start = place + from; else words += "\n\n"; words += n.data.slice(from, to) }
+      }
+    }
+    if (!words.trim()) return setSel(null)
+    setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
   }
   React.useEffect(() => {
     const off = () => { if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null) }
@@ -754,7 +790,7 @@ export default function NextApp() {
   // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
   const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   const chip = (a: Artifact, key: React.Key) => (
-    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
+    <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} data-no-quote className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
       <span className="min-w-0 truncate text-[12.5px] font-medium">{a.title}</span>
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
@@ -1451,7 +1487,7 @@ export default function NextApp() {
           <div className="fixed z-40" style={{ top: Math.max(8, sel.top - 34), left: sel.left }}>
             <QuoteBox
               key={`${sel.msg}:${sel.top}:${sel.left}`}
-              onAdd={(c) => addQuote(sel.msg, sel.text, c)}
+              onAdd={(c) => addQuote(sel.msg, sel.text, c, { at: sel.at, before: sel.before, after: sel.after })}
               onOpenChange={(o) => { boxOpenRef.current = o; if (!o) setSel(null) }}
               trigger={
                 <Button
