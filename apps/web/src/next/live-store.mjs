@@ -64,14 +64,15 @@ let eventNo = 0;
 // has none. Kept per reply and its length, so a redraw does not read the text again.
 const cuts = new WeakMap();
 const partsOf = e => {
-  const text = e.text ?? '', c = cuts.get(e); if (c?.n === text.length) return c.parts;
+  const c = cuts.get(e); if (c?.n === e.text?.length) return c.parts;
+  const text = (e.text ?? '').replace(/\r\n?/g, '\n'); /* as the lexer reads it, so each block's raw text is found */
   let parts = null, at = 0;
   if (text.includes('artifact')) for (const t of md.lexer(text)) {
     const a = t.type === 'code' && artifactInfo(t.lang), i = a ? text.indexOf(t.raw, at) : -1; if (i < 0) continue;
     (parts ||= []).push(...(text.slice(at, i).trim() ? [{ text: text.slice(at, i).trim() }] : []), { artifact: { ...a, src: t.text } }); at = i + t.raw.length;
   }
   if (parts && text.slice(at).trim()) parts.push({ text: text.slice(at).trim() });
-  cuts.set(e, { n: text.length, parts }); return parts;
+  cuts.set(e, { n: e.text?.length, parts }); return parts;
 };
 export function toMessages(s, titleOf = () => null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;

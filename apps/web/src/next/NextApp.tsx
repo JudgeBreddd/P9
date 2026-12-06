@@ -750,6 +750,8 @@ export default function NextApp() {
   const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
   const [artifact, setArtifact] = React.useState<{ a: Artifact; open: boolean } | null>(null)
+  // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
+  const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   const chip = (a: Artifact, key: React.Key) => (
     <Button key={key} type="button" variant="outline" size="sm" onClick={() => setArtifact({ a, open: true })} aria-label={`Open the artifact ${a.title}`} className="my-1 h-auto max-w-full shrink justify-start gap-2 py-1.5">
       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
@@ -1735,10 +1737,10 @@ export default function NextApp() {
             {picture && <img src={picture.src} alt="Sent picture, full size" className="max-h-[92svh] max-w-[96vw] cursor-zoom-out rounded-md object-contain" />}
           </DialogContent>
         </Dialog>
-        {/* An artifact, in its frame; Esc or Close closes it. */}
+        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
-          <DialogContent data-slot="artifact-view" className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
-            <DialogTitle className="truncate pr-8">{artifact?.a.title}</DialogTitle>
+          <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
+            <DialogTitle ref={artifactTitle} tabIndex={-1} className="truncate pr-8 outline-none">{artifact?.a.title}</DialogTitle>
             <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame.</DialogDescription>
             {artifact && <ArtifactFrame artifact={artifact.a} />}
           </DialogContent>
