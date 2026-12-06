@@ -81,7 +81,7 @@ async function turn(id, params) {
       content: [{ type: 'diff', changes: [{ operation: 'modify', path: '/w/notes.md' }], patch: { format: 'git_patch', text: patch }, _meta: { kind: 'update' } }] });
     update(sessionId, { sessionUpdate: 'state_update', state: 'requires_action' });
     const answer = await ask('session/request_permission', { sessionId, title: 'Make edits?', description: 'The agent wants to change notes.md',
-      subject: { type: 'tool_call', toolCall: { toolCallId: 'exec-1', title: 'Edit files', locations: [{ path: '/w/notes.md' }], kind: 'edit', status: 'pending' } },
+      subject: { type: 'tool_call', toolCall: { toolCallId: 'exec-1', title: 'Edit files', locations: [{ path: '/w/notes.md' }], kind: 'edit', status: 'pending', rawInput: { description: 'Swap line two', file_path: '/w/notes.md' } } },
       options: [{ optionId: 'allow_once', name: 'Yes, proceed', kind: 'allow_once' }, { optionId: 'cancel', name: 'No', kind: 'reject_once' }] });
     update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'exec-1', status: answer?.outcome?.optionId === 'allow_once' ? 'completed' : 'failed' });

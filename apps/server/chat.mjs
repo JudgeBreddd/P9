@@ -286,6 +286,17 @@ function agentImages(update) {
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
 // (measured) for the ledger to store, so a streamed update is serialized once (finding 16).
 const measured = new WeakMap();
+// What an approval card says beside the tool's name: why (the tool's own description of the call and, when a hook or a
+// rule asked, its reason) and input (the whole command or input, shown on expand). Plain text; empty parts are left out.
+export function askText(call) {
+  const raw = call?.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}, title = String(call?.title ?? '');
+  const said = (v) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? v.trim() : '';
+  const why = [said(raw.description), said(call?._meta?.description)].filter(Boolean).join('\n');
+  // A command is the input: one the title already shows is not repeated as JSON either.
+  const input = typeof raw.command === 'string' ? said(raw.command) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2)) : '';
+  return { ...(why && { why: why.slice(0, 4000) }), ...(input && { input: input.slice(0, 20000) }) };
+}
+
 function trim(update) {
   const text = JSON.stringify(update);
   if (text.length <= MAX_EVENT) { if (update && typeof update === 'object') measured.set(update, text); return update; }
@@ -1694,7 +1705,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
       emit(conversation.id, kind, kind === 'approval'
-        ? { request: id, toolCall: trim(request.toolCall), options: request.options }
+        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall) }
         : { request: id, message: request.message, schema: request.requestedSchema, form });
       if (signal?.aborted) withdraw(); else signal?.addEventListener('abort', withdraw, { once: true });
       if (!session.solo && session.pending.has(id)) for (const hook of askedHooks) { try { hook(conversation.id, { kind, request: id, text: String(kind === 'approval' ? request.toolCall?.title ?? '' : request.message ?? ''), options: request.options, form }); } catch {} }

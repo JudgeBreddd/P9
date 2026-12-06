@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { acpAsk } from '../apps/server/chat.mjs';
+import { acpAsk, askText } from '../apps/server/chat.mjs';
 import { diffs, v1Stream } from '../apps/server/acp-v2.mjs';
 import { agentWarning, upKept } from '../apps/web/src/helpers.mjs';
 
@@ -35,6 +35,9 @@ test('an agent that answers ACP 2 reaches the ledger in ACP 1 shapes: turn end, 
   const { hit: approval, cursor } = await until(instance, (event) => event.type === 'approval');
   assert.deepEqual(approval.data.options.map((option) => option.optionId), ['allow_once', 'cancel']);
   assert.equal(approval.data.toolCall?.toolCallId, 'exec-1', 'the approval names its tool call, as on v1');
+  // The card says what the call is for and why it asked (the request's description), and holds the whole input.
+  assert.equal(approval.data.why, 'Swap line two\nThe agent wants to change notes.md');
+  assert.deepEqual(JSON.parse(approval.data.input), { description: 'Swap line two', file_path: '/w/notes.md' });
   assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: approval.data.request, answer: { optionId: 'allow_once' } })).status, 200);
   const done = await until(instance, (event) => event.type === 'turn-end', cursor);
   const seen = (await json(call(instance, '/chat/events?after=0'))).body.events;
@@ -308,4 +311,12 @@ test('a closed session\'s tool calls are forgotten by the translator', async () 
   await p.asked.read();
   await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'in_progress' });
   assert.equal(announced(), 2, 'the closed session\'s tool call was still remembered');
+});
+
+test('an approval card names what the call wants: a Monitor gets its description and whole command, a shell call whose title is its command gets no copy of it', () => {
+  const command = 'while true; do gh pr checks 1; sleep 60; done';
+  assert.deepEqual(askText({ title: 'Monitor', rawInput: { description: 'CI done-states', timeout_ms: 1800000, command } }), { why: 'CI done-states', input: command });
+  assert.deepEqual(askText({ title: command, rawInput: { command }, _meta: { description: 'Reason: the hook asks before a force push' } }), { why: 'Reason: the hook asks before a force push' });
+  assert.deepEqual(askText({ title: 'Tool call' }), {});
+  assert.deepEqual(askText({ title: 'Read', rawInput: { file_path: '/w/a.md' } }), { input: '{\n  "file_path": "/w/a.md"\n}' });
 });
