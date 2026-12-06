@@ -1713,7 +1713,8 @@ test('live store: a mode list the lists\' read finds is offered once that read e
 
 // An empty chat and a started one on codex; 'other' is a second agent with its own models.
 const swapBridge = ({ list, history = [], deleted = () => ({ status: 200, body: {} }), profiles = [], also = [], codexAlso = [] }) => {
-  const lists = () => ({ codex: { state: 'ok', at: 9.6e12, model: { current: 'm', options: [{ value: 'm', name: 'M' }, ...codexAlso] }, pickers: [] },
+  // The page's model lists keep only the newest report per agent (model-lists.mjs), so extra codex models report later.
+  const lists = () => ({ codex: { state: 'ok', at: codexAlso.length ? 9.9e12 : 9.6e12, model: { current: 'm', options: [{ value: 'm', name: 'M' }, ...codexAlso] }, pickers: [] },
     other: { state: 'ok', at: 9.6e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }, { value: 'y', name: 'Y' }, ...also] }, pickers: [] } });
   let made = 0;
   return bridge({ list, lists, history, act: (a, body) => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', modes: [] }, { id: 'other', name: 'Other', modes: [] }] } }
