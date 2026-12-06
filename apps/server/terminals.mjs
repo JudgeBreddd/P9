@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { promisify } from 'node:util';
 import { childEnv } from './child-env.mjs';
 import { stillAuthorized } from './authority.mjs';
-import { hasUserBus } from './process-tree.mjs';
+import { hasUserManager } from './process-tree.mjs';
 import { quietFfi } from '../../packages/files/index.mjs';
 // Loaded on Windows only (node:ffi and kernel32); a failed load leaves the terminal unavailable with its reason.
 const conpty = process.platform === 'win32' ? await quietFfi(() => import('./conpty.mjs')).catch((error) => ({ error })) : null;
@@ -91,8 +91,8 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
         && /^tmux child pane \d+ launched by process (\d+)$/.exec(scope.Description ?? '')?.[1] === running.MainPID).map((scope) => scope.Id), () => null);
   let starting = null;
   const ensureServer = () => starting ??= (async () => {
-    // ponytail: without a user bus the server forks from the daemon; Stop All then sees sessions, not detached jobs.
-    if (!hasUserBus() || !gone(await serverState())) return;
+    // ponytail: without a user manager the server forks from the daemon; Stop All then sees sessions, not detached jobs.
+    if (!hasUserManager() || !gone(await serverState())) return;
     await systemctl(['reset-failed', unit]).catch(() => {});
     const environment = Object.entries(childEnv()).map(([key, value]) => key + '=' + value);
     await run('systemd-run', ['--user', '--quiet', '--collect', '--slice=' + slice, '--unit', unit, '--property=KillMode=control-group', '--',
@@ -172,12 +172,12 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
 
   async function stopAll() {
     await recovered;
-    const running = hasUserBus() ? await owner() : {}; // before the sessions end: the server exits with its last one
+    const running = hasUserManager() ? await owner() : {}; // before the sessions end: the server exits with its last one
     const owned = await sessions();
     stillAuthorized();
     await Promise.all(owned.map((session) => tmux(['kill-session', '-t', '=' + session]).catch(() => {})));
     let server = 'inactive';
-    if (hasUserBus()) {
+    if (hasUserManager()) {
       stillAuthorized();
       const panes = await paneScopes(running);
       await systemctl(['stop', unit, slice, ...(panes ?? [])]).catch(() => {});
