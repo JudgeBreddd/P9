@@ -1303,8 +1303,8 @@ const AM_MAX = 50000; // the daemon's limit (anymouse.mjs MAX_NOTE); a longer no
 let amKind = 'idea';
 // A note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
 // rest is pasted from the box) and anything typed since it went stay.
-let amSent = null;
-$('#amBtn').onclick = () => { if (amSent !== null && amText.value === amSent) amText.value = ''; amSent = null; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
+let amSent = ''; // the note GitHub got whole; '' clears an empty box, which changes nothing
+$('#amBtn').onclick = () => { if (amText.value === amSent) amText.value = ''; amSent = ''; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
 $('#amClose').onclick = () => amDlg.close();
 amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
   amKind = b.dataset.kind;
