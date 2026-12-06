@@ -137,7 +137,7 @@ test('doctor fixes: going back waits for the app to quit; the agent offer names 
   assert.deepEqual(await agentsOnPath({ Path: '/w' }, 'win32', async (f) => bins.has(f)), ['claude']);
 });
 
-// Owner's run with --state on a folder no service uses (2026-12-05): an install fix that would have made a second P9,
+// With --state on a folder no service uses: an install fix that would have made a second P9,
 // with a <placeholder> to fill in, a second ✗ for the server and a journal line for a unit that does not exist.
 test('doctor lines: a service not installed under this name names the one installed instead, with no install fix', async () => {
   const f = await fake({ unitState: '/tmp/p9-nope', from: 'from --state', service: { installed: false }, health: code('ENOENT'),
@@ -166,7 +166,7 @@ test('doctor lines: the install fix pastes as is, with the recorded workspace, o
   assert.equal(lines[2].text, 'The server check is skipped: it needs the service above.');
 });
 
-// The beta.22 server an app on beta.27 asked to update (2026-12-05): the update stopped and nothing said the server was behind.
+// A server an app asked to update to a newer version, where the update stopped: the doctor says the server is behind.
 test('doctor lines: a server older than the app that asked it to update', async () => {
   const update = '$home/.local/state/p9-foundation/update/', id = 'a'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12);
   const lineOf = async (options) => (await diagnose((await fake({ health: { version: '0.1.9-beta.22' }, ...options })).c)).find((l) => /update/.test(l.text) && !/answers/.test(l.text));
@@ -219,7 +219,7 @@ test('p9 command on Windows: p9.cmd, the PATH entry added once and unexpanded, a
   assert.match(uninstall, /TrimEnd\('\\'\) -ne \$\$b/); assert.match(uninstall, /RMDir \/r "\$LOCALAPPDATA\\P9\\bin"/);
 });
 
-// Owner's first try over SSH (2026-12-05): `p9 doctor --state` with no folder printed a Node stack trace.
+// `p9 doctor --state` with no folder once printed a Node stack trace.
 test('p9 with a typing slip prints what is wrong and the usage line, never a stack trace', async () => {
   for (const [args, first] of [[['doctor', '--state'], 'p9: --state needs a value'], [['doctor', '--bogus'], 'p9: unknown option --bogus'], [['frob'], 'p9: usage: ']]) {
     const error = await run(process.execPath, [path.join(root, 'scripts/p9.mjs'), ...args]).then(() => null, e => e);

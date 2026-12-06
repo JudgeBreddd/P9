@@ -1301,7 +1301,7 @@ if (!window.p9?.mission) M.notifications.forEach((n, i) => setTimeout(() => toas
 const amDlg = $('#amDlg'), amText = $('#amText'), amNote = $('#amNote'), amSend = $('#amSend'), amCount = $('#amCount'), amWeb = $('#amWeb');
 const AM_MAX = 50000; // the daemon's limit (anymouse.mjs MAX_NOTE); a longer note stays in the box, marked, and does not send
 let amKind = 'idea';
-// #678: a note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
+// A note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
 // rest is pasted from the box) and anything typed since it went stay.
 let amSent = null;
 $('#amBtn').onclick = () => { if (amSent !== null && amText.value === amSent) amText.value = ''; amSent = null; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };

@@ -1,4 +1,4 @@
-// p9 doctor (#807): what is wrong with P9 on this computer, one line per check in plain words, and the fix for each ✗.
+// p9 doctor: what is wrong with P9 on this computer, one line per check in plain words, and the fix for each ✗.
 // It reads the service (systemd unit or scheduled task), the logs and the update record directly, so it works with no
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.

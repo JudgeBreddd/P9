@@ -75,7 +75,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   const staged = (id) => path.join(folder, id + '.tar.gz');
 
   // The last update asked for, for p9 doctor (scripts/doctor.mjs): the job log keeps only its tail and result.json is the
-  // swap's alone, so a try that failed before the swap left its version nowhere (beta.27 on a beta.22 server, 2026-12-05).
+  // swap's alone, so a try that failed before the swap left its version nowhere.
   const tried = (j = job) => (j && folder ? writeFile(path.join(folder, 'last-try.json'), JSON.stringify({ id: j.id, version: j.version, from: j.from,
     at: j.started, phase: j.phase, ...(j.error ? { error: j.error } : {}) }), { mode: 0o600 }).catch(() => {}) : undefined);
   async function log(text) { if (job) { job.log = (job.log + text).slice(-LOG_TAIL); await writeFile(path.join(folder, job.id + '.log'), job.log, { mode: 0o600 }).catch(() => {}); } }

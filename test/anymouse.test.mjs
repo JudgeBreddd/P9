@@ -114,7 +114,7 @@ test('Anymouse in the desktop on a refused token: the box explains, keeps the no
   const png = await page.locator('#amDlg').screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT anymouse-refused-token ' + png.toString('base64'));
   await page.locator('#amWeb').click();
-  // GitHub issue #568 (O298): the whole note went to GitHub, so the box closes. #678: the next open starts empty.
+  // The whole note went to GitHub, so the box closes, and the next open starts empty.
   await page.waitForFunction(() => !document.querySelector('#amDlg').open, null, { timeout: 10000 });
   assert.match(await page.locator('#amNote').textContent(), /^Opened GitHub/);
   assert.equal(await page.locator('#amWeb').evaluate((b) => b.hidden), true);
