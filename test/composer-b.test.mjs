@@ -1,5 +1,5 @@
-// O370 (moved out of composer.test.mjs: the whole file ran 561 s on main, CI stops a file at 600 s, and a slower runner
-// killed it on #832). CP5 to the end; same setup.
+// The chat composer and chat pane, CP5 on: Copy on code, photos and the picture view, attaching files and pastes,
+// Restart P9, prompt history, quote chips, drafts and tool rows across compactions. Real Electron, the real daemon and the fake agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -9,49 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, watchStartup, waitStartup } from './helpers.mjs';
-
-const fake = path.join(root, 'test/fake-acp-agent.mjs');
-const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
-  headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-  body: body === undefined ? undefined : JSON.stringify(body) }).then((result) => ({ status: result.status, ...JSON.parse(result.text) }));
-const events = async (instance, id) => {
-  const all = [];
-  for (let after = 0, page; (page = await call(instance, '/chat/events?after=' + after + '&only=' + id)).events.length; after = page.cursor) all.push(...page.events);
-  return all;
-};
-const said = async (instance, id, type) => (await events(instance, id)).filter((e) => e.type === type);
-const until = async (check, what, ms = 15000) => {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 200))) if (await check()) return;
-  assert.fail('timed out: ' + what);
-};
-
-// One chat with the given agent, answered "hello" once, and a window on it.
-async function setup(t, name, { provider = 'claude', files = [], env: extra = {} } = {}) {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  for (const file of files) await writeFile(path.join(instance.workspace, file), '');
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-' + name + '-')), 'profile');
-  const env = { ...process.env, ...extra }; delete env.ELECTRON_RUN_AS_NODE;
-  const id = (await call(instance, '/chat', 'POST', { provider })).conversation;
-  await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
-  const agentSaid = async (text) => (await said(instance, id, 'update')).some((e) => e.data.content?.text?.includes(text)); // a run of chunks is stored as one event
-  await until(() => agentSaid('echo:hello'), 'hello answered');
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  const page = await app.firstWindow(), watch = watchStartup(page);
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-  // O71: timed out on CI 3 times (11-20, 11-21), the O58 (l) shape; a timeout prints the page's stage.
-  await waitStartup(page, watch, page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]'), { what: name + ' row live', chat: id, timeout: 15000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click();
-  const pane = page.locator('.pane[data-id="' + id + '"]');
-  const type = async (text) => { await pane.locator('.composer textarea').click(); await page.keyboard.type(text); };
-  const send = async (text) => { await type(text); await page.keyboard.press('Enter'); };
-  return { app, instance, id, page, pane, type, send, agentSaid, errors };
-}
-const users = async (instance, id) => (await said(instance, id, 'user')).map((e) => e.data.text);
-const height = (l) => l.evaluate((n) => n.getBoundingClientRect().height);
+import { fake, call, events, said, until, setup, users, height } from './composer-setup.mjs';
 
 test('CP5: a code block in a reply has a Copy button that copies just the code', { timeout: 90000 }, async (t) => {
   const { app, pane, send, agentSaid } = await setup(t, 'cp5');
