@@ -329,7 +329,7 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   // The chat pet's spot is kept across a restart; the settings file no longer holds one shared spot.
   await app.close();
   ({ app, page } = await launch());
-  assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-settings.json'), 'utf8')).pet.chat, look(true, { system: 'dotdot', claude: 'good-pet', codex: 'other-pet' }));
+  assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-settings.json'), 'utf8')).pet.chat, look(true, { system: 'dotdot', claude: 'good-pet', codex: 'other-pet', agy: null }));
   assert.deepEqual(await petSpots(), { ['mdlBody:' + codex]: dragged });
   await page.locator('#agentInd[data-state="waiting"]').waitFor({ timeout: 15000 });
   assert.equal(await topPets(), 0, 'after the restart: no top-bar pet');
