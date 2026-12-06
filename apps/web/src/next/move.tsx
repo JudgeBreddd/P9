@@ -45,6 +45,8 @@ const bytes = (n: number) => n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GiB
 const n = (x: number) => x.toLocaleString()
 const failed = () => ({ error: "no-answer", message: "P9 did not answer." }) as Plan
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches // reduced motion: the bar without its sky
+// Storage off: the answer is not kept, and the move still ends on screen.
+const keep = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* storage off */ } }
 const pane = () => document.querySelector<HTMLElement>('[data-slot="chat-main"]')
 
 export default function Move({ store, press, last, active, ids, bus }: {
@@ -124,11 +126,11 @@ export default function Move({ store, press, last, active, ids, bus }: {
     let kept = null; try { kept = localStorage.getItem("p9-after-move-ask") } catch { /* storage off: ask */ }
     const pick = kept === "open" || kept === "stay" ? { yes: kept === "open", never: false } : await moveAsk({ title: "Open it on " + m.host + "?", yes: "Open it", no: "Stay here", never: true,
       text: "The chat is on " + m.host + " now. Opening it switches this window to the remote; your chats on this computer stay here for when you switch back." })
-    if (pick.never) localStorage.setItem("p9-after-move-ask", pick.yes ? "open" : "stay")
+    if (pick.never) keep("p9-after-move-ask", pick.yes ? "open" : "stay")
     if (!pick.yes) return end()
-    localStorage.setItem("p9-after-move", JSON.stringify({ id: m.id }))
+    keep("p9-after-move", JSON.stringify({ id: m.id }))
     const r = await p9.server(m.host).catch(() => null) // main reloads the window onto the remote's P9
-    if (!r?.ok) { localStorage.removeItem("p9-after-move"); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
+    if (!r?.ok) { keep("p9-after-move", null); end(); store.moveNote(m.id, "Could not switch to " + m.host + ". Settings > Remote Connect switches by hand.") }
   }
   const onMove = (m: MoveEvent) => {
     const L = live.current
@@ -182,7 +184,6 @@ export default function Move({ store, press, last, active, ids, bus }: {
   }, [pulled, !!fx]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const x = xfer && "p" in xfer ? xfer.p : null
-  const sync = x ? [...x.syncthing.laptop.map((d) => ["laptop", d]), ...x.syncthing.server.map((d) => ["server", d])] : []
   const choices: [string, "default" | "outline", string][] = !x?.asked ? [["go", "default", "Send"]] : x.kind === "first" ? [["laptop", "default", "Laptop wins"], ["newer", "outline", "Keep the newer of each"]]
     : [["laptop", "default", "Keep the laptop's"], ["server", "outline", "Keep the remote's"], ["newer", "outline", "Keep the newer of each"]]
   const list = (items: React.ReactNode[], more: number) => (
@@ -222,7 +223,6 @@ export default function Move({ store, press, last, active, ids, bus }: {
             <DialogTitle>{x.kind === "first" ? "First send to " + x.host : x.kind === "conflict" ? "Files changed on both sides" : "Send files to " + x.host}</DialogTitle>
             <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + "). The chat moves once they are there."}</DialogDescription>
             <div className="grid gap-3 text-[13px]">
-              {!!sync.length && <p data-xfer-syncthing><strong>Syncthing already syncs this folder</strong><br /><span className="text-muted-foreground">Two copiers on one folder fight: each undoes the other. Found .stfolder at {sync.map(([side, d]) => (d === ".." ? "a folder above the workspace" : d || "the workspace") + " (" + side + ")").join(", ")}. Send only if Syncthing is off for it.</span></p>}
               {!!x.asked && <div data-xfer-asked>
                 <p><strong>{x.kind === "first" ? "Nothing was sent to this folder from here before, and " + n(x.asked) + " file" + (x.asked === 1 ? " differs" : "s differ") + " between the two." : n(x.asked) + " file" + (x.asked === 1 ? "" : "s") + " changed on both sides since your last send."}</strong><br />
                   <span className="text-muted-foreground">{n(x.summary.laptopNewer)} newer on the laptop, {n(x.summary.serverNewer)} newer on the remote.</span></p>
