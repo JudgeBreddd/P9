@@ -182,8 +182,8 @@ test('a new launcher replaces the old one only when promoted; the restored versi
   assert.equal(await readRollback(share), null);
 });
 
-// #807: a rollback's report said only that the start was not healthy; why (an old daemon answering, no daemon, a window
-// never ready) took an agent reading files on the machine. The failed version writes it, the report carries it first.
+// Why a start was not healthy (an old daemon answering, no daemon, a window never ready) is written by the failed version,
+// and the report carries it first; rollback.log gets it too, for a restored version that predates failed-start.log.
 test('a start that is not healthy says why, and the rollback report carries it first', { timeout: 10_000 }, async () => {
   const ready = Promise.resolve();
   const old = {};
@@ -198,12 +198,14 @@ test('a start that is not healthy says why, and the rollback report carries it f
   assert.match(log, /^failed-start\.log: start of 1\.1\.0 not healthy: window ready, daemon answered version 1\.0\.0\ndaemon log \(end\):\nline 20\n/);
   assert.match(log, /line 59\nservice-install\.log \(end\):\nstopped the daemon 4242\ntask started\nrollback\.json: /);
   assert.doesNotMatch(log, /line 19\n/);
+  const older = await readFile(path.join(share, 'rollback.log'), 'utf8');
+  assert.match(older, /^\d{4}-\d\d-\d\dT\S+ start of 1\.1\.0 not healthy: window ready, daemon answered version 1\.0\.0\n  daemon: line 52\n[^]*  daemon: line 59\n$/);
+  assert.doesNotMatch(older, /line 51\n/);
   assert.match(await rollbackLog({ share: await temp(), profile }), /^failed-start\.log: \(none\)\n/);
 });
 
-// #807 (beta.27 on a desktop in Server mode, 2026-12-05): the start check asked the connected server, on beta.22, which
-// never answered beta.27, so every update rolled back. It asks this computer's daemon, the one the update replaced, and
-// reads that daemon's log. ponytail: a text check of main.mjs's wiring; the check only runs in a packaged build.
+// In Server mode the connected server may run an older P9 that never answers the new version: the start check asks this
+// computer's daemon, the one the update replaced, and reads that daemon's log. ponytail: a text check of main.mjs's wiring; the check only runs in a packaged build.
 test('the start check asks this computer\'s daemon, never the Server mode remote', async () => {
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   const watch = main.slice(main.indexOf('startHealthy({'), main.indexOf('await failedStart('));

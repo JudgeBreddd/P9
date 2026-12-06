@@ -5,7 +5,7 @@
 // puts that version back and starts it, and the restored version shows what happened once, with a prefilled bug report.
 // No agent code: it works the same whichever agents are installed.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { issueLink } from '../server/anymouse.mjs';
@@ -146,13 +146,17 @@ export async function readRollback(share = shareRoot()) {
 export const markShown = (share, record) => writeState(path.join(share, 'rollback.json'), { ...record, shown: true });
 
 const tail = (text, lines) => text.split(/\r?\n/).filter(Boolean).slice(-lines).join('\n');
-// #807: a start that was not healthy writes why, while its own daemon's and installer's logs are still the newest, so the report the
+// A start that was not healthy writes why, while its own daemon's and installer's logs are still the newest, so the report the
 // restored version files says it without anyone reading files on the machine. daemonLog: that log's text.
+// The reason and the daemon log's last lines also go into rollback.log, whose last 30 lines a restored version older than
+// failed-start.log already puts in its report.
 // installLog: the installer's service-install.log (Windows), which the rollback's own install overwrites.
 export async function failedStart({ share = shareRoot(), version, seen, daemonLog = '', installLog = '' }) {
   const why = `start of ${version} not healthy: window ${seen.ready ? 'ready' : 'never ready'}, daemon ${seen.daemon ?? 'never asked'}`;
   await writeFile(path.join(share, 'failed-start.log'), why + '\ndaemon log (end):\n' + tail(daemonLog, 40)
     + (installLog ? '\nservice-install.log (end):\n' + tail(installLog, 25) : '') + '\n').catch(() => {});
+  await appendFile(path.join(share, 'rollback.log'), new Date().toISOString() + ' ' + why + '\n'
+    + tail(daemonLog, 8).split('\n').filter(Boolean).map(line => '  daemon: ' + line + '\n').join('')).catch(() => {});
 }
 // What the dialog shows and the report carries, before sanitize().
 export async function rollbackLog({ share = shareRoot(), profile }) {
