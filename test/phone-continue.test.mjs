@@ -351,7 +351,6 @@ test('O269: a failed first read of the chats says why and tries again until the 
   assert.ok(reads[1] - reads[0] >= 4500, `the retry waited for its time, not the redraw (${reads[1] - reads[0]} ms)`);
 });
 
-// O269 review 3: a chat left while its read was on its way, and reopened inside the 5 s after it failed, still reads again.
 test('a cold link to a chat its first list lacks opens once a later list has it', { timeout: 120000 }, async (t) => {
   const { page, server } = await phoneOn(t);
   const fresh = JSON.parse((await call(server, '/chat', { provider: 'claude' })).text).conversation;
@@ -374,6 +373,7 @@ test('a cold link to a chat its first list lacks opens once a later list has it'
   console.log('PASS O308 cold link: a /phone#chat= link whose chat missed the first list opened from a later list');
 });
 
+// O269 review 3: a chat left while its read was on its way, and reopened inside the 5 s after it failed, still reads again.
 test('O269: a chat reopened while its failed read waits for its retry reads again without another redraw', { timeout: 120000 }, async (t) => {
   const { page } = await phoneOn(t);
   const send = async (text) => { await page.fill('#prompt', text); await page.click('#composer button'); };

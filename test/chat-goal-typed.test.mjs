@@ -121,6 +121,8 @@ test('a held steer edited into a /goal line waits for the turn\'s end and goes a
     return from;
   };
   let from = await heldThenEdit('a plain steer', '/goal ship F');
+  const ht = (await events(instance, chat)).find((e) => e.type === 'held-text' && e.cursor > from);
+  assert.equal(ht?.data?.when, 'queue', 'the edit tells windows and the phone it now waits for the turn: ' + JSON.stringify(ht?.data));
   const goalUser = await userOf('/goal ship F', from);
   const ends = (await events(instance, chat)).filter((e) => e.type === 'turn-end' && e.cursor > from && e.cursor < goalUser.cursor);
   assert.equal(ends.length, 1, 'it went as the next prompt, after the tool turn ended');
