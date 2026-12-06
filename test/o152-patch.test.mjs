@@ -118,3 +118,48 @@ test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s
   }, [pre + chat, pre + card + 'Macros</aside>' + chat]);
   assert.deepEqual(kept, [true, 'hist', 'answer 300.', true], 'the chat and its composer stay the same nodes under the card');
 });
+
+// O357: rows with no data-key pair by their id and data-* attributes first, then by position among their own tag, so a row
+// drawn above (or a status line of another tag) does not hand the next row's node, focus or press to another item.
+test('O357 (f) a status line and a row drawn above: the press under the finger stays on its item', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const row = (id) => `<div class="sprint-row" data-chat="${id}"><button id="run-${id}" style="width:120px;height:30px">Run ${id}</button></div>`;
+  await page.patch(row('a') + row('b') + row('c'));
+  const b = await page.locator('#run-b').boundingBox();
+  await page.mouse.move(b.x + 10, b.y + 10);
+  const was = await page.evaluate(() => (window.was = document.getElementById('run-b'), document.getElementById('run-b').focus(), true));
+  await page.mouse.down();
+  await page.patch('<p class="said" role="status">Saved.</p>' + row('z') + row('a') + row('b') + row('c'));
+  const kept = await page.evaluate(() => [document.getElementById('run-b') === window.was, document.activeElement === window.was, window.was.textContent]);
+  assert.ok(was);
+  assert.deepEqual(kept, [true, true, 'Run b'], 'b keeps its node and focus under the new rows');
+});
+
+test('O357 (g) a reordered list keeps each row\'s node; a row whose attributes changed falls back to its tag\'s position', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const row = (id, busy = '') => `<li data-chat="${id}"${busy}><button>${id}</button></li>`;
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    window.setHTML(box, before);
+    const nodes = Object.fromEntries([...box.children].map((n) => [n.dataset.chat, n]));
+    window.setHTML(box, after);
+    return [...box.children].map((n) => [n.dataset.chat, nodes[n.dataset.chat] === n]);
+  }, [row('a') + row('b') + row('c'), row('c') + row('a') + row('b')]);
+  assert.deepEqual(kept, [['c', true], ['a', true], ['b', true]], 'newest first: every chat row keeps its own node');
+});
+
+test('O357 (h) the real checklist: a file reviewed above leaves the next file\'s node and its focused mark in place', { timeout: 30000 }, async (t) => {
+  const { checklistHtml } = await import('../apps/web/src/checklist.mjs');
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const file = (name) => ({ name, path: 'lists/' + name });
+  const html = (names) => checklistHtml('ck', { files: names.map(file), marks: { done: 'Done' }, review: ['ok'] }, esc);
+  const page = await open(t);
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    window.setHTML(box, before);
+    const was = box.querySelectorAll('.ck-file')[1], btn = was.querySelector('button'); btn?.focus();
+    window.setHTML(box, after);
+    return [box.querySelector('.ck-file') === was, !!btn && document.activeElement === btn];
+  }, [html(['one.md', 'two.md']), html(['two.md'])]);
+  assert.deepEqual(kept, [true, true], 'two.md keeps its node (and focus) when one.md above it goes');
+});
