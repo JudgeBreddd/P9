@@ -164,7 +164,7 @@ test('macro process: the daemon stop waits for a launch already admitted, then s
   assert.deepEqual(await proc.sessions(), [], 'no run is left once the daemon stop answers');
 });
 
-// Codex on #813: the shell's end found its tree not yet confirmed stopped (cleanup-failed): the poll tries again, so the
+// The shell's end found its tree not yet confirmed stopped (cleanup-failed): the poll tries again, so the
 // run still ends with its code and output instead of staying Running.
 test('macro process: a cleanup that fails once at the shell\'s end is tried again by the poll, and the run ends', async (t) => {
   let tries = 0;
