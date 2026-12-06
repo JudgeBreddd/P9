@@ -87,7 +87,7 @@ test('path links: a reply marks path-shaped words, and only the ones the daemon 
     await new Promise(r => setTimeout(r, 0));
     assert.deepEqual(asks, [['c1', ['apps/a.mjs:4', 'docs/b.md', 'gone/c.txt']]]); assert.deepEqual(draws, ['c1']);
     const second = pathLinks(html, 'c1');
-    assert.match(second, /<code data-path="apps\/a\.mjs:4" data-path-link role="link" tabindex="0"/);
+    assert.match(second, /<code data-path="apps\/a\.mjs:4" data-path-link data-path-chat="c1" role="link" tabindex="0"/);
     assert.match(second, /<span data-path="docs\/b\.md" data-path-link/); assert.doesNotMatch(second, /gone\/c\.txt" data-path-link/);
     assert.equal(asks.length, 1); assert.equal(pathFound('c1', 'docs/b.md').rel, 'docs/b.md');
     pathGone('c1', 'docs/b.md'); // a click found it gone
