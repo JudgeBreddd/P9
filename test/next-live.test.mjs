@@ -3552,7 +3552,14 @@ test('/next Continue on phone: the QR and link for this chat, or how to turn rem
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
   const dlg = page.locator('[data-slot="phone-link"]');
+  // The dialog's code fails to load once: it says so, and Try again loads it afresh.
+  let asked = 0;
+  await page.route(/phone-link[^/]*\.js/, r => (asked++ ? r.continue() : r.abort()));
   await page.locator('[data-slot="phone-button"]').click();
+  await dlg.getByText('Cannot show the phone link right now.', { exact: false }).waitFor();
+  await dlg.getByRole('button', { name: 'Try again' }).click();
+  await dlg.locator('[data-phone-link]').waitFor();
+  assert.equal(asked, 2, 'the code was asked for again');
   await dlg.getByText('Continue on phone', { exact: true }).waitFor();
   assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `https://box.tail1.ts.net/phone#chat=${A}`);
   assert.equal(await dlg.locator('.qr svg').count(), 1, 'the QR is drawn here');
@@ -3566,5 +3573,5 @@ test('/next Continue on phone: the QR and link for this chat, or how to turn rem
   assert.equal(await dlg.locator('[data-phone-link]').count(), 0);
   await page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached' });
-  assert.deepEqual(errors, []);
+  assert.deepEqual(errors, ['console: Failed to load resource: net::ERR_FAILED'], 'only the load the test failed');
 });
