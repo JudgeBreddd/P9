@@ -148,8 +148,10 @@ test('Git write: Settings > Git picks the writer\'s provider, model and style, a
     await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
     await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Git"]');
     assert.equal(await page.locator('#setGit [data-gw-model]').inputValue(), 'model-a', 'the saved model shows when Settings opens again');
+    assert.equal(await page.locator('#setGit [data-gw-who]').innerText(), 'Codex, for every chat\'s Write it.', 'the line under Who writes it names the pick');
     await shot('g3-settings-git-' + theme);
   }
   await page.locator('#setGit [data-gw-agent]').selectOption(''); await saved({ provider: null, model: null, effort: null, style: 'Short and plain.' }, 'back to the chat\'s own');
   assert.equal(await page.locator('#setGit [data-gw-model]').count(), 0, 'Model hides again');
+  await page.locator('#setGit [data-gw-who]', { hasText: 'The chat\'s own agent' }).waitFor({ timeout: 5000 });
 });
