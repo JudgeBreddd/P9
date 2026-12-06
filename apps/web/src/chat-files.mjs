@@ -14,7 +14,7 @@ const ABS = /^(\/|[A-Za-z]:[\\/])/;
 // Absolute is ABS on the path as written, as Open in Dev's own test: a chat moved from Windows, shown on a Linux daemon, has
 // drive paths that are outside this workspace (no button), never a relative name under the chat's folder.
 export function wsPath(CF, p, folder) {
-  const abs = ABS.test(String(p)) || WIN.test(String(p)); p = fwd(p, CF); const ws = CF.ws && fwd(CF.ws, CF).replace(/\/$/, '');
+  const abs = ABS.test(p) || WIN.test(p); p = fwd(p, CF); const ws = CF.ws && fwd(CF.ws, CF).replace(/\/$/, '');
   const rel = abs ? (ws && p.startsWith(ws + '/') ? p.slice(ws.length + 1) : null) : (folder ? folder + '/' : '') + p;
   const parts = rel?.split('/').filter(x => x && x !== '.');
   return !parts?.length || parts.includes('..') ? null : parts.join('/');
