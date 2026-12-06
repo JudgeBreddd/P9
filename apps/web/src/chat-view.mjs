@@ -1320,7 +1320,7 @@ async function loadChat() {
     // Gone from the list (deleted in the gap): dropped, as a launch would. The others go back to stubs with the list's state.
     outer.S.sessions = outer.S.sessions.filter(s => by.has(s.id));
     for (const s of outer.S.sessions) {
-      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
+      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, waiting: s.waiting, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
       for (const k of Object.keys(s)) delete s[k];
       Object.assign(s, stubOf(c), keep);
     }

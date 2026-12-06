@@ -534,7 +534,7 @@ test('O267b: a handed-back message another chat sent is told as not sent, not pu
 test('Row 98: a hand-back that would put the box over what one message may carry waits whole, and comes into the box once the box is sent', { timeout: 120000 }, async (t) => {
   const { instance, id, launch, open, ends } = await setup(t, 'row98-wait');
   await until(async () => await ends() === 1, 'hello answered');
-  const { page } = await launch(), chat = await open(page);
+  const { app, page } = await launch(), chat = await open(page);
   const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
   const add = (data) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, 'unheld', JSON.stringify(data), Date.now());
   const A = 'a'.repeat(60000), B = 'b'.repeat(60000);
@@ -567,6 +567,24 @@ test('Row 98: a hand-back that would put the box over what one message may carry
   assert.equal(await chat.pane.locator('[data-waiting]').count(), 1, 'the chip still fills the box');
   await chat.pane.getByRole('button', { name: 'Remove note.txt' }).click();
   await until(async () => (await box()) === 'e'.repeat(60000), 'the waiting one came in when the last chip went');
+  // A full page of events (500 or more) makes the window catch up from the list; the waiting one is kept through it.
+  add2({ id: 'w-f', text: 'f'.repeat(60000), why: 'cancelled' });
+  await chat.pane.locator('[data-waiting]').waitFor({ timeout: 10000 });
+  await app.evaluate(({ ipcMain }, id) => {
+    const real = ipcMain._invokeHandlers.get('p9:chat'), seen = globalThis.row98 = { jumps: 0, loads: 0 };
+    ipcMain.removeHandler('p9:chat');
+    ipcMain.handle('p9:chat', async (event, action, payload) => {
+      const jump = action === 'events' && payload?.only?.length === 0 && !payload.after, load = action === 'events' && payload?.only?.[0] === id && !payload.after;
+      const r = await real(event, action, payload);
+      if (jump) seen.jumps += 1; else if (load && seen.jumps) seen.loads += 1;
+      return r;
+    });
+  }, id);
+  const filler = db2.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  db2.exec('BEGIN'); for (let n = 0; n < 520; n++) filler.run(id, 'filler', '{}', Date.now()); db2.exec('COMMIT');
+  await until(() => app.evaluate(() => globalThis.row98.jumps > 0 && globalThis.row98.loads > 0), 'the window caught up and read the chat again', 30000);
+  await ta.fill('');
+  await until(async () => (await box()) === 'f'.repeat(60000), 'the waiting one survived the catch-up');
   await ta.fill('');
   add2({ id: 'w-big', text: BIG, why: 'cancelled' });
   db2.close();
