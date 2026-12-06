@@ -12,6 +12,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
+// Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -505,7 +506,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
-        agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
+        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name })); fillAgents(ok);
         seed(ok);
         emit(); flushNew(); return;
       }

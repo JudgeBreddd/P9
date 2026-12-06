@@ -557,6 +557,18 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
 });
 
+// A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
+// its replies' author, not its id.
+test('live store: a chat by a catalog agent shows its short name, not its id', async (t) => {
+  const list = [{ ...LIST[0], provider: 'extra' }];
+  const b = bridge({ list, act: (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'extra', name: 'Extra Agent CLI', short: 'Extra', modes: [] }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const s = await until(store, s => s.chats.find(c => c.id === A)?.agent === 'Extra' && s.chats.find(c => c.id === A).messages.some(m => m.role === 'assistant'));
+  const a = s.chats.find(c => c.id === A);
+  const replies = a.messages.filter(m => m.role === 'assistant');
+  assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
+});
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });

@@ -11,3 +11,14 @@ test('Omakase lists signed-in agents before ones only installed', async () => {
   await loadAgents(bridge);
   assert.deepEqual(AGENTS.map((a) => a.id), ['two', 'one']);
 });
+
+// Mission's usage tile names each agent's plan windows by the catalog's short name, for an agent that is not installed
+// too (its usage can still be recorded), not by a list of two agents written in the tile.
+test('the usage tile names a catalog agent\'s windows by its short name', async () => {
+  const { usageHtml } = await import('../apps/web/src/k9/widgets/usage.mjs');
+  const bridge = { chat: async (action) => action === 'agents'
+    ? { status: 200, body: { agents: [{ id: 'extra', name: 'Extra Agent CLI', short: 'Extra' }] } } : { status: 200, body: {} } };
+  await loadAgents(bridge);
+  const now = Date.now(), html = usageHtml({ limits: { extra: { fiveHour: { usedPercent: 40, resetsAt: now + 3600e3, windowMins: 300 } } } }, now);
+  assert.match(html, /Extra 5 h/, html);
+});
