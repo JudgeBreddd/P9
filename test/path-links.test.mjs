@@ -115,14 +115,23 @@ test('path links: on the phone a found path is a link; a file opens in Files, a 
   await page.waitForSelector('#fileState:text("Loaded")', { timeout: 10000 });
   assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
   assert.match(await page.locator('.cm-content').innerText(), /original/);
-  // Back the way a person goes: the Chat tab (the same #chat= URL again is no hashchange, so it stayed on Files).
-  await page.click('#closeFile');
+  // An unsaved draft, then back the way a person goes: the Chat tab, the file still open behind it.
+  await page.click('.cm-content'); await page.keyboard.press('End'); await page.keyboard.type(' draft');
   await page.click('[data-nav="chat"]');
   await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
+  // A link never replaces the draft: the file stays, asking for a save or a discard.
+  await page.click('#events [data-path="docs/sub"]');
+  await page.waitForSelector('#fileState:text("Save or discard this file first")', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
+  assert.match(await page.locator('.cm-content').innerText(), /draft/, 'the draft is kept');
+  await page.click('#moreFile'); await page.click('#sheetBody [data-file="discard"]');
+  await page.waitForFunction(() => !document.querySelector('.cm-content')?.textContent?.includes('draft'), null, { timeout: 10000 });
+  // Saved or discarded, the folder link closes the file and lists the folder.
+  await page.click('[data-nav="chat"]');
   await page.click('#events [data-path="docs/sub"]');
   await page.waitForSelector('#fileList button[data-name="inner.txt"]', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
-  console.log('PASS path links phone: link only where found, file and folder open in Files');
+  assert.equal(await page.evaluate(() => [document.body.dataset.view, document.querySelector('#browser').hidden, document.querySelector('#fileView').hidden].join()), 'files,false,true');
+  console.log('PASS path links phone: link only where found, file and folder open in Files, a draft is never replaced');
 });
 
 test('path links: in the window a found path is a link; a file opens at its line, a folder opens in Files', { timeout: 120000 }, async (t) => {

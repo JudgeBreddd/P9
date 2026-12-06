@@ -2239,6 +2239,9 @@ async function openPath(text: string) {
   const id = openId, was = pathFound(id, text) as PathFound | null, now = await pathAsk.ask!(id, [text]) as PathFound[] | null, f = now?.[0];
   if (!now) return; // no answer: the link stays, a tap tries again
   if (!f || !pathAsk.usable(f) || f.type !== was?.type) return pathGone(id, text);
+  // An unsaved draft is never replaced by a link: its file stays open, with its save and discard.
+  if (dirty()) { show('files'); one('#fileState').textContent = 'Save or discard this file first'; return; }
+  if (state.file) toBrowser();
   place = null; // a path is the workspace's, not the outside folder's
   if (f.type === 'dir') { await loadFolder(f.rel); show('files'); return; }
   await loadFolder(f.rel!.split('/').slice(0, -1).join('/'));
@@ -3017,7 +3020,9 @@ one('#mission').addEventListener('click', (event) => {
     if (opened) { button.closest('dialog')?.close(); show('files'); } else button.lastElementChild!.textContent = one('#fileState').textContent;
   });
 });
-one<HTMLButtonElement>('#closeFile').onclick = () => { const back = state.file?.root; state.file = null; opening++; /* #580 r2: a load still out is stale now */ showImage(false); one<HTMLElement>('#fileView').hidden = true; one<HTMLElement>('#browser').hidden = false; online(); if (back) show('mission'); else void loadFolder(); };
+// The open file closes and the folder list shows; a load still out is stale now.
+function toBrowser() { state.file = null; opening++; showImage(false); one<HTMLElement>('#fileView').hidden = true; one<HTMLElement>('#browser').hidden = false; online(); }
+one<HTMLButtonElement>('#closeFile').onclick = () => { const back = state.file?.root; toBrowser(); if (back) show('mission'); else void loadFolder(); };
 // A .md file can be read rendered: md shows raw HTML as text and links and images as plain text (threat model row 18).
 const preview = (on: boolean) => {
   one<HTMLElement>('#rendered').hidden = !on; one<HTMLElement>('#editor').hidden = on;
