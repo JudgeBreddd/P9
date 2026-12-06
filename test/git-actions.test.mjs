@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText } from '../apps/web/src/git-state.mjs';
-import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
+import { createGit, parsePorcelain, githubRepo, LIMITS, prHover } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
@@ -641,10 +641,13 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   // The side panel's mark: the number, and the hover's lines from the state read; none without an open PR read.
   assert.equal(prMark(null), null); assert.equal(prMark({ ...read, pr: null }), null); assert.equal(prMark({ ...read, gh: 'error', pr: null }), null);
   const pr7 = { ...read.pr, repo: 'a/b' };
-  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, title: '#7 T\nOpen · a/b' });
-  const m = prMark({ ...read, pr: { ...pr7, isDraft: true, detail: { state: 'OPEN', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', checks: 'FAILURE' } } });
+  // The hover's lines are the daemon's (prHover); a PR read without them shows its number and title.
+  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, title: '#7 T' });
+  assert.deepEqual(prHover(pr7), ['#7 T', 'Open · a/b']);
+  const bad = { ...pr7, isDraft: true, detail: { state: 'OPEN', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', checks: 'FAILURE' } };
+  const m = prMark({ ...read, pr: { ...bad, hover: prHover(bad) } });
   assert.deepEqual([m.draft, m.checks, m.title], [true, 'FAILURE', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
-  assert.equal(prMark({ ...read, pr: { ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } } }).title, '#7 T\nOpen · a/b\nNo checks\nNo conflicts');
+  assert.deepEqual(prHover({ ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } }), ['#7 T', 'Open · a/b', 'No checks', 'No conflicts']);
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {

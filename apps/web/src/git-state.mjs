@@ -89,19 +89,10 @@ export function menuItems(st, pr) {
     { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
 }
 
-// The side panel row's PR: number and hover lines. p: prFor's answer or null.
-const WORDS = {
-  state: { OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' },
-  checks: { SUCCESS: 'Checks passed', FAILURE: 'Checks failing', ERROR: 'Checks failing', PENDING: 'Checks running', EXPECTED: 'Checks waiting' },
-  review: { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review required' },
-  mergeable: { MERGEABLE: 'No conflicts', CONFLICTING: 'Has conflicts', UNKNOWN: 'GitHub is still checking for conflicts' },
-};
+// The side panel row's PR: its number, and the hover's lines the daemon wrote (git-actions.mjs prHover). p: prFor's answer or null.
 export function prMark(p) {
   const x = p?.gh === 'ok' ? p.pr : null; if (!x) return null;
-  const d = x.detail ?? {}, w = (k) => WORDS[k][d[k]] ?? null;
-  const state = (w('state') ?? 'Open') + (x.isDraft && d.state !== 'MERGED' && d.state !== 'CLOSED' ? ', draft' : '');
-  const lines = [`#${x.number} ${x.title}`, `${state} · ${x.repo}`, w('checks') ?? (x.detail ? 'No checks' : null), w('review'), w('mergeable')].filter(Boolean);
-  return { number: x.number, url: x.url, state: d.state ?? 'OPEN', draft: !!x.isDraft, checks: d.checks ?? null, title: lines.join('\n') };
+  return { number: x.number, url: x.url, state: x.detail?.state ?? 'OPEN', draft: !!x.isDraft, checks: x.detail?.checks ?? null, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
 }
 
 // The daemon's refusals, as the toast says them.
