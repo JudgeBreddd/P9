@@ -41,7 +41,7 @@ export function installGit(outer, { renderChats }) {
     // A daemon that did not answer (503) is read again in 15 s, so a short drop does not hide the rows for good.
     if (r.status === 503) outer.setTimeout(() => refresh(s), 15000);
     renderChats(); refillMenu(s);
-    // Also once a minute at most on a later read (a turn's end): a PR the agent opened, and its checks, reach the side panel.
+    // Also at most once a minute (a turn's end): the agent's new PR and its checks reach the side panel.
     if (ok && (g.prWanted || !prFor(g.st, g.pr) || g.pr.head !== g.st.head || Date.now() - (g.prAt ?? 0) > 60000)) { g.prWanted = false; readPr(s); }
   }
 
@@ -281,7 +281,7 @@ export function installGit(outer, { renderChats }) {
     outer.cmds?.set('git', [row('Git: Commit…', 'commit'), row('Git: Push', 'push'), row('Git: Pull', 'pull'), row('Git: View pull request', 'view-pr'), row('Git: Open pull request…', 'open-pr')]);
   }
 
-  // The chat's PR for its side panel row (prMark), while it answers the chat's current status.
+  // The side panel row's PR (prMark).
   outer.gitPrOf = (id) => { const g = G.get(id); return g?.st ? prMark(prFor(g.st, g.pr)) : null; }; // kept while a re-read is out: no flicker
   return { section, wire, refresh, commands, state: id => G.get(id) };
 }

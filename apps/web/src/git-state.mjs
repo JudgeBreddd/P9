@@ -89,8 +89,7 @@ export function menuItems(st, pr) {
     { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
 }
 
-// A chat's PR as its row in the side panel shows it: the number, and the hover's lines (title, state, checks, review,
-// merge). p: the card's PR read for that chat's status (prFor), or null.
+// The side panel row's PR: number and hover lines. p: prFor's answer or null.
 const WORDS = {
   state: { OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' },
   checks: { SUCCESS: 'Checks passed', FAILURE: 'Checks failing', ERROR: 'Checks failing', PENDING: 'Checks running', EXPECTED: 'Checks waiting' },
