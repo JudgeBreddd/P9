@@ -46,7 +46,7 @@ const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e &
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
 const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
-// O140: the card's scheduled prompts (schedule-card.mjs), loaded on the first live card drawn so the shell page's JS stays
+// The card's scheduled prompts (schedule-card.mjs), loaded on the first live card drawn so the shell page's JS stays
 // in its budget (test/shell-bundle.test.mjs). A failed load is tried again on the next draw.
 let SCHED = null, schedLoad = null;
 const sched = () => schedLoad ??= import('./schedule-card.mjs').then(m => { SCHED = m.installSchedules(outer, { renderChats }); renderChats(); return SCHED; }, () => { schedLoad = null; return null; });

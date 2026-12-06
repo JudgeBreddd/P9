@@ -740,7 +740,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
-  // O140: the Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
+  // The Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
   const planned = (c, { status, ...r }) => c.json(r, status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409));
   api.get('/chat/:id/schedules', (c) => planned(c, mcp.ownerSchedules.list(c.req.param('id'))));
   api.post('/chat/:id/schedules', async (c) => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null))));

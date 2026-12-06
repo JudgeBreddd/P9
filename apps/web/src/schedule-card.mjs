@@ -1,4 +1,4 @@
-// O140: the card's scheduled prompts (SECURITY.md § Scheduled prompts). The person writes a prompt and sets it once at a
+// The card's scheduled prompts (SECURITY.md § Scheduled prompts). The person writes a prompt and sets it once at a
 // time or every so many minutes; the daemon keeps and sends it (schedules.mjs) as their own queued message. The list also
 // shows what the chat's agent scheduled (schedule_prompt), which they can pause, resume or remove. macro-card.mjs imports
 // it, so it loads with the card. State is the daemon's answer only (GET /chat/:id/schedules), read when the card first

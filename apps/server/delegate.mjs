@@ -1657,7 +1657,7 @@ export function createDelegate({ chat, allowed, usage }) {
     sprint_event: (args, caller) => hooks.event(caller, args),
     // Not tools: the project page's Pause and Resume, the owner's press.
     ownerPause: (sprint) => pauseSprint(sprint, true),
-    // Not tools (O140): the Macro card's scheduled prompts, the person's own.
+    // Not tools: the Macro card's scheduled prompts, the person's own.
     ownerSchedules,
     ownerResume: (sprint) => resumeSprint(sprint, true),
     // Not a tool: the desktop's Start button (setup-routes.mjs), the owner's press.
