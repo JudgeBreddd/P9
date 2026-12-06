@@ -1721,6 +1721,18 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   Without tmux, with no user bus (where the terminals fork their tmux server from the daemon) or when the unit query
   fails, a run is refused 503 `macros-need-tmux`, no session is made, and the store still works. 8 live runs per daemon, one per
   chat and macro.
+- **Command runs off Linux.** P9's tmux unit is Linux's, so elsewhere each run is a process tree the daemon owns
+  (`apps/server/macro-process.mjs` through `process-tree.mjs`'s `launchTree`): on Windows
+  `System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command <command>` by its full path, inside a
+  kill-on-close Job Object; on macOS `$SHELL -c <command>` in its own process group; the chat's folder as its working
+  folder and the same two variables. The same admission, refusals, limits and ledger apply. The shell's end is the run's
+  end: what it left running is ended with it (the job closes; the group gets SIGTERM, then SIGKILL), and the run counts
+  as live until that is confirmed. Stop ends the whole tree the same way (`endTree`); a tree P9 cannot confirm ended keeps
+  the run ending for the next Stop or poll. Its output is kept in memory (the last 16000 characters) and saved as the
+  run's tail once it has ended or been stopped; there is no live terminal. The daemon's stop refuses new runs
+  (`daemon-stopping`), waits for any launch already admitted and stops every run. A run does not outlive the daemon:
+  after a restart its row is lost, and a process it started that the daemon did not end (the daemon killed outright)
+  is not P9's to stop any more.
 - **What a run runs (S3).** A run names the `rev` it was shown; a macro whose entry changed since is refused 409
   `macro-changed`, so a run never runs text the user did not see. Each project has one read/write lock. Every
   read-then-save of its record holds it alone (Locate, from its read to the chats' move; Settings and the sprint set,

@@ -252,7 +252,8 @@ function stop() {
   server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
   // Agents stop first, alongside the request drain: an open long poll would otherwise hold server.close for 8 s.
   // The woken polls answer, then sit idle on keep-alive; close them once the agents are down.
-  const work = Promise.all([server.chat.shutdown(), server.mission.stopAll()]).then((result) => { server.closeIdleConnections(); return result; });
+  // Command runs with no tmux are the daemon's own children: they end with it, not after it (macro-process.mjs).
+  const work = Promise.all([server.chat.shutdown(), server.mission.stopAll(), server.macros.shutdown()]).then((result) => { server.closeIdleConnections(); return result; });
   server.close(async () => {
     try {
       if ((await work).some((value) => String(value).startsWith('cleanup-failed'))) console.error('P9_CLEANUP_FAILED');

@@ -72,7 +72,8 @@ export function windowsArgv(argv, environment = process.env, fileExists = exists
 export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', detach = false, line = false) {
   const { argv: resolved, verbatim: batch } = windowsArgv(argv, environment), verbatim = batch || line;
   const payload = Buffer.from(JSON.stringify({ argv: resolved, env: environment, ...(verbatim ? { verbatim } : {}), ...(detach ? { detach } : {}) })).toString('base64');
-  return ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+  // PowerShell by its full path: a bare name is looked for in the child's working folder first.
+  return [system32('WindowsPowerShell\\v1.0\\powershell.exe', environment), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', host, '-Mode', mode, '-Payload', payload];
 }
 

@@ -52,7 +52,7 @@ const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'pr
 // The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {
   if (!s.live) return;
-  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; refillMenu(x => x.id === s.id); renderChats(); });
+  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.msaved = !!b.saved; s.goalLine ??= b.goal ?? ''; refillMenu(x => x.id === s.id); renderChats(); });
   if (project) reads.load('macros:' + project.id, 'macros', { id: project.id }, b => setMacros(project.id, b), () => setMacros(project.id, { ...PCARD.macros.get(project.id), macros: PCARD.macros.get(project.id)?.macros ?? [], failed: true }));
 }
 // The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
@@ -194,7 +194,7 @@ function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
   const code = r.state === 'failed' && r.code != null ? ' · exit ' + r.code : '', open = PCARD.tails.has(r.id);
   const out = ended ? `<button type="button" class="pc-act" data-pc-tail="${esc(r.id)}" aria-expanded="${open}"${r.tail ? '' : ' disabled title="No output was kept"'}>Output</button>`
-    : `<button type="button" class="pc-act" data-pc-out="${esc(r.id)}"${r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
+    : `<button type="button" class="pc-act" data-pc-out="${esc(r.id)}"${s.msaved ? ' disabled title="Its output shows here when it ends"' : r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
   const stop = ended ? '' : `<button type="button" class="pc-act" data-pc-stop="${esc(r.id)}"${r.state === 'running' ? '' : ` disabled title="${r.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>Stop</button>`;
   return `<li class="pc-run" data-state="${esc(r.state)}"><span class="pc-dot" data-state="${esc(r.state)}"></span><span class="sp-main"><b class="truncate">${esc(r.name)}</b><span class="sp-item">${label}${code} · ${since(r.ended ?? r.started)}</span></span><span class="pc-acts">${stop}${out}</span>${open && r.tail ? `<pre class="pc-tail" aria-label="Last lines of its output">${esc(r.tail)}</pre>` : ''}</li>`;
 }
