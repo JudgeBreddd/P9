@@ -293,8 +293,10 @@ test('the service and its files: crash loop with its last lines, linger on a ser
   let out = '';
   await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
   assert.deepEqual(f.done, [['end', 4242]]);
-  // The issue carries the service's last lines with the doctor's text.
-  assert.match(new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor'), /Service log, last lines:\nError: Cannot find module x/);
+  // The issue carries the service's last lines once: under the line that shows them, not again as "Service log".
+  const sent = new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor');
+  assert.equal(sent.split('Error: Cannot find module x').length, 2, 'the journal once');
+  assert.doesNotMatch(sent, /Service log, last lines/);
 });
 
 test('connections and setup: the setup answer, sign-ins with their commands, Server mode tested, the chat database, a release without its update file', async () => {
@@ -329,7 +331,9 @@ test('connections and setup: the setup answer, sign-ins with their commands, Ser
   // Server mode: the host is tested.
   const server = (probe) => fake({ probe, state: { healthy: ['0.1.9'], failed: {} }, files: { '$profile/p9-server.json': '{"host":"box"}' } });
   lines = await diagnose((await server('no-p9')).c);
-  assert.match(lines.find((l) => /Server mode/.test(l.text)).fix, /^Pick the right computer in Settings > Server, or install P9 on box\./);
+  const off = lines.find((l) => /Server mode/.test(l.text));
+  assert.match(off.text, /no P9 is running on box/, 'the probe sees a running P9: installed but stopped is not "no P9"');
+  assert.match(off.fix, /^Run p9 doctor on box \(it starts or repairs the service there\), or pick the right computer in Settings > Server\./);
   lines = await diagnose((await server('p9')).c);
   assert.ok(lines.some((l) => l.ok && /Server mode on box, and P9 is there/.test(l.text)));
   lines = await diagnose((await server('unreachable')).c);

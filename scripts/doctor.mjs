@@ -59,7 +59,8 @@ export function profiles(platform = process.platform, env = process.env, home = 
 
 // The real computer: everything diagnose() and the fixes read or run. A test passes its own.
 // from: where the state folder came from, said on the header line ('from --state', 'the default').
-export function computer({ state, from = 'the default', platform = process.platform, env = process.env } = {}) {
+// deep: false skips the database's whole-file check, a synchronous read that would freeze the app's window (its bug note).
+export function computer({ state, from = 'the default', platform = process.platform, env = process.env, deep: full = true } = {}) {
   const share = shareRoot(platform, env), home = os.homedir();
   const resources = path.join(env.LOCALAPPDATA || '', 'Programs', 'P9 Event Horizon', 'resources');
   return {
@@ -117,8 +118,6 @@ export function computer({ state, from = 'the default', platform = process.platf
     },
     journal: (n) => platform !== 'linux' ? Promise.resolve('') : new Promise((resolve) => execFile('journalctl', ['--user', '-u', unitFor(state), '-n', String(n), '--no-pager', '-o', 'cat'],
       { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
-    // Memory, Linux only: the service's use against its cap, the kernel's pressure, swap, /tmp when it is in RAM, the chats'
-    // temp folders, and programs running in the service's own group (outside the 4 GiB space each chat gets).
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
     setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
     // Server mode: is a P9 on that host (ssh with keys or an agent only, 8 s at most; remote.mjs's own probe).
@@ -132,10 +131,12 @@ export function computer({ state, from = 'the default', platform = process.platf
       try {
         const { DatabaseSync } = await import('node:sqlite');
         const db = new DatabaseSync(file, { readOnly: true });
-        try { return { file, backups, migrating, version: db.prepare('PRAGMA user_version').get().user_version, check: deep ? db.prepare('PRAGMA quick_check(5)').all().map((r) => r.quick_check).join('; ') : null }; }
+        try { return { file, backups, migrating, version: db.prepare('PRAGMA user_version').get().user_version, check: deep && full ? db.prepare('PRAGMA quick_check(5)').all().map((r) => r.quick_check).join('; ') : null }; }
         finally { db.close(); }
       } catch (error) { return { file, backups, migrating, error: error.message }; }
     },
+    // Memory, Linux only: P9's use against the cap on p9.slice, the kernel's pressure, swap, /tmp when it is in RAM, the chats'
+    // temp folders, and programs running in the service's own group (outside the 4 GiB space each chat gets).
     memory: platform !== 'linux' ? async () => null : async () => {
       const sh = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 10000, maxBuffer: 1 << 22 }, (error, stdout) => resolve(error ? '' : stdout)));
       const show = async (name, props) => Object.fromEntries((await sh('systemctl', ['--user', 'show', name, '-p', props]))
@@ -231,8 +232,6 @@ export function systemLines(m, { unit, headless, user = 'you' } = {}) {
   return lines;
 }
 
-// Memory in plain words: a full cap freezes the daemon, idle chats fill swap, chat temp work fills /tmp.
-// One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
 // The server's setup answer (GET /setup), in the doctor's words. null (no answer) adds nothing: the server line says why.
 export function setupLines(s) {
@@ -262,12 +261,14 @@ export function databaseLines(d) {
   if (d.error) return [{ ok: false, text: `P9's chat database ${d.file} does not open: ${d.error}.`, fix: 'Do not delete it. File an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' }];
   const lines = [];
   if (d.migrating) lines.push({ ok: true, mark: '!', text: 'A database update was cut off part way.', fix: 'Restart P9: on its next start it puts back the copy taken before the update, then updates again.' });
-  if (d.version > SCHEMA) lines.push({ ok: false, text: `P9's chat database is schema ${d.version}; this P9 reads up to ${SCHEMA}: a newer P9 wrote it.`, fix: 'Install the newer P9 again, or roll its database back: node scripts/rollback.mjs. Confirm: p9 doctor shows "P9\'s chat database opens".' });
+  if (d.version > SCHEMA) lines.push({ ok: false, text: `P9's chat database is schema ${d.version}; this P9 reads up to ${SCHEMA}: a newer P9 wrote it.`, fix: 'Install the newer P9 again. Confirm: p9 doctor shows "P9\'s chat database opens".' });
   else if (d.check && d.check !== 'ok') lines.push({ ok: false, text: `P9's chat database is damaged: ${d.check.slice(0, 200)}.`, fix: 'Stop P9 and copy p9.db somewhere safe before anything else; then file an issue with this text.' + kept + ' Confirm: p9 doctor shows "P9\'s chat database opens".' });
   else lines.push({ ok: true, text: `P9's chat database opens (schema ${d.version}${d.check ? ', checked in full' : ''}).` + kept });
   return lines;
 }
 
+// Memory in plain words: a full cap freezes the daemon, idle chats fill swap, chat temp work fills /tmp.
+// One ✓ line when all is well, else a ✗ line per problem, each with its fix and how to confirm it.
 export function memoryLines(m, headless) {
   if (!m) return [];
   const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
@@ -280,7 +281,7 @@ export function memoryLines(m, headless) {
     fix: `Stop chats you are not using, or restart P9 to free what idle chats hold. ${confirm}` });
   const big = m.outside.filter((p) => p.bytes >= 256 * 2 ** 20), total = m.outside.reduce((sum, p) => sum + p.bytes, 0);
   if (total >= 2 ** 30) lines.push({ ok: false, text: `Programs P9 started are using ${GB(total)} outside the capped space each chat gets (${big.map((p) => `${p.name} ${GB(p.bytes)}`).join(', ') || m.outside.length + ' programs'}).`,
-    act: 'restart', fix: `Restart P9: they stop with it, and chats start again in their capped space. ${confirm}` });
+    act: 'restart', fix: `Restart P9; a program that outlives the restart is still listed here: end it (kill <pid>). ${confirm}` });
   if (m.tmp && m.tmp.used >= m.tmp.size * 0.5 && m.tmp.used >= 2 ** 30) lines.push({ ok: false, text: `/tmp is in RAM and holds ${GB(m.tmp.used)} of ${GB(m.tmp.size)}: that memory is gone until the files are deleted.`,
     fix: `Delete what you do not need in /tmp (ls -la /tmp shows what is there). ${confirm}` });
   const agents = m.outside.filter((p) => /^(claude|codex|agy|gemini|opencode)/.test(p.name));
@@ -385,7 +386,7 @@ export async function diagnose(c) {
       const host = JSON.parse(await c.read(path.join(profile, 'p9-server.json')))?.host;
       if (typeof host === 'string' && host) {
         const there = await c.probe?.(host);
-        lines.push(there === 'no-p9' ? { ok: false, text: `The app uses Server mode on ${host}, but ${host} has no P9.`, fix: `Pick the right computer in Settings > Server, or install P9 on ${host}. Confirm: p9 doctor shows "P9 is there".` }
+        lines.push(there === 'no-p9' ? { ok: false, text: `The app uses Server mode on ${host}, but no P9 is running on ${host}.`, fix: `Run p9 doctor on ${host} (it starts or repairs the service there), or pick the right computer in Settings > Server. Confirm: p9 doctor shows "P9 is there".` }
           : there === 'unreachable' ? { ok: true, mark: '!', text: `The app uses Server mode on ${host}, and this computer could not reach it over ssh without a password.`, fix: `If the app connects fine, ${host} needs a password or a key this check does not have. Run p9 doctor on ${host} too.` }
           : { ok: true, text: `The app uses Server mode on ${host}${there === 'p9' ? ', and P9 is there' : ''}: these checks cover this computer only. Run p9 doctor on ${host} too.` });
       }
@@ -447,7 +448,8 @@ export async function runDoctor({ c, out = (text) => process.stdout.write(text),
   }
   if (!left.length) { out(lines.every((l) => l.ok) ? (lines.some((l) => l.mark === '!') ? 'Nothing to fix on this computer.\n' : 'Nothing wrong found.\n') : 'Run p9 doctor again to check.\n'); return lines.every((l) => l.ok) ? 0 : 1; }
   // The issue carries what the lines point to: the journal's last lines and each failed job's log tail.
-  const journal = left.some((l) => l.journal || l.log === c.daemonLog) ? await c.journal?.(20) : '';
+  // A line that already shows the journal (its tail) carries it in the text; a second copy would push the job logs out of the link.
+  const journal = left.some((l) => l.journal || l.log === c.daemonLog) && !left.some((l) => l.tail) ? await c.journal?.(20) : '';
   const tails = await Promise.all(left.filter((l) => l.log && l.log !== c.daemonLog && l.log.endsWith('.log')).map(async (l) => `\n${path.basename(l.log)}, last lines:\n` + (await c.read(l.log)).trimEnd().split(/\r?\n/).slice(-20).join('\n')));
   const report = text + (journal ? `\nService log, last lines:\n${journal}\n` : '') + tails.join('');
   out(`\nNot fixed here. ${left.some((l) => l.log) ? 'Read the log named above, or file' : 'File'} an issue (names, addresses and keys are removed; read it before you send):\n${issue(left, report, c.platform)}\n`);
