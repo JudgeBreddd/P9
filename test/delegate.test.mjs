@@ -9,7 +9,7 @@ import { DELEGATE_TOOLS, createDelegate } from '../apps/server/delegate.mjs';
 // The shared setup (a daemon on the stand-in agent, routes, events, an MCP client per chat): delegate-helpers.mjs.
 import { fake, boot, start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
 
-const ROW = { agent: '', model: '', effort: '' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW);
+const ROW = { agent: '', model: '', effort: '' }, opus = { agent: 'claude', model: 'opus', effort: 'high' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW);
 const notices = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user' && e.data.from === 'p9').map((e) => e.data.text);
 // O188: everything P9 told a chat, its notes (which start no turn) and its prompts, in order.
 const told = async (instance, id) => (await events(instance, id)).filter((e) => (e.type === 'note' || e.type === 'user') && e.data.from === 'p9').map((e) => e.data.text);
@@ -1044,7 +1044,6 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal((await a.tool('read_chat', { chat: second.chat })).error, undefined);
 
   // One row per worker, taken in the order they start: First and Second hold rows 1 and 2, so the next worker is Worker 3.
-  const opus = { agent: 'claude', model: 'opus', effort: 'high' };
   let picks = five(ROW, ROW, opus, opus, { agent: 'claude', model: 'gone-model', effort: 'gone-effort' });
   assert.deepEqual((await set({ start: 'agent', max: 5, workers: picks })).body, { start: 'agent', max: 5, workers: picks });
   const third = await a.tool('open_chat', { text: 'config', title: 'Third' });
@@ -1113,6 +1112,25 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal((await a.tool('send_chat', { chat: first.chat, text: 'config' })).sent, 'started a turn');
   await a.done(first.chat);
   console.log('PASS Delegate Settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off, Worker 3 ran on its row (opus/high), haiku, opus/low and codex from the call were refused by field with nothing made, opus/high from the call opened on Worker 4, an unlisted pick was passed over, a sixth worker was refused at 5, a stopped worker freed its row for a Codex worker, a profile row gave its worker the profile');
+});
+
+test('Delegate: an archived worker holds no place under Workers per chat, whatever its state; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project }), kids = [];
+  // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, opus) });
+  for (const title of ['One', 'Two']) { const k = await a.tool('open_chat', { text: 'hello', title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
+  const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
+  assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
+  for (const [i, id] of kids.entries()) assert.match(over.detail, new RegExp(id + ' \\(' + ['One', 'Two'][i] + ', '), 'the refusal did not name ' + id);
+  // An idle worker keeps its process (its state is not stopped) when archived; it still gives up its place.
+  assert.equal((await a.tool('archive_chat', { chat: kids[1] })).action, 'archived');
+  const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: opus.model, effort: opus.effort });
+  assert.equal(room.error, undefined, 'an archived worker still held a place: ' + JSON.stringify(room));
+  await a.done(room.chat);
+  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
