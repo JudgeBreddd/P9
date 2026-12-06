@@ -715,6 +715,7 @@ export default function NextApp() {
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
+  const [picture, setPicture] = React.useState<string | null>(null) // a sent picture shown full size
   const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {
@@ -1278,7 +1279,9 @@ export default function NextApp() {
                             {msg.images.map((hash, k) => {
                               const src = store.imageOf?.(activeId, hash)
                               return src ? (
-                                <img key={`${hash}-${k}`} src={src} alt="Sent picture" className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
+                                <Button key={`${hash}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={() => setPicture(src)} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
+                                  <img src={src} alt="Sent picture" className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
+                                </Button>
                               ) : (
                                 <Tag key={`${hash}-${k}`} className="text-[11px]">picture</Tag>
                               )
@@ -1651,6 +1654,13 @@ export default function NextApp() {
               </DialogContent>
             </Dialog>
           ) })()}
+        {/* A sent picture full size, as the old screen opens it: a click anywhere or Esc closes it. */}
+        <Dialog open={!!picture} onOpenChange={(open) => { if (!open) setPicture(null) }}>
+          <DialogContent data-slot="picture-view" showCloseButton={false} onClick={() => setPicture(null)} className="w-auto max-w-[96vw] bg-transparent p-0 ring-0 sm:max-w-[96vw]">
+            <DialogTitle className="sr-only">Sent picture</DialogTitle>
+            {picture && <img src={picture} alt="Sent picture, full size" className="max-h-[92svh] max-w-[96vw] cursor-zoom-out rounded-md object-contain" />}
+          </DialogContent>
+        </Dialog>
         {/* The row menu's Rename and Delete, in the old screen's words. */}
         <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
           <DialogContent data-slot="rename-chat" className="sm:max-w-md">
