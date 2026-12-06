@@ -508,12 +508,14 @@ export default function NextApp() {
   const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
   React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
-  const addFiles = (picked: File[]): Promise<boolean> => {
-    if (!isLive || !activeChat || !picked.length) return Promise.resolve(false)
+  const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
+  // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
+  const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
+    if (!isLive || !activeChat) return Promise.resolve(false)
     let id = activeChat.id
     while (movedRef.current.has(id)) id = movedRef.current.get(id)!
     const adding = addingRef.current
-    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => attachNow(id, picked))
+    const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
     adding.set(id, run)
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
     return run
@@ -575,10 +577,12 @@ export default function NextApp() {
     const r = await bridge.droppedFolder(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
     if (!r.path) return setAttachSay(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
     const line = `Folder: ${r.path}`
-    setDrafts((all) => {
+    const add = (all: Record<string, Draft>) => {
       const d = all[id] ?? { text: "", chips: [] }
       return { ...all, [id]: { ...d, text: d.text + (d.text && !d.text.endsWith("\n") ? "\n" : "") + line } }
-    })
+    }
+    draftsRef.current = add(draftsRef.current) // a chat swap moves draftsRef's box, so the line is there before it moves
+    setDrafts(add)
   }
   const onDropFiles = (e: React.DragEvent) => {
     if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
@@ -586,8 +590,7 @@ export default function NextApp() {
     const got = [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => ({ dir: !!i.webkitGetAsEntry?.()?.isDirectory, file: i.getAsFile() }))
     const files = got.filter((g) => !g.dir && g.file).map((g) => g.file!)
     if (files.length) void addFiles(files)
-    const id = activeChat.id
-    void (async () => { for (const g of got) if (g.dir && g.file) await addFolder(id, g.file) })()
+    for (const g of got) if (g.dir && g.file) void queueAdd((id) => addFolder(id, g.file!).then(() => true))
   }
 
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in

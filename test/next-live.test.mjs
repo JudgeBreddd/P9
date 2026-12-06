@@ -1971,7 +1971,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.addInitScript(({ LIST, HISTORY }) => {
     // Row 100: a dropped File typed inode/directory stands for a folder (a page cannot make a real folder entry).
     DataTransferItem.prototype.webkitGetAsEntry = function () { return { isDirectory: this.getAsFile()?.type === 'inode/directory' }; };
-    window.p9 = { droppedFolder: async f => f.name === 'gone' ? { error: 'missing' } : { path: '/data/' + f.name, name: f.name }, chat: async (action, body) => {
+    window.p9 = { droppedFolder: async f => f.name === 'slow' ? new Promise(r => { window.__slow = () => r({ path: '/data/slow', name: 'slow' }); }) : f.name === 'gone' ? { error: 'missing' } : { path: '/data/' + f.name, name: f.name }, chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] }, pickers: [] }, codex: { state: 'ok', at: 1, model: { current: 'gone', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } } } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
@@ -2298,8 +2298,17 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await put('drop', [{ name: 'gone', type: 'inode/directory', text: '' }]);
   await page.getByText('Not added: that folder is not there any more.').waitFor();
   assert.equal(await box.inputValue(), 'look here\nFolder: /data/proj', 'a refused folder adds nothing');
+  // A send made while a folder's path is still being looked up waits for it, like a file still being read.
+  const folderSends = (await prompts()).length;
+  await put('drop', [{ name: 'slow', type: 'inode/directory', text: '' }]);
+  await page.waitForFunction(() => window.__slow);
   await box.press('Enter');
-  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt' && c[1].text === 'look here\nFolder: /data/proj'));
+  await page.getByText('Still attaching a file. Send again in a moment.').waitFor();
+  assert.equal((await prompts()).length, folderSends, 'nothing sent while the folder is looked up');
+  await page.evaluate(() => window.__slow());
+  await boxHas('Folder: /data/slow');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt' && c[1].text === 'look here\nFolder: /data/proj\nFolder: /data/slow'));
   assert.deepEqual(errors, []);
 });
 
