@@ -1452,7 +1452,7 @@ export default function NextApp() {
                         size="sm"
                         aria-current={k === 0 || undefined}
                         onMouseDown={(e) => { e.preventDefault(); setDraft(`/${c.name} `) }}
-                        className={cn("h-auto shrink-0 justify-start gap-2 truncate px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-accent")}
+                        className={cn("h-auto shrink-0 justify-start gap-2 truncate px-2.5 py-1.5 text-[13px] font-normal", k === 0 && "bg-foreground/10")}
                       >
                         <b className="font-semibold">/{c.name}</b>
                         <span className="truncate text-muted-foreground">{c.desc}</span>
