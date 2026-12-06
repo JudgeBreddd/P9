@@ -205,7 +205,7 @@ test('update: a packaged app has the server download its version; a missing rele
   assert.equal((await lines(instance.log.run)).length, 1);
 });
 
-test('update: a missing release fails as download-failed and nothing is built', { skip, timeout: 60000 }, async (t) => {
+test('update: a missing release fails as download-failed, nothing is built, and last-try.json keeps the try for p9 doctor', { skip, timeout: 60000 }, async (t) => {
   const site = http2.createServer((req, res) => res.writeHead(404).end());
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
   t.after(() => site.close());
@@ -214,6 +214,8 @@ test('update: a missing release fails as download-failed and nothing is built', 
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'failed');
   assert.deepEqual([failed.error, failed.detail], ['download-failed', 'HTTP 404']);
   assert.deepEqual([await lines(instance.log.pnpm), await leftovers(instance)], [[], []]);
+  const tried = JSON.parse(await readFile(path.join(updateFolder(instance), 'last-try.json'), 'utf8'));
+  assert.deepEqual([tried.id, tried.version, tried.from, tried.phase, tried.error, typeof tried.at], [failed.id, NEXT, VERSION, 'failed', 'download-failed', 'number']);
 });
 
 // The laptop's half (apps/desktop/server-update.mjs) against a real daemon: check() is the tunnel's /health.

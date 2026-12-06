@@ -157,7 +157,7 @@ test('Anymouse in the desktop: the box sends, and with no token main opens only 
   const q = new URL(url.trim()).searchParams;
   assert.deepEqual([q.get('title'), q.get('labels')], ['Bug: <img src=x onerror=alert(1)> the save button', 'bug']);
   // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), after the note itself.
-  assert.match(q.get('body'), /^<img src=x onerror=alert\(1\)> the save button\n\n<details><summary>p9 doctor<\/summary>\n\n```\n[✓✗] /);
+  assert.match(q.get('body'), /^<img src=x onerror=alert\(1\)> the save button\n\n<details><summary>p9 doctor<\/summary>\n\n```\nChecking P9 at .*\n[✓✗] /);
   // Main opens nothing but the P9 new-issue page, whatever the daemon answers.
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents, handler = ipcMain._invokeHandlers.get('p9:anymouse'), frame = { sender, senderFrame: sender.mainFrame };

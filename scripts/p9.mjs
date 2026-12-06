@@ -23,7 +23,7 @@ const state = values.state ?? (process.platform === 'win32' ? path.join(windowsS
 const [verb, ...files] = positionals;
 if (verb === 'doctor' && !files.length) {
   if (!state) fail('no daemon state folder; pass --state');
-  process.exit(await (await import('./doctor.mjs')).main({ state, yes: values.yes }));
+  process.exit(await (await import('./doctor.mjs')).main({ state, from: values.state ? 'from --state' : 'the default', yes: values.yes }));
 }
 if (values.yes) fail('--yes goes with p9 doctor');
 if (verb !== undefined && !(verb === 'edit' && files.length === 1) && !(verb === 'diff' && files.length === 2)) fail(USAGE);

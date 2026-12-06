@@ -3,17 +3,49 @@
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { health, windowsTask, restartLinuxService, repairLinuxService, restartWindowsTask, repairWindowsTask, watchLimit, missingLibrary, unitFor } from './teh.mjs';
 import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize } from '../apps/desktop/rollback.mjs';
 import { issueLink } from '../apps/server/anymouse.mjs';
+import { unitOf, windowsTaskName } from '../apps/server/windows.mjs';
+import { newer } from '../apps/server/update.mjs';
 
 export const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const read = (file) => readFile(file, 'utf8').catch(() => '');
 const firstLine = (text) => text.split(/\r?\n/).find(Boolean) ?? '';
+const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
+// A shell word that pastes as is (sh): one single-quoted string.
+const quote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+const when = (ms) => new Date(ms).toLocaleString('sv-SE').slice(0, 16);
+const arg = (line, name) => { const m = new RegExp(`--${name} (?:"([^"]*)"|(\\S+))`).exec(line); return m ? m[1] ?? m[2] : undefined; };
+
+// The P9 daemons installed here: Linux user units whose ExecStart runs P9's server (other p9-* units on a machine are
+// timers and scripts), Windows scheduled tasks named P9*. A drop-in's ExecStart wins over the unit's, as in systemd.
+function installedUnits(platform, env) {
+  const run = (file, args) => new Promise((resolve) => execFile(file, args, { encoding: 'utf8', timeout: 15000, windowsHide: true }, (error, stdout) => resolve(error ? '' : stdout)));
+  if (platform === 'win32') {
+    const powershell = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    return run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "Get-ScheduledTask -TaskName 'P9*' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }"])
+      .then((out) => out.split(/\r?\n/).map((name) => name.trim()).filter(Boolean).map((unit) => ({ unit })));
+  }
+  return run('systemctl', ['--user', 'list-unit-files', 'p9-*.service', '--no-legend']).then(async (list) => {
+    const names = list.split('\n').map((line) => line.split(/\s+/)[0]).filter((name) => /^p9-[a-z0-9-]+\.service$/.test(name));
+    if (!names.length) return [];
+    const exec = {}, runtime = env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`;
+    let unit = null;
+    for (const line of (await run('systemctl', ['--user', 'cat', ...names])).split('\n')) {
+      const header = /^# (\/\S+)$/.exec(line);
+      if (header) unit = path.basename(header[1].endsWith('.service') ? header[1] : path.dirname(header[1])).replace(/\.d$/, '');
+      else if (unit && line.startsWith('ExecStart=')) exec[unit] = line.slice('ExecStart='.length) || exec[unit];
+    }
+    return Object.entries(exec).filter(([, line]) => /apps[\\/]server[\\/]main\.mjs|p9-launch/.test(line)).map(([name, line]) => ({ unit: name,
+      workspace: arg(line, 'workspace'), ownership: arg(line, 'ownership'), state: arg(line, 'state')?.replace('%t', runtime) }));
+  });
+}
 
 // The app's profile folders: the installed app's, then a source run's (Electron's own name).
 export function profiles(platform = process.platform, env = process.env, home = os.homedir()) {
@@ -22,17 +54,29 @@ export function profiles(platform = process.platform, env = process.env, home = 
 }
 
 // The real computer: everything diagnose() and the fixes read or run. A test passes its own.
-export function computer({ state, platform = process.platform, env = process.env } = {}) {
-  const share = shareRoot(platform, env);
+// from: where the state folder came from, said on the header line ('from --state', 'the default').
+export function computer({ state, from = 'the default', platform = process.platform, env = process.env } = {}) {
+  const share = shareRoot(platform, env), home = os.homedir();
   const resources = path.join(env.LOCALAPPDATA || '', 'Programs', 'P9 Event Horizon', 'resources');
   return {
-    platform, state, share, profiles: profiles(platform, env), version: VERSION, read,
+    platform, state, from, share, home, profiles: profiles(platform, env), version: VERSION, read,
+    unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : unitFor(state),
+    units: () => installedUnits(platform, env),
+    // What the install fix runs: this node and the install-service.mjs beside this file (P9's copy ships both).
+    node: process.execPath, installer: fileURLToPath(new URL('./install-service.mjs', import.meta.url)),
+    // The workspace install.sh recorded (--headless writes it in run/start); null when nothing recorded one.
+    workspace: async () => {
+      const m = /^workspace='((?:[^']|'\\'')*)'/m.exec(await read(path.join(share, 'run', 'start')));
+      return m ? m[1].replace(/'\\''/g, "'") : null;
+    },
+    list: (dir) => readdir(dir).then((names) => Promise.all(names.map((name) => stat(path.join(dir, name)).then((s) => ({ name, mtime: s.mtimeMs }), () => null))), () => [])
+      .then((files) => files.filter(Boolean)),
     exists: (file) => access(file).then(() => true, () => false),
     health: () => health(state),
     service: async () => {
       if (platform === 'win32') {
-        const task = await windowsTask();
-        return { name: 'the scheduled task P9 Foundation', installed: !!task, running: task?.state === 'Running', detail: task ? String(task.state).toLowerCase() : 'missing' };
+        const task = await windowsTask(state);
+        return { name: `the scheduled task ${windowsTaskName(unitOf(state))}`, installed: !!task, running: task?.state === 'Running', detail: task ? String(task.state).toLowerCase() : 'missing' };
       }
       const out = await new Promise((resolve) => execFile('systemctl', ['--user', 'show', unitFor(state), '-p', 'LoadState,ActiveState,SubState,Result'],
         { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout)));
@@ -70,30 +114,64 @@ export function computer({ state, platform = process.platform, env = process.env
 }
 
 // One line per check: { ok, text, fix?, act?, log? }. act names a fix the doctor can make (restart, repair, rollback).
+// mark: a line's own sign in place of ✓/✗ (the header has none, a skipped check has –).
 export async function diagnose(c) {
-  const lines = [];
-  const service = await c.service();
-  if (!service.installed) {
+  const kind = c.platform === 'win32' ? 'task' : 'service';
+  const lines = [{ ok: true, mark: '', text: `Checking P9 at ${c.state} (${kind} ${c.unit}, ${c.from}).` }];
+  const service = await c.service(), units = await c.units();
+  const mine = units.find((u) => u.unit === c.unit), others = units.filter((u) => u.unit !== c.unit);
+  // The daemon's log, only where there is one: the journal of an installed unit, daemon.log once written.
+  const daemonLog = c.platform === 'win32' ? ((await c.exists(c.daemonLog)) ? c.daemonLog : undefined) : service.installed ? c.daemonLog : undefined;
+  if (!service.installed && others.length) {
+    // Asked about a name that is not installed while P9 is, under another: no install fix, which would make a second P9.
+    const states = others.filter((u) => u.state).map((u) => `p9 doctor --state ${quote(u.state)}`);
+    lines.push({ ok: false, text: `P9 is installed as ${others.map((u) => u.unit).join(' and ')}; the doctor checked ${c.unit} (${c.from}).`,
+      ...(states.length ? { fix: `To check ${states.length > 1 ? 'one of them' : 'it'}: ` + states.join(' or ') } : {}) });
+  } else if (!service.installed) {
+    const name = unitOf(c.state), workspace = c.platform === 'win32' ? null : await c.workspace(), here = c.platform !== 'win32' && await c.exists(c.installer);
+    const command = here && [quote(c.node), quote(c.installer), ...(name !== 'p9-foundation' ? ['--unit', name] : [])].join(' ');
     lines.push({ ok: false, text: `P9's background service is not installed (${service.name}).`, ...(c.platform === 'win32'
       ? { act: 'repair', fix: 'Repair it: P9 registers its scheduled task again and starts it.' }
-      : { fix: 'Install it from the P9 folder: node scripts/install-service.mjs <workspace folder>, or run P9\'s installer again.' }) });
+      : { fix: !command ? 'Run P9\'s installer again.' : workspace ? `Install it: ${command} ${quote(workspace)}`
+        : `P9 did not record which workspace folder this install used. Install it with ${command} followed by your workspace folder, or run P9's installer again.` }) });
   } else if (!service.running) {
     lines.push({ ok: false, text: `P9's background service is installed but not running (${service.detail}).`, act: 'repair',
-      fix: 'Repair it: P9 starts the service again from its own settings.', log: c.daemonLog });
+      fix: 'Repair it: P9 starts the service again from its own settings.', log: daemonLog });
   } else lines.push({ ok: true, text: `P9's background service is running (${service.name}).` });
 
   const WORDS = { ENOENT: 'nothing is running at its address', ECONNREFUSED: 'nothing is running at its address', timeout: 'no answer in 2 s',
     unhealthy: 'it answered with an error', dropped: 'the answer broke off' };
   const answer = await c.health().catch((error) => ({ error: WORDS[error.code] ?? WORDS[error.message] ?? error.code ?? error.message }));
-  if (answer.error) {
-    lines.push({ ok: false, text: `The server on this computer is not answering (${answer.error}).`, log: c.daemonLog,
+  if (answer.error && !service.installed) lines.push({ ok: true, mark: '–', text: 'The server check is skipped: it needs the service above.' });
+  else if (answer.error) {
+    lines.push({ ok: false, text: `The server on this computer is not answering (${answer.error}).`, log: daemonLog,
       ...(service.running ? { act: 'restart', fix: 'Restart it.' } : { fix: 'Fix the service above first.' }) });
+  }
+  if (answer.error) {
     const missing = c.platform === 'linux' && missingLibrary(await c.read(path.join(c.share, 'service-install.log')));
     if (missing) lines.push({ ok: false, text: `A system library P9 needs is missing (${missing}).`, fix: `Install it: sudo apt install ${missing}` });
   } else if (answer.version !== c.version) {
     lines.push({ ok: false, text: `The server runs P9 ${answer.version}, but P9 ${c.version} is installed here.`, act: 'restart',
       fix: 'Restart it, so it runs the installed version.' });
   } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` });
+
+  // A server older than the apps connecting to it: the last update an app asked for (last-try.json, update.mjs) did not
+  // finish. Before last-try.json, a job log newer than the swap's result.json is the only trace, with no version.
+  if (mine && c.platform !== 'win32') {
+    const folder = path.join(mine.ownership ?? path.join(c.home, '.local', 'state', 'p9-foundation'), 'update');
+    const result = json(await c.read(path.join(folder, 'result.json'))), tried = json(await c.read(path.join(folder, 'last-try.json')));
+    const running = answer.version ?? (result?.ok ? result.version : null), done = (id) => result?.ok && result.id === id;
+    const logs = (await c.list(folder)).filter((f) => f.name.endsWith('.log')).sort((a, b) => b.mtime - a.mtime);
+    const fix = (app) => `Update the server: from ${app}, connect to this server (the app updates it when it connects), or reinstall P9 on this server by hand.`;
+    if (tried?.version && !done(tried.id) && !(running && !newer(tried.version, running))) {
+      if (tried.phase !== 'failed' && Date.now() - tried.at < 60 * 60_000) lines.push({ ok: true, text: `An update to P9 ${tried.version} is under way (${tried.phase}, since ${when(tried.at)}).` });
+      else lines.push({ ok: false, text: `This server runs P9 ${running ?? '(version unknown)'}, older than the app that asked it on ${when(tried.at)} to update to P9 ${tried.version}; `
+        + `that update did not finish (${tried.error ?? 'it stopped while ' + tried.phase}).`, fix: fix(`a P9 app newer than ${tried.version}`), log: path.join(folder, tried.id + '.log') });
+    } else if (logs[0] && !tried && !done(logs[0].name.slice(0, -4)) && logs[0].mtime > (result?.at ?? 0)) {
+      lines.push({ ok: false, text: `An app asked this server to update on ${when(logs[0].mtime)} and the update did not finish; this server runs P9 ${running ?? '(version unknown)'} `
+        + 'and did not record which version was asked for.', fix: fix('a P9 app newer than the one that asked'), log: path.join(folder, logs[0].name) });
+    }
+  }
 
   for (const profile of c.profiles) {
     const file = path.join(profile, 'update-state.json');
@@ -123,7 +201,7 @@ export async function diagnose(c) {
   return lines;
 }
 
-export const format = (lines) => lines.map((line) => `${line.ok ? '✓' : '✗'} ${line.text}`
+export const format = (lines) => lines.map((line) => `${line.mark ?? (line.ok ? '✓' : '✗')} ${line.text}`.trimStart()
   + (line.fix ? `\n    Fix: ${line.fix}` : '') + (line.log ? `\n    Log: ${line.log}` : '')).join('\n') + '\n';
 
 // GitHub's prefilled bug form with the doctor's text, names and keys removed (the rollback report's sanitize).
@@ -160,7 +238,7 @@ export async function runDoctor({ c, out = (text) => process.stdout.write(text),
     if (line.act === 'rollback' && !result?.error) { out('P9 is going back now; it opens when the install is done.\n'); return 0; }
   }
   if (!left.length) { out(lines.every((l) => l.ok) ? 'Nothing wrong found.\n' : 'Run p9 doctor again to check.\n'); return lines.every((l) => l.ok) ? 0 : 1; }
-  out(`\nNot fixed here. Read the log named above, or file an issue (names, addresses and keys are removed; read it before you send):\n${issue(left, text, c.platform)}\n`);
+  out(`\nNot fixed here. ${left.some((l) => l.log) ? 'Read the log named above, or file' : 'File'} an issue (names, addresses and keys are removed; read it before you send):\n${issue(left, text, c.platform)}\n`);
   if (ask && agents.length) {
     const pick = ((await ask(`Fix with an agent? (${agents.join('/')}/n) `)) ?? '').trim().toLowerCase();
     if (agents.includes(pick)) await launch(pick, text);
@@ -180,11 +258,11 @@ export async function startAgent(agent, text, platform = process.platform) {
 }
 
 // p9 doctor [--yes] from scripts/p9.mjs. Prompts only at a terminal.
-export async function main({ state, yes = false }) {
+export async function main({ state, from, yes = false }) {
   const tty = process.stdin.isTTY && process.stdout.isTTY;
   const rl = tty ? createInterface({ input: process.stdin, output: process.stdout }) : null;
   try {
-    return await runDoctor({ c: computer({ state }), yes, ask: rl && ((question) => rl.question(question)), agents: tty ? await agentsOnPath() : [],
+    return await runDoctor({ c: computer({ state, from }), yes, ask: rl && ((question) => rl.question(question)), agents: tty ? await agentsOnPath() : [],
       launch: (agent, text) => { rl.close(); return startAgent(agent, text); } });
   } finally { rl?.close(); }
 }
