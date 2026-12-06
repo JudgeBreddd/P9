@@ -530,3 +530,23 @@ test('O267b: a handed-back message another chat sent is told as not sent, not pu
   assert.equal(await chat.pane.locator('.hist').getByText('sent at Resume').count(), 0, 'a message Resume sent was told as not sent');
   console.log('PASS O267b from: the box got only ' + JSON.stringify(await box()) + '; the other chat\'s message was told as not sent');
 });
+
+test('Row 98: a hand-back that would put the box over what one message may carry waits whole, and comes into the box once the box is sent', { timeout: 120000 }, async (t) => {
+  const { instance, id, launch, open, ends } = await setup(t, 'row98-wait');
+  await until(async () => await ends() === 1, 'hello answered');
+  const { page } = await launch(), chat = await open(page);
+  const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
+  const add = (data) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, 'unheld', JSON.stringify(data), Date.now());
+  const A = 'a'.repeat(60000), B = 'b'.repeat(60000);
+  add({ id: 'w-a', text: A, why: 'cancelled' });
+  add({ id: 'w-b', text: B, why: 'cancelled' });
+  db.close();
+  const ta = chat.pane.locator('.composer textarea'), box = () => ta.inputValue();
+  await until(async () => (await box()) === A, 'the first came back into the box');
+  await chat.pane.getByText('1 more handed-back message waits. It goes in the box after this one is sent.').waitFor({ timeout: 10000 });
+  await ta.focus();
+  await ta.press('Enter');
+  await until(async () => (await box()) === B, 'the second came in whole once the box was sent');
+  assert.equal(await chat.pane.locator('[data-waiting]').count(), 0, 'nothing waits now');
+  console.log('PASS row 98: the box took ' + A.length + ' characters, the second waited and came in after the send');
+});
