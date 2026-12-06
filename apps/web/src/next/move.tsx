@@ -82,7 +82,7 @@ export default function Move({ store, press, last, active, ids, bus }: {
     let files: [string, string | null, boolean] | [] = []
     if (p9.xferPlan) {
       const p = await p9.xferPlan(folder).catch(failed)
-      // ponytail: a chat outside the workspace (pick-folder) says the plan's words; the remote folder picker is row 183c.
+      // ponytail: a chat outside the workspace (pick-folder) says the plan's words; the remote folder picker is not on this screen yet.
       if (p.error) return store.moveNote(id, "Not sent to the remote: " + (p.message || p.error))
       if (!p.syncthing.laptop.length && !p.syncthing.server.length) {
         const answer = !p.asked && !p.deletes ? [null, false] as [null, boolean] : await xferAsk(p)
@@ -152,6 +152,7 @@ export default function Move({ store, press, last, active, ids, bus }: {
     for (const m of bus.q.splice(0)) onMove(m)
     // Three missed heartbeats (5 s each): the move is not touched, the label says so.
     const tick = setInterval(() => {
+      openAfter()
       const f = live.current.fx
       if (!f) return
       place()
@@ -159,8 +160,16 @@ export default function Move({ store, press, last, active, ids, bus }: {
     }, 1000)
     // After a reload: the chat a move took here opens; a chat left moving with no move event in 6 s is not being moved by
     // main, so ask to finish it.
-    let after = null; try { after = JSON.parse(localStorage.getItem("p9-after-move") ?? "null")?.id; localStorage.removeItem("p9-after-move") } catch { /* none */ }
-    if (after && store.moveOf(after) && store.moveOf(after)!.state !== "moved") store.selectChat(after)
+    // The remote's chat list can come after this file loads, so the mark is kept and looked for each second, for 30 s.
+    let after: string | null = null, tries = 0; try { after = JSON.parse(localStorage.getItem("p9-after-move") ?? "null")?.id ?? null } catch { /* none */ }
+    const openAfter = () => {
+      if (!after) return
+      const m = store.moveOf(after)
+      if (!m && ++tries < 30) return
+      if (m && m.state !== "moved") store.selectChat(after)
+      after = null; keep("p9-after-move", null)
+    }
+    openAfter()
     const wait = setTimeout(async () => {
       const left = props.current.ids.find((id) => store.moveOf(id)?.state === "moving")
       if (!left || live.current.fx || live.current.asking) return
@@ -178,23 +187,24 @@ export default function Move({ store, press, last, active, ids, bus }: {
   React.useEffect(() => {
     const el = pane()
     el?.toggleAttribute("data-pulled", pulled)
-    if (fx) requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
+    // Another chat shown: the move runs on, out of sight; back on its chat, the hole is drawn again.
+    if (pulled) requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
     else root.current?.removeAttribute("data-on")
     return () => el?.removeAttribute("data-pulled")
-  }, [pulled, !!fx]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pulled]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const x = xfer && "p" in xfer ? xfer.p : null
   const choices: [string, "default" | "outline", string][] = !x?.asked ? [["go", "default", "Send"]] : x.kind === "first" ? [["laptop", "default", "Laptop wins"], ["newer", "outline", "Keep the newer of each"]]
     : [["laptop", "default", "Keep the laptop's"], ["server", "outline", "Keep the remote's"], ["newer", "outline", "Keep the newer of each"]]
   const list = (items: React.ReactNode[], more: number) => (
-    <ul className="m-0 max-h-[30vh] overflow-auto pl-[18px] font-mono text-[12px]">{items}{more > 0 && <li className="text-muted-foreground">and {n(more)} more</li>}</ul>
+    <ul className="m-0 max-h-[30vh] overflow-auto pl-5 font-mono text-xs">{items}{more > 0 && <li className="text-muted-foreground">and {n(more)} more</li>}</ul>
   )
   const closeXfer = () => { if (xfer && "done" in xfer) xfer.done(null); else setXfer(null) }
 
   return (
     <>
       {/* z-40: the asks below (z-50) open over it. */}
-      <div ref={root} data-slot="move-fx" className="move-fx" style={{ zIndex: 40 }} hidden={!fx} data-wait={fx?.wait || undefined}>
+      <div ref={root} data-slot="move-fx" className="move-fx" style={{ zIndex: 40 }} hidden={!pulled} data-wait={fx?.wait || undefined}>
         <canvas id="moveSky" aria-hidden="true" />
         <span className="contents" dangerouslySetInnerHTML={{ __html: mark }} />
         <div className="move-info">
@@ -206,10 +216,10 @@ export default function Move({ store, press, last, active, ids, bus }: {
       </div>
       {/* "Open it on <host>?" and "Finish the move?": Esc is no. */}
       <Dialog open={!!ask} onOpenChange={(open) => { if (!open) ask?.done({ yes: false, never: false }) }}>
-        <DialogContent data-slot="move-ask" showCloseButton={false} className="sm:max-w-[440px]">
+        <DialogContent data-slot="move-ask" showCloseButton={false} className="sm:max-w-md">
           <DialogTitle>{ask?.title}</DialogTitle>
           <DialogDescription>{ask?.text}</DialogDescription>
-          {ask?.never && <label className="flex items-center gap-2 text-[13px]"><Checkbox checked={never} onCheckedChange={(v) => setNever(!!v)} /> Don't show again</label>}
+          {ask?.never && <label className="flex items-center gap-2 text-sm"><Checkbox checked={never} onCheckedChange={(v) => setNever(!!v)} /> Don't show again</label>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => ask?.done({ yes: false, never: !!ask.never && never })}>{ask?.no}</Button>
             <Button type="button" autoFocus onClick={() => ask?.done({ yes: true, never: !!ask.never && never })}>{ask?.yes}</Button>
@@ -218,11 +228,11 @@ export default function Move({ store, press, last, active, ids, bus }: {
       </Dialog>
       {/* The Send files ask for the chat's folder, before the chat is frozen; or main's refusal. */}
       <Dialog open={!!xfer} onOpenChange={(open) => { if (!open) closeXfer() }}>
-        <DialogContent data-slot="xfer-ask" showCloseButton={false} className="sm:max-w-[640px]">
+        <DialogContent data-slot="xfer-ask" showCloseButton={false} className="sm:max-w-2xl">
           {x ? <>
             <DialogTitle>{x.kind === "first" ? "First send to " + x.host : x.kind === "conflict" ? "Files changed on both sides" : "Send files to " + x.host}</DialogTitle>
             <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + "). The chat moves once they are there."}</DialogDescription>
-            <div className="grid gap-3 text-[13px]">
+            <div className="grid gap-3 text-sm">
               {!!x.asked && <div data-xfer-asked>
                 <p><strong>{x.kind === "first" ? "Nothing was sent to this folder from here before, and " + n(x.asked) + " file" + (x.asked === 1 ? " differs" : "s differ") + " between the two." : n(x.asked) + " file" + (x.asked === 1 ? "" : "s") + " changed on both sides since your last send."}</strong><br />
                   <span className="text-muted-foreground">{n(x.summary.laptopNewer)} newer on the laptop, {n(x.summary.serverNewer)} newer on the remote.</span></p>

@@ -3859,12 +3859,16 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   const D = '44444444-4444-4444-8444-444444444444';
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
     syncthing: { laptop: [], server: [] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
-  const open = async (list) => {
+  // after: the chat a reload must open (the mark "Open it" leaves); late: the chat list's first read fails, as on a remote
+  // whose list comes after this window loads.
+  const open = async (list, { after = null, late = false } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, A, plan }) => {
+    await page.addInitScript(({ LIST, HISTORY, A, plan, after, late }) => {
+      if (after) localStorage.setItem('p9-after-move', JSON.stringify({ id: after }));
+      window.__late = late;
       // Every bridge call is kept in order; window.__plan and window.__sent are the next answers; window.__move is main's events.
       window.__calls = []; window.__plan = plan; window.__sent = { status: 200, body: {} }; window.__move = null;
       const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
@@ -3874,7 +3878,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
         xferPlan: keep('xferPlan', () => window.__plan), sendToServer: keep('sendToServer', () => window.__sent), cancelMove: keep('cancelMove', () => ({ ok: true })),
         onMove: (fn) => { window.__move = fn; },
         chat: async (action, body) => {
-          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'list') return window.__late ? (window.__late = false, { status: 503, body: { error: 'server-connecting' } }) : { status: 200, body: { conversations: LIST, lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
           // A was connected (a session) before its history.
@@ -3882,9 +3886,9 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
           return new Promise(() => {});
         },
       };
-    }, { LIST: list, HISTORY, A, plan });
+    }, { LIST: list, HISTORY, A, plan, after, late });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    if (!late) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
   };
   const calls = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0] === n).map(c => c.slice(1)), name);
@@ -3935,6 +3939,13 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   // Another chat's event during this move is not drawn.
   await move(page, { id: B, phase: 'uploading', host: 'box', percent: 5 });
   assert.ok(await fx.getByText('90%', { exact: true }).isVisible());
+  // Another chat shown: the hole is not drawn over it; back on the moving chat, it is again.
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await fx.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[data-slot="chat-main"][data-pulled]').count(), 0);
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await fx.getByText('90%', { exact: true }).waitFor();
+  await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
 
   // Landed: Open it on box?, Don't show again kept with Open it; main switches the window.
   await move(page, { id: A, phase: 'done', host: 'box', percent: 100 });
@@ -3968,6 +3979,12 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await finish.getByRole('button', { name: 'Not now' }).click();
   await finish.waitFor({ state: 'hidden' });
   assert.deepEqual(await calls(page, 'sendToServer'), []);
+  await page.close();
+
+  // After Open it: the window reloads on the remote, whose chat list comes 2 s later; the moved chat still opens then.
+  ({ page } = await open(LIST, { after: B, late: true }));
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Old chat' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-after-move')), null, 'the mark is used once');
   await page.close();
   assert.deepEqual(errors, []);
 });
