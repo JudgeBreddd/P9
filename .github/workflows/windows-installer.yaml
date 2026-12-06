@@ -104,6 +104,9 @@ jobs:
             mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
           fi
       - run: pnpm package:win
+        # O352: a tagged build carries the usage ping's address (sent only after the person says yes); a check run has none.
+        env:
+          P9_PING_URL: ${{ env.TAG != '' && secrets.P9_PING_URL || '' }}
       - name: Attach to the release
         if: env.TAG != ''
         shell: bash
@@ -1020,6 +1023,9 @@ jobs:
             mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
           fi
       - run: pnpm package:linux
+        # O352: a tagged build carries the usage ping's address (sent only after the person says yes); a check run has none.
+        env:
+          P9_PING_URL: ${{ env.TAG != '' && secrets.P9_PING_URL || '' }}
       # What the AppImage holds, unpacked without FUSE: the feed, the daemon's own Linux node, the bundled daemon.
       - name: Check the AppImage
         run: |

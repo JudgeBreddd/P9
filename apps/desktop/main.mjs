@@ -39,6 +39,7 @@ import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
+import { pingStore, pingUrl, sendPing } from './ping.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
@@ -1415,6 +1416,15 @@ export async function createDesktop({ state, open } = {}) {
     devView?.webContents.setZoomFactor(settings.zoom);
     return settings;
   });
+  // The usage ping's switch. No argument reads it ({ address, on }); a boolean sets it. A build with no address has none.
+  const ping = pingStore(path.join(app.getPath('userData'), 'p9-ping.json')), pingAt = pingUrl(app.isPackaged ? process.resourcesPath : process.env.P9_PING_RESOURCES); // a source checkout: only a test's folder
+  ipcMain.handle('p9:ping', async (event, ...args) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+        || args.length > 1 || (args.length && typeof args[0] !== 'boolean')) throw new Error('ipc-sender-refused');
+    if (!await pingAt) return { address: false, on: false };
+    return { address: true, on: (args.length ? await ping.set(args[0]) : await ping.read()).on };
+  });
+  pingAt.then(url => sendPing({ store: ping, url, version: ownVersion })).then(said => said === 'sent' && console.log('P9: usage ping sent'));
   petsIpc(outer);
   // New chat folder (threat model row 24): the system dialog returns an inside folder relative to the workspace,
   // or an outside folder only in Unrestricted mode. The daemon checks it again when the chat is made.
