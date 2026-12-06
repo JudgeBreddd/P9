@@ -1082,9 +1082,10 @@ let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 ste
 // the next one whole even over a limit (a refused 100k paste comes back to be cut, not out of reach), and a box emptied
 // by hand takes it at once (pane checks on every draw, the box's input on each keystroke), so nothing waits behind a box
 // that cannot be sent.
+const lines = (...a) => a.filter(Boolean).join('\n');
 const filled = s => !!(s.draft || s.images?.length || s.quotes?.length);
-const fits = (s, text, imgs) => !overLimit([...imgs, ...s.images || []]) && !overCap(s.quotes, [text, s.draft].filter(Boolean).join('\n').trim());
-const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if (filled(s) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = [s.draft, w.text].filter(Boolean).join('\n'); s.images = [...s.images || [], ...w.images]; } };
+const fits = (s, text, imgs) => !overLimit([...imgs, ...s.images || []]) && !overCap(s.quotes, lines(text, s.draft).trim());
+const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if (filled(s) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = lines(s.draft, w.text); s.images = [...s.images || [], ...w.images]; } };
 const turnsOf = new Map(), sentImgs = new Map(), takenBack = new Map(); // chat id -> 'user' events applied (cancelTurn); sentImgs, takenBack: carry (takenBack: id -> its files go back, for a 202 that comes after the event. ponytail: ids whose 202 never comes here, other windows' and text-only ones, stay for the page's life; a few bytes each)
 const free = (s) => !['stopped', 'stopping', 'moved', 'moving'].includes(s.state);
 // send false: the turn's artifact and mode change still happen, but no queued message goes (free()).
@@ -1371,7 +1372,7 @@ async function loadChat() {
     // ponytail: files whose 202 comes after the hand-back (takenBack 1) still go straight into the box.
     if (putBack) { const text = edited ?? ev.data.text, imgs = sentImgs.get(ev.data.id) || []; s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1);
       filled(s) || nextWaiting(s);
-      if (filled(s) && (s.waiting?.length || !fits(s, text, imgs))) (s.waiting ||= []).push({ text, images: imgs }); else { s.draft = [text, s.draft].filter(Boolean).join('\n'); s.images = [...imgs, ...s.images || []]; } }
+      if (filled(s) && (s.waiting?.length || !fits(s, text, imgs))) (s.waiting ||= []).push({ text, images: imgs }); else { s.draft = lines(text, s.draft); s.images = [...imgs, ...s.images || []]; } }
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !sentImgs.delete(h) && !takenBack.has(h)) takenBack.set(h, 0); // its 202 may come after
   };
   // One daemon event applied, with what follows it in this window; ended and answered_ collect what settle() does after a batch.
