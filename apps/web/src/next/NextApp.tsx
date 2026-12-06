@@ -124,6 +124,7 @@ type Quote = { key: number; msg: string; text: string; comment: string; back?: t
 // whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
 type Back = { sentText: string; files: Att[]; kept?: { typed: string; quotes: Quote[] } }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
+const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
 const FOLDER_SAY: Record<string, string> = {
   remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
   "not-folder": "Not added: that is not a folder.",
@@ -581,16 +582,20 @@ export default function NextApp() {
   // agent cannot see this computer's folders. Dropped files keep the upload.
   const addFolder = async (id: string, f: File) => {
     const bridge = (window as { p9?: { droppedFolder?: (f: File) => Promise<{ path?: string; error?: string }> } }).p9
-    if (!bridge?.droppedFolder) return setAttachSay("Folders can be dropped in the desktop app.")
-    const r = await bridge.droppedFolder(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
-    if (!r.path) return setAttachSay(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
-    const line = `Folder: ${r.path}`
+    // Said only on this chat; a folder that goes in clears an older folder refusal, never a file's from the same drop.
+    const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === id) setAttachSay(words) }
+    const r = await bridge!.droppedFolder!(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
+    if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
+    const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
+    if (overCap(d0.quotes ?? [], (d0.text + "\n" + line).trim()))
+      return say(FOLDER_CAP)
     const add = (all: Record<string, Draft>) => {
       const d = all[id] ?? { text: "", chips: [] }
       return { ...all, [id]: { ...d, text: d.text + (d.text && !d.text.endsWith("\n") ? "\n" : "") + line } }
     }
     draftsRef.current = add(draftsRef.current) // a chat swap moves draftsRef's box, so the line is there before it moves
     setDrafts(add)
+    say((w) => (w && (w === FOLDER_CAP || Object.values(FOLDER_SAY).includes(w)) ? null : w))
   }
   const onDropFiles = (e: React.DragEvent) => {
     if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
@@ -792,7 +797,7 @@ export default function NextApp() {
     if (going.length && overCap(going, trimmed))
       return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
     const body = quoted(going, trimmed)
-    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still attaching a file. Send again in a moment.")
+    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }) })
     if (!sent) return
