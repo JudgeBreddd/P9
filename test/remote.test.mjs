@@ -18,6 +18,7 @@ import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } fro
 import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
+import { failureWords } from '../apps/desktop/server-update.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
 
@@ -1076,19 +1077,20 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   assert.doesNotMatch(await page.locator('#mdlBody').innerText(), /In the real app/);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'k1-too-old');
-  // A failed update says what happened and what to do, never a bare code.
+  // A failed update says what happened and what to do, never a bare code (the words: server-update.mjs failureWords).
   await page.keyboard.press('Escape');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'failed', host: 'test-host', version: '0.1.9-beta.27', error: 'version-mismatch' }));
+  const failedEvent = (version, error) => ({ phase: 'failed', host: 'test-host', version, error, ...failureWords({ host: 'test-host', error }) });
+  await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.27', 'version-mismatch'));
   await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.27' }).click();
   await page.locator('#mdl[open] #mdlBody .start').waitFor({ timeout: 10000 });
   const failText = await page.locator('#mdlBody').innerText();
-  assert.match(failText, /was not updated to 0\.1\.9-beta\.27: the release's source names another version/);
-  assert.match(failText, /Where to start: The release is at fault, not test-host: the next update fixes it/);
+  assert.match(failText, /was not updated to 0\.1\.9-beta\.27: the release's files name another version inside/);
+  assert.match(failText, /Where to start: The release is at fault, not test-host: nothing to do there\. The next release fixes it/);
   assert.doesNotMatch(failText, /\(version-mismatch\)|In the real app/);
   await evidence(page, 'remote-update-failed');
   // A failed build is not sent again on connect (the server keeps the failed try): the card says to restart P9 there first.
   await page.keyboard.press('Escape');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'failed', host: 'test-host', version: '0.1.9-beta.28', error: 'build-failed' }));
+  await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.28', 'build-failed'));
   await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.28' }).click();
   await page.locator('#mdl[open] #mdlBody', { hasText: 'beta.28' }).waitFor({ timeout: 10000 });
   assert.match(await page.locator('#mdlBody').innerText(), /To try again, restart P9 on test-host \(systemctl --user restart p9-foundation there\), then connect again/);

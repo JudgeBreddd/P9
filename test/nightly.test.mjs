@@ -126,6 +126,36 @@ test('waits for head\'s Tests run until it finishes or, for a Markdown-only head
   assert.equal(testsPoll({ ...green, status: 'queued' }, true), 'wait');
 });
 
+test('the tag step writes the version in, and moves a tag the failed job left on main\'s commit onto the version commit', async () => {
+  // The workflow's own step, run in a scratch repo with a bare origin and a gh that answers the tag's commit.
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  const step = /^ *at=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/git\/ref\/tags[\s\S]*?^ {10}fi$/m.exec(yaml)[0];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-tag-')), work = path.join(dir, 'work'), origin = path.join(dir, 'origin.git');
+  const git = (...args) => run('git', args, { cwd: work }).then((r) => r.stdout.trim());
+  try {
+    await run('git', ['init', '-q', '--bare', origin]);
+    await run('git', ['init', '-q', work]);
+    await writeFile(path.join(work, 'package.json'), JSON.stringify({ name: 'p', version: '0.1.9-beta.22' }, null, 2) + '\n');
+    await git('add', '.'); await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'main');
+    await git('remote', 'add', 'origin', origin);
+    const main = await git('rev-parse', 'HEAD');
+    // The failed job's tag: on main's commit itself, with main's old version.
+    await git('push', '-q', 'origin', 'HEAD:refs/tags/v0.1.9-beta.28');
+    await writeFile(path.join(dir, 'gh'), `#!/bin/sh\ncase "$*" in *git/ref/tags*) git -C "${origin}" rev-parse --verify -q refs/tags/v0.1.9-beta.28 || exit 1 ;; *) echo "${main}" ;; esac\n`);
+    await chmod(path.join(dir, 'gh'), 0o755);
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HEAD_SHA: main, TAG: 'v0.1.9-beta.28', VERSION: '0.1.9-beta.28', NOTES: '', STAMP: 'nightly version commit for', GITHUB_REPOSITORY: 'o/r' };
+    await run('bash', ['-ec', step], { cwd: work, env });
+    const tagged = (await run('git', ['-C', origin, 'rev-parse', 'refs/tags/v0.1.9-beta.28'])).stdout.trim();
+    assert.notEqual(tagged, main, 'the tag moved off main\'s commit');
+    assert.equal((await run('git', ['-C', origin, 'rev-parse', tagged + '^'])).stdout.trim(), main, 'onto a commit whose parent is main\'s');
+    assert.equal(JSON.parse((await run('git', ['-C', origin, 'show', tagged + ':package.json'])).stdout).version, '0.1.9-beta.28');
+    // A rerun keeps a tag already on its version commit (gh's commit lookup gives main's commit as its base).
+    await run('bash', ['-ec', step], { cwd: work, env });
+    assert.equal((await run('git', ['-C', origin, 'rev-parse', 'refs/tags/v0.1.9-beta.28'])).stdout.trim(), tagged);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+
 test('the wait ends on a look at the deadline: a run that finishes during the last wait is seen', async () => {
   // The workflow's own loop, run with a gh whose Tests run is listed finished only on the 61st look and a sleep that counts.
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');

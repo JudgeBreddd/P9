@@ -18,7 +18,7 @@ import { newer } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
-import { updateServer, updateAsker, slimOnce, names } from '../apps/desktop/server-update.mjs';
+import { updateServer, updateAsker, slimOnce, names, failureWords } from '../apps/desktop/server-update.mjs';
 import { rebuildStandIns } from '../apps/server/server.mjs';
 
 const skip = process.platform === 'win32' ? 'a server update is Linux only (systemd, a source checkout)' : false;
@@ -628,7 +628,10 @@ test('update, slim: one reinstall per old version; still older after it is said,
   assert.equal((await run()).phase, 'reinstall');
   assert.deepEqual(events, []);
   assert.deepEqual(await run(), { phase: 'failed', host: 'test', version: NEXT, error: 'still-older' });
-  assert.deepEqual(events, [{ phase: 'failed', host: 'test', version: NEXT, error: 'still-older' }]);
+  // The window gets the failure in words: what happened and what to do (failureWords), never a bare code.
+  assert.deepEqual(events, [{ phase: 'failed', host: 'test', version: NEXT, error: 'still-older', why: 'its old P9 kept running after the reinstall', fix: 'Restart that computer, then connect again.' }]);
+  assert.match(failureWords({ host: 'box', error: 'build-failed' }).fix, /^Nothing changed on box\. To try again, restart P9 on box \(systemctl --user restart p9-foundation there\), then connect again; if it repeats/);
+  assert.deepEqual(failureWords({ host: 'box', error: 'new-code' }).why, 'new-code', 'an unknown code shows as is');
   const again = slimOnce();
   assert.deepEqual([again('a', '0.1.5'), again('a', '0.1.5'), again('b', '0.1.5'), again('a', '0.1.4'), again('a', '0.1.5')], [true, false, true, true, true],
     'one per host and old version: another host or version reinstalls');

@@ -132,12 +132,14 @@ jobs:
       # The tag is one commit on top of main's head that writes the version (and the update list) in, as the installers
       # build it. A server updating itself downloads the tag's source and refuses one whose package.json names another
       # version (apps/server/update.mjs).
-      # Main itself is not changed. A rerun keeps a tag already on such a commit.
+      # Main itself is not changed. A rerun keeps a tag already on such a commit; a tag on main's commit itself is the number
+      # the failed job kept, without the version in it, so it is moved onto the version commit.
       - name: The tag, main's head with its version written in
         env:
           VERSION: ${{ needs.gate.outputs.version }}
         run: |
-          if at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q .object.sha 2> /dev/null); then
+          at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q .object.sha 2> /dev/null) || at=''
+          if [ -n "$at" ] && [ "$at" != "$HEAD_SHA" ]; then
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$at" -q "$ON_MAIN")
             test "$base" = "$HEAD_SHA" || { echo "::error::Tag $TAG is on $at, not on $HEAD_SHA or its version commit"; exit 1; }
           else
@@ -149,7 +151,7 @@ jobs:
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -qam "$STAMP $TAG"
             test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
-            git push -q origin "HEAD:refs/tags/$TAG"
+            git push -q ${at:+--force} origin "HEAD:refs/tags/$TAG"
           fi
 
   installers:
