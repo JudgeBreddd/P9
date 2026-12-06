@@ -43,6 +43,10 @@
     Pop $0
     RMDir /r "$LOCALAPPDATA\P9\daemon"
     RMDir /r "$LOCALAPPDATA\P9\launcher"
+    ; The p9 command (install-windows.ps1): its folder leaves the user's PATH, read and written unexpanded as it was added.
+    nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -InputFormat None -Command "$$b = $$env:LOCALAPPDATA + '\P9\bin'; $$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $$p = [string]$$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$n = @($$p -split ';' | Where-Object { $$_ -and $$_.TrimEnd('\') -ne $$b }) -join ';'; if ($$n -ne $$p) { $$k.SetValue('Path', $$n, [Microsoft.Win32.RegistryValueKind]::ExpandString); [Environment]::SetEnvironmentVariable('P9_PATH_CHANGED', '1', 'User'); [Environment]::SetEnvironmentVariable('P9_PATH_CHANGED', $$null, 'User') }"`
+    Pop $0
+    RMDir /r "$LOCALAPPDATA\P9\bin"
   ${endIf}
   ${If} ${RunningX64}
     ${EnableX64FSRedirection}

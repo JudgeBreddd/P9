@@ -73,7 +73,7 @@ if (missing.length) throw new Error(`windows-platform-binaries-not-installed:${m
 const daemonExtra = path.join(build, 'daemon-extra');
 await mkdir(path.join(daemonExtra, 'scripts', 'launcher'), { recursive: true });
 // The launcher the task runs (AU4): install-windows.ps1 copies it out of here to %LOCALAPPDATA%\P9\launcher.
-for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.ps1']) await copyFile(path.join(root, file), path.join(daemonExtra, file));
+for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.ps1', 'scripts/p9.mjs', 'scripts/doctor.mjs']) await copyFile(path.join(root, file), path.join(daemonExtra, file));
 // B10: the daemon and its agents ship as bundles plus their native packages (bundle-daemon.mjs), not a node_modules install.
 await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra, 'win32-' + arch));
 // E4: the host's C# compiled once here, so an installed host loads it instead of compiling (1-3 s) on every start.

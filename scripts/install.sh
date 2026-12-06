@@ -136,6 +136,20 @@ write_menu() {
   } > "$data/applications/p9-event-horizon.desktop.new" && mv -f -- "$data/applications/p9-event-horizon.desktop.new" "$data/applications/p9-event-horizon.desktop"
 }
 
+# p9 on PATH (p9 doctor, scripts/doctor.mjs): ~/.local/bin/p9 runs this folder's scripts/p9.mjs with this node. A self-update
+# replaces the folder's contents in place, so the file stays right. Another program's p9 there is left alone.
+write_command() {
+  local bin="$HOME/.local/bin"
+  if [ -e "$bin/p9" ] && ! sed -n 2p "$bin/p9" | grep -q "^# Written by P9"; then echo "$bin/p9 is not P9's; left as is. Run p9 doctor as: $1 $PWD/scripts/p9.mjs doctor"; return 0; fi
+  mkdir -p -- "$bin" || return 0
+  {
+    echo '#!/bin/sh'
+    echo "# Written by P9's install.sh: p9 doctor and P9's other commands. P9's uninstall removes it."
+    echo "exec $(q "$1") $(q "$PWD/scripts/p9.mjs") \"\$@\""
+  } > "$bin/p9.new" && chmod 755 -- "$bin/p9.new" && mv -f -- "$bin/p9.new" "$bin/p9" || return 0
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "To type p9 doctor, add ~/.local/bin to your PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
+}
+
 # Item 15 (row 61): the admin password only for what P9 cannot carry, and only after the reason is on the screen.
 # $1: the command, shown in full before the question. No answer (a pipe that ends, a closed terminal) is a no.
 admin_install() {
@@ -206,6 +220,7 @@ if ! node_error=$(node --version 2>&1 >/dev/null); then
   esac
 fi
 node=$(command -v node)
+[ -n "$slim" ] || write_command "$node"
 # U8: the slim Temporary P9 is built already; it needs tmux and the editor server, then start. The agents for this machine:
 # only the ones the old install there had (kept, no download); the desktop fetches the ones the owner picks once connected.
 if [ -n "$slim" ]; then

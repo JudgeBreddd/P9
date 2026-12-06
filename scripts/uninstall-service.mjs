@@ -2,12 +2,12 @@
 // (agent-first-workspace, workspace-hub) and P9's state folder stay. The state holds chat history; delete it by hand.
 // Usage: node scripts/uninstall-service.mjs [--unit p9-foundation.service] [--force] [--keep-menu]
 // The source install's menu entry goes too, unless --keep-menu (Setup's Change the folder installs the unit again).
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
-import { daemonRequest } from './teh.mjs';
+import { daemonRequest, COMMAND_MARK } from './teh.mjs';
 
 const { values } = parseArgs({ options: { unit: { type: 'string', default: 'p9-foundation.service' }, force: { type: 'boolean', default: false }, 'keep-menu': { type: 'boolean', default: false } } });
 if (!/^p9-[a-z0-9-]+\.service$/.test(values.unit)) throw new Error('p9-unit-required');
@@ -41,5 +41,9 @@ if (values.unit === 'p9-foundation.service' && !values['keep-menu'] && existsSyn
   rmSync(path.join(data, 'applications', 'p9-event-horizon.desktop'), { force: true });
   rmSync(path.dirname(open), { recursive: true, force: true });
 }
+// The p9 command (install.sh or the AppImage wrote it, its second line says so): another program's p9 stays.
+const command = path.join(os.homedir(), '.local', 'bin', 'p9');
+if (values.unit === 'p9-foundation.service' && !values['keep-menu'] && existsSync(command)
+  && readFileSync(command, 'utf8').split('\n')[1]?.startsWith(COMMAND_MARK)) rmSync(command, { force: true });
 const state = path.join(os.homedir(), '.local', 'state', values.unit.slice(0, -'.service'.length));
 console.log('P9_SERVICE_REMOVED ' + values.unit + (existsSync(state) ? '; state kept at ' + state : ''));

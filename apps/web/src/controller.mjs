@@ -1301,7 +1301,10 @@ if (!window.p9?.mission) M.notifications.forEach((n, i) => setTimeout(() => toas
 const amDlg = $('#amDlg'), amText = $('#amText'), amNote = $('#amNote'), amSend = $('#amSend'), amCount = $('#amCount'), amWeb = $('#amWeb');
 const AM_MAX = 50000; // the daemon's limit (anymouse.mjs MAX_NOTE); a longer note stays in the box, marked, and does not send
 let amKind = 'idea';
-$('#amBtn').onclick = () => { amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
+// #678: a note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
+// rest is pasted from the box) and anything typed since it went stay.
+let amSent = null;
+$('#amBtn').onclick = () => { if (amSent !== null && amText.value === amSent) amText.value = ''; amSent = null; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
 $('#amClose').onclick = () => amDlg.close();
 amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
   amKind = b.dataset.kind;
@@ -1330,6 +1333,7 @@ const amSendNote = async (browser) => {
     amNote.textContent = r.body.opened ? 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy.' + (r.body.cut ? ' It was too long for a link, so GitHub got only the start' + (r.body.kept ? ' (the first ' + r.body.kept.toLocaleString('en-US') + ' of ' + r.body.total.toLocaleString('en-US') + ' characters)' : '') + '; paste the rest from here.' : '') : 'Sent as issue #' + r.body.number + '. Thanks.';
     // GitHub issue #568 (O298): GitHub got the whole note, so the box closes (the text stays for a reopen). A cut note
     // keeps the box open: the rest is pasted from it. #579 r1: so does a note changed while GitHub opened (still being typed).
+    if (!r.body.cut) amSent = sent;
     if (r.body.opened && !r.body.cut && amText.value === sent) amDlg.close();
   } catch (err) { amNote.textContent = err.message; }
   finally { amCheck(); }

@@ -154,6 +154,27 @@ if ($Node -eq $bundled) {
       Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; Say ('removed ' + $_.FullName) }
   }
   Say ('daemon ' + $version + ', before it ' + $(if ($previous) { $previous } else { 'none' }))
+  # p9 on PATH (p9 doctor, scripts/doctor.mjs): bin\p9.cmd runs the version daemon\current names with its own node, so an
+  # update writes the same file. Its folder goes on the user's PATH once (new terminals see it); the uninstall
+  # (installer.nsh) takes both away. A dev unit's install leaves them to the daily one.
+  if (-not $dev) {
+    try {
+      $bin = Join-Path $root 'bin'
+      New-Item -ItemType Directory -Force -Path $bin | Out-Null
+      [IO.File]::WriteAllText((Join-Path $bin 'p9.cmd'), ("@echo off`r`nrem Written by P9's installer: p9 doctor and P9's other commands. P9's uninstall removes it.`r`n" +
+        "setlocal`r`nset `"s=%LOCALAPPDATA%\P9`"`r`nset /p v=<`"%s%\daemon\current`"`r`n`"%s%\daemon\%v%\node.exe`" `"%s%\daemon\%v%\scripts\p9.mjs`" %*`r`n"))
+      # Read and written unexpanded, so a %USERPROFILE% entry stays one; an entry already there is not added again.
+      $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+      $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      if (@($path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $bin) {
+        $key.SetValue('Path', ((@($path -split ';' | Where-Object { $_ }) + $bin) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        # Tells Explorer the user's environment changed, so a new terminal has the folder.
+        [Environment]::SetEnvironmentVariable('P9_PATH_CHANGED', '1', 'User'); [Environment]::SetEnvironmentVariable('P9_PATH_CHANGED', $null, 'User')
+        Say ('added ' + $bin + ' to the PATH')
+      }
+      $key.Close()
+    } catch { Say ('the p9 command was not added: ' + $_) }
+  }
   $Node = Join-Path $target 'node.exe'
   $Server = Join-Path $target 'apps\server\main.mjs'
   $hostScript = $launcher

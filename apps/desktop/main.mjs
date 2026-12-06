@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
+import { computer as doctorComputer, diagnose, format as doctorText } from '../../scripts/doctor.mjs';
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
@@ -587,7 +588,15 @@ export async function createDesktop({ state, open } = {}) {
         || args.length !== 1 || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
     let result;
-    try { result = await daemonRequest(state, 'POST', '/anymouse', payload); }
+    // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), names, addresses and keys removed; the
+    // box says so. A check that fails, or a note it would push past the 50,000 limit, sends the note as written.
+    let note = payload;
+    if (payload.kind === 'bug' && typeof payload.text === 'string' && payload.text.trim()) {
+      const report = await diagnose(doctorComputer({ state: localState })).then(lines => sanitize(doctorText(lines)), () => '');
+      const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
+      if (report && text.length <= 50000) note = { ...payload, text };
+    }
+    try { result = await daemonRequest(state, 'POST', '/anymouse', note); }
     catch { return { status: 503, body: { error: 'daemon-unavailable' } }; }
     const open = result.body?.open;
     if (open === undefined) return result;

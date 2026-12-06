@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // p9: open the P9 app connected to the daemon. p9 edit <file>[:line] | p9 diff <a> <b>: open workspace files in its Dev Focus (threat model row 14).
+// p9 doctor [--yes]: what is wrong with P9 on this computer, and the fixes (scripts/doctor.mjs); it needs only Node, no app.
 // Checked here for a clear error, and again in the desktop, which is the boundary.
 import { spawn } from 'node:child_process';
 import { realpath, stat } from 'node:fs/promises';
@@ -8,12 +9,19 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import path from 'node:path';
 import { health } from './teh.mjs';
+import { windowsStateRoot } from '../apps/server/windows.mjs';
 
 const fail = message => { console.error('p9: ' + message); process.exit(2); };
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { state: { type: 'string' } } });
-const state = values.state ?? (process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'p9-foundation'));
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { state: { type: 'string' }, yes: { type: 'boolean', default: false } } });
+const state = values.state ?? (process.platform === 'win32' ? path.join(windowsStateRoot(), 'runtime')
+  : process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'p9-foundation'));
 const [verb, ...files] = positionals;
-if (verb !== undefined && !(verb === 'edit' && files.length === 1) && !(verb === 'diff' && files.length === 2)) fail('usage: p9 | p9 edit <file>[:line] | p9 diff <a> <b>');
+if (verb === 'doctor' && !files.length) {
+  if (!state) fail('no daemon state folder; pass --state');
+  process.exit(await (await import('./doctor.mjs')).main({ state, yes: values.yes }));
+}
+if (values.yes) fail('--yes goes with p9 doctor');
+if (verb !== undefined && !(verb === 'edit' && files.length === 1) && !(verb === 'diff' && files.length === 2)) fail('usage: p9 | p9 edit <file>[:line] | p9 diff <a> <b> | p9 doctor [--yes]');
 if (!state) fail('no daemon state folder; pass --state');
 let workspace, open;
 if (verb) try { workspace = await realpath((await health(state)).workspace); } catch { fail('the P9 daemon is not answering'); }
