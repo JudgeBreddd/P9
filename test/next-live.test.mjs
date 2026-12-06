@@ -2555,6 +2555,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\n' }, messageId: 'm3' });
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -2565,19 +2566,22 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
       if (action === 'prompt') return { status: 202, body: {} };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY: [...HISTORY, art] });
+  }, { LIST, HISTORY: [...HISTORY, art, react] });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   // Every chip in the box has a remove button.
   const chipsIn = () => page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /^Remove/ }).count();
   assert.equal(await chipsIn(), 0, 'a live chat starts with no sample chips');
-  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
+  await page.getByRole('button', { name: 'Artifacts (2)' }).click();
   assert.equal(await page.getByText('```html', { exact: false }).count(), 0, 'the block is not shown as raw text');
   const view = page.locator('[data-slot="artifact-view"]');
-  const opens = async (what) => {
+  // Drawn means the frame's own page took the artifact and showed it (a wrong page or runtime address leaves it empty).
+  const opens = async (what, title = 'Demo page', shows = 'x') => {
     await view.waitFor();
-    assert.equal(await view.getByRole('heading', { name: 'Demo page' }).count(), 1, what + ': titled');
+    assert.equal(await view.getByRole('heading', { name: title }).count(), 1, what + ': titled');
     assert.equal(await view.locator('iframe').getAttribute('sandbox'), 'allow-scripts', what + ': in the sandboxed frame');
+    await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(shows, { exact: true }).waitFor({ timeout: 15000 });
+    assert.equal(await view.getByRole('alert').count(), 0, what + ': no error under it');
     await page.keyboard.press('Escape');
     await view.waitFor({ state: 'detached' });
   };
@@ -2586,6 +2590,8 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
+  await page.getByRole('button', { name: 'Open the artifact Counter' }).click();
+  await opens('a React one, its runtimes read through the frame page', 'Counter', 'drawn by react');
   assert.equal(await chipsIn(), 0, 'opening it put no chip in the box');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('look at this');
