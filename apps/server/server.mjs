@@ -742,9 +742,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
   // The Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
   const planned = (c, { status, ...r }) => c.json(r, status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409));
-  api.get('/chat/:id/schedules', (c) => planned(c, mcp.ownerSchedules.list(c.req.param('id'))));
-  api.post('/chat/:id/schedules', async (c) => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null))));
-  api.delete('/chat/:id/schedules/:sid', (c) => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by'))));
+  // Desktop-only: the phone listener mounts the same api, and a paired phone neither reads nor changes them.
+  api.get('/chat/:id/schedules', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.list(c.req.param('id')))));
+  api.post('/chat/:id/schedules', async (c) => desktop(c, async () => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null)))));
+  api.delete('/chat/:id/schedules/:sid', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by')))));
   // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
   // tool or phone reaches it).
   api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));

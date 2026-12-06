@@ -24,7 +24,9 @@ export function installSchedules(outer, { renderChats }) {
     const g = one(s.id); if (g.reading) { g.again = true; return; } g.reading = true; g.again = false;
     const r = await call('schedules', { id: s.id }); g.reading = false; g.at = Date.now();
     if (g.again) return refresh(s);
-    g.list = r.status === 200 && Array.isArray(r.body?.schedules) ? r.body.schedules : g.list ?? [];
+    const ok = r.status === 200 && Array.isArray(r.body?.schedules);
+    // A failed read keeps the last list and says so, instead of looking like no schedules.
+    g.failed = !ok; if (ok) g.list = r.body.schedules;
     renderChats();
   }
   const say = (r, fail) => outer.toast({ kind: 'macro', txt: `${fail}: ${r.body?.detail ?? r.body?.error ?? r.status}.`, level: 'bad' }, true);
@@ -42,7 +44,8 @@ export function installSchedules(outer, { renderChats }) {
   // The card's Scheduled rows; none: nothing (the menu's Schedule a prompt… adds the first).
   function section(s) {
     const g = one(s.id); if (!g.reading && (g.at === undefined || Date.now() - g.at > STALE)) refresh(s);
-    return g.list?.length ? `<section class="pc-scheds"><div class="pc-sec"><span class="eyebrow">Scheduled</span></div><ul class="sp-rows">${g.list.map(x => row(s, x)).join('')}</ul></section>` : '';
+    const err = g.failed ? `<span class="sp-item quiet">Couldn't read the scheduled prompts; the list may be out of date.</span>` : '';
+    return g.list?.length || err ? `<section class="pc-scheds"><div class="pc-sec"><span class="eyebrow">Scheduled</span></div>${err}<ul class="sp-rows">${(g.list ?? []).map(x => row(s, x)).join('')}</ul></section>` : '';
   }
   function wire(p, s) {
     const of = b => one(s.id).list?.find(x => x.id === b.dataset.sch);

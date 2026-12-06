@@ -34,6 +34,11 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   const added = await server.remote(`/projects/${project}/macros/${randomUUID()}`, { method: 'PUT', session, body: { name: 'New', kind: 'command', command: 'true' }, headers: op() });
   const del = await server.remote(`/projects/${project}/macros/${lint}`, { method: 'DELETE', session, headers: op() });
   assert.deepEqual([put, added, del].map((r) => [r.status, r.body?.error]), [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
+  // Scheduled prompts are the desktop's too: the phone neither reads nor changes them.
+  const sched = await Promise.all([['GET'], ['POST', { text: 'from the phone', at: new Date(Date.now() + 3600000).toISOString() }], ['DELETE']].map(([method, body]) =>
+    server.remote(`/chat/${chat}/schedules${method === 'DELETE' ? '/x' : ''}`, { method, session, ...(body ? { body } : {}), headers: op() })));
+  assert.deepEqual(sched.map((r) => [r.status, r.body?.error]), [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
+  assert.deepEqual((await desk(`/chat/${chat}/schedules`)).body.schedules, [], 'the phone scheduled a prompt');
   const listed = (await server.remote(`/projects/${project}/macros`, { session })).body;
   assert.deepEqual(listed.macros.map((m) => [m.name, m.command ?? m.text]), [['Serve', command], ['Lint', 'pnpm lint'], ['Review', 'Review the diff']], 'the phone reads the list; nothing changed');
 

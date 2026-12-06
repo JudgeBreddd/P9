@@ -28,3 +28,25 @@ test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier 
   assert.deepEqual(s.list('o').map((x) => [x.text, x.paused]), [['stopped', true]]);
   console.log('PASS O140 FIX1 schedules: ' + JSON.stringify(sent));
 });
+
+// The card's Scheduled section after a read that failed: the last list stays, with a line saying it may be out of date,
+// and a chat whose first read failed shows the line instead of looking like it has none.
+test('O140 card: a failed schedule read says so and keeps the last list', async () => {
+  globalThis.addEventListener ??= () => {};
+  const { installSchedules } = await import('../apps/web/src/schedule-card.mjs');
+  let answer = { status: 200, body: { schedules: [{ id: 'a', text: 'watch', by: 'you', paused: false, chat: 'c', nextRun: new Date().toISOString() }] } };
+  let drawn = 0;
+  const S = installSchedules({ liveChat: { call: async () => answer } }, { renderChats: () => { drawn += 1; } });
+  const read = async (s) => { const before = drawn; S.section(s); for (let i = 0; drawn === before && i < 50; i++) await new Promise((r) => setTimeout(r, 10)); return S.section(s); };
+  const ok = await read({ id: 'c' });
+  assert.match(ok, /watch/); assert.doesNotMatch(ok, /Couldn't read/);
+  answer = { status: 503, body: { error: 'daemon-unavailable' } };
+  const realNow = Date.now; Date.now = () => realNow() + 120000; // past the minute a read stays fresh
+  try {
+    const stale = await read({ id: 'c' });
+    assert.match(stale, /Couldn't read the scheduled prompts/); assert.match(stale, /watch/, 'the last list was dropped');
+    const first = await read({ id: 'other' });
+    assert.match(first, /Couldn't read the scheduled prompts/, 'a first read that failed looked like no schedules');
+  } finally { Date.now = realNow; }
+  console.log('PASS O140 card: failed read shown, last list kept');
+});
