@@ -10,15 +10,14 @@ export const MAX_PATHS = 100;
 // Documents and media a default app only shows or plays: the only kinds a click hands to another app. Formats that can
 // carry macros (doc, xls, ppt, docm...) are left out. Everything else that is not a picture, svg or pdf is 'text' and opens
 // in P9's editor (a binary one shows as not readable), so a script type nobody listed never reaches an app that runs it.
-const DOCUMENT = new Set(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'odg', 'rtf', 'epub', 'mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac',
-  'opus', 'mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ttf', 'otf', 'woff', 'woff2', 'zip', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz']);
+const DOCUMENT = /^(docx|xlsx|pptx|odt|ods|odp|odg|rtf|epub|mp3|wav|ogg|oga|flac|m4a|aac|opus|mp4|m4v|webm|mkv|mov|avi|ttf|otf|woff2?|zip|7z|tar|gz|tgz|bz2|xz)$/;
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 // What a click does with it: image and svg show as pictures, pdf in P9's viewer, a folder in the file list, a listed
 // document or media file in the default app of the device that clicked, and anything else as words in the editor.
 export function kindOf(file, isDirectory) {
   if (isDirectory) return 'dir';
   const name = path.basename(file).toLowerCase(), ext = name.includes('.') ? name.split('.').pop() : name;
-  return IMAGE.has(ext) ? 'image' : ext === 'svg' ? 'svg' : ext === 'pdf' ? 'pdf' : DOCUMENT.has(ext) ? 'other' : 'text';
+  return IMAGE.has(ext) ? 'image' : ext === 'svg' ? 'svg' : ext === 'pdf' ? 'pdf' : DOCUMENT.test(ext) ? 'other' : 'text';
 }
 // "src/a.mjs:12:3" -> the path and its line and column; a web link, an empty or over-long string, or a NUL is no path.
 export function parsePath(text) {

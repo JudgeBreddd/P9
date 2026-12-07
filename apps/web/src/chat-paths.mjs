@@ -17,8 +17,13 @@ const pathCode = t => pathLike(t.text) ? `<code data-path="${esc(t.text)}">${esc
 // title, and when the target is a path (file:// too) marked like the rest, so a found one is a link. Any other scheme
 // (javascript:, mailto:...) stays dead; one letter before the colon is a Windows drive.
 // A file URL's path: file:///C:/x is the Windows path C:/x (a drive letter after the slash), file:///srv/x stays /srv/x.
-const pathLink = function (t) { let p = t.href; try { p = /^file:\/\//i.test(p) ? decodeURI(p.slice(7)).replace(/^\/([a-z]:[\\/])/i, '$1') : p; } catch {}
-  const at = !/^[a-z][a-z\d+.-]+:/i.test(p) && pathLike(p) ? ` data-path="${esc(p)}"` : '';
+// The target is percent-decoded (release%20notes.md is "release notes.md"), and since it was written as a target, a space
+// is fine: it needs only a letter, no line break or quote, and not to be a page anchor.
+const targetLike = p => p.length <= 300 && /[a-z]/i.test(p) && !/[\n<>"]|^#/.test(p);
+const pathLink = function (t) { const url = /^file:\/\//i.test(t.href); let p = url ? t.href.slice(7) : t.href;
+  try { p = decodeURIComponent(p); } catch {}
+  if (url) p = p.replace(/^\/([a-z]:[\\/])/i, '$1');
+  const at = !/^[a-z][a-z\d+.-]+:/i.test(p) && targetLike(p) ? ` data-path="${esc(p)}"` : '';
   return `<span class="link" title="${esc(t.href)}"${at}>${this.parser.parseInline(t.tokens)}</span>`; };
 // Each chat's answers, by the path as written: a found entry ({ type, rel, project, line... }), false (not there, or not
 // one this screen opens yet), or null (asked).

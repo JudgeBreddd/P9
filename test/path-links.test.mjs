@@ -175,10 +175,13 @@ test('path links: in the window a found path is a link; a file opens at its line
 test('path links: a markdown link to a path is marked, a program is text, an svg is a picture', async () => {
   assert.deepEqual(['setup.exe', 'run.AppImage', 'lib.so', 'x.lnk', 'payload.pyw', 'a.xyz', 'r.docx', 'z.zip', 'p.pdf'].map((f) => kindOf(f, false)),
     ['text', 'text', 'text', 'text', 'text', 'text', 'other', 'other', 'pdf'], 'only a listed document goes to an app; a program or an unknown kind opens as text');
-  const html = mdReply.parse('[the notes](docs/a.md), [far](file:///srv/x/b.txt), [win](file:///C:/Users/me/x.txt), [bad](javascript:alert(1)) and [mail](mailto:a@b.co)');
+  const html = mdReply.parse('[the notes](docs/a.md), [far](file:///srv/x/b.txt), [win](file:///C:/Users/me/x.txt), [rel](docs/release%20notes.md), [far2](file:///srv/x/release%20notes.md), [top](#intro), [enc](javascript%3Aalert(1)), [bad](javascript:alert(1)) and [mail](mailto:a@b.co)');
   assert.match(html, /<span class="link" title="docs\/a\.md" data-path="docs\/a\.md">the notes<\/span>/, 'a link to a path is a path');
   assert.match(html, /<span class="link" title="file:\/\/\/srv\/x\/b\.txt" data-path="\/srv\/x\/b\.txt">far<\/span>/, 'file:// is its path');
   assert.match(html, /data-path="C:\/Users\/me\/x\.txt">win</, 'a Windows file URL is its drive path');
+  assert.match(html, /data-path="docs\/release notes\.md">rel</, 'an explicit target is percent-decoded and may hold a space');
+  assert.match(html, /data-path="\/srv\/x\/release notes\.md">far2</, 'a file URL with %20 is the path with a space');
+  assert.doesNotMatch(html, /data-path="(#intro|javascript)/, 'a page anchor and an encoded scheme stay dead');
   assert.doesNotMatch(html, /data-path="(javascript|mailto)/, 'another scheme is no path');
   assert.doesNotMatch(html, /<a /, 'and never a live link');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-svg-'));
