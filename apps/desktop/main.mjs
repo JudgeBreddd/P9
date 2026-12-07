@@ -850,7 +850,7 @@ export async function createDesktop({ state, open } = {}) {
   // The chat row's menu: move, rename, pin, archive, questions and delete (a full delete after the page's confirm, as on the old screen).
   // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
   // New chat reads the saved New chats defaults (newChatDefaults with no fields, a GET); saving them stays the old screen's.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock'];
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;

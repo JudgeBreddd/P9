@@ -3160,7 +3160,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
   await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
-  assert.equal(await page.evaluate(() => window.p9.chat('delegation', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('notes', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
@@ -3194,6 +3194,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.chat('lock', {}).then(r => r.status))), 'number', 'Security settings read the agent lock');
   assert.equal(typeof (await said(() => window.p9.chat('setLock', { on: false }).then(r => r.status))), 'number', 'and set it');
   assert.equal(typeof (await said(() => window.p9.fileProtection().then(r => r.status))), 'number', 'and read File protection');
+  assert.equal(typeof (await said(() => window.p9.chat('delegation', {}).then(r => r.status))), 'number', 'Delegation reads the workers\' settings');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -5230,5 +5231,97 @@ test('/next: Settings → General has the Security settings: the lock and File p
   await page.locator('[data-slot="toast"]').filter({ hasText: 'Unrestricted mode: Not changed: refused.' }).waitFor();
   await settled(FREE, 'false');
   assert.deepEqual(await page.evaluate(() => window.calls), [['lock', { on: true }], ['lock', { on: false }], ['protect', false], ['protect', true], ['protect', false]]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Settings → General has Delegation and Sprints: each worker\'s provider, model and effort through the daemon', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; window.refuse = false;
+    let set = { start: 'ask', max: 2, workers: [{ agent: '', model: '', effort: '' }, { agent: 'codex', model: 'old', effort: '' }] };
+    const agents = [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }, { id: 'codex', name: 'Codex', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }];
+    // Claude's chats have reported their models and efforts; Codex's have not.
+    const lists = { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] },
+      pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', options: [{ value: 'high', name: 'High' }, { value: 'low', name: 'Low' }] }] } };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'cloud', name: 'Cloud', models: ['m1', 'm2'] }] } };
+        if (action === 'delegation') {
+          if (!Object.keys(body).length) return { status: 200, body: set };
+          window.calls.push(body);
+          if (window.refuse) return { status: 400, body: { error: 'refused' } };
+          set = body; return { status: 200, body: set };
+        }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  // The agents and profiles are read before Settings opens, as a window open for a while has them.
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const g = page.locator('[data-slot="settings-delegation"]');
+  await g.waitFor({ timeout: 15000 });
+  const pick = name => g.getByRole('button', { name, exact: true });
+  const settled = (name, want) => page.waitForFunction(([n, w]) => { const b = document.querySelector(`[data-slot="settings-delegation"] button[aria-label="${n}"]`);
+    return b && !b.disabled && b.dataset.value === w; }, [name, want]);
+  // A pick's menu: its choices, or one chosen by its name.
+  const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allTextContents(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' }); return all; };
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  // Read from the daemon: Ask me first, 2 workers; Worker 2's saved model is still shown though Codex lists none yet.
+  await settled('Who may start workers', 'ask'); await settled('Workers per chat', '2');
+  await settled('Worker 1 agent', ''); await settled('Worker 2 model', 'old');
+  assert.deepEqual(await options('Worker 1 agent'), ['The parent chat\'s', 'Claude', 'Codex', 'Cloud']);
+  assert.equal(await pick('Worker 1 model').count(), 0, 'no model until a provider is picked');
+  await g.getByText('Start one Codex chat first: its models and efforts are listed here after that.').waitFor();
+  await page.locator('[data-slot="settings-sprints"]').getByText('A branch per worker').waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT delegation ' + (await page.screenshot()).toString('base64')); }
+  // A provider: its models and efforts as its chats reported them; a new provider starts with none set.
+  await choose('Worker 1 agent', 'Claude');
+  await settled('Worker 1 model', '');
+  assert.deepEqual(await options('Worker 1 model'), ['Not set', 'Deep', 'Quick']);
+  assert.deepEqual(await options('Worker 1 effort'), ['Not set', 'High', 'Low']);
+  await choose('Worker 1 model', 'Quick'); await settled('Worker 1 model', 'quick');
+  await choose('Worker 1 effort', 'Low'); await settled('Worker 1 effort', 'low');
+  // A profile starts on its first model, with its own model list and Claude's efforts.
+  await choose('Worker 1 agent', 'Cloud');
+  await settled('Worker 1 model', 'm1'); await settled('Worker 1 effort', '');
+  assert.deepEqual(await options('Worker 1 model'), ['Not set', 'm1', 'm2']);
+  // More workers: one more row, unset; who may start them.
+  await choose('Workers per chat', '3'); await settled('Worker 3 agent', '');
+  await choose('Who may start workers', 'Agent decides'); await settled('Who may start workers', 'agent');
+  // A refusal keeps what P9 has and says so.
+  await page.evaluate(() => { window.refuse = true; });
+  await choose('Workers per chat', '1');
+  await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor();
+  await settled('Workers per chat', '3');
+  const blank = { agent: '', model: '', effort: '' }, cloud = { agent: 'profile:cloud', model: 'm1', effort: '' }, codex = { agent: 'codex', model: 'old', effort: '' };
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { start: 'ask', max: 2, workers: [{ agent: 'claude', model: '', effort: '' }, codex] },
+    { start: 'ask', max: 2, workers: [{ agent: 'claude', model: 'quick', effort: '' }, codex] },
+    { start: 'ask', max: 2, workers: [{ agent: 'claude', model: 'quick', effort: 'low' }, codex] },
+    { start: 'ask', max: 2, workers: [cloud, codex] },
+    { start: 'ask', max: 3, workers: [cloud, codex, blank] },
+    { start: 'agent', max: 3, workers: [cloud, codex, blank] },
+    { start: 'agent', max: 1, workers: [cloud] },
+  ]);
   assert.deepEqual(errors, []);
 });

@@ -2,13 +2,17 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, pets, the send limits, the New Chat switch) are kept as they are.
 import * as React from "react"
+import { ChevronDownIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { say } from "./say"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
 import { serviceNote } from "../wiz-err.mjs"
+import { DELEGATION, SPRINTS } from "../delegation.mjs"
+import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
@@ -65,7 +69,7 @@ function Box({ title, note, on, busy, change }: { title: string; note: string; o
   )
 }
 
-function General({ back, follow }: { back: React.ReactNode; follow: (on: boolean) => void }) {
+function General({ back, follow, runners }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -118,9 +122,100 @@ function General({ back, follow }: { back: React.ReactNode; follow: (on: boolean
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
       )}
+      <Delegation runners={runners} />
+      <Sprints />
       <Security follow={follow} />
       <Maintenance />
       {back}
+    </div>
+  )
+}
+
+// The old screen's Delegation group (settings-view.mjs delegationGroup): who may start workers, how many, and each worker's
+// provider, model and effort. The daemon keeps it (GET and POST /delegation); each change sends the whole setting back and
+// shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
+export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[] }[] }
+type Worker = { agent: string; model: string; effort: string }
+type Deleg = { start: string; max: number; workers: Worker[] }
+const opts = (list: any) => (list?.options ?? []).map((o: any) => [o.value, o.name] as [string, string])
+function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
+  // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
+  const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={label} data-value={value} disabled={off} className="max-w-48 justify-between" />}>
+        <span className="truncate">{all.find(([v]) => v === value)?.[1] ?? value}</span>
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-72 min-w-36 overflow-y-auto">
+        <DropdownMenuRadioGroup value={value} onValueChange={(v) => { if (v !== value) change(v as string) }}>
+          {all.map(([v, n]) => <DropdownMenuRadioItem key={v} value={v} closeOnClick>{n}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+function Delegation({ runners }: { runners: () => Runners }) {
+  const [d, setD] = React.useState<Deleg | null>(null)
+  const [note, setNote] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => { p9()?.chat?.("delegation", {}).then((r: any) => { if (r?.status === 200) setD(r.body) }, () => {}) }, [])
+  if (!p9()?.chat) return null
+  const { agents, profiles } = runners()
+  const nameOf = (a: string) => agents.find((x) => x.id === a)?.name ?? a
+  const firstModel = (a: string) => profiles.find((p) => "profile:" + p.id === a)?.models[0] ?? ""
+  // A worker whose provider just changed starts with no model or effort (a profile: its first model): the old ones were the other agent's.
+  const send = async (next: Deleg) => {
+    setBusy(true)
+    const r = await p9().chat("delegation", next).catch(() => null)
+    setBusy(false)
+    if (r?.status === 200) { setD(r.body); setNote("") } else setNote(DELEGATION.notSaved)
+  }
+  const change = (patch: Partial<Deleg>) => {
+    const next = { ...d!, ...patch }
+    send({ ...next, workers: Array.from({ length: next.max }, (_, i) => next.workers[i] ?? { agent: "", model: "", effort: "" }) })
+  }
+  const setWorker = (i: number, w: Partial<Worker>) => change({ workers: d!.workers.map((x, k) => (k === i ? { ...x, ...w } : x)) })
+  const off = !d || busy
+  return (
+    <div data-slot="settings-delegation" className="flex flex-col divide-y divide-border">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={DELEGATION.info}>Delegation</span>
+      <p className="py-2 text-xs text-muted-foreground">{DELEGATION.what}</p>
+      <Row title="Who may start workers" note={DELEGATION.who}>
+        <Pick label="Who may start workers" value={d?.start ?? "ask"} choices={DELEGATION.starts as [string, string][]} off={off} change={(start) => change({ start })} />
+      </Row>
+      <Row title="Workers per chat" note={DELEGATION.perChat}>
+        <Pick label="Workers per chat" value={String(d?.max ?? 5)} choices={Array.from({ length: 20 }, (_, i) => [String(i + 1), String(i + 1)] as [string, string])} off={off}
+          change={(v) => change({ max: Number(v) })} />
+      </Row>
+      {!d && <p className="py-2 text-xs text-muted-foreground">Reading from P9…</p>}
+      {d?.workers.map((w, i) => {
+        const prof = profiles.find((p) => "profile:" + p.id === w.agent), a = prof ? "claude" : w.agent
+        const models: [string, string][] = [["", "Not set"], ...(prof ? prof.models.map((m) => [m, m] as [string, string]) : opts((lastModels as any)[a]))]
+        const efforts: [string, string][] = [["", "Not set"], ...opts(((lastPickers as any)[a] ?? []).find((p: any) => pickerKind(p) === "effort"))]
+        const label = `Worker ${i + 1}`
+        return (
+          <Row key={i} title={label} note={a && models.length < 2 && efforts.length < 2 ? DELEGATION.empty(nameOf(a)) : undefined}>
+            <Pick label={label + " agent"} value={w.agent} off={off}
+              choices={[["", "The parent chat's"], ...agents.map((x) => [x.id, x.name] as [string, string]), ...profiles.map((p) => ["profile:" + p.id, p.name] as [string, string])]}
+              change={(agent) => setWorker(i, { agent, model: firstModel(agent), effort: "" })} />
+            {w.agent && <Pick label={label + " model"} value={w.model} choices={models} off={off} change={(model) => setWorker(i, { model })} />}
+            {w.agent && <Pick label={label + " effort"} value={w.effort} choices={efforts} off={off} change={(effort) => setWorker(i, { effort })} />}
+          </Row>
+        )
+      })}
+      {d && <p className="py-2 text-xs text-muted-foreground">{DELEGATION.roles}</p>}
+      {note && <p role="alert" className="py-2 text-xs text-destructive">{note}</p>}
+    </div>
+  )
+}
+function Sprints() {
+  if (!p9()?.chat) return null
+  return (
+    <div data-slot="settings-sprints" className="flex flex-col divide-y divide-border">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={SPRINTS.info}>Sprints</span>
+      <p className="py-2 text-xs text-muted-foreground">{SPRINTS.intro}</p>
+      {SPRINTS.rows.map(([t, n]) => <Row key={t} title={t} note={n}>{null}</Row>)}
     </div>
   )
 }
@@ -245,7 +340,7 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void }) {
+export function SettingsWindow({ open, close, back, follow, runners }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
@@ -261,7 +356,7 @@ export function SettingsWindow({ open, close, back, follow }: { open: boolean; c
               ))}
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
-              {page === "General" ? <General back={back} follow={follow} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
+              {page === "General" ? <General back={back} follow={follow} runners={runners} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>
           </div>
         </DialogContent>
