@@ -1,18 +1,6 @@
 // Write it, in a chat's git card, and its Settings > Git group: loaded on first use, so none of it counts against startup.
 import { esc, info, runnerPicks, profileModel } from './helpers.mjs';
-
-// The daemon's refusals of a write, as the toast says them.
-const WHY = {
-  'writer-unavailable': 'The writer in Settings > Git could not start: it is not installed, signed out, or offers no read-only mode. Pick another there, or write it yourself.',
-  'writer-timeout': 'The writer took longer than 3 minutes. Nothing was filled in; try again or write it yourself.',
-  'writer-failed': 'The writer stopped before it answered. Nothing was filled in; try again or write it yourself.',
-  'writer-empty': 'The writer answered with no text. Try again or write it yourself.',
-  'agent-lock-on': 'The agent lock is on, so no agent starts. Write it yourself, or turn the lock off.',
-  'nothing-to-write': 'There are no changes to write about.',
-  'no-base': 'P9 cannot tell which branch this one goes into, so it has nothing to compare. Write it yourself.',
-  'base-unfetched': 'This clone has no copy of the branch the PR goes into, so there is nothing to compare. Fetch it, then press Write it again.',
-  'writing': 'Already writing for this chat; wait for that one.',
-};
+import { WRITE_WHY } from './write-why.mjs';
 
 // Write it (Settings > Git): the daemon has the agent picked there write the text; it only fills the fields, and only
 // fields still as they were at the press (typing meanwhile wins). The button says Writing… until it answers.
@@ -22,7 +10,7 @@ export async function writeInto(outer, call, failText, s, b, act, fill) {
   b.disabled = false; b.textContent = was;
   if (!b.isConnected) return;
   if (r.status === 200) return fill(r.body);
-  outer.toast({ kind: 'git', txt: WHY[r.body?.error] ?? failText(r), level: 'warn' });
+  outer.toast({ kind: 'git', txt: WRITE_WHY[r.body?.error] ?? failText(r), level: 'warn' });
 }
 
 // Settings > Git: who writes a commit message or a PR's title and body when Write it is pressed in a chat's git card. The

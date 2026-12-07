@@ -740,6 +740,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     watchUsage() { return card.watch(); },
     // A git action on the open chat's folder (next/git-actions.tsx): the daemon's answer, or null when none was sent.
     gitAct(act, label) { const s = chats.get(active); return s?.loaded ? card.gitAct(s, act, label) : Promise.resolve(null); },
+    // Write it in the commit and Open PR dialogs (git-write.mjs writeInto): the writer in Settings > Git drafts the text;
+    // nothing runs and the status is not read. No answer reads as daemon-unavailable; null with no open chat.
+    gitWrite(act) {
+      const s = chats.get(active);
+      return s?.loaded ? call('gitAct', { id: s.id, act: { action: 'write', ...act } }).then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } }) : Promise.resolve(null);
+    },
     // The macro form (next/macro-form.tsx) for the open chat's project: its id, name and macros; null with none.
     macroProject() {
       const s = chats.get(active);
