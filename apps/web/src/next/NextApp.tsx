@@ -2119,7 +2119,8 @@ export default function NextApp() {
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
-          runners={() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }} />
+          runners={() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }}
+          reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()} />
         <Button
           type="button"
           variant="ghost"
