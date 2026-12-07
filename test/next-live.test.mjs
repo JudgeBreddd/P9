@@ -3060,7 +3060,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
     return app.firstWindow();
   };
-  const page = await open({});
+  const page = await open({ P9_OPEN_URL: 'true' });
   await page.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
@@ -3102,6 +3102,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
   assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'a full delete from /next reaches the daemon (the page asks first)');
   assert.equal(await page.evaluate(() => window.p9.chat('gitAct', { id: '11111111-1111-4111-8111-111111111111', act: { action: 'pull', root: '/srv/w', branch: 'main', head: null } }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the git row\'s actions go through (row 177a)');
+  assert.equal(await page.evaluate(() => window.p9.chat('gitPr', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the branch PR read goes through');
+  assert.deepEqual(await page.evaluate(() => window.p9.openLink('https://github.com/o/r/pull/7').catch(e => e.message)), { opened: true }, 'View PR opens its link from /next');
   // Remote mode's asks answer /next (here with nothing waiting); the old screen's other remote settings still refuse it.
   const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
@@ -4050,7 +4052,7 @@ test('live store: a git action runs one at a time, its answer\'s status shows, a
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   let s = await until(store, s => s.git?.st?.branch === 'next/x');
-  assert.deepEqual(s.git, { st: ST, run: null });
+  assert.deepEqual(s.git, { st: ST, run: null, pr: null });
   const act = { action: 'push', root: '/w', branch: 'next/x', head: 'abc1234' };
   const first = store.gitAct(act, 'Pushing…');
   s = await until(store, s => s.git.run === 'Pushing…');
@@ -4067,6 +4069,49 @@ test('live store: a git action runs one at a time, its answer\'s status shows, a
   const lost = store.gitAct(act, 'Pushing…');
   await waitFor(() => acts() === 2, 'the second action reached the bridge'); release();
   assert.deepEqual(await lost, { status: 503, body: { error: 'daemon-unavailable' } });
+});
+
+// The branch's PR on a live chat: read with the status, again when the menu opens and after a merge; View PR gives the
+// link only when GitHub's new answer names the same PR on the same branch; the sidebar row carries its mark.
+test('live store: the branch PR is read with the status and again when asked, View PR checks the answer, the sidebar gets its mark', async (t) => {
+  const ST = { root: '/w', branch: 'next/x', head: 'abc1234', remote: 'origin', upBranch: 'next/x', ahead: 0, behind: 0, files: [] };
+  const U = 'https://github.com/o/r/pull/7';
+  const PR = n => ({ root: '/w', remote: 'origin', branch: 'next/x', local: 'next/x', head: 'abc1234', gh: 'ok',
+    pr: { number: n, title: 'T', url: n === 7 ? U : 'https://github.com/o/r/pull/' + n, isDraft: false, checksWord: '2 passed',
+      detail: { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', checks: 'SUCCESS', methods: ['squash'], base: 'main', headOid: 'abc1234' } } });
+  let prAnswer = { status: 200, body: PR(7) };
+  const b = bridge({ act: (action) => ({
+    macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
+    chatFolder: { status: 200, body: { folder: '/w', branch: 'next/x', cursor: 8 } },
+    gitStatus: { status: 200, body: ST }, gitPr: prAnswer,
+    gitAct: { status: 200, body: { merged: true, number: 7, repo: 'o/r' } },
+  })[action] || null });
+  const reads = () => b.calls.filter(([a]) => a === 'gitPr').length;
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.git?.pr?.pr?.number === 7);
+  assert.deepEqual(b.calls.filter(([a]) => a === 'gitPr').map(([, x]) => x.id), [A], 'one PR read, for the open chat');
+  s = await until(store, s => s.chats.find(c => c.id === A)?.pr);
+  assert.deepEqual(s.chats.find(c => c.id === A).pr, { number: 7, url: U, state: 'OPEN', draft: false, checks: 'SUCCESS', title: '#7 T' }, 'the sidebar row\'s mark');
+  const n = reads(); store.gitPr();
+  await waitFor(() => reads() > n, 'the menu opening reads the PR again');
+  assert.deepEqual(await store.viewPr(), { url: U });
+  // GitHub now names another PR for the branch: nothing opens.
+  prAnswer = { status: 200, body: PR(9) };
+  assert.deepEqual(await store.viewPr(), { why: 'The pull request changed while GitHub answered: it is now #9. Nothing was opened; look again.' });
+  // The checkout moved while GitHub answered: nothing opens, and no PR shows until the status is read again.
+  prAnswer = { status: 409, body: { error: 'branch-moved' } };
+  assert.deepEqual(await store.viewPr(), { why: 'The branch changed while GitHub answered. Nothing was opened; look again.' });
+  prAnswer = { status: 200, body: PR(7) };
+  s = await until(store, s => s.git?.pr?.pr?.number === 7);
+  const m = reads();
+  await store.gitAct({ action: 'merge', root: '/w', branch: 'next/x', number: 7, prHead: 'abc1234', confirm: 'm1' }, 'Merging…');
+  await waitFor(() => reads() > m, 'a merge reads the PR again');
+  // GitHub gave no answer: the menu says so instead of a PR.
+  prAnswer = { status: 503, body: { error: 'daemon-unavailable' } };
+  store.gitPr();
+  s = await until(store, s => s.git?.pr?.gh === 'error');
+  assert.equal(s.git.pr.pr, null);
 });
 
 // The Workspace card's git row on a live chat: Commit opens the dialog (ticks, message, the default branch on its
@@ -4156,6 +4201,103 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await page.locator('[data-git-item="pull"]').click();
   await said.filter({ hasText: 'Already up to date with main\'s upstream.' }).waitFor();
   assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
+  assert.deepEqual(errors, []);
+});
+
+// The Workspace card's PR row on a live chat: Ready on a draft, Fix puts the failing checks in the chat's box, Merge
+// asks first and sends the confirmation, View PR opens the link GitHub gave again, Open PR's dialog starts from the
+// commit and refuses no title; the sidebar row carries #N.
+test('/next: the PR row readies, fixes into the box, merges after its ask, views and opens a PR', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x',
+      ahead: 0, behind: 0, stamp: 's1', files: [] };
+    const D = { state: 'OPEN', isDraft: true, mergeable: 'MERGEABLE', checks: 'SUCCESS', methods: ['squash'], base: 'main', headOid: 'abc1234' };
+    // The branch's PR as GitHub has it; the test changes it between steps.
+    window.setPr = (detail) => { window.pr = detail && { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Add the thing', isDraft: detail.isDraft, checksWord: detail.checks === 'FAILURE' ? '1 failing' : '2 passed', detail: { ...D, ...detail } }; };
+    window.setPr({});
+    window.sent = []; window.opened = [];
+    let n = 0;
+    const ANSWERS = [
+      () => ({ status: 200, body: { number: 7, repo: 'o/r' } }),
+      () => ({ status: 409, body: { error: 'confirm-merge', number: 7, title: 'Add the thing', base: 'main', repo: 'o/r', prHead: 'abc1234', method: 'squash', token: 'm1' } }),
+      () => ({ status: 200, body: { merged: true, number: 7, repo: 'o/r' } }),
+      () => ({ status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/x', base: 'o/r', baseBranch: 'main', subject: 'From the commit', text: 'Its body', token: 'p1' } }),
+      () => ({ status: 200, body: { source: 'o/r', branch: 'feat/x', pr: { number: 8, repo: 'o/r', isDraft: true } } }),
+    ];
+    window.p9 = { openLink: async (u) => { window.opened.push(u); return { opened: true }; }, chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'gitPr') return { status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok', pr: window.pr } };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'feat/x', cursor: 8 } };
+      if (action === 'gitAct') { window.sent.push(body.act); return ANSWERS[n++](); }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = page.locator('[data-slot="git-pr"]'), prGo = row.locator('[data-slot="git-pr-go"]'), said = page.locator('[data-slot="git-said"]');
+  const sent = () => page.evaluate(() => window.sent);
+  const menu = async () => { await page.locator('[data-slot="git-menu"]').click(); await page.locator('[data-git-item="view-pr"]').waitFor(); };
+  await prGo.filter({ hasText: 'Ready' }).waitFor({ timeout: 15000 });
+  assert.equal(await row.locator('b').textContent(), '#7');
+  assert.equal(await row.locator('b').getAttribute('title'), '#7 Add the thing');
+  assert.equal(await page.locator('[data-slot="thread-pr"]').textContent(), '#7', 'the sidebar row carries the PR number');
+  // Ready: the PR is no longer a draft, and its checks now fail.
+  await page.evaluate(() => window.setPr({ isDraft: false, checks: 'FAILURE', failing: [{ name: 'lint', url: 'https://ci.example/1' }] }));
+  await prGo.click();
+  await said.filter({ hasText: 'Pull request #7 is ready for review.' }).waitFor();
+  assert.deepEqual((await sent())[0], { action: 'ready', root: '/w', branch: 'feat/x', number: 7, prHead: 'abc1234' });
+  // Fix: the task goes into the chat's box, nothing is sent.
+  await prGo.filter({ hasText: 'Fix' }).click();
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  await page.waitForFunction(() => /failing checks/.test(document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')?.value));
+  assert.equal(await box.inputValue(), 'Pull request #7 (Add the thing) has failing checks:\n- lint https://ci.example/1\nFind why each fails, fix it, and push.');
+  assert.equal((await sent()).length, 1, 'Fix sends nothing');
+  // The checks pass now: opening the menu reads the PR again; View PR opens the link GitHub gave.
+  await page.evaluate(() => window.setPr({ isDraft: false }));
+  await menu();
+  await page.locator('[data-git-item="view-pr"]', { hasText: 'View PR #7' }).click();
+  await page.waitForFunction(() => window.opened.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.opened), ['https://github.com/o/r/pull/7']);
+  // Merge asks first, naming the method, PR, base, repository and commit, then sends the confirmation.
+  await prGo.filter({ hasText: 'Squash and merge' }).click();
+  const ask = page.locator('[data-slot="git-merge-ask"]');
+  await ask.getByText('Squash and merge #7?').waitFor();
+  assert.match(await ask.textContent(), /Add the thing goes into main on o\/r, at commit abc1234/);
+  await page.evaluate(() => window.setPr(null));
+  await ask.getByRole('button', { name: 'Squash and merge' }).click();
+  await said.filter({ hasText: 'Merged pull request #7 on o/r.' }).waitFor();
+  assert.deepEqual((await sent()).slice(1).map(a => [a.action, a.number, a.prHead, a.confirm]), [['merge', 7, 'abc1234', undefined], ['merge', 7, 'abc1234', 'm1']]);
+  await row.waitFor({ state: 'detached' });
+  // Open PR: the dialog starts from the commit, refuses no title, and sends what was typed with the confirmation.
+  await menu();
+  await page.locator('[data-git-item="open-pr"]:not([data-disabled])').click();
+  const dlg = page.locator('[data-slot="git-open-pr"]');
+  await dlg.getByText('feat/x').first().waitFor();
+  assert.equal(await dlg.locator('input[name="title"]').inputValue(), 'From the commit');
+  assert.equal(await dlg.locator('textarea[name="body"]').inputValue(), 'Its body');
+  await dlg.locator('input[name="title"]').fill('');
+  await dlg.locator('[data-slot="git-open-pr-ok"]').click();
+  await dlg.getByRole('alert').filter({ hasText: 'Write a title.' }).waitFor();
+  await dlg.locator('input[name="title"]').fill('The new PR');
+  await dlg.locator('[data-slot="git-open-pr-ok"]').click();
+  await said.filter({ hasText: 'Opened pull request #8 on o/r as a draft. View PR opens it.' }).waitFor();
+  assert.deepEqual((await sent()).slice(3), [{ action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234' },
+    { action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234', confirm: 'p1', title: 'The new PR', body: 'Its body', draft: true }]);
   assert.deepEqual(errors, []);
 });
 

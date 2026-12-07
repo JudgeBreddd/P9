@@ -1,57 +1,118 @@
 // Git actions on /next's Workspace card (the old screen's git-card.mjs): the row's button (Commit, Push or Pull, as
-// git-state.mjs quickAction picks), its menu, the commit dialog and the push confirmation. NextApp loads it lazily, only
-// for a live chat with a git status. The rules and words are git-state.mjs's, shared with the old card.
-// ponytail: no PR row, View PR, Open PR or Write it yet; the old card has them.
+// git-state.mjs quickAction picks), its menu with View PR and Open PR, the open PR's row (its checks and one action),
+// the commit, push, Open PR and merge dialogs. NextApp loads it lazily, only for a live chat with a git status. The
+// rules and words are git-state.mjs's, shared with the old card.
+// ponytail: no Write it yet; the old card has it.
 import * as React from "react"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronDownIcon, GitPullRequestIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { quickAction, menuItems, onDefault, GIT_WHY, gitSaid } from "../git-state.mjs"
+import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
 export type GitAnswer = { status: number; body?: any } | null
 type Act = { action: string; [k: string]: unknown }
 type PushAsk = { act: Act; c: { ref: string; remote: string; label: string; isDefault: boolean | null; token: string } }
+type MergeAsk = { act: Act; c: { number: number; title: string; base: string; repo: string; prHead: string; method: string; token: string } }
+type PrAsk = { act: Act; c: { source: string; branch: string; base: string; baseBranch: string; isDefault?: boolean; subject: string; text: string; token: string } }
+// The PR read as the daemon gave it (gitPr), or null while none is shown.
+export type GitPr = { pr: { number: number; title: string; url: string; detail?: { headOid: string; base: string; failing?: { name: string; url?: string }[] } } | null; [k: string]: unknown } | null
 
-const RUN: Record<string, string> = { commit: "Committing…", push: "Pushing…", pull: "Pulling…" }
+// What an action says while it is out (git-card.mjs send).
+const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
+  : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…" } as Record<string, string>)[a.action]
+// What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found (git-card.mjs
+// prDrafts): a refused or failed one reopens with it, never on another branch's PR.
+const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
+const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => [chatId, x.source, x.branch].join("\0")
 // What the commit dialog held, per chat, until a commit lands (git-card.mjs drafts): a refused one reopens with it.
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat, so an answer that lands after a switch to another chat is not shown on that chat's card.
-export default function GitActions({ chatId, st, run, act }: { chatId: string; st: GitStatus; run: string | null; act: (a: Act, label: string) => Promise<GitAnswer> }) {
+export default function GitActions({ chatId, st, run, pr, act, wantPr, viewPr, toComposer }: {
+  chatId: string; st: GitStatus; run: string | null; pr: GitPr
+  act: (a: Act, label: string) => Promise<GitAnswer>
+  /** The menu opened: read the status and the PR again. */
+  wantPr: () => void
+  /** View PR: GitHub asked again; the link to open, or why nothing opens. */
+  viewPr: () => Promise<{ url?: string; why?: string }>
+  /** Fix and Resolve: the task goes into the chat's box, after what is typed there; the person sends it. */
+  toComposer: (text: string) => void
+}) {
   // ponytail: an answer's words show in a line under the row, as /next has no notices yet.
   const [said, setSaid] = React.useState<{ txt: string; level: string } | null>(null)
   const [committing, setCommitting] = React.useState(false)
   const [push, setPush] = React.useState<PushAsk | null>(null)
+  const [merge, setMerge] = React.useState<MergeAsk | null>(null)
+  const [opening, setOpening] = React.useState<PrAsk | null>(null)
   const send = async (a: Act) => {
     setSaid(null)
-    const r = await act(a, RUN[a.action])
+    const r = await act(a, runOf(a))
     if (!r) return
     if (a.action === "push" && r.body?.error === "confirm-push") return setPush({ act: a, c: r.body })
+    if ((a.action === "merge" || a.action === "ready") && r.body?.error === "confirm-merge") return setMerge({ act: a, c: r.body })
+    if (a.action === "open-pr" && r.body?.error === "confirm-pr") return setOpening({ act: a, c: r.body })
     if (a.action === "commit" && r.status === 200) drafts.delete(chatId)
+    if (a.action === "open-pr") {
+      if (r.status !== 200) return setSaid({ txt: failText(r), level: "warn" })
+      const p = r.body.pr
+      prDrafts.delete(draftKey(chatId, r.body))
+      return setSaid({ txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? " as a draft" : ""}. View PR opens it.`, level: "ok" })
+    }
+    if (a.action === "merge" || a.action === "ready")
+      return setSaid(r.status === 200 ? { txt: r.body.merged ? `Merged pull request #${r.body.number} on ${r.body.repo}.` : `Pull request #${r.body.number} is ready for review.`, level: "ok" } : { txt: failText(r), level: "warn" })
     setSaid(gitSaid(a, r))
+  }
+  const view = async () => {
+    setSaid(null)
+    const v = await viewPr()
+    if (!v.url) return setSaid({ txt: v.why ?? "The pull request did not open.", level: "warn" })
+    Promise.resolve().then(() => (window as any).p9.openLink(v.url)).catch(() => setSaid({ txt: "The pull request did not open.", level: "warn" }))
   }
   const go = (action: string) => {
     if (run) return
     if (action === "commit") return setCommitting(true)
     if (action === "push") return void send({ action: "push", root: st.root, branch: st.branch, head: st.head })
-    if (action === "pull") void send({ action: "pull", root: st.root, branch: st.branch, head: st.head ?? null })
+    if (action === "pull") return void send({ action: "pull", root: st.root, branch: st.branch, head: st.head ?? null })
+    if (action === "view-pr") return void view()
+    if (action === "open-pr") void send({ action: "open-pr", root: st.root, branch: st.branch, head: st.head })
+  }
+  // The open PR's row: #N, its checks, and one action (git-state.mjs prRow). Fix and Resolve put a task in the chat's box.
+  const row: { number: number; title: string; checks: string; act: { label: string; action: string | null; disabled: boolean; why: string; tip?: string } | null } | null = run ? null : prRow(st, pr)
+  const prGo = (action: string) => {
+    if (!row || !pr?.pr?.detail || run) return
+    if (action === "pr-fix" || action === "pr-resolve") return toComposer(prTask(row, pr.pr.detail, action))
+    const base = { root: st.root, branch: st.branch, number: row.number, prHead: pr.pr.detail.headOid }
+    void send({ action: action === "pr-ready" ? "ready" : "merge", ...base })
   }
   const q: { label: string; action?: string; disabled?: boolean; why?: string } = run ? { label: run, disabled: true, why: "Running" } : quickAction(st)
-  const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, null).filter((i: { action: string }) => i.action in RUN)
+  const items: { action: string; label: string; disabled: boolean; why: string }[] = menuItems(st, pr)
   return (
     <div data-slot="git-actions" className="mt-1.5 flex flex-col gap-1 pl-5">
+      {row && (
+        <div data-slot="git-pr" className="flex min-w-0 items-center gap-1.5 text-xs">
+          <GitPullRequestIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <b className="truncate font-medium" title={`#${row.number} ${row.title}`}>#{row.number}</b>
+          <span data-slot="git-checks" className="min-w-0 flex-1 truncate text-muted-foreground">{row.checks}</span>
+          {row.act && (
+            <Button type="button" variant="outline" size="xs" data-slot="git-pr-go" disabled={row.act.disabled} title={row.act.disabled ? row.act.why : row.act.tip}
+              onClick={() => row.act?.action && prGo(row.act.action)} className="h-6 px-2 text-xs">
+              {row.act.label}
+            </Button>
+          )}
+        </div>
+      )}
       <div className="flex items-center">
         <Button type="button" variant="outline" size="xs" data-slot="git-go" disabled={!!q.disabled} title={q.disabled ? q.why : undefined}
           onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-xs">
           {q.label}
         </Button>
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={(open) => { if (open) wantPr() }}>
           <DropdownMenuTrigger render={<Button type="button" variant="outline" size="xs" aria-label="More git actions" data-slot="git-menu" disabled={!!run} className="h-7 rounded-l-none rounded-r-lg px-1.5" />}>
             <ChevronDownIcon className="size-3.5" />
           </DropdownMenuTrigger>
@@ -66,6 +127,23 @@ export default function GitActions({ chatId, st, run, act }: { chatId: string; s
         </DropdownMenu>
       </div>
       {said && <p data-slot="git-said" data-level={said.level} role="status" className={"text-xs " + (said.level === "ok" ? "text-muted-foreground" : "text-destructive")}>{said.txt}</p>}
+      <Dialog open={!!merge} onOpenChange={(open) => { if (!open) setMerge(null) }}>
+        <DialogContent data-slot="git-merge-ask" showCloseButton={false} className="sm:max-w-md">
+          {merge && (
+            <form onSubmit={(e) => { e.preventDefault(); const m = merge; setMerge(null); void send({ ...m.act, confirm: m.c.token }) }} className="contents">
+              <DialogTitle>{METHOD[merge.c.method as keyof typeof METHOD] ?? "Merge"} #{merge.c.number}?</DialogTitle>
+              <DialogDescription>
+                <b>{merge.c.title}</b> goes into <b>{merge.c.base}</b> on <b>{merge.c.repo}</b>, at commit <code>{merge.c.prHead.slice(0, 7)}</code>. GitHub refuses it if new commits landed since. GitHub's merge only: the repository's own merge scripts do not run.
+              </DialogDescription>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setMerge(null)}>Cancel</Button>
+                <Button type="submit" autoFocus>{METHOD[merge.c.method as keyof typeof METHOD] ?? "Merge"}</Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      {opening && <PrDialog chatId={chatId} ask={opening} close={() => setOpening(null)} send={send} />}
       {committing && <CommitDialog chatId={chatId} st={st} close={() => setCommitting(false)} send={send} />}
       <Dialog open={!!push} onOpenChange={(open) => { if (!open) setPush(null) }}>
         <DialogContent data-slot="git-push-ask" showCloseButton={false} className="sm:max-w-md">
@@ -142,6 +220,53 @@ function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: G
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
             <Button type="submit" data-slot="git-commit-ok">{label}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// Open PR (git-card.mjs prDialog): where it goes (the source and base repositories and branches, as GitHub has them), with
+// the title and description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the
+// person says. What it held reopens a refused or failed one, for the same source repository and branch only.
+function PrDialog({ chatId, ask, close, send }: { chatId: string; ask: PrAsk; close: () => void; send: (a: Act) => Promise<void> }) {
+  const { act, c } = ask, was = prDrafts.get(draftKey(chatId, c))
+  const [title, setTitle] = React.useState(was?.title ?? c.subject)
+  const [body, setBody] = React.useState(was?.body ?? c.text)
+  const [draft, setDraft] = React.useState(was?.draft !== false)
+  const [err, setErr] = React.useState("")
+  const submit = (e: { preventDefault: () => void }) => {
+    e.preventDefault()
+    // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
+    const no = !title.trim() ? "Write a title." : title.length > 256 ? `The title is ${title.length} characters; shorten it to 256.`
+      : body.length > 60000 ? `The description is ${body.length} characters; shorten it to 60,000.` : ""
+    if (no) return setErr(no)
+    const pr = { title, body, draft }
+    prDrafts.set(draftKey(chatId, c), pr); close()
+    void send({ ...act, confirm: c.token, ...pr })
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
+      <DialogContent data-slot="git-open-pr" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
+        <form noValidate onSubmit={submit} className="contents">
+          <DialogTitle>Open a pull request</DialogTitle>
+          <DialogDescription>
+            From <b>{c.source}</b> <b>{c.branch}</b> into <b>{c.base}</b> <b>{c.baseBranch}</b>{c.isDefault ? <>. <b>{String(act.branch)}</b> is this repository's default branch.</> : "."}
+          </DialogDescription>
+          <label className="flex flex-col gap-1 text-sm">Title
+            <Input name="title" maxLength={256} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">Description
+            <Textarea name="body" rows={5} maxLength={60000} className="max-h-60" value={body} onChange={(e) => setBody(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox name="draft" checked={draft} onCheckedChange={(v) => setDraft(!!v)} /> Open as a draft
+          </label>
+          {err && <p role="alert" data-slot="git-open-pr-err" className="text-sm text-destructive">{err}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+            <Button type="submit" data-slot="git-open-pr-ok">Open pull request</Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -844,7 +844,7 @@ export async function createDesktop({ state, open } = {}) {
   // The chat row's menu: move, rename, pin, archive, questions and delete (a full delete after the page's confirm, as on the old screen).
   // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
   // New chat reads the saved New chats defaults (newChatDefaults with no fields, a GET); saving them stays the old screen's.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro'];
+  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr'];
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
@@ -1565,7 +1565,7 @@ export async function createDesktop({ state, open } = {}) {
   // A link in an agent reply (threat model row 18): one plain http(s) address, checked again here, opens in the browser.
   ipcMain.handle('p9:open-link', async (event, ...args) => {
     const [href] = args;
-    if (!fromApp(event) || args.length !== 1 || typeof href !== 'string' || href.length > 2048 || /[\s\p{Cc}\p{Cf}]/u.test(href)) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || typeof href !== 'string' || href.length > 2048 || /[\s\p{Cc}\p{Cf}]/u.test(href)) throw new Error('ipc-sender-refused');
     let url;
     try { url = new URL(href); } catch { throw new Error('ipc-sender-refused'); }
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('ipc-sender-refused');

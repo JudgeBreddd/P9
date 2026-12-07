@@ -38,6 +38,8 @@ export type SidebarThread = {
   pinned?: boolean
   askable?: boolean
   canStop?: boolean
+  /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
+  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -99,6 +101,12 @@ function ThreadCard({
           </span>
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
+            {thread.pr && (
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
+                className={cn("text-[11px] tabular-nums", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+                #{thread.pr.number}
+              </span>
+            )}
             {thread.pinned && <PinIcon data-slot="thread-pinned" className="size-3 text-muted-foreground/80" aria-label="Pinned" />}
             <AgentIcon agent={thread.agent} />
           </span>
