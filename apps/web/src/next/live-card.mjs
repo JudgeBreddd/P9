@@ -31,7 +31,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // gitRun: chat id -> the git action out (its label), one at a time per chat as on the old card.
   const gitRun = new Map();
   // prs: chat id -> its branch's PR read (gitPr, git-card.mjs readPr): pr (the answer), at (when), reading, again (asked
-  // while one was out), wanted (the menu opened), moved (the checkout moved while GitHub answered), timer.
+  // while one was out), wanted (the menu opened), moved (the checkout moved while GitHub answered), timer, due (the timer
+  // fired while another chat was open).
   // viewed: the open chat, whose PR is read again every 30 s while its checks run.
   const prs = new Map(), prOne = id => prs.get(id) ?? prs.set(id, {}).get(id);
   let viewed = null;
@@ -100,8 +101,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     else if (r?.status !== 403) p.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
     if (p.again) return readPr(id);
     emit();
-    // Checks still running: read again in 30 s while this chat is open (one timer per chat).
-    if (prRow(git.get(id)?.st, p.pr)?.running && !p.timer) p.timer = wait(() => { p.timer = null; if (viewed === id) readPr(id); }, 30000);
+    // Checks still running: read again in 30 s while this chat is open (one timer per chat); due when it fires elsewhere,
+    // so the chat reads it when it is open again.
+    if (prRow(git.get(id)?.st, p.pr)?.running && !p.timer) p.timer = wait(() => { p.timer = null; if (viewed === id) readPr(id); else p.due = true; }, 30000);
   };
   const prShown = id => { const p = prs.get(id); return p && !p.reading ? p.pr ?? null : null; };
   const prKey = st => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
@@ -155,6 +157,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       if (!s.folderAsked) readFolder(s); // again when its project changes (applyEvent clears it)
       const g = git.get(s.id), st = g?.st;
       if (!g || gitStale.has(s.id)) readGit(s.id);
+      const p = prOne(s.id); if (p.due) { p.due = false; readPr(s.id); }
       const sync = st?.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
       const now = Date.now(), defs = lists.get(s.project)?.macros ?? [];
       const runRow = run => ({ state: RUN_LABEL[run.state], ...(run.started && { elapsed: ageOf(run.started, now) }) });

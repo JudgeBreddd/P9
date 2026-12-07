@@ -218,6 +218,31 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   await waitFor(() => gitA() > g1, 'a macro run that ended reads the open chat\'s git again');
 });
 
+// Checks still running on an open chat's PR are read again every 30 s; the read due while another chat was open
+// happens when the chat is open again, not only at its next status read.
+test('live card: a PR with running checks is read again on returning to its chat after its timer fired elsewhere', async () => {
+  const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
+  const calls = [];
+  const ST = { root: '/w', branch: 'feat/x', head: 'abc1234', remote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, files: [] };
+  const call = async (action, { id }) => {
+    calls.push([action, id]);
+    return { gitStatus: { status: 200, body: ST }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
+      chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } },
+      gitPr: { status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok',
+        pr: { number: 7, url: 'https://github.com/o/r/pull/7', title: 'T', checksWord: '1 running', detail: { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', checks: 'PENDING', methods: ['squash'], base: 'main', headOid: 'abc1234' } } } } }[action];
+  };
+  const chats = Object.fromEntries(['a', 'b'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', folder: '/w', events: [] }]));
+  const card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later });
+  const prReads = () => calls.filter(c => c[0] === 'gitPr' && c[1] === 'a').length;
+  card.view(chats.a); await tick(); await tick();
+  assert.equal(prReads(), 1, 'the PR is read with the status');
+  card.view(chats.b); await tick(); await tick();
+  timers.splice(0).forEach(f => f()); await tick();
+  assert.equal(prReads(), 1, 'not read while another chat is open');
+  card.view(chats.a); await tick();
+  assert.equal(prReads(), 2, 'read on returning to the chat');
+});
+
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
   const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
   let up = true; const calls = [];
