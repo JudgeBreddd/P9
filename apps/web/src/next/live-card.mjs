@@ -101,7 +101,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     else if (r?.status !== 403) p.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
     if (p.again) return readPr(id);
     emit();
-    // Checks still running: read again in 30 s while this chat is open (one timer per chat); due when it fires elsewhere,
+    // Checks still running: read again in 30 s while this chat is shown, one timer per chat; due when it fires elsewhere,
     // so the chat reads it when it is open again.
     if (prRow(git.get(id)?.st, p.pr)?.running && !p.timer) p.timer = wait(() => { p.timer = null; if (viewed === id) readPr(id); else p.due = true; }, 30000);
   };
