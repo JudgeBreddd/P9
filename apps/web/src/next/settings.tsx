@@ -16,6 +16,7 @@ import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { runnerChoices, profileModel } from "../helpers.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
+const ChatFocusPage = React.lazy(() => import("./settings-chat"))
 const GitPage = React.lazy(() => import("./settings-git"))
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 type Saved = { zoom: number; name: string } & Record<string, unknown>
@@ -355,6 +356,7 @@ export function SettingsWindow({ open, close, back, follow, runners }: { open: b
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
               {page === "General" ? <General back={back} follow={follow} runners={runners} />
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /></React.Suspense>
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>

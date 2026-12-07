@@ -1,4 +1,4 @@
-// Settings > Delegation and Sprints: the words both screens show (settings-view.mjs on the old screen, next/settings.tsx).
+// Settings > Delegation, Sprints, Notices and Chats: the words both screens show (settings-view.mjs on the old screen, next/settings.tsx).
 // The settings themselves are the daemon's (GET and POST /delegation); Sprints is text only.
 export const DELEGATION = {
   info: 'Delegate: your agent starts worker chats to help with the job in front of it.',
@@ -21,4 +21,31 @@ export const SPRINTS = {
     ['Where you follow it', 'The lead chat shows a sprint card with each worker, its task and its state. The workers are listed under the lead in the sidebar; click one to open its chat.'],
     ['Sprint settings', 'A project\'s source to clone from and its own setup command: that project\'s page, under Sprints.']
   ],
+};
+
+// Settings > Chat Focus, Notices and Chats (next/settings-chat.tsx and the old screen): the daemon's GET and POST /notices,
+// /auto-archive and /idle-stop. Here, not in a file of their own, so startup carries no extra chunk.
+const NOT_SAVED = DELEGATION.notSaved;
+export const NOTICES = {
+  info: 'How P9 tells a chat about its workers: a note, or a message that starts the chat\'s turn.',
+  what: 'Note: a line in the chat that starts no turn. Message: it starts the chat\'s turn, or joins the one running. A chat that is stopped gets a note.',
+  rows: [['ready', 'Ready report', 'A worker marked its task ready.'], ['approval', 'Approval', 'A worker waits on an approval.'],
+    ['question', 'Question', 'A worker waits on an answer to a question.'], ['compacting', 'Compacting', 'A worker is compacting and will go on.'],
+    ['ended', 'Turn ended', 'A worker ended its turn.'], ['sprint', 'Sprint paused or resumed', 'You paused or resumed a sprint; its lead is told.']],
+  kinds: [['note', 'Note'], ['message', 'Message']],
+  failed: 'Could not read from P9.', notSaved: NOT_SAVED,
+};
+export const minutesText = m => !m ? 'Never' : m < 120 ? m + ' minutes' : m < 1440 ? m / 60 + ' hours' : m / 1440 + ' day' + (m === 1440 ? '' : 's');
+export const hoursText = h => !h ? 'Never' : h < 168 ? h + ' hours' : h / 24 + ' days';
+export const CHATS = {
+  info: 'Archive unused chats after: a chat nobody has used for that long moves to Archived. Nothing is deleted; the Archived page in the sidebar brings it back.',
+  archive: 'Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent\'s work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.',
+  idle: 'Frees the memory a running chat\'s agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.',
+  none: 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.',
+  failed: 'P9 did not answer. Open Settings again to retry.',
+  idleNone: 'Stop idle chats: the P9 this window is on does not have it yet.',
+  idleFailed: 'Stop idle chats: P9 did not answer. Open Settings again to retry.',
+  archived: (n, h) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hoursText(h)}. They are on the Archived page.`,
+  stopped: n => `Stopped ${n} idle chat${n === 1 ? '' : 's'}. A message starts one again.`,
+  notSaved: NOT_SAVED,
 };
