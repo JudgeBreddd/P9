@@ -44,7 +44,7 @@ import { localService } from './local-service.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
-// The new UI's page: Settings' "Use the new Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
+// The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
@@ -434,7 +434,7 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
-  // The window opens /next for Chat when Settings' "Use the new Chat screen" is on (read here, once, at startup), or in a source
+  // The window opens /next for Chat when Settings' "New Chat screen" is on (read here, once, at startup), or in a source
   // checkout started with P9_NEXT=1. ponytail: only chat calls are open to /next until it takes over the shell.
   const PAGE_URL = settings.nextChat === true || (source && process.env.P9_NEXT === '1') ? NEXT_URL : APP_URL;
   // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in shell.css) and the window
