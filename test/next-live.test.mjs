@@ -2184,7 +2184,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
-  assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op'\)/, 'from /next the New chats defaults are only read, never saved');
+  assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
 test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
@@ -5548,6 +5548,97 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
   await settled('Sprint paused or resumed', 'message');
   assert.deepEqual(await page.evaluate(() => window.calls), [
     ['notices', { set: { ready: 'note' } }], ['autoArchive', { hours: 168 }], ['idleStop', { minutes: 240 }], ['notices', { set: { sprint: 'note' } }],
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode, model and effort, a loosened mode asking first', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; window.refuse = false;
+    let starts = { twelfth: {}, rev: 0 };
+    const lists = { twelfth: { state: 'ok', at: 1, def: { model: 'deep', pickers: { effort: 'low' } },
+      model: { options: [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep (default)' }] },
+      pickers: [{ id: 'effort', category: 'thought_level', name: 'Effort', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }] } };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'twelfth', name: 'Twelfth agent', short: 'Twelfth', first: 'Ask', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'newChatDefaults') {
+          if (!body.set) return { status: 200, body: starts };
+          window.calls.push(body);
+          if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
+          for (const [a, f] of Object.entries(body.set)) starts = { ...starts, [a]: { ...starts[a], ...f }, rev: starts.rev + 1 };
+          return { status: 200, body: starts };
+        }
+        if (['autoArchive', 'idleStop', 'notices'].includes(action)) return { status: 404, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const w = page.locator('[data-slot="settings-window"]');
+  await w.locator('[data-slot="settings-starts"]').waitFor({ timeout: 15000 });
+  const pick = name => w.getByRole('button', { name, exact: true });
+  const settled = (name, want) => page.waitForFunction(([n, v]) => { const b = document.querySelector(`[data-slot="settings-window"] button[aria-label="${n}"]`);
+    return b && !b.disabled && b.dataset.value === v; }, [name, want]);
+  const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allInnerTexts(); await page.keyboard.press('Escape'); return all.map(s => s.trim()); };
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  const stored = () => page.evaluate(() => [localStorage.getItem('p9-mode-default:twelfth'), localStorage.getItem('p9-mode-ok:Free')]);
+  // The agent by its catalog name; its modes, models and efforts as P9 lists them, the agent's own default named.
+  await w.getByText('Twelfth', { exact: true }).waitFor();
+  await settled('Default mode for Twelfth', ''); await settled('Default model for Twelfth', ''); await settled('Default effort for Twelfth', '');
+  assert.deepEqual(await options('Default mode for Twelfth'), ['Last mode picked', 'Look', 'Ask', 'Free']);
+  assert.deepEqual(await options('Default model for Twelfth'), ["Agent's default", 'Quick', 'Deep (default)']);
+  assert.deepEqual(await options('Default effort for Twelfth'), ["Agent's default (Low)", 'Low', 'High']);
+  // Model and effort save one field each through the daemon; the mode is this computer's and is sent too.
+  await choose('Default model for Twelfth', 'Quick'); await settled('Default model for Twelfth', 'quick');
+  await choose('Default effort for Twelfth', 'High'); await settled('Default effort for Twelfth', 'high');
+  await choose('Default mode for Twelfth', 'Ask'); await settled('Default mode for Twelfth', 'Ask');
+  assert.deepEqual(await stored(), ['Ask', null]);
+  // A loosened mode asks first, in red: Cancel keeps the mode; Turn on, don't show again starts new chats in it.
+  await choose('Default mode for Twelfth', 'Free');
+  const askDlg = page.locator('[data-slot="starts-ask"]');
+  await askDlg.getByText('Turn on Free for Twelfth?').waitFor();
+  await askDlg.getByText('Twelfth acts without asking first', { exact: false }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT settings-starts-ask ' + (await page.screenshot()).toString('base64')); }
+  await askDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await askDlg.waitFor({ state: 'detached' });
+  await settled('Default mode for Twelfth', 'Ask');
+  assert.equal(await w.count(), 1, 'Cancel closed only the question, not Settings');
+  await choose('Default mode for Twelfth', 'Free');
+  await askDlg.getByRole('button', { name: "Turn on, don't show again", exact: true }).click();
+  await settled('Default mode for Twelfth', 'Free');
+  assert.deepEqual(await stored(), ['Free', '1']);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT settings-starts ' + (await page.screenshot()).toString('base64')); }
+  // A refusal keeps what P9 has and says so.
+  await page.evaluate(() => { window.refuse = true; });
+  await choose('Default model for Twelfth', 'Deep (default)');
+  await w.getByRole('alert').filter({ hasText: 'Not saved: P9 did not take it. Try again in a moment.' }).waitFor();
+  await settled('Default model for Twelfth', 'quick');
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { set: { twelfth: { model: 'quick' } } }, { set: { twelfth: { effort: 'high' } } }, { set: { twelfth: { mode: 'Ask' } } },
+    { set: { twelfth: { mode: 'Free' } } }, { set: { twelfth: { model: 'deep' } } },
   ]);
   assert.deepEqual(errors, []);
 });

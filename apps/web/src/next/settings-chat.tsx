@@ -5,6 +5,10 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Pick, Row } from "./settings"
 import { NOTICES, CHATS, hoursText, minutesText } from "../delegation.mjs"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { modes, LOOSE } from "../helpers.mjs"
+import { defaultMode } from "../security.mjs"
+import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const p9 = () => (window as any).p9
 const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
@@ -98,7 +102,79 @@ function Chats() {
   )
 }
 
+// New chats start in: the old screen's rows (settings-view.mjs defaultsRow, bindDefaults). The mode is this computer's
+// (p9-mode-default:, read by startMode) and also sent to the daemon, which a worker started under Unrestricted starts in;
+// the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
+type Opt = { value: string; name: string }
+type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+function StartsIn() {
+  const [starts, setStarts] = React.useState<Starts | null>(null)
+  const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
+  const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
+  const [note, setNote] = React.useState("")
+  // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
+  const [NAMES, setNames] = React.useState<Record<string, string>>({})
+  React.useEffect(() => { p9().chat("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setNames(Object.fromEntries(r.body.agents.map((a: any) => [a.id, a.short || a.name || a.id]))) }, () => {}) }, [])
+  // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
+  const rev = React.useRef(-1)
+  const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b) } }
+  React.useEffect(() => { p9().chat("newChatDefaults", {}).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }, () => {}) }, [])
+  const save = async (a: string, kind: string, v: string) => {
+    setNote("")
+    const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
+    if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
+  }
+  const setStart = (a: string, m: string) => {
+    m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
+    setMode((now) => ({ ...now, [a]: m })); save(a, "mode", m)
+  }
+  // A loosened mode asks first, in red, unless Don't show again was ticked for it (the old screen's looseOk).
+  const pickMode = (a: string, m: string) => (LOOSE as Record<string, string>)[m] && !localStorage.getItem("p9-mode-ok:" + m) ? setAsk({ a, m }) : setStart(a, m)
+  const answer = (v: string) => { const q = ask; setAsk(null); if (!q || v === "no") return; if (v === "never") localStorage.setItem("p9-mode-ok:" + q.m, "1"); setStart(q.a, q.m) }
+  const agents = Object.keys(modes)
+  return (
+    <div data-slot="settings-starts" className="flex flex-col divide-y divide-border">
+      <Heading title="New chats start in" info={STARTS_INFO} />
+      {!agents.length && <Note>Waiting for the agents' modes from P9; open Settings again in a moment.</Note>}
+      {agents.map((a) => {
+        const name = NAMES[a] ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
+        const ml: Opt[] = (lastModels as Record<string, { options: Opt[] }>)[a]?.options ?? [], el: Opt[] = effort?.options ?? []
+        // Which one the agent's own default is, unless its name already says so.
+        const own = (list: Opt[], v?: string) => { const n = list.find((o) => o.value === v)?.name; return n && !/default/i.test(n) ? ` (${n})` : "" }
+        const def = (listDef as Record<string, any>)[a]
+        return (
+          <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <Pick label={`Default mode for ${name}`} value={mode[a] ?? (defaultMode(a) || "")} off={false} change={(v) => pickMode(a, v)}
+                choices={[["", "Last mode picked"], ...(modes as Record<string, string[]>)[a].map((m) => [m, m] as [string, string])]} />
+              <Pick label={`Default model for ${name}`} value={starts?.[a]?.model ?? ""} off={!starts} change={(v) => save(a, "model", v)}
+                choices={[["", "Agent's default" + own(ml, def?.model)], ...ml.map((o) => [o.value, o.name] as [string, string])]} />
+              <Pick label={`Default effort for ${name}`} value={starts?.[a]?.effort ?? ""} off={!starts} change={(v) => save(a, "effort", v)}
+                choices={[["", "Agent's default" + own(el, def?.pickers?.[effort?.id])], ...el.map((o) => [o.value, o.name] as [string, string])]} />
+            </div>
+          </Row>
+        )
+      })}
+      {!starts && agents.length > 0 && <Note>Reading the default models and efforts from P9…</Note>}
+      {note && <Note alert>{note}</Note>}
+      <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
+        <DialogContent data-slot="starts-ask" showCloseButton={false} className="sm:max-w-md">
+          <DialogTitle className="text-destructive">{ask && `Turn on ${ask.m} for ${NAMES[ask.a] ?? ask.a}?`}</DialogTitle>
+          <DialogDescription>{ask && (LOOSE as Record<string, string>)[ask.m]}</DialogDescription>
+          <p className="text-xs text-muted-foreground">New chats start in it. The agent lock in Settings still overrides it.</p>
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
+            <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
+            <Button variant="destructive" onClick={() => answer("yes")}>Turn on</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+const STARTS_INFO = "The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
+
 export default function ChatFocusPage() {
   if (!p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><Chats /><Notices /></div>
+  return <div className="flex flex-col"><StartsIn /><Chats /><Notices /></div>
 }
