@@ -89,7 +89,7 @@ export default function MacroForm({ project, macro, save, remove, saved, run, cl
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) close() }}>
-      <DialogContent data-slot="macro-form" showCloseButton={false} className="sm:max-w-lg">
+      <DialogContent data-slot="macro-form" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
         <form noValidate onSubmit={(e) => { e.preventDefault(); void doSave() }} className="contents">
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
             <DialogTitle>{macro ? "Edit macro" : "Add macro"}</DialogTitle>
@@ -125,7 +125,7 @@ export default function MacroForm({ project, macro, save, remove, saved, run, cl
               <span className="text-xs text-muted-foreground">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span>
             </label>
             <label className="flex flex-col gap-1 text-sm">{kind === "prompt" ? "Prompt" : "Command"}
-              <Textarea name="body" maxLength={4000} rows={3} spellCheck={false} value={body} onChange={(e) => edit(setBody)(e.target.value)} />
+              <Textarea name="body" maxLength={4000} rows={3} spellCheck={false} className="max-h-48" value={body} onChange={(e) => edit(setBody)(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1 text-sm">Preview URL
               <Input name="url" placeholder="http://localhost:5173" autoComplete="off" value={url} onChange={(e) => edit(setUrl)(e.target.value)} />
@@ -133,7 +133,7 @@ export default function MacroForm({ project, macro, save, remove, saved, run, cl
             </label>
             {kind === "command" && (
               <label className="flex flex-col gap-1 text-sm">Inputs
-                <Textarea name="inputs" rows={2} spellCheck={false} placeholder={"PR number\nRow: G2 | G3"} value={inputs} onChange={(e) => edit(setInputs)(e.target.value)} />
+                <Textarea name="inputs" rows={2} spellCheck={false} className="max-h-24" placeholder={"PR number\nRow: G2 | G3"} value={inputs} onChange={(e) => edit(setInputs)(e.target.value)} />
                 <span className="text-xs text-muted-foreground">Optional, up to 4, one per line: a label, or “Label: one | two” to pick from a list. P9 asks for them on each run and hands each to the command as its own argument, never as command text: use $1 to $4 or "$@" ($args in PowerShell).</span>
               </label>
             )}

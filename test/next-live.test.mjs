@@ -4251,6 +4251,16 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
   await dlg.getByRole('button', { name: 'Save', exact: true }).click();
   assert.equal(await err.textContent(), 'Give it a name.');
   await dlg.locator('[name="name"]').fill('Lint');
+  // A long command in a short window: the form stays inside the window and Save can be reached.
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await dlg.locator('[name="body"]').fill(Array.from({ length: 80 }, (_, i) => 'echo ' + i).join('\n'));
+  const fits = await dlg.boundingBox();
+  assert.ok(fits.y >= 0 && fits.y + fits.height <= 480, `the form fits the window (${fits.y}+${fits.height})`);
+  const save = dlg.getByRole('button', { name: 'Save', exact: true });
+  await save.scrollIntoViewIfNeeded();
+  const at = await save.boundingBox();
+  assert.ok(at.y >= 0 && at.y + at.height <= 480, 'Save is on screen');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await dlg.locator('[name="body"]').fill('pnpm lint');
   // A key P9 keeps, then one another macro has: each refused under the form, nothing sent.
   const key = dlg.locator('[name="key"]');
