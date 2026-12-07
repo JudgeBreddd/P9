@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import { ICONS, SWITCHES, argsText, FORM_WHY, macroWhy, macroFields } from "../macro-rules.mjs"
+import { say } from "./say"
 
 export type Macro = { id: string; rev: string; name: string; kind: "command" | "prompt"; command?: string; text?: string; icon?: string; key?: string; url?: string; args?: unknown[]; settle?: boolean; openPreview?: boolean }
 export type MacroProject = { id: string; name: string; macros: Macro[] }
@@ -22,14 +23,13 @@ const ICON: Record<string, typeof PlayIcon> = { play: PlayIcon, bolt: BoltIcon, 
   search: SearchIcon, history: HistoryIcon, edit: PencilIcon, copy: CopyIcon, ext: ExternalLinkIcon, gear: SettingsIcon }
 const SAYS: Record<string, string> = { settle: "stops running when the chat settles" }
 
-// project: the chat's project as the form opened on it; macro: the one to edit (null: a new one). saved(m, said): after a
-// save (m, and the words for a role it took from another macro) or a delete (null); run(m): Save and run's run.
-export default function MacroForm({ project, macro, save, remove, saved, run, close }: {
+// project: the chat's project as the form opened on it; macro: the one to edit (null: a new one). a save says each role it took from
+// another macro in a notice (kind macro, as the old form); run(m): Save and run's run.
+export default function MacroForm({ project, macro, save, remove, run, close }: {
   project: MacroProject
   macro: Macro | null
   save: (id: string, rev: string | undefined, fields: object) => Promise<MacroAnswer>
   remove: (id: string, rev: string) => Promise<MacroAnswer>
-  saved: (m: Macro | null, said: string) => void
   run: (m: Macro) => void
   close: () => void
 }) {
@@ -69,8 +69,7 @@ export default function MacroForm({ project, macro, save, remove, saved, run, cl
     if (no) { setErr(no); return null }
     const ok = await send(() => save(id, macro?.rev, x), "Not saved")
     if (!ok) return null
-    const said = (ok.released ?? []).map((g: { name: string; roles: string[] }) => `“${g.name}” ${g.roles.map((k) => SAYS[k]).join(" and ")}.`).join(" ")
-    saved(ok.macro, said)
+    for (const g of ok.released ?? []) say({ kind: "macro", txt: `“${g.name}” ${g.roles.map((k: string) => SAYS[k as keyof typeof SAYS]).join(" and ")}.` }, true)
     close()
     return ok.macro as Macro
   }
@@ -84,7 +83,7 @@ export default function MacroForm({ project, macro, save, remove, saved, run, cl
   }
   const doDelete = async () => {
     if (busy || !macro) return
-    if (await send(() => remove(id, macro.rev), "Not deleted")) { saved(null, ""); close() } else setAsking(false)
+    if (await send(() => remove(id, macro.rev), "Not deleted")) close(); else setAsking(false)
   }
 
   return (

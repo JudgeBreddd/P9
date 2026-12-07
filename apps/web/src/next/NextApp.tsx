@@ -90,6 +90,7 @@ const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
+import { Toaster } from "@/components/ui/toast"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -534,14 +535,11 @@ export default function NextApp() {
   const [leaving, setLeaving] = React.useState(false)
   // Remote mode: each answer, for the connecting layer and its asks; askNow asks at once after one of them is answered.
   const [remote, setRemote] = React.useState<Status | null>(null)
-  // The macro form open on a project (macro null: a new one), and what its last save said (a role it took from another).
+  // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
-  const [macroSaid, setMacroSaid] = React.useState("")
-  // ponytail: macroSaid stands in for the old screen's toast until /next has toasts.
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
-    setMacroSaid("")
     setMacroEdit({ project, macro: id ? project.macros.find((m: { id: string }) => m.id === id) ?? null : null })
   }
   const askNow = React.useRef(() => {})
@@ -1459,7 +1457,6 @@ export default function NextApp() {
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                   />
                 )}
-                {macroSaid && on("macros") && <p data-slot="macro-said" className="text-xs text-muted-foreground">{macroSaid}</p>}
                 {showUsage && (
                   <UsagePace
                     className="border-t border-border pt-3"
@@ -2014,6 +2011,7 @@ export default function NextApp() {
 
   return (
     <TooltipProvider>
+    <Toaster>
     <div
       data-slot="next-app-shell"
       className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
@@ -2244,7 +2242,6 @@ export default function NextApp() {
               macro={macroEdit.macro}
               save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
               remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
-              saved={(_m, said) => setMacroSaid(said)}
               run={(m) => store.toggleMacro(m.id, "run")}
               close={() => setMacroEdit(null)}
             />
@@ -2253,6 +2250,7 @@ export default function NextApp() {
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus} />}
       </footer>
     </div>
+    </Toaster>
     </TooltipProvider>
   )
 }

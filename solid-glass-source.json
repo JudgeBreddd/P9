@@ -49,6 +49,11 @@
       "sha256": "2f1b734d1ec6524cd7f395e941cd3229c208aebcae238cab4bd15b6fe78c8938"
     },
     {
+      "path": "apps/web/src/components/ui/toast.tsx",
+      "source": "deeplethe/solid-glass/toast",
+      "sha256": "55d80cff3e6734c679f106ca3eaf2899711a7e49222af10a9f1dcd393d383dcc"
+    },
+    {
       "path": "apps/web/src/components/ui/tool-steps.tsx",
       "source": "deeplethe/solid-glass/tool-steps",
       "sha256": "579c643489eae1dc46c50e56466697b6049857c222f830d54b3d84d39e9748b6"

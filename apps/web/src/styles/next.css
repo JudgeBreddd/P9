@@ -276,3 +276,8 @@ body {
 /* The status bar under /next (the old bar's look, shell.css .statusbar). */
 .next-status { display: flex; height: 24px; flex-shrink: 0; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); min-width: 0; white-space: nowrap; }
 .next-status [data-slot="button"] { height: 20px; padding: 0 6px; font-size: 11px; }
+
+/* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
+[data-slot="toast-viewport"] {
+  z-index: 60;
+}
