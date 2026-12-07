@@ -157,7 +157,7 @@ function Maintenance() {
   const run: Record<string, () => void> = { mtReload: () => location.reload(), mtRestart: () => service(false), mtRepair: () => service(true), mtRebuild: rebuild }
   return (
     <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-[12px] font-medium text-muted-foreground">Maintenance</span>
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>
       {shown && (
         <Row title="Updates" note={updateLine(shown)}>
           {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
