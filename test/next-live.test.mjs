@@ -4776,3 +4776,54 @@ test('/next: a notice opens its one-notice window from its toast or its row in t
   assert.equal(await bell.getAttribute('aria-label'), 'Notification Center', 'dismissed from its window, it leaves the center');
   assert.deepEqual(errors, []);
 });
+
+test('/next: a press on the toast stack does not close an open dialog', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 1, stamp: 's1', files: [] };
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const center = page.locator('[data-slot="notification-center"]'), pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
+  await pull.waitFor({ timeout: 15000 });
+  await pull.click();
+  const toast = page.locator('[data-slot="toast"][data-type="warning"]');
+  await toast.waitFor();
+  await page.locator('[data-slot="bell"]').click(); // the dialog opens after the toast is up
+  await center.waitFor();
+  await page.waitForTimeout(300);
+  await toast.locator('[data-slot="toast-close"]').click({ force: true });
+  await toast.waitFor({ state: 'detached' });
+  await page.waitForTimeout(400); // a close would have started by now
+  assert.equal(await center.count(), 1, 'the center stays open');
+  assert.equal(await center.getAttribute('data-closed'), null, 'and is not closing');
+  assert.deepEqual(errors, []);
+});
