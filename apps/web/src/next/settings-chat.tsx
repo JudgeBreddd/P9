@@ -109,7 +109,7 @@ type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
 function StartsIn() {
   const [starts, setStarts] = React.useState<Starts | null>(null)
-  const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a)])))
+  const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
   const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
   const [note, setNote] = React.useState("")
   // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
@@ -145,7 +145,7 @@ function StartsIn() {
         return (
           <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
             <div className="flex flex-wrap justify-end gap-1.5">
-              <Pick label={`Default mode for ${name}`} value={mode[a] ?? defaultMode(a)} off={false} change={(v) => pickMode(a, v)}
+              <Pick label={`Default mode for ${name}`} value={mode[a] ?? (defaultMode(a) || "")} off={false} change={(v) => pickMode(a, v)}
                 choices={[["", "Last mode picked"], ...(modes as Record<string, string[]>)[a].map((m) => [m, m] as [string, string])]} />
               <Pick label={`Default model for ${name}`} value={starts?.[a]?.model ?? ""} off={!starts} change={(v) => save(a, "model", v)}
                 choices={[["", "Agent's default" + own(ml, def?.model)], ...ml.map((o) => [o.value, o.name] as [string, string])]} />
