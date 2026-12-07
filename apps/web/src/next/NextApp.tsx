@@ -92,6 +92,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
+import { SettingsWindow } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -440,8 +441,8 @@ function OldScreen() {
   )
 }
 
-const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = {
-  settings: { title: "Settings", body: "Tool step visibility, Anymouse, Guard status, and daemon preferences wire in Phase 3 Part 2." },
+type FooterPage = Exclude<SidebarFooterAction, "settings"> // Settings is its own window (settings.tsx)
+const PAGE_COPY: Record<FooterPage, { title: string; body: string }> = {
   usage: { title: "Usage", body: "The full usage page (each plan, its pace and history) moves over from P9 in Phase 3 Part 2." },
   terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
@@ -513,7 +514,8 @@ export default function NextApp() {
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
-  const [page, setPage] = React.useState<SidebarFooterAction | null>(null)
+  const [page, setPage] = React.useState<FooterPage | null>(null)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
@@ -1297,9 +1299,10 @@ export default function NextApp() {
       />
 
       <SidebarFooter
-        active={page}
+        active={settingsOpen ? "settings" : page}
         onAction={(action) => {
-          setPage((cur) => (cur === action ? null : action))
+          if (action === "settings") setSettingsOpen(true)
+          else setPage((cur) => (cur === action ? null : action))
           setMobileDrawer(null)
         }}
       />
@@ -1660,7 +1663,6 @@ export default function NextApp() {
                   </Button>
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
-                {page === "settings" && <OldScreen />}
               </div>
             ) : snap.focus !== "chat" ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
@@ -2068,6 +2070,7 @@ export default function NextApp() {
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
         <Bell chats={snap.chats} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
+        <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />} />
         <Button
           type="button"
           variant="ghost"

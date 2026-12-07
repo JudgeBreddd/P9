@@ -3155,6 +3155,14 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.mission('answer', { name: 'x.md', hash: 'h', answer: 'a' }).then(r => r.status))), 'number', 'so does an answer');
   assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
+  // Settings on /next: the saved settings (read, and saved back whole), the terminal welcome message and the Usage tabs
+  // switch reach main; the terminals themselves do not.
+  const kept = await said(() => window.p9.getSettings());
+  assert.equal(typeof kept.zoom, 'number', 'the saved settings reach /next');
+  assert.deepEqual(await page.evaluate(s => window.p9.setSettings(s), kept), kept, 'and save back whole');
+  assert.equal(typeof (await said(() => window.p9.terminal('greeting', {}).then(r => r.status))), 'number', 'the welcome message setting reaches main');
+  assert.equal(await said(() => window.p9.terminal('list')), 'refused');
+  assert.equal(typeof (await said(() => window.p9.telemetryTab(true).then(r => r.status))), 'number', 'so does the Usage tabs switch');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -4932,5 +4940,88 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   await bell.click();
   await rows.filter({ hasText: '1 item needs you' }).waitFor();
   assert.equal(await win.count(), 0, 'the review window stays closed');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the Settings window has the old six pages and General\'s rows; each saves through the bridge, and Your name reaches the waiting item', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
+    const waits = [{ name: 'new.md', title: 'Ship it?', project: 'p9', age: '1 m', hash: 'h1', content: 'Q1: ship tonight?\nA.' }];
+    window.calls = []; window.release = null;
+    window.p9 = {
+      getSettings: async () => saved,
+      // Slow, so two quick zoom clicks are both asked before the first save is back.
+      setSettings: async s => { window.calls.push(['save', s]); await new Promise(r => setTimeout(r, 150)); saved = s; return s; },
+      terminal: async (action, body) => { window.calls.push(['terminal', action, body]); return { status: 200, body: { show: body.show ?? true } }; },
+      usage: async () => ({ status: 200, body: { limits: [], telemetryTab: true } }),
+      telemetryTab: async show => { window.calls.push(['tab', show]); await new Promise(r => { window.release = r; }); return { status: 200, body: { show } }; },
+      openLink: async url => { window.calls.push(['link', url]); return { opened: true }; },
+      openDocs: async (...a) => { window.calls.push(['docs', ...a]); return { opened: true }; },
+      nextChat: async on => { window.calls.push(['nextChat', on]); },
+      mission: async action => action === 'overview' ? { status: 200, body: { waiting: '/w/_inbox', queue: waits } } : new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.waitFor({ timeout: 15000 });
+  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allInnerTexts(),
+    ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect']);
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT settings ' + (await page.screenshot()).toString('base64')); }
+  const calls = () => page.evaluate(() => window.calls);
+  // Two quick zoom steps: the second builds on the first, and each save sends the whole object (the New Chat switch too).
+  await win.getByTitle('Zoom in').click(); await win.getByTitle('Zoom in').click();
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '120%' }).waitFor();
+  const saves = (await calls()).filter(c => c[0] === 'save').map(c => c[1]);
+  assert.deepEqual(saves.map(s => s.zoom), [1.1, 1.2]);
+  assert.equal(saves[1].nextChat, true, 'the fields this window does not draw are sent back');
+  await win.getByRole('button', { name: 'Reset' }).click();
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
+  // Your name: control characters out, trimmed, 40 at most, saved when the field is left.
+  await win.locator('[data-slot="settings-name"]').fill('  Sam\u0007 ');
+  await win.locator('[data-slot="settings-name"]').press('Enter');
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].name === 'Sam'));
+  await win.getByRole('checkbox', { name: 'Show the shell\'s welcome message in terminals' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'terminal' && c[2].show === false));
+  // The Usage tabs switch: off until the daemon answers (one change at a time).
+  const tabs = win.getByRole('checkbox', { name: 'Show Tokens and Cost in Usage' });
+  await tabs.click();
+  await page.waitForFunction(() => window.release);
+  assert.equal(await tabs.isDisabled(), true, 'one change at a time');
+  await page.evaluate(() => window.release());
+  await page.waitForFunction(() => { const b = document.querySelector('[role="checkbox"][aria-label="Show Tokens and Cost in Usage"]');
+    return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === 'false'; });
+  await win.getByRole('button', { name: 'P9 docs on GitHub' }).click();
+  await win.getByRole('button', { name: 'Back to the old screen' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'nextChat'));
+  const all = await calls();
+  assert.deepEqual(all.find(c => c[0] === 'docs'), ['docs'], 'the desktop picks the docs address');
+  assert.deepEqual(all.find(c => c[0] === 'nextChat'), ['nextChat', false]);
+  await win.getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByText('Nothing to set here in this window.').waitFor();
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  // Your name reaches the waiting folder's item, as the old "needs" label.
+  await page.locator('[data-slot="bell"]').click();
+  await page.locator('[data-slot="center-waiting"]').filter({ hasText: '1 item in _inbox/' }).click();
+  await page.locator('[data-slot="review-row"]').click();
+  await page.locator('[data-slot="review-window"]').getByText('needs Sam · 1 m').waitFor();
   assert.deepEqual(errors, []);
 });
