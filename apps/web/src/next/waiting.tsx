@@ -38,8 +38,9 @@ export const waiting = {
   reload: load,
 }
 
-// What the window shows: the list (i null) or one item; back returns to the Notification Center.
-export type Review = { i: number | null; back: boolean } | null
+// What the window shows: the list (name null) or one item, kept by its file name so an item arriving before it does not
+// move the window; back returns to the Notification Center.
+export type Review = { name: string | null; back: boolean } | null
 const drafts = new Map<string, string>() // an answer is kept if the window closes, as the old r.draft
 
 export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Review) => void; back: () => void }) {
@@ -47,16 +48,26 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const folder = dir ?? "waiting"
   const open = !!at && queue.length > 0
-  const i = at?.i == null ? null : Math.min(at.i, queue.length - 1)
+  // An emptied queue ends the window, so a later item only reaches the bell.
+  React.useEffect(() => { if (at && !queue.length) setAt(null) }, [at, queue.length, setAt])
+  const found = at?.name == null ? -1 : queue.findIndex((q) => q.name === at.name)
+  const i = found < 0 ? null : found
   const it = i == null ? null : queue[i]
-  const next = () => (i! + 1 < queue.length ? setAt({ ...at!, i: i! + 1 }) : setAt(null))
+  // Skip moves to the item after this one, closing after the last.
+  const next = () => setAt(queue[i! + 1] ? { ...at!, name: queue[i! + 1].name } : null)
   const save = async () => {
     if (!it) return
     const answer = (drafts.get(it.name) ?? "").split("\n").map((l) => l.trim()).filter(Boolean).join(" ")
     const file = folder + "/" + it.name
     if (!answer) return say({ kind: "not saved", txt: "Write an answer first.", level: "warn" }, true)
     const res = await p9().mission("answer", { name: it.name, hash: it.hash, answer }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
-    if (res.status === 200) { say({ kind: "saved", txt: "Answer saved to " + file, level: "ok" }, true); drafts.delete(it.name) }
+    if (res.status === 200) {
+      say({ kind: "saved", txt: "Answer saved to " + file, level: "ok" }, true)
+      drafts.delete(it.name)
+      await waiting.reload()
+      const left = waiting.get().queue // the saved item has left: what followed it is in its place, else the last one
+      return setAt(left.length ? { ...at!, name: left[Math.min(i!, left.length - 1)].name } : null)
+    }
     else if (res.body?.error === "no-empty-answer-line") say({ kind: "not saved", txt: file + " has no empty A. line, so P9 cannot write your answer. Ask an agent to add one; your answer is still here.", level: "bad" }, true)
     else if (res.status === 409) say({ kind: "not saved", txt: file + " changed on disk since you opened it. Reloaded it; your answer is still here.", level: "warn" }, true)
     else say({ kind: "not saved", txt: "Could not save to " + file + ": " + (res.body?.error ?? res.status) + ". Your answer is still here.", level: "bad" }, true)
@@ -70,9 +81,9 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
             <>
               <DialogTitle>{queue.length === 1 ? "1 item needs you" : queue.length + " items need you"}</DialogTitle>
               <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
-                {queue.map((q, k) => (
+                {queue.map((q) => (
                   <li key={q.name}>
-                    <Button variant="ghost" data-slot="review-row" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left" onClick={() => setAt({ ...at!, i: k })}>
+                    <Button variant="ghost" data-slot="review-row" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left" onClick={() => setAt({ ...at!, name: q.name })}>
                       <span className="text-[13px] font-medium">{q.title}</span>
                       <span className="w-full truncate text-[12px] font-normal text-muted-foreground">
                         {[q.project, q.age, drafts.get(q.name)?.trim() && "draft"].filter(Boolean).join(" · ")}

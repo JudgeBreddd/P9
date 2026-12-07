@@ -4859,7 +4859,7 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
     let waits = [{ name: 'old.md', title: 'Pick a port', project: '', age: '2 d', hash: 'h0', content: 'Q1: which port?\nA.' }];
     window.setQueue = q => { waits = q; };
     window.answers = []; let refuse = 1;
-    window.p9 = { mission: async (action, body) => {
+    window.p9 = { waits: () => waits, mission: async (action, body) => {
       if (action === 'overview') return { status: 200, body: { waiting: '/w/_tyler', queue: waits } };
       if (action === 'answer') { window.answers.push(body); if (refuse-- > 0) return { status: 409, body: { error: 'changed' } }; waits = waits.filter(q => q.name !== body.name); return { status: 200, body: {} }; }
       return new Promise(() => {});
@@ -4900,19 +4900,37 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   await win.locator('[data-slot="review-save"]').click();
   await toast.filter({ hasText: 'Write an answer first.' }).waitFor();
   await win.locator('[data-slot="review-answer"]').fill('yes\n  tonight');
+  // An item arriving before the open one, on the reload after a refused save, does not move the window or lose the answer.
+  await page.evaluate(() => window.setQueue([{ name: 'a.md', title: 'First?', project: '', age: '0 m', hash: 'ha', content: 'Q1: first?\nA.' }, ...window.p9.waits()]));
   await win.locator('[data-slot="review-save"]').click();
   await toast.filter({ hasText: '_tyler/new.md changed on disk since you opened it' }).waitFor();
+  await win.locator('h2').filter({ hasText: /^3 of 3 · p9$/ }).waitFor();
+  assert.equal(await win.locator('[data-slot="review-answer"]').inputValue(), 'yes\n  tonight');
   await win.locator('[data-slot="review-save"]').click();
   await toast.filter({ hasText: 'Answer saved to _tyler/new.md' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.answers.at(-1)), { name: 'new.md', hash: 'h1', answer: 'yes tonight' }, 'lines joined, as the old answer');
-  await win.locator('h2').filter({ hasText: /^1 of 1$/ }).waitFor(); // it moves on to what is left
+  await win.locator('h2').filter({ hasText: /^2 of 2$/ }).waitFor(); // it moves on to what is left
   await win.locator('[data-slot="review-skip"]').click();
   await win.waitFor({ state: 'detached' });
   await bell.click();
   await rows.filter({ hasText: '1 item in _tyler/' }).click();
-  await win.locator('[data-slot="review-row"]').waitFor();
-  assert.match(await win.locator('h2').innerText(), /^1 item needs you$/);
+  await win.locator('[data-slot="review-row"]').first().waitFor();
+  assert.match(await win.locator('h2').innerText(), /^2 items need you$/);
   await win.getByRole('button', { name: 'Back' }).click();
   await center.waitFor();
+  // Saving the last item ends the window; an item arriving later reaches only the bell.
+  await page.evaluate(() => window.setQueue([{ name: 'z.md', title: 'Last?', project: '', age: '0 m', hash: 'hz', content: 'Q1: last?\nA.' }]));
+  await page.keyboard.press('Escape');
+  await center.waitFor({ state: 'detached' });
+  await bell.click();
+  await rows.filter({ hasText: '1 item needs you' }).click();
+  await win.locator('h2').filter({ hasText: /^1 of 1$/ }).waitFor();
+  await win.locator('[data-slot="review-answer"]').fill('done');
+  await win.locator('[data-slot="review-save"]').click();
+  await win.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.setQueue([{ name: 'y.md', title: 'Later', project: '', age: '0 m', hash: 'hy', content: 'Q1: later?\nA.' }]));
+  await bell.click();
+  await rows.filter({ hasText: '1 item needs you' }).waitFor();
+  assert.equal(await win.count(), 0, 'the review window stays closed');
   assert.deepEqual(errors, []);
 });

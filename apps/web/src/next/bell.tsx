@@ -27,7 +27,7 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
   const fresh = q.queue.filter((x) => !q.quiet.has(x.name)), old = q.queue.length - fresh.length, folder = (q.dir ?? "waiting") + "/"
   const items = [
     ...(fresh.length ? [{ key: "reviews", title: fresh.length === 1 ? "1 item needs you" : fresh.length + " items need you",
-      sub: folder + (fresh[0].project ? " · " + fresh[0].project : ""), at: fresh.length === 1 ? q.queue.indexOf(fresh[0]) : null }] : []),
+      sub: folder + (fresh[0].project ? " · " + fresh[0].project : ""), at: fresh.length === 1 ? fresh[0].name : null }] : []),
     ...(old ? [{ key: "waiting", title: (old === 1 ? "1 item" : old + " items") + " in " + folder, sub: "waiting", at: null }] : []),
   ]
   const rows = [
@@ -93,7 +93,7 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
                     variant="ghost"
                     data-slot="center-waiting"
                     className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
-                    onClick={() => { setShown(false); setReview({ i: x.at, back: true }) }}
+                    onClick={() => { setShown(false); setReview({ name: x.at, back: true }) }}
                   >
                     <span className="text-[13px] font-medium">{x.title}</span>
                     <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{x.sub}</span>
