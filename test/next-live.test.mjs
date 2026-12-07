@@ -4618,3 +4618,97 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
   await page.locator(`[data-macro-id="${s1.macro}"]`).waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
+
+test('live store: a turn that ends off screen leaves its unseen mark until the chat is on screen, an error marks it failed', async (t) => {
+  const b = bridge();
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A)?.messages.length);
+  const mark = (s, id) => s.chats.find(c => c.id === id).unseen;
+  assert.equal(mark(s, B), null, 'no mark before any turn ends');
+  b.push(ev(9, B, 'turn-end', { stopReason: 'end_turn' }), ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => mark(s, B) === 'done');
+  assert.equal(mark(s, A), null, 'the open chat in Chat focus is seen as its turn ends');
+  store.setFocus('dev');
+  b.push(ev(11, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => mark(s, A) === 'done');
+  store.setFocus('chat');
+  s = await until(store, s => mark(s, A) === null);
+  assert.equal(mark(s, B), 'done', 'back in Chat focus, only the open chat is seen');
+  store.selectChat(B);
+  s = await until(store, s => mark(s, B) === null);
+  b.push(ev(12, A, 'error', { message: 'agent crashed' }));
+  s = await until(store, s => mark(s, A) === 'failed');
+  // The turn-end after the error keeps failed (it outranks done); B's later mark shows A's turn-end was read first.
+  store.setFocus('dev');
+  b.push(ev(13, A, 'turn-end', { stopReason: 'end_turn' }), ev(14, B, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => mark(s, B) === 'done');
+  assert.equal(mark(s, A), 'failed', 'a turn-end does not wipe the failed mark');
+});
+
+test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Center, a notice waits there until dismissed, a row opens its chat', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 1, stamp: 's1', files: [] };
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]');
+  const pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
+  await pull.waitFor({ timeout: 15000 });
+  assert.equal(await bell.getAttribute('aria-label'), 'Notification Center', 'nothing counted yet');
+  await page.keyboard.press('Control+Shift+KeyN');
+  await center.getByText('Nothing waiting on you.').waitFor();
+  await page.keyboard.press('Control+Shift+KeyN');
+  await center.waitFor({ state: 'detached' });
+  // B finishes off screen; A (open) asks for an approval; a refused pull's notice (not done) is kept.
+  await page.evaluate(e => window.push(...e), [ev(9, B, 'turn-end', { stopReason: 'end_turn' }),
+    ev(10, A, 'approval', { request: 'r9', toolCall: { title: 'Run tests' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })]);
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor();
+  await pull.click();
+  await page.locator('[data-slot="toast"][data-type="warning"]').waitFor();
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (3)"]').waitFor();
+  assert.match(await bell.getAttribute('title'), /^Notification Center \(3\) · Ctrl Shift N$/);
+  await bell.click();
+  const chats = center.locator('[data-slot="center-chat"]'), kept = center.locator('[data-slot="center-notice"]');
+  await kept.waitFor();
+  assert.deepEqual(await chats.allInnerTexts(), ['Claude needs you\nDeploy check', 'Codex finished\nOld chat'], 'chats that need you first, then finished ones');
+  assert.equal(await kept.getAttribute('data-level'), 'warn');
+  assert.match(await kept.innerText(), /git$/, 'the notice keeps its kind');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT center ' + (await page.screenshot()).toString('base64')); }
+  await kept.getByRole('button', { name: 'Dismiss' }).click();
+  await kept.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor();
+  await chats.filter({ hasText: 'Codex finished' }).click();
+  await center.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
