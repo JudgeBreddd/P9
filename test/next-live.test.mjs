@@ -3165,7 +3165,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     const proc = launched.at(-1), gone = new Promise(r => proc.once('exit', r));
     assert.equal(await win.evaluate(v => window.p9.nextChat('yes').then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), on), 'refused', 'only a boolean');
     // The app quits as soon as it has saved, so the page may close before the answer comes back.
-    await win.evaluate(v => { window.p9.nextChat(v); }, on);
+    await win.evaluate(v => { window.p9.nextChat(v); }, on).catch(e => { if (!/has been closed/.test(e.message)) throw e; });
     await gone;
   };
   const installed = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' });
