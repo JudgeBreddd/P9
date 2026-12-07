@@ -25,23 +25,26 @@ export const settings = {
     return () => void listeners.delete(fn)
   },
 }
-// Saves build on the last saved copy. A zoom step builds on the zoom last asked for, as the old screen (a second click
-// before the first save is back would otherwise step from the old zoom); the newest ask clears it.
-let zoomWant: number | null = null, zoomAsks = 0
-const save = (next: Saved) => p9().setSettings(next).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
-const zoomTo = (z: number) => {
-  const mine = ++zoomAsks
-  zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10
-  return save({ ...saved!, zoom: zoomWant }).then(() => { if (mine === zoomAsks) zoomWant = null })
+// Every save builds on the last change asked for, not the last one saved: a second change before the first is back
+// (a zoom step, the name saved on blur and then a zoom click) would otherwise send the first one's old value and undo it.
+// The newest ask, once answered, clears it.
+let want: Saved | null = null, asks = 0
+const save = (patch: Partial<Saved>) => {
+  const mine = ++asks
+  want = { ...(want ?? saved!), ...patch }
+  return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
+    .finally(() => { if (mine === asks) want = null })
 }
+const zoomNow = () => (want ?? saved!).zoom
+const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
 export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 40)
 
 function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium">{title}</span>
-        {note && <span className="text-[12px] text-muted-foreground">{note}</span>}
+        <span className="text-sm font-medium">{title}</span>
+        {note && <span className="text-xs text-muted-foreground">{note}</span>}
       </span>
       {children}
     </div>
@@ -51,8 +54,8 @@ function Box({ title, note, on, busy, change }: { title: string; note: string; o
   return (
     <label className="flex items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[13px] font-medium">{title}</span>
-        <span className="text-[12px] text-muted-foreground">{note}</span>
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-xs text-muted-foreground">{note}</span>
       </span>
       <Checkbox aria-label={title} checked={on} disabled={busy} onCheckedChange={(v) => change(!!v)} />
     </label>
@@ -89,9 +92,9 @@ function General({ back }: { back: React.ReactNode }) {
       </Row>
       {s && (
         <Row title="Zoom" note="Makes everything in this window bigger or smaller.">
-          <Button variant="outline" size="icon-sm" title="Zoom out" onClick={() => zoomTo((zoomWant ?? s.zoom) - 0.1)}>−</Button>
-          <span className="w-12 text-center font-mono text-[12px]" data-slot="zoom-value">{Math.round(s.zoom * 100)}%</span>
-          <Button variant="outline" size="icon-sm" title="Zoom in" onClick={() => zoomTo((zoomWant ?? s.zoom) + 0.1)}>+</Button>
+          <Button variant="outline" size="icon-sm" title="Zoom out" onClick={() => zoomTo(zoomNow() - 0.1)}>−</Button>
+          <span className="w-12 text-center font-mono text-xs" data-slot="zoom-value">{Math.round(s.zoom * 100)}%</span>
+          <Button variant="outline" size="icon-sm" title="Zoom in" onClick={() => zoomTo(zoomNow() + 0.1)}>+</Button>
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
@@ -99,7 +102,7 @@ function General({ back }: { back: React.ReactNode }) {
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}
             defaultValue={s.name}
-            onBlur={(e) => { const name = cleanName(e.target.value); e.target.value = name; if (name !== s.name) save({ ...s, name }) }}
+            onBlur={(e) => { const name = cleanName(e.target.value); e.target.value = name; if (name !== s.name) save({ name }) }}
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />
         </Row>
       )}
@@ -133,7 +136,7 @@ export function SettingsWindow({ open, close, back }: { open: boolean; close: ()
               ))}
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
-              {page === "General" ? <General back={back} /> : <p className="py-2 text-[12px] text-muted-foreground">Nothing to set here in this window.</p>}
+              {page === "General" ? <General back={back} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>
           </div>
         </DialogContent>

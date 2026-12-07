@@ -4994,10 +4994,14 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   assert.equal(saves[1].nextChat, true, 'the fields this window does not draw are sent back');
   await win.getByRole('button', { name: 'Reset' }).click();
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
-  // Your name: control characters out, trimmed, 40 at most, saved when the field is left.
+  // Your name: control characters out, trimmed, 40 at most, saved when the field is left. Leaving it by a Zoom click
+  // sends the zoom save before the name save is back: it carries the new name, so neither undoes the other.
   await win.locator('[data-slot="settings-name"]').fill('  Sam\u0007 ');
-  await win.locator('[data-slot="settings-name"]').press('Enter');
-  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].name === 'Sam'));
+  await win.getByTitle('Zoom in').click();
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '110%' }).waitFor();
+  assert.deepEqual((await calls()).filter(c => c[0] === 'save').slice(-2).map(c => [c[1].name, c[1].zoom]), [['Sam', 1], ['Sam', 1.1]]);
+  await win.getByRole('button', { name: 'Reset' }).click();
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
   await win.getByRole('checkbox', { name: 'Show the shell\'s welcome message in terminals' }).click();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'terminal' && c[2].show === false));
   // The Usage tabs switch: off until the daemon answers (one change at a time).
