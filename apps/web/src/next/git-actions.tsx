@@ -35,8 +35,10 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
-export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, toComposer }: {
+export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, toComposer, ask, asked }: {
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
+  /** A Git row of the command list (Ctrl+K): the action to run here, as the menu would; asked() clears it once taken. */
+  ask?: string | null; asked?: () => void
   act: (a: Act, label: string) => Promise<GitAnswer>
   /** Write it: the writer in Settings > Git drafts the text (kind and what it is about); the daemon's answer. */
   write: (a: Act) => Promise<GitAnswer>
@@ -83,6 +85,8 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     if (action === "view-pr") return void view()
     if (action === "open-pr") void send({ action: "open-pr", root: st.root, branch: st.branch, head: st.head })
   }
+  React.useEffect(() => { if (ask) { asked?.(); go(ask) } }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // The open PR's row: #N, its checks, and one action (git-state.mjs prRow). Fix and Resolve put a task in the chat's box.
   const row: { number: number; title: string; checks: string; act: { label: string; action: string | null; disabled: boolean; why: string; tip?: string } | null } | null = run ? null : prRow(st, pr)
   const prGo = (action: string) => {
