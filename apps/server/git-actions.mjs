@@ -4,7 +4,7 @@
 // is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, constants, copyFile, link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -429,11 +429,16 @@ export function createGit({ link, writer = null }) {
         const D = ['diff', '--no-ext-diff', '--no-textconv', '--no-color'];
         if (b.kind === 'commit') {
           const listed = new Map(st.files.map(x => [x.path, x]));
-          // A rename's old name goes with it, so the diff shows a move, not a delete and a new file.
-          const fresh = b.files.filter(p => listed.get(p)?.xy === '??'), tracked = b.files.filter(p => listed.get(p)?.xy !== '??').flatMap(p => listed.get(p)?.from ? [p, listed.get(p).from] : [p]);
+          // A rename's old name goes with it, so the diff shows a move, not a delete and a new file. As in the commit, an old
+          // name not picked is only taken out: a file now on disk there is not read, its diff is HEAD's copy deleted.
+          const fresh = b.files.filter(p => listed.get(p)?.xy === '??'), picked = b.files.filter(p => listed.get(p)?.xy !== '??');
+          const olds = [...new Set(picked.map(p => listed.get(p)?.from).filter(f => f && !b.files.includes(f)))];
+          const there = new Set((await Promise.all(olds.map(f => lstat(path.join(st.root, f)).then(() => f, () => null)))).filter(Boolean));
+          const tracked = [...picked, ...olds.filter(f => !there.has(f))];
           // No commit yet: against the empty tree, so the writer sees the working files the commit will take, not the staged copy.
-          const from = st.head ? 'HEAD' : (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], fz.env, '')).stdout.trim();
+          const empty = !st.head || there.size ? (await look(st.root, ['hash-object', '-t', 'tree', '--stdin'], fz.env, '')).stdout.trim() : null, from = st.head ? 'HEAD' : empty;
           let diff = tracked.length ? await g([...D, from, '--', ...tracked]) : '';
+          if (there.size) diff += await g([...D, from, empty, '--', ...there]);
           for (const p of fresh) { if (diff.length > DIFF_MAX) break; diff += await g([...D, '--no-index', '--', devNull, p]); }
           if (!diff.trim()) return refuse(409, 'nothing-to-write');
           facts = `Branch: ${st.branch ?? '(detached)'}\n\nThe changes (git diff):\n${cut(diff, DIFF_MAX)}`;
