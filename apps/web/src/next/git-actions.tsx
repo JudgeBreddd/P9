@@ -1,8 +1,7 @@
 // Git actions on /next's Workspace card (the old screen's git-card.mjs): the row's button (Commit, Push or Pull, as
 // git-state.mjs quickAction picks), its menu with View PR and Open PR, the open PR's row (its checks and one action),
-// the commit, push, Open PR and merge dialogs. NextApp loads it lazily, only for a live chat with a git status. The
+// the commit, push, Open PR and merge dialogs, and Write it in the commit and Open PR dialogs. NextApp loads it lazily, only for a live chat with a git status. The
 // rules and words are git-state.mjs's, shared with the old card.
-// ponytail: no Write it yet; the old card has it.
 import * as React from "react"
 import { ChevronDownIcon, GitPullRequestIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
+import { WRITE_WHY } from "../write-why.mjs"
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
@@ -34,9 +34,11 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat, so an answer that lands after a switch to another chat is not shown on that chat's card.
-export default function GitActions({ chatId, st, run, pr, act, wantPr, viewPr, toComposer }: {
+export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, toComposer }: {
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
   act: (a: Act, label: string) => Promise<GitAnswer>
+  /** Write it: the writer in Settings > Git drafts the text (kind and what it is about); the daemon's answer. */
+  write: (a: Act) => Promise<GitAnswer>
   /** The menu opened: read the status and the PR again. */
   wantPr: () => void
   /** View PR: GitHub asked again; the link to open, or why nothing opens. */
@@ -143,8 +145,8 @@ export default function GitActions({ chatId, st, run, pr, act, wantPr, viewPr, t
           )}
         </DialogContent>
       </Dialog>
-      {opening && <PrDialog chatId={chatId} ask={opening} close={() => setOpening(null)} send={send} />}
-      {committing && <CommitDialog chatId={chatId} st={st} close={() => setCommitting(false)} send={send} />}
+      {opening && <PrDialog chatId={chatId} ask={opening} close={() => setOpening(null)} send={send} write={write} />}
+      {committing && <CommitDialog chatId={chatId} st={st} close={() => setCommitting(false)} send={send} write={write} />}
       <Dialog open={!!push} onOpenChange={(open) => { if (!open) setPush(null) }}>
         <DialogContent data-slot="git-push-ask" showCloseButton={false} className="sm:max-w-md">
           {push && (
@@ -169,7 +171,7 @@ export default function GitActions({ chatId, st, run, pr, act, wantPr, viewPr, t
 
 // The commit dialog (git-card.mjs commitDialog): the files, all ticked (untick to leave one out), the message, an optional
 // new branch, Commit and Cancel. On the default branch, or one P9 cannot tell is not it, it says so and the button names it.
-function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: GitStatus; close: () => void; send: (a: Act) => Promise<void> }) {
+function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string; st: GitStatus; close: () => void; send: (a: Act) => Promise<void>; write: (a: Act) => Promise<GitAnswer> }) {
   // The status as the dialog opened: a read meanwhile (a turn's end) adds no file, and the head and stamp sent are the
   // ones the user saw, so the daemon refuses a commit whose branch or staging moved since.
   const [st] = React.useState(live)
@@ -178,6 +180,14 @@ function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: G
   const [message, setMessage] = React.useState(was?.message ?? "")
   const [nb, setNb] = React.useState(was?.nb ?? "")
   const [err, setErr] = React.useState("")
+  // Write it fills the message only while it is still empty: it never replaces what was typed meanwhile.
+  const typed = React.useRef(message); typed.current = message
+  const writeIt = () => {
+    const files = st.files.map((f) => f.path).filter((p) => !off.includes(p))
+    if (!files.length) { setErr(GIT_WHY["no-files"]); return null }
+    setErr("")
+    return { act: { action: "write", kind: "commit", files }, fill: (w: any) => { if (!typed.current.trim()) setMessage(w.message) } }
+  }
   const branch = st.branch ?? ""
   const label = nb.trim() ? "Commit on " + nb.trim() : onDefault(st) ? "Commit to " + branch : "Commit"
   const submit = (e: { preventDefault: () => void }) => {
@@ -209,6 +219,7 @@ function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: G
               </label>
             ))}
           </fieldset>
+          <WriteIt write={write} start={writeIt} off={!!message.trim()} say={setErr} />
           <label className="flex flex-col gap-1 text-sm">Message
             <Textarea name="msg" rows={3} maxLength={10000} autoFocus placeholder="What this commit does" value={message} onChange={(e) => setMessage(e.target.value)} />
           </label>
@@ -230,12 +241,20 @@ function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: G
 // Open PR (git-card.mjs prDialog): where it goes (the source and base repositories and branches, as GitHub has them), with
 // the title and description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the
 // person says. What it held reopens a refused or failed one, for the same source repository and branch only.
-function PrDialog({ chatId, ask, close, send }: { chatId: string; ask: PrAsk; close: () => void; send: (a: Act) => Promise<void> }) {
+function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: PrAsk; close: () => void; send: (a: Act) => Promise<void>; write: (a: Act) => Promise<GitAnswer> }) {
   const { act, c } = ask, was = prDrafts.get(draftKey(chatId, c))
   const [title, setTitle] = React.useState(was?.title ?? c.subject)
   const [body, setBody] = React.useState(was?.body ?? c.text)
   const [draft, setDraft] = React.useState(was?.draft !== false)
   const [err, setErr] = React.useState("")
+  // Write it fills the title and description only if neither changed since the press: typing meanwhile wins.
+  const now = React.useRef({ title, body }); now.current = { title, body }
+  const writeIt = () => {
+    const t0 = title, b0 = body
+    setErr("")
+    return { act: { action: "write", kind: "pr", base: c.base, baseBranch: c.baseBranch },
+      fill: (w: any) => { if (now.current.title === t0 && now.current.body === b0) { setTitle(w.title); setBody(w.body) } } }
+  }
   const submit = (e: { preventDefault: () => void }) => {
     e.preventDefault()
     // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
@@ -254,6 +273,7 @@ function PrDialog({ chatId, ask, close, send }: { chatId: string; ask: PrAsk; cl
           <DialogDescription>
             From <b>{c.source}</b> <b>{c.branch}</b> into <b>{c.base}</b> <b>{c.baseBranch}</b>{c.isDefault ? <>. <b>{String(act.branch)}</b> is this repository's default branch.</> : "."}
           </DialogDescription>
+          <WriteIt write={write} start={writeIt} say={setErr} />
           <label className="flex flex-col gap-1 text-sm">Title
             <Input name="title" maxLength={256} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
@@ -271,5 +291,26 @@ function PrDialog({ chatId, ask, close, send }: { chatId: string; ask: PrAsk; cl
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// Write it (git-write.mjs writeInto): the daemon has the writer picked in Settings > Git draft the text; it only fills the
+// fields. The button says Writing… until it answers; a refusal says why in the dialog (the old card's toast words).
+function WriteIt({ write, start, off, say }: { write: (a: Act) => Promise<GitAnswer>; start: () => { act: Act; fill: (w: any) => void } | null; off?: boolean; say: (t: string) => void }) {
+  const [writing, setWriting] = React.useState(false)
+  const go = async () => {
+    const w = start(); if (!w) return
+    setWriting(true)
+    const r = await write(w.act)
+    setWriting(false)
+    if (!r) return
+    if (r.status === 200) return w.fill(r.body)
+    say((WRITE_WHY as Record<string, string>)[r.body?.error] ?? failText(r))
+  }
+  return (
+    <Button type="button" variant="outline" size="sm" data-slot="git-write" disabled={writing || off} onClick={() => void go()}
+      title="An agent drafts it from the changes (Settings > Git)." className="self-start">
+      {writing ? "Writing…" : "Write it"}
+    </Button>
   )
 }

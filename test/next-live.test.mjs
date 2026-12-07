@@ -4326,6 +4326,101 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   assert.deepEqual(errors, []);
 });
 
+// Write it in /next's commit and Open PR dialogs: the ticked files go to the writer, its text fills an empty message (and
+// never one typed while it wrote), the button is off while the message has text, no ticked file says so and sends
+// nothing, a refusal says the old toast's words in the dialog, and the PR's title and body fill only if untouched.
+test('/next: Write it drafts the commit message and the PR text, and never replaces what was typed', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x',
+      ahead: 1, behind: 0, stamp: 's1', files: [{ path: 'a.txt', xy: ' M' }, { path: 'b.txt', xy: '??' }] };
+    window.sent = [];
+    // Each Write it waits for the test's answer (window.release), so the test can type while it writes.
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'gitPr') return { status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok', pr: null } };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'feat/x', cursor: 8 } };
+      if (action === 'gitAct') {
+        window.sent.push(body.act);
+        if (body.act.action === 'open-pr') return { status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/x', base: 'o/r', baseBranch: 'main', subject: 'From the commit', text: 'Its body', token: 'p1' } };
+        return new Promise(r => { window.release = r; });
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const sent = () => page.evaluate(() => window.sent);
+  // Waits for the Write it the page sent, then answers it; each answer is used once.
+  const release = async (answer) => { await page.waitForFunction(() => window.release); await page.evaluate(a => { const r = window.release; window.release = null; r(a); }, answer); };
+  const go = page.locator('[data-slot="git-go"]');
+  await go.filter({ hasText: 'Commit' }).waitFor({ timeout: 15000 });
+  await go.click();
+  const dlg = page.locator('[data-slot="git-commit"]'), msg = dlg.locator('textarea'), write = dlg.locator('[data-slot="git-write"]');
+  await write.waitFor();
+  await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').click();
+  await write.click();
+  await write.filter({ hasText: 'Writing…' }).waitFor();
+  assert.ok(await write.isDisabled(), 'off while it writes');
+  assert.deepEqual((await sent())[0], { action: 'write', kind: 'commit', files: ['a.txt'] }, 'only the ticked files');
+  await release({ status: 200, body: { message: 'Drafted message' } });
+  await page.waitForFunction(() => document.querySelector('[data-slot="git-commit"] textarea')?.value === 'Drafted message');
+  await write.filter({ hasText: 'Write it' }).waitFor();
+  assert.ok(await write.isDisabled(), 'off while the message has text');
+  // Typed while it wrote: the answer fills nothing.
+  await msg.fill('');
+  await write.click();
+  await msg.fill('Mine');
+  await release({ status: 200, body: { message: 'Second draft' } });
+  await write.filter({ hasText: 'Write it' }).waitFor();
+  assert.equal(await msg.inputValue(), 'Mine', 'what was typed meanwhile wins');
+  // A refusal says why in the dialog.
+  await msg.fill('');
+  await write.click();
+  // The daemon refuses with 409 (a 503 is no answer, which the call asks once more).
+  await release({ status: 409, body: { error: 'agent-lock-on' } });
+  await dlg.getByRole('alert').filter({ hasText: 'The agent lock is on, so no agent starts. Write it yourself, or turn the lock off.' }).waitFor();
+  assert.equal(await msg.inputValue(), '');
+  // No ticked file: said, nothing sent.
+  await dlg.locator('label', { hasText: 'a.txt' }).getByRole('checkbox').click();
+  await write.click();
+  await dlg.getByRole('alert').filter({ hasText: 'Pick at least one file.' }).waitFor();
+  assert.equal((await sent()).length, 3, 'nothing sent with no file ticked');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  // Open PR: Write it sends the base and fills the untouched title and body.
+  await page.locator('[data-slot="git-menu"]').click();
+  await page.locator('[data-git-item="open-pr"]:not([data-disabled])').click();
+  const pr = page.locator('[data-slot="git-open-pr"]'), pw = pr.locator('[data-slot="git-write"]');
+  await pw.waitFor();
+  await pw.click();
+  assert.deepEqual((await sent()).at(-1), { action: 'write', kind: 'pr', base: 'o/r', baseBranch: 'main' });
+  await release({ status: 200, body: { title: 'Drafted title', body: 'Drafted body' } });
+  await page.waitForFunction(() => document.querySelector('[data-slot="git-open-pr"] input[name="title"]')?.value === 'Drafted title');
+  assert.equal(await pr.locator('textarea[name="body"]').inputValue(), 'Drafted body');
+  // The title changed while it wrote: neither field is filled.
+  await pw.click();
+  await pr.locator('input[name="title"]').fill('My title');
+  await release({ status: 200, body: { title: 'Other', body: 'Other body' } });
+  await pw.filter({ hasText: 'Write it' }).waitFor();
+  assert.equal(await pr.locator('input[name="title"]').inputValue(), 'My title');
+  assert.equal(await pr.locator('textarea[name="body"]').inputValue(), 'Drafted body', 'what was typed meanwhile wins');
+  assert.deepEqual(errors, []);
+});
+
 test('live store: the macro form saves, edits and deletes in the open chat\'s project, the card takes each answer at once, a refusal and no answer are said', async (t) => {
   const M1 = '44444444-4444-4444-8444-444444444444', M2 = '55555555-5555-4555-8555-555555555555';
   let list = [{ id: M1, rev: 'r1', name: 'Run tests', kind: 'command', command: 'pnpm t' }], next = [];

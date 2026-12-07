@@ -1403,6 +1403,7 @@ export default function NextApp() {
                   <React.Suspense fallback={null}>
                     <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run} pr={liveGit.pr ?? null}
                       act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
+                      write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
                       wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
                       toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }} />
