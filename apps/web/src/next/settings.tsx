@@ -16,6 +16,7 @@ import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { runnerChoices, profileModel } from "../helpers.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
+const GitPage = React.lazy(() => import("./settings-git"))
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 type Saved = { zoom: number; name: string } & Record<string, unknown>
 const p9 = () => (window as any).p9
@@ -47,7 +48,7 @@ const zoomNow = () => (want ?? saved!).zoom
 const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
 export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 40)
 
-function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+export function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
@@ -138,7 +139,7 @@ function General({ back, follow, runners }: { back: React.ReactNode; follow: (on
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[] }[] }
 type Worker = { agent: string; model: string; effort: string }
 type Deleg = { start: string; max: number; workers: Worker[] }
-function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
+export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
   // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
   const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices
   return (
@@ -353,7 +354,9 @@ export function SettingsWindow({ open, close, back, follow, runners }: { open: b
               ))}
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
-              {page === "General" ? <General back={back} follow={follow} runners={runners} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
+              {page === "General" ? <General back={back} follow={follow} runners={runners} />
+                : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
+                : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>
           </div>
         </DialogContent>

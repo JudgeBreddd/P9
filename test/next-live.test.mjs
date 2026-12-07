@@ -5355,6 +5355,98 @@ test('/next: Settings → General has the Security settings: the lock and File p
   assert.deepEqual(errors, []);
 });
 
+test('/next: Settings → Git sets who writes a commit message and how, through the daemon', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; window.refuse = false;
+    let set = { provider: null, model: null, effort: null, style: '' };
+    const agents = [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }, { id: 'codex', name: 'Codex', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }];
+    const lists = { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }] },
+      pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', options: [{ value: 'high', name: 'High' }, { value: 'low', name: 'Low' }] }] } };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'cloud', name: 'Cloud', models: ['m1', 'm2'] }] } };
+        if (action === 'gitWriter') {
+          if (!Object.keys(body).length) return { status: 200, body: set };
+          window.calls.push(body);
+          if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
+          set = body; return { status: 200, body: set };
+        }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Git', exact: true }).click();
+  const g = page.locator('[data-slot="settings-git"]');
+  await g.waitFor({ timeout: 15000 });
+  const pick = name => g.getByRole('button', { name, exact: true });
+  const settled = (name, want) => page.waitForFunction(([n, w]) => { const b = document.querySelector(`[data-slot="settings-git"] button[aria-label="${n}"]`);
+    return b && !b.disabled && b.dataset.value === w; }, [name, want]);
+  const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allTextContents(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' }); return all; };
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  // Read from the daemon: the chat's own agent, no model or effort to pick.
+  await settled('Git writer agent', '');
+  await g.getByText('The chat\'s own agent: the agent, model and effort the chat is on.').waitFor();
+  assert.deepEqual(await options('Git writer agent'), ['The chat\'s own agent', 'Claude', 'Codex', 'Cloud']);
+  assert.equal(await pick('Git writer model').count(), 0, 'no model until a provider is picked');
+  // A provider: its models and efforts as its chats reported them, none set; the note names it.
+  await choose('Git writer agent', 'Claude'); await settled('Git writer model', '');
+  await g.getByText('Claude, for every chat\'s Write it.').waitFor();
+  assert.deepEqual(await options('Git writer model'), ['Not set', 'Deep', 'Quick']);
+  assert.deepEqual(await options('Git writer effort'), ['Not set', 'High', 'Low']);
+  await choose('Git writer model', 'Quick'); await settled('Git writer model', 'quick');
+  await choose('Git writer effort', 'Low'); await settled('Git writer effort', 'low');
+  // A profile starts on its first model; Codex has reported none, so it says to start a Codex chat first.
+  await choose('Git writer agent', 'Cloud'); await settled('Git writer model', 'm1');
+  await choose('Git writer agent', 'Codex'); await settled('Git writer agent', 'codex');
+  await g.getByText('Start one Codex chat first: its models and efforts are listed here after that.').waitFor();
+  // The style is saved on leaving the box.
+  const box = g.getByRole('textbox', { name: 'How to write it' });
+  await box.fill('Conventional commits'); await box.blur();
+  await page.waitForFunction(() => window.calls.length === 6);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT settings-git ' + (await page.screenshot()).toString('base64')); }
+  // A refusal keeps what P9 has, keeps the words typed and says so; back to the chat's own agent clears model and effort.
+  await page.evaluate(() => { window.refuse = true; });
+  await box.fill('Something else'); await box.blur();
+  await g.getByText('Not saved: P9 did not take it. Try again in a moment.').waitFor();
+  assert.equal(await box.inputValue(), 'Something else');
+  await page.evaluate(() => { window.refuse = false; });
+  await choose('Git writer agent', 'The chat\'s own agent'); await settled('Git writer agent', '');
+  assert.equal(await g.getByText('Not saved: P9 did not take it. Try again in a moment.').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { provider: 'claude', model: null, effort: null, style: '' },
+    { provider: 'claude', model: 'quick', effort: null, style: '' },
+    { provider: 'claude', model: 'quick', effort: 'low', style: '' },
+    { provider: 'profile:cloud', model: 'm1', effort: null, style: '' },
+    { provider: 'codex', model: null, effort: null, style: '' },
+    { provider: 'codex', model: null, effort: null, style: 'Conventional commits' },
+    { provider: 'codex', model: null, effort: null, style: 'Something else' },
+    { provider: null, model: null, effort: null, style: 'Conventional commits' },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Settings → General has Delegation and Sprints: each worker\'s provider, model and effort through the daemon', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
