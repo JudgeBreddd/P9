@@ -2248,6 +2248,12 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
+  // The pages call the bridge themselves too (Settings): every p9().chat("x") in a /next page is one the desktop lets through.
+  const dir = new URL('../apps/web/src/next/', import.meta.url);
+  let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
+  const fromPages = [...new Set([...pages.matchAll(/\bp9\(\)\??\.chat\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  assert.ok(fromPages.includes('notices') && fromPages.includes('delegation'), 'the pages\' actions were found: ' + fromPages);
+  assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
