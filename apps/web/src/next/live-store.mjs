@@ -182,20 +182,35 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
   // The window came back: every chat's folder is due again (a checkout removed or restored outside P9 has no event until
   // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
-  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); };
+  const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the newest chat not archived, else the newest.
   const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
   const show = id => { active = id; newSay = null; emit(); if (id) load(chats.get(id)); };
+  // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
+  // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
+  const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
+  const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
+  const onScreen = id => id === active && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
+  const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
+  // A turn that ends with nothing held after it, off screen, leaves its mark; with the window in the background, also a
+  // desktop notice that opens the chat. Only P9's words, never reply text (the old screen's finished()).
+  const finished = s => {
+    if (s.held?.length || onScreen(s.id)) return;
+    if (unseen[s.id] !== 'failed') { unseen[s.id] = 'done'; keepUnseen(); } // failed outranks done, as the old keepUnseen
+    if (globalThis.document?.hasFocus?.() !== false || typeof Notification !== 'function') return;
+    const n = new Notification((NAMES[s.agent] ?? s.agent) + ' finished', { body: s.title || 'New chat' });
+    n.onclick = () => { window.focus(); base.setFocus('chat'); if (chats.has(s.id)) show(s.id); };
+  };
   // Live events only (a history replay never deletes the chat it is reading).
   // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
   // an agent lists only once it has run show without a reload.
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -215,7 +230,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), state: state(s), pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable,
+    updated: ago(s.used ?? s.created), state: state(s), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable,
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
@@ -313,7 +328,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
   // which can end or drop another chat's pick.
-  const emit = () => { for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap); };
+  const emit = () => { seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap); };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
@@ -365,7 +380,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     const was = picks(s);
     try { applyEvent(s, ev, null, on); } catch {}
-    if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); }
+    if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
+    if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.

@@ -91,6 +91,7 @@ const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
+import { Bell } from "./bell"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -337,6 +338,7 @@ type ChatThread = {
   updated: string
   elapsed?: string
   state: "running" | "idle" | "stopped" | "needs-review"
+  unseen?: "done" | "failed" | null // live: a turn ended off screen (done) or it errored, not yet seen
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
@@ -2063,7 +2065,9 @@ export default function NextApp() {
           />
         </div>
 
-        {/* Right side: one toggle for the side cards (the Workspace card, Files, Artifacts) */}
+        {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
+        <div className="flex shrink-0 items-center gap-1">
+        <Bell chats={snap.chats} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
         <Button
           type="button"
           variant="ghost"
@@ -2075,6 +2079,7 @@ export default function NextApp() {
         >
           <PanelRightIcon className="size-4" />
         </Button>
+        </div>
       </header>
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
