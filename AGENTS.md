@@ -131,7 +131,7 @@ The one place for these rules. Workflow and script comments say only what their 
 - **What runs when.** Pushes to `main` run Tests; a push to any other branch runs nothing by itself, its PR does. A
   draft PR runs only `quick`. Marking it ready runs the full jobs: `quick` decides whether the change needs the Linux
   shards and the Windows jobs (`heavy`), and a job it skips counts as passed. The `tests` job sums it all up.
-- **Draft until the review passes.** Mark the PR ready once per review round, after the review passes, as its own step
+- **Draft until the review passes.** Mark the PR ready once, after the review passes, as its own step
   after the push.
 - **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
   (the review passed on that head) and `tests` from the ready PR's run. A draft's run reports `tests (draft)` and a
@@ -141,7 +141,7 @@ The one place for these rules. Workflow and script comments say only what their 
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
   twice fails the job.
-- **No hand rerun as the fix.** A rerun of a whole run costs a full run and a review round, and hides the cause. When a
+- **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.
   2. It covers code the PR did not touch, on a Linux shard: quarantine it in the PR with an entry in
