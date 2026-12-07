@@ -865,6 +865,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Settings > Delegation: the agents and provider profiles a worker can run on (each agent's models and efforts are
     // model-lists' tables, filled as its chats report them).
     runners: () => ({ agents: agentList ?? [], profiles }),
+    // Settings > Provider profiles: after a save or a remove, so the New chat menu has the change.
+    reloadProfiles: () => loadProfiles(),
     toggleFavoriteModel(id) {
       const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}

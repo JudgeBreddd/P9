@@ -19,6 +19,7 @@ import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocke
 const ChatFocusPage = React.lazy(() => import("./settings-chat"))
 const GitPage = React.lazy(() => import("./settings-git"))
 const RemotePage = React.lazy(() => import("./settings-remote"))
+const Profiles = React.lazy(() => import("./settings-profiles"))
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
@@ -140,7 +141,7 @@ function General({ back, follow, runners }: { back: React.ReactNode; follow: (on
 // The old screen's Delegation group (settings-view.mjs delegationGroup): who may start workers, how many, and each worker's
 // provider, model and effort. The daemon keeps it (GET and POST /delegation); each change sends the whole setting back and
 // shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
-export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[] }[] }
+export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
 type Worker = { agent: string; model: string; effort: string }
 type Deleg = { start: string; max: number; workers: Worker[] }
 export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
@@ -342,7 +343,7 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners, at }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null }) {
+export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (
@@ -360,7 +361,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at }: { ope
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
               {page === "General" ? <General back={back} follow={follow} runners={runners} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /></React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
                 : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}

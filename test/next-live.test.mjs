@@ -5740,6 +5740,108 @@ test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode,
   assert.deepEqual(errors, []);
 });
 
+test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove, the key or a key command, the not-encrypted warning', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.saves = []; window.removes = []; window.links = []; window.reads = 0; window.refuse = false;
+    // The daemon's list, as GET /profiles answers it (no key, only what kind is saved).
+    let list = [{ id: '11111111-1111-4111-8111-111111111111', name: 'Cloud', baseUrl: 'https://cloud.example/api', models: ['m1', 'm2'], secret: 'key' }];
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      openLink: async href => { window.links.push(href); },
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [] } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }] } };
+        if (action === 'profiles') { window.reads++; return { status: 200, body: { profiles: list } }; }
+        if (action === 'profileSave') {
+          window.saves.push(body);
+          if (window.refuse) return { status: 400, body: { error: 'bad-profile' } };
+          const { key, command, ...p } = body, was = list.find(x => x.id === p.id);
+          const secret = key ? 'key' : command ? 'command' : was?.secret ?? 'none';
+          list = was ? list.map(x => x.id === p.id ? { ...x, ...p, secret } : x) : [...list, { ...p, id: '22222222-2222-4222-8222-222222222222', secret }];
+          return { status: 200, body: { ok: true } };
+        }
+        if (action === 'profileRemove') { window.removes.push(body); list = list.filter(x => x.id !== body.id); return { status: 200, body: { ok: true } }; }
+        if (action === 'notices' || action === 'autoArchive' || action === 'idleStop') return new Promise(() => {});
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  await page.waitForFunction(() => window.reads >= 1);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"]').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const g = page.locator('[data-slot="profiles"]');
+  await g.waitFor({ timeout: 15000 });
+  // The saved profile: its address, models and what kind of key, never the key.
+  await g.getByText('https://cloud.example/api · m1, m2 · Key saved').waitFor();
+  const reads = await page.evaluate(() => window.reads);
+  // Add: the address links open outside, a plain http address warns in red, and a refusal keeps the form with the reason.
+  await g.getByRole('button', { name: 'Add a profile' }).click();
+  const form = page.locator('[data-slot="profile-form"]');
+  await form.getByRole('link', { name: 'ollama.com' }).click();
+  assert.deepEqual(await page.evaluate(() => window.links), ['https://ollama.com/']);
+  await form.getByText('openrouter.ai').locator('xpath=..').getByText('(not checked with P9)').waitFor();
+  await form.getByLabel('Name', { exact: true }).fill('Home box');
+  await form.getByLabel('Base URL').fill('http://10.0.0.5:11434');
+  await form.getByText('Not encrypted: anyone on the network path can read the chat and the key.').waitFor();
+  await form.getByLabel('Models').fill('llama3\n\n  qwen2  ');
+  await form.getByLabel('Or a command that prints the key').fill('  pass show home  ');
+  if (!process.env.GITHUB_ACTIONS) { await form.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); console.log('P9_SHOT profiles-form ' + (await page.screenshot()).toString('base64')); }
+  await page.evaluate(() => { window.refuse = true; });
+  await form.getByRole('button', { name: 'Save' }).click();
+  await form.getByText(/^Not saved\. It needs a name/).waitFor();
+  await page.evaluate(() => { window.refuse = false; });
+  await form.getByRole('button', { name: 'Save' }).click();
+  await form.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), { name: 'Home box', baseUrl: 'http://10.0.0.5:11434', models: ['llama3', 'qwen2'], command: 'pass show home' });
+  // The live store read its profiles again, and the list is that read.
+  await g.getByText('http://10.0.0.5:11434 (not encrypted) · llama3, qwen2 · Key from a command').waitFor();
+  assert.ok(await page.evaluate(() => window.reads) > reads, 'the profiles were read again after the save');
+  if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(500); console.log('P9_SHOT profiles ' + (await page.screenshot()).toString('base64')); }
+  // Edit: the form is filled, the key is never shown, and a new address with a saved key asks for the key again.
+  await g.getByRole('button', { name: 'Edit' }).first().click();
+  assert.equal(await form.getByLabel('Name', { exact: true }).inputValue(), 'Cloud');
+  assert.equal(await form.getByLabel('Models').inputValue(), 'm1\nm2');
+  assert.equal(await form.getByLabel('Key', { exact: true }).inputValue(), '');
+  await form.getByText('Empty keeps what is saved, unless the base URL changes: then type it again.', { exact: false }).waitFor();
+  const n = await page.evaluate(() => window.saves.length);
+  await form.getByLabel('Base URL').fill('https://other.example/api');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await form.getByText('The base URL changed, so the saved key is not sent to the new address.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => window.saves.length), n, 'nothing sent without the key');
+  await form.getByLabel('Key', { exact: true }).fill('sk-new');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await form.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), { id: '11111111-1111-4111-8111-111111111111', name: 'Cloud', baseUrl: 'https://other.example/api', models: ['m1', 'm2'], key: 'sk-new' });
+  await g.getByText('https://other.example/api · m1, m2 · Key saved').waitFor();
+  // Cancel sends nothing; Remove sends the id and the row goes.
+  await g.getByRole('button', { name: 'Edit' }).first().click();
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await form.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.saves.length), n + 1);
+  await g.getByRole('button', { name: 'Remove' }).first().click();
+  await g.getByText('https://other.example/api', { exact: false }).waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.removes), [{ id: '11111111-1111-4111-8111-111111111111' }]);
+  await g.getByText('Home box').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Settings → General has Delegation and Sprints: each worker\'s provider, model and effort through the daemon', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
