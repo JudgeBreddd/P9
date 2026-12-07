@@ -3289,11 +3289,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('gitAct', { id: '11111111-1111-4111-8111-111111111111', act: { action: 'pull', root: '/srv/w', branch: 'main', head: null } }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the git row\'s actions go through (row 177a)');
   assert.equal(await page.evaluate(() => window.p9.chat('gitPr', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the branch PR read goes through');
   assert.deepEqual(await page.evaluate(() => window.p9.openLink('https://github.com/o/r/pull/7').catch(e => e.message)), { opened: true }, 'View PR opens its link from /next');
-  // Remote mode's asks answer /next (here with nothing waiting); the old screen's other remote settings still refuse it.
+  // Remote mode's asks answer /next (here with nothing waiting), and so does Settings → Remote Connect's keep pick.
   const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
-  assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
+  assert.deepEqual(await said(() => window.p9.remoteKeepSetting('box', null)), { keep: {} }, 'the keep pick reaches main from /next');
   // Review #878: the server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
   // the rest of mission and Setup's picks do not.
   assert.equal(typeof (await said(() => window.p9.mission('folders', { path: '' }).then(r => r.status))), 'number', 'the walk reaches main');
