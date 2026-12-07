@@ -536,6 +536,21 @@ export default function NextApp() {
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
+  // The Git rows (as the old screen's git-card.mjs commands()); a row opens the side cards and the Git card runs it.
+  const [gitAsk, setGitAsk] = React.useState<string | null>(null)
+  const gitNow = React.useRef<{ st: GitStatus | null; run: string | null; pr: GitPr; shown: boolean } | null>(null)
+  const gitSnap = "live" in snap ? (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git : undefined
+  const gitLive = !!gitSnap?.st
+  // Shown: the Git section is one the person keeps on the card (a hidden or not-yet-live one has no card to run in).
+  gitNow.current = gitSnap ? { ...gitSnap, shown: !cardHidden.includes("git") && !CARD_SOON.includes("git") } : null
+  React.useEffect(() => {
+    if (!gitLive) return void cmds.set("git", [])
+    let on = true
+    void import("../git-state.mjs").then(({ menuItems }) => on && cmds.set("git", ([["Git: Commit…", "commit"], ["Git: Push", "push"], ["Git: Pull", "pull"],
+      ["Git: View pull request", "view-pr"], ["Git: Open pull request…", "open-pr"]] as const).map(([label, action]) => [label, () => { openCards(); setShowWorkspace(true); setGitAsk(action) }, {
+      hint: "Git", when: () => { const g = gitNow.current; return !!g?.st && g.shown && !g.run && !menuItems(g.st, g.pr).find((i: { action: string; disabled: boolean }) => i.action === action)?.disabled } }])))
+    return () => { on = false }
+  }, [gitLive, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
   const setCardSection = (id: CardSection, on: boolean) =>
     setCardHidden((h) => (on ? h.filter((x) => x !== id) : [...h, id]))
   React.useEffect(() => writeCardHidden(cardHidden), [cardHidden])
@@ -1446,7 +1461,8 @@ export default function NextApp() {
                       write={(a) => (store as unknown as { gitWrite: (a: object) => Promise<GitAnswer> }).gitWrite(a)}
                       wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
                       viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
-                      toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }} />
+                      toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }}
+                      ask={gitAsk} asked={() => setGitAsk(null)} />
                   </React.Suspense>
                 )}
                 tasks={snap.tasks}

@@ -4937,6 +4937,70 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   assert.deepEqual(errors, []);
 });
 
+test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row opens the side cards and runs as the Git card\'s menu does', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // 1280: the side cards start closed, so a row has to open them.
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 0, stamp: 's1', files: [{ path: 'a.txt', xy: ' M' }] };
+    let cur = ST, n = 0;
+    window.sent = []; window.reads = 0;
+    const ANSWERS = [
+      () => ({ status: 200, body: { git: (cur = { ...ST, files: [], ahead: 1, head: 'def5678' }) } }),
+      () => ({ status: 409, body: { error: 'confirm-push', ref: 'main', remote: 'origin', label: 'git@example.com:o/r.git', isDefault: true, token: 't1' } }),
+    ];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'gitStatus') { window.reads++; return { status: 200, body: cur }; }
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') { window.sent.push(body.act); return ANSWERS[n++](); }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.reads > 0, null, { timeout: 15000 });
+  const box = page.getByRole('combobox', { name: 'Search commands and chats' }), rows = page.locator('[data-slot="command-item"]');
+  const gitRows = async () => { if (!(await box.isVisible())) await page.keyboard.press('Control+KeyK'); await box.waitFor({ timeout: 5000 }).catch(() => { throw new Error('no list; page errors: ' + JSON.stringify(errors)); }); await box.fill('git:'); await page.waitForTimeout(200); return rows.locator('span.truncate').allInnerTexts(); };
+  // Wait for the rows (the status read and git-state.mjs both arrive after the page).
+  let first = [];
+  for (let i = 0; i < 20 && !first.length; i++) { first = await gitRows(); if (!first.length) { await page.keyboard.press('Escape'); await box.waitFor({ state: 'detached' }); await page.waitForTimeout(250); } }
+  assert.ok(first.includes('Git: Commit…') && first.includes('Git: Pull'), 'Commit and Pull with a changed file: ' + JSON.stringify(first));
+  assert.ok(!first.includes('Git: Push'), 'no Push row when everything is pushed');
+  assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Git', 'a Git row says Git');
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 0, 'the side cards are closed at 1280');
+  await box.fill('git: commit');
+  await page.keyboard.press('Enter');
+  const dlg = page.locator('[data-slot="git-commit"]');
+  await dlg.waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="right-panel-column"]').count(), 1, 'the row opened the side cards');
+  await dlg.locator('textarea').fill('From the list');
+  await dlg.locator('[data-slot="git-commit-ok"]').click();
+  await dlg.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal((await page.evaluate(() => window.sent))[0].message, 'From the list', 'the commit the card sends');
+  const after = await gitRows();
+  assert.ok(after.includes('Git: Push') && !after.includes('Git: Commit…'), 'Push once a commit waits, no Commit with nothing changed: ' + JSON.stringify(after));
+  await box.fill('git: push');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="git-push-ask"]').waitFor({ timeout: 5000 });
+  assert.equal((await page.evaluate(() => window.sent))[1].action, 'push', 'the push asks first, as from the card');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the waiting folder in the bell: new items need you, old ones wait, the review window saves and skips', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
