@@ -1,5 +1,5 @@
 # Renovate's patch and minor updates merge on green CI with no reviewer (owner decision, 2026-12-03; replaces O50's
-# changelog verdict for those). `main` requires the `review` status that review-pass.sh posts after a reviewer reads a PR;
+# changelog verdict for those). `main` requires the `review` status, posted once a PR's review passes;
 # this posts it for a Renovate PR only when all of these hold, so nothing else gets past review this way:
 # - the PR is Renovate's, from a branch of this repo, labelled `automerge` by Renovate itself (renovate.json labels only
 #   patch and minor; a label anyone else adds does not count);
