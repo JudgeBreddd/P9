@@ -3147,10 +3147,13 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
-  // Review #878: the server folder picker's walk reaches main from /next; the rest of mission and Setup's picks do not.
+  // Review #878: the server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
+  // the rest of mission and Setup's picks do not.
   assert.equal(typeof (await said(() => window.p9.mission('folders', { path: '' }).then(r => r.status))), 'number', 'the walk reaches main');
   assert.equal(typeof (await said(() => window.p9.mission('list', { path: '' }).then(r => r.status))), 'number', 'so does its workspace walk, with a switch on (review #878 r2)');
-  assert.equal(await said(() => window.p9.mission('overview', {})), 'refused');
+  assert.equal(typeof (await said(() => window.p9.mission('overview').then(r => r.status))), 'number', 'the waiting folder\'s queue reaches main');
+  assert.equal(typeof (await said(() => window.p9.mission('answer', { name: 'x.md', hash: 'h', answer: 'a' }).then(r => r.status))), 'number', 'so does an answer');
+  assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
