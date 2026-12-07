@@ -3160,8 +3160,13 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await installed.locator('#setDlg').waitFor({ state: 'attached', timeout: 30000 });
   assert.equal(installed.url(), 'p9://app/');
   const dir = opened.at(-1);
+  // Review #885: with "Dies with app" on, the switch's restart is not a quit, so the open chat is not stopped.
+  assert.deepEqual(await installed.evaluate(() => window.p9.lifecycle('mode', { persistent: false })), { ok: true });
+  const before = (await call('/chat/events?after=0&wait=0')).body.cursor;
   await quits(installed, true);
   assert.equal((await settingsOf(dir)).nextChat, true, 'the switch is saved');
+  const since = (await call(`/chat/events?after=${before}&wait=0`)).body.events;
+  assert.equal(since.some(e => e.conversation === id && e.type === 'stopped'), false, 'the chat keeps running');
   const switched = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' }, dir);
   await switched.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(switched.url(), 'p9://app/next/index.html', 'the installed app starts on /next with the switch on');

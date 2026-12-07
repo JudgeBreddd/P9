@@ -1450,6 +1450,8 @@ export async function createDesktop({ state, open } = {}) {
     settingsSaving = saved.catch(() => {});
     await saved;
     settings = next;
+    // Not a quit: "Dies with app" stops chats only when the user leaves P9, so before-quit's Stop All is skipped.
+    stoppingBeforeQuit = true;
     if (process.env.P9_NO_RELAUNCH !== '1') app.relaunch();
     setImmediate(() => app.quit());
     return { restarting: true };
