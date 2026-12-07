@@ -8,13 +8,14 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { notices, type Notice } from "./say"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
-const LEVEL: Record<string, string> = { ok: "bg-emerald-500", warn: "bg-amber-500", bad: "bg-destructive" }
+const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
 
 export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: string) => void }) {
   const [shown, setShown] = React.useState(false)
   const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
   const rows = [
     ...chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` })),
+    ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
     ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} finished` })),
   ]
   const n = rows.length + kept.length

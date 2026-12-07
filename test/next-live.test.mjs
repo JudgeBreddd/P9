@@ -4656,7 +4656,7 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const D = '44444444-4444-4444-8444-444444444444', errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
     const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
       ahead: 0, behind: 1, stamp: 's1', files: [] };
@@ -4679,7 +4679,7 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
       if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
+  }, { LIST: [...LIST, { id: D, provider: 'codex', title: 'Lint run', folder: '/w', project: null, created: T0, used: T0 + 7000, state: 'idle' }], HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]');
   const pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
@@ -4689,26 +4689,27 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   await center.getByText('Nothing waiting on you.').waitFor();
   await page.keyboard.press('Control+Shift+KeyN');
   await center.waitFor({ state: 'detached' });
-  // B finishes off screen; A (open) asks for an approval; a refused pull's notice (not done) is kept.
+  // B finishes off screen; D fails off screen; A (open) asks for an approval; a refused pull's notice (not done) is kept.
   await page.evaluate(e => window.push(...e), [ev(9, B, 'turn-end', { stopReason: 'end_turn' }),
-    ev(10, A, 'approval', { request: 'r9', toolCall: { title: 'Run tests' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })]);
-  await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor();
+    ev(10, A, 'approval', { request: 'r9', toolCall: { title: 'Run tests' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] }),
+    ev(11, D, 'error', { message: 'agent crashed' }), ev(12, D, 'turn-end', { stopReason: 'end_turn' })]);
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (3)"]').waitFor();
   await pull.click();
   await page.locator('[data-slot="toast"][data-type="warning"]').waitFor();
-  await page.locator('[data-slot="bell"][aria-label="Notification Center (3)"]').waitFor();
-  assert.match(await bell.getAttribute('title'), /^Notification Center \(3\) · Ctrl Shift N$/);
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (4)"]').waitFor();
+  assert.match(await bell.getAttribute('title'), /^Notification Center \(4\) · Ctrl Shift N$/);
   await bell.click();
   const chats = center.locator('[data-slot="center-chat"]'), kept = center.locator('[data-slot="center-notice"]');
   await kept.waitFor();
-  assert.deepEqual(await chats.allInnerTexts(), ['Claude needs you\nDeploy check', 'Codex finished\nOld chat'], 'chats that need you first, then finished ones');
+  assert.deepEqual(await chats.allInnerTexts(), ['Claude needs you\nDeploy check', 'Codex failed\nLint run', 'Codex finished\nOld chat'], 'chats that need you first, then failed, then finished ones');
   assert.equal(await kept.getAttribute('data-level'), 'warn');
   assert.match(await kept.innerText(), /git$/, 'the notice keeps its kind');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT center ' + (await page.screenshot()).toString('base64')); }
   await kept.getByRole('button', { name: 'Dismiss' }).click();
   await kept.waitFor({ state: 'detached' });
-  await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor();
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (3)"]').waitFor();
   await chats.filter({ hasText: 'Codex finished' }).click();
   await center.waitFor({ state: 'detached' });
-  await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor({ timeout: 5000 });
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
 });
