@@ -3163,6 +3163,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.terminal('greeting', {}).then(r => r.status))), 'number', 'the welcome message setting reaches main');
   assert.equal(await said(() => window.p9.terminal('list')), 'refused');
   assert.equal(typeof (await said(() => window.p9.telemetryTab(true).then(r => r.status))), 'number', 'so does the Usage tabs switch');
+  assert.equal(typeof (await said(() => window.p9.updates().then(r => r.state))), 'string', 'the Updates row reads the updater');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -5028,4 +5029,95 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   await page.locator('[data-slot="review-row"]').click();
   await page.locator('[data-slot="review-window"]').getByText('needs Sam · 1 m').waitFor();
   assert.deepEqual(errors, []);
+});
+
+test('/next: Settings → General has the Maintenance group: Updates and Nightly through the updater, the fixes with the old toasts', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // updater: this window's updater is on; source: a source checkout (Rebuild shows).
+  const open = async ({ updater, source }) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ updater, source }) => {
+      window.calls = []; window.release = null;
+      let u = { state: 'idle', current: '0.1.9', nightly: false };
+      window.p9 = {
+        source, version: '0.1.9',
+        getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+        setSettings: async s => s,
+        terminal: async () => ({ status: 200, body: { show: true } }),
+        usage: async () => ({ status: 200, body: { limits: [], telemetryTab: true } }),
+        openUpdates: async () => { window.calls.push(['openUpdates']); return { opened: true }; },
+        restartService: async () => { window.calls.push(['restart']); return { restarted: true }; },
+        repairService: async () => { window.calls.push(['repair']); return { error: 'dev-task-missing' }; },
+        rebuild: async () => { window.calls.push(['rebuild']); await new Promise(r => { window.release = r; }); return { error: 'build-failed', detail: 'pnpm build exited 1' }; },
+        mission: async () => new Promise(() => {}),
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+          return new Promise(() => {});
+        },
+      };
+      // A check runs, and the next read finds a downloaded release.
+      if (updater) window.p9.updates = async a => {
+        window.calls.push(['updates', a ?? null]);
+        if (a?.check) u = { ...u, state: 'checking' };
+        else if (a?.nightly !== undefined) u = { ...u, nightly: a.nightly };
+        else if (a?.install) return u;
+        else if (u.state === 'checking') u = { ...u, state: 'ready', available: '0.2.0' };
+        return u;
+      };
+    }, { updater, source });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    const win = page.locator('[data-slot="settings-maintenance"]');
+    await win.waitFor({ timeout: 15000 });
+    return { page, win, errors, calls: () => page.evaluate(() => window.calls) };
+  };
+  const { page, win, errors, calls } = await open({ updater: true, source: true });
+  const toast = page.locator('[data-slot="toast"]');
+  await win.getByText('You have P9 0.1.9. You have the newest P9.').waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await win.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT maintenance ' + (await page.screenshot()).toString('base64')); }
+  assert.deepEqual(await win.getByRole('button').allInnerTexts(), ['Check now', 'Reload', 'Restart', 'Repair', 'Rebuild'], 'no Refresh Mission: /next has no Mission');
+  // Check now: checking (the button off), then the 2 s re-read finds the download, and Restart to update installs it.
+  await win.getByRole('button', { name: 'Check now' }).click();
+  await win.getByText('Checking for a newer P9…').waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Check now' }).isDisabled(), true);
+  await win.getByRole('button', { name: 'Restart to update' }).click({ timeout: 5000 });
+  await win.getByText('P9 0.2.0 is downloaded.', { exact: false }).waitFor();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'updates' && c[1]?.install));
+  const nightly = win.getByRole('checkbox', { name: 'Nightly builds' });
+  await nightly.click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'updates' && c[1]?.nightly === true));
+  await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Nightly builds"]')?.getAttribute('aria-checked') === 'true');
+  // Restart: the old words. Repair: a dev window's missing task, as cause and fix.
+  await win.getByRole('button', { name: 'Restart', exact: true }).click();
+  await toast.filter({ hasText: 'P9 restarted.' }).waitFor();
+  await win.getByRole('button', { name: 'Repair', exact: true }).click();
+  await toast.filter({ hasText: 'This window runs on a second (dev) P9' }).waitFor();
+  // Rebuild: Rebuilding… while the build runs, then the failure with its detail.
+  await win.getByRole('button', { name: 'Rebuild', exact: true }).click();
+  await win.getByRole('button', { name: 'Rebuilding…' }).waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Rebuilding…' }).isDisabled(), true);
+  await page.evaluate(() => window.release());
+  await toast.filter({ hasText: 'Could not rebuild P9 (build-failed: pnpm build exited 1)' }).waitFor();
+  await win.getByRole('button', { name: 'Rebuild', exact: true }).waitFor();
+  // Reload loads the page again.
+  await Promise.all([page.waitForEvent('load'), win.getByRole('button', { name: 'Reload', exact: true }).click()]);
+  assert.deepEqual(errors, []);
+  // No updater, not a source checkout: the off line says how to update, Check now opens the releases page, no Nightly or Rebuild.
+  const off = await open({ updater: false, source: false });
+  await off.win.getByText("Automatic updates are off. Check now opens GitHub's newest release in your browser", { exact: false }).waitFor();
+  assert.deepEqual(await off.win.getByRole('button').allInnerTexts(), ['Check now', 'Reload', 'Restart', 'Repair']);
+  assert.equal(await off.win.getByRole('checkbox', { name: 'Nightly builds' }).count(), 0);
+  await off.win.getByRole('button', { name: 'Check now' }).click();
+  await off.page.waitForFunction(() => window.calls.some(c => c[0] === 'openUpdates'));
+  assert.deepEqual(off.errors, []);
 });
