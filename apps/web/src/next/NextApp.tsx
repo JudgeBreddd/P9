@@ -89,7 +89,7 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
-import type { GitAnswer, GitStatus } from "./git-actions"
+import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -1344,7 +1344,7 @@ export default function NextApp() {
         status: "No git repository",
         scripts: [],
       }
-    const liveGit = (snap as { git?: { st: GitStatus | null; run: string | null } }).git
+    const liveGit = (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git
     const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
@@ -1401,8 +1401,11 @@ export default function NextApp() {
                 // A live chat's git actions; the preview's fake rows have none.
                 git={isLive && liveGit?.st && snap.activeChatId && (
                   <React.Suspense fallback={null}>
-                    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run}
-                      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)} />
+                    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run} pr={liveGit.pr ?? null}
+                      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)}
+                      wantPr={() => (store as unknown as { gitPr: () => void }).gitPr()}
+                      viewPr={() => (store as unknown as { viewPr: () => Promise<{ url?: string; why?: string }> }).viewPr()}
+                      toComposer={(t) => { setDraft(draft ? draft + "\n" + t : t); requestAnimationFrame(() => composerBox()?.focus()) }} />
                   </React.Suspense>
                 )}
                 tasks={snap.tasks}
