@@ -48,7 +48,11 @@ const dist = path.join(root, 'apps/web/dist');
 // 476049: path links in replies (+650 on 475399, the owner's approved size for them; the rest loads with the first reply).
 // 476155: main was 476119 after /next's remote connect (13d3a98e, +70 on 476049, /next's standing raise); Write it
 // (F10 G3) adds +36 after five trims on its branch, the owner's approved raise (2026-12-06). Measured merged with main.
-const BUDGET = 476155;
+// 476187: the macro form's rules move to macro-rules.mjs, shared by the old form and /next's lazy form, so the bundler
+// gives them their own chunk and the startup preload list names one more file (+32, no code at startup; /next's standing
+// raise after two trims: code trims cannot shorten a file name, and putting the rules in macro-words.mjs would load them
+// at /next's start). Measured merged with main.
+const BUDGET = 476187;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
