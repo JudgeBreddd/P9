@@ -714,8 +714,8 @@ export async function createDesktop({ state, open } = {}) {
   };
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // /next asks only the server folder picker's walk (next/remote-folders.tsx); the rest stays the old screen's.
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (action === 'folders' ? PAGE_URL : APP_URL)
+    // /next asks only the server folder picker's walks (next/remote-folders.tsx: folders, or list with a switch on); the rest stays the old screen's.
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (['folders', 'list'].includes(action) ? PAGE_URL : APP_URL)
         || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = missionRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
