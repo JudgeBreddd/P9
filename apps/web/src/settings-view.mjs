@@ -3,7 +3,8 @@ import { esc, info, modes, LOOSE, runnerPicks, profileModel } from './helpers.mj
 import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-files.mjs';
 import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
-import { DELEGATION, SPRINTS } from './delegation.mjs';
+import { DELEGATION, SPRINTS, NOTICES, CHATS, hoursText, minutesText } from './delegation.mjs';
+
 import { WIZ_ERR } from './wiz-err.mjs';
 import { bentoOff } from './k9-mount.mjs';
 const none = () => null; // a failed call that is read as no answer
@@ -253,9 +254,7 @@ function sprintGroup() {
 }
 // O197: how P9 tells a chat about its workers, per kind: a note (a line that starts no turn) or a message (starts or joins its
 // turn). The daemon keeps it (GET and POST /notices, desktop only); read once, then drawn again on its own, as Delegation is.
-const NOTICE_ROWS = [['ready', 'Ready report', 'A worker marked its task ready.'], ['approval', 'Approval', 'A worker waits on an approval.'],
-  ['question', 'Question', 'A worker waits on an answer to a question.'], ['compacting', 'Compacting', 'A worker is compacting and will go on.'],
-  ['ended', 'Turn ended', 'A worker ended its turn.'], ['sprint', 'Sprint paused or resumed', 'You paused or resumed a sprint; its lead is told.']];
+const NOTICE_ROWS = NOTICES.rows;
 // Saves go one after another (each answer is P9's whole map, so a late one could show values already replaced), and a pick
 // still saving is shown over that map until its own answer, so another answer never undoes it. A pick is cleared by its own
 // write number, not its value: Message, Note, Message on one row must not let the first answer stand for the third.
@@ -264,26 +263,24 @@ document.getElementById('setDlg')?.addEventListener('close', () => { noticesFail
 function noticesGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
   const off = notices ? '' : ' disabled', shown = { ...notices, ...Object.fromEntries(Object.entries(noticesWant).map(([k, [v]]) => [k, v])) };
-  return `<fieldset class="set-group" id="setNotices"${Object.keys(noticesWant).length ? ' data-notice-saving' : ''}><legend>Notices ${info('How P9 tells a chat about its workers: a note, or a message that starts the chat\'s turn.', 'settings')}</legend>`
-    + '<p class="muted sm">Note: a line in the chat that starts no turn. Message: it starts the chat\'s turn, or joins the one running. A chat that is stopped gets a note.</p>'
-    + NOTICE_ROWS.map(([k, label, what]) => `<label class="set-row"><span><strong>${label}</strong><span class="muted sm">${what}</span></span><span class="spacer"></span><select data-slot="input" data-notice="${k}" aria-label="${label}" style="width:9em"${off}>${[['note', 'Note'], ['message', 'Message']].map(([v, n]) => `<option value="${v}"${shown[k] === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')
-    + (notices ? '' : noticesFailed ? '<p class="muted sm" data-notice-failed>Could not read from P9. <button type="button" data-slot="button" data-variant="outline" data-size="sm" data-notice-retry>Try again</button></p>' : '<p class="muted sm" data-notice-wait>Reading from P9…</p>') + (noticesNote ? `<p class="muted sm" data-notice-note>${esc(noticesNote)}</p>` : '') + '</fieldset>';
+  return `<fieldset class="set-group" id="setNotices"${Object.keys(noticesWant).length ? ' data-notice-saving' : ''}><legend>Notices ${info(NOTICES.info, 'settings')}</legend>`
+    + `<p class="muted sm">${NOTICES.what}</p>`
+    + NOTICE_ROWS.map(([k, label, what]) => `<label class="set-row"><span><strong>${label}</strong><span class="muted sm">${what}</span></span><span class="spacer"></span><select data-slot="input" data-notice="${k}" aria-label="${label}" style="width:9em"${off}>${NOTICES.kinds.map(([v, n]) => `<option value="${v}"${shown[k] === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')
+    + (notices ? '' : noticesFailed ? `<p class="muted sm" data-notice-failed>${NOTICES.failed} <button type="button" data-slot="button" data-variant="outline" data-size="sm" data-notice-retry>Try again</button></p>` : '<p class="muted sm" data-notice-wait>Reading from P9…</p>') + (noticesNote ? `<p class="muted sm" data-notice-note>${esc(noticesNote)}</p>` : '') + '</fieldset>';
 }
 // O302: Settings > Chats, "Archive unused chats after". The daemon keeps the hours and names the choices (GET and POST
 // /auto-archive, desktop only); read once, as Delegation is. A save runs the check at once: the note says how many went.
 let archive = null, archiveNote = '', archiveNone = '', archiveAsking = false;
 // #646: "Stop idle chats after", in the same group: GET and POST /idle-stop (desktop only), read with the hours.
 let idle = null, idleNote = '';
-const minutesText = m => !m ? 'Never' : m < 120 ? m + ' minutes' : m < 1440 ? m / 60 + ' hours' : m / 1440 + ' day' + (m === 1440 ? '' : 's');
-const hoursText = h => !h ? 'Never' : h < 168 ? h + ' hours' : h / 24 + ' days';
 function archiveGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
-  return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info('Archive unused chats after: a chat nobody has used for that long moves to Archived. Nothing is deleted; the Archived page in the sidebar brings it back.', 'settings')}</legend>`
-    + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent's work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.</span></span><span class="spacer"></span>`
+  return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info(CHATS.info, 'settings')}</legend>`
+    + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">${CHATS.archive}</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
-    + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">Frees the memory a running chat's agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.</span></span><span class="spacer"></span>`
+    + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">${CHATS.idle}</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
-    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.' : archiveNone ? 'P9 did not answer. Open Settings again to retry.' : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + '</fieldset>';
+    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? CHATS.none : archiveNone ? CHATS.failed : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + '</fieldset>';
 }
 // ask: only Settings' own draw reads the hours; the row's redraw after an answer never does (a P9 without the route, or
 // one that failed, is asked once per opening of Settings, not in a loop).
@@ -292,17 +289,17 @@ function bindArchive(ask = true) {
   const el = outer.$('#setArchive'); if (!el) return;
   if (ask && (!archive || !idle) && !archiveAsking) { archiveAsking = true; archiveNone = '';
     Promise.all([archive || window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
-      idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? 'Stop idle chats: the P9 this window is on does not have it yet.' : 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; }, () => { idleNote = 'Stop idle chats: P9 did not answer. Open Settings again to retry.'; })]).then(() => { archiveAsking = false; drawArchive(); }); }
+      idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed; }, () => { idleNote = CHATS.idleFailed; })]).then(() => { archiveAsking = false; drawArchive(); }); }
   el.querySelector('[data-archive-after]').onchange = async e => {
     const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(none);
-    if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? `Archived ${r.body.archived} chat${r.body.archived === 1 ? '' : 's'} unused for ${hoursText(r.body.hours)}. They are on the Archived page.` : ''; }
-    else archiveNote = 'Not saved: P9 did not take it. Try again in a moment.';
+    if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : ''; }
+    else archiveNote = CHATS.notSaved;
     drawArchive();
   };
   el.querySelector('[data-stop-after]').onchange = async e => {
     const r = await window.p9.chat('idleStop', { minutes: +e.target.value }).catch(none);
-    if (r?.status === 200) { idle = r.body; idleNote = r.body.stopped ? `Stopped ${r.body.stopped} idle chat${r.body.stopped === 1 ? '' : 's'}. A message starts one again.` : ''; }
-    else idleNote = 'Not saved: P9 did not take it. Try again in a moment.';
+    if (r?.status === 200) { idle = r.body; idleNote = r.body.stopped ? CHATS.stopped(r.body.stopped) : ''; }
+    else idleNote = CHATS.notSaved;
     drawArchive();
   };
 }
@@ -329,7 +326,7 @@ function bindNotices() {
     noticesSaves = noticesSaves.then(async () => {
       const r = await window.p9.chat('notices', { set: { [k]: v } }).catch(none);
       if (noticesWant[k]?.[1] === n) delete noticesWant[k];
-      if (r?.status === 200) notices = r.body; else noticesNote = 'Not saved: P9 did not take it. Try again in a moment.';
+      if (r?.status === 200) notices = r.body; else noticesNote = NOTICES.notSaved;
       drawNotices();
     });
   }; });

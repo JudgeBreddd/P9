@@ -58,7 +58,9 @@ const dist = path.join(root, 'apps/web/dist');
 // 476443: /next's Settings gets the Maintenance group, sharing the restart notice (wiz-err.mjs) and the Updates line with
 // the old screen, after two trims.
 // 476451: that restart notice made one function both screens call (+8 after two trims: 476482 -> 476453 -> 476451).
-const BUDGET = 476451;
+// 476618: /next Settings > Chat Focus (Notices, Chats) shares its words with the old screen (delegation.mjs), after two
+// trims (476732 -> 476663 -> 476618).
+const BUDGET = 476618;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

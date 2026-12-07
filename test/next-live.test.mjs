@@ -5447,6 +5447,79 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
   assert.deepEqual(errors, []);
 });
 
+test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop idle chats through the daemon', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; window.refuse = false;
+    let notices = { ready: 'message', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'message' };
+    let archive = { hours: 0, choices: [0, 24, 72, 168, 336] }, idle = { minutes: 0, choices: [0, 30, 60, 240, 1440] };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (['notices', 'autoArchive', 'idleStop'].includes(action) && Object.keys(body).length) {
+          window.calls.push([action, body]);
+          if (window.refuse) return { status: 400, body: { error: 'request-refused' } };
+        }
+        if (action === 'notices') { if (body.set) notices = { ...notices, ...body.set }; return { status: 200, body: notices }; }
+        if (action === 'autoArchive') { if ('hours' in body) archive = { ...archive, hours: body.hours, archived: 3 }; return { status: 200, body: archive }; }
+        if (action === 'idleStop') { if ('minutes' in body) idle = { ...idle, minutes: body.minutes, stopped: 1 }; return { status: 200, body: idle }; }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const w = page.locator('[data-slot="settings-window"]');
+  await w.locator('[data-slot="settings-notices"]').waitFor({ timeout: 15000 });
+  const pick = name => w.getByRole('button', { name, exact: true });
+  const settled = (name, want) => page.waitForFunction(([n, v]) => { const b = document.querySelector(`[data-slot="settings-window"] button[aria-label="${n}"]`);
+    return b && !b.disabled && b.dataset.value === v; }, [name, want]);
+  const options = async name => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio').first().waitFor(); const all = await page.getByRole('menuitemradio').allTextContents(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' }); return all; };
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await pick(name).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  // Read from the daemon: each notice's kind, and the hours and minutes with the choices P9 names.
+  await settled('Ready report', 'message'); await settled('Compacting', 'note');
+  await settled('Archive unused chats after', '0'); await settled('Stop idle chats after', '0');
+  assert.deepEqual(await options('Turn ended'), ['Note', 'Message']);
+  assert.deepEqual(await options('Archive unused chats after'), ['Never', '24 hours', '72 hours', '7 days', '14 days']);
+  assert.deepEqual(await options('Stop idle chats after'), ['Never', '30 minutes', '60 minutes', '4 hours', '1 day']);
+  // A change saves only that kind; a save that archives or stops chats says how many.
+  await choose('Ready report', 'Note'); await settled('Ready report', 'note');
+  await choose('Archive unused chats after', '7 days'); await settled('Archive unused chats after', '168');
+  await w.getByText('Archived 3 chats unused for 7 days. They are on the Archived page.').waitFor();
+  await choose('Stop idle chats after', '4 hours'); await settled('Stop idle chats after', '240');
+  await w.getByText('Stopped 1 idle chat. A message starts one again.').waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT settings-chat ' + (await page.screenshot()).toString('base64')); }
+  // A refusal keeps what P9 has and says so.
+  await page.evaluate(() => { window.refuse = true; });
+  await choose('Sprint paused or resumed', 'Note');
+  await w.getByRole('alert').filter({ hasText: 'Not saved: P9 did not take it. Try again in a moment.' }).waitFor();
+  await settled('Sprint paused or resumed', 'message');
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    ['notices', { set: { ready: 'note' } }], ['autoArchive', { hours: 168 }], ['idleStop', { minutes: 240 }], ['notices', { set: { sprint: 'note' } }],
+  ]);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Settings → General has Delegation and Sprints: each worker\'s provider, model and effort through the daemon', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
