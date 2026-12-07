@@ -52,7 +52,10 @@ const dist = path.join(root, 'apps/web/dist');
 // gives them their own chunk and the startup preload list names one more file (+32, no code at startup; /next's standing
 // raise after two trims: code trims cannot shorten a file name, and putting the rules in macro-words.mjs would load them
 // at /next's start). Measured merged with main.
-const BUDGET = 476187;
+// 476315: the old Settings' "New Chat screen" switch (one box and its handler, in the shell's startup Settings code), after two trims.
+// 476335: that row's "i" tip (every Settings row has one), after two trims (476521 -> 476374 -> 476335).
+// 476369: the same switch measured merged with main's Write it words (write-why.mjs): 34 more once both minify together.
+const BUDGET = 476369;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

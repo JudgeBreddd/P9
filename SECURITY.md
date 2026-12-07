@@ -255,6 +255,13 @@ it lives in `test/sample-data.mjs`, which the packaged build leaves out. The one
 fills it from that file only when unpackaged and `P9_SAMPLE_DATA=1` is set, answers only the main window, and loads no other
 path; otherwise it is `null`. There is no sender bypass.
 
+The new Chat screen (`/next`, `p9://app/next/index.html`) is the window's one page instead of the shell when the
+installed app's Settings switch "New Chat screen" is on (`nextChat` in `p9-settings.json`, read once at startup;
+`P9_NEXT=1` does the same in a source checkout). Only one page is ever loaded, and every check above still compares
+against that one page's exact URL; `/next` gets only the chat calls in `NEXT_ACTIONS` and the few calls named in its own
+sections below. `p9.nextChat(on)` takes one boolean from the open page, saves the switch, and restarts the app on the
+other page; nothing else crosses with it.
+
 Tests launch real Electron with chromiumSandbox:true (Playwright otherwise defaults
 to disabling it on Linux), check renderer seccomp and preferences, reject a separate
 hostile renderer and injected script, and exercise the approved shell interactions.

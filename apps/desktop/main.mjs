@@ -44,7 +44,7 @@ import { localService } from './local-service.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const APP_URL = 'p9://app/';
-// The new UI's hidden page (MIGRATION-PLAN.md): a source checkout started with P9_NEXT=1 opens it in place of the shell.
+// The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
@@ -79,7 +79,10 @@ const spot = at => at === null || (Array.isArray(at) && at.length === 2 && at.ev
 const checkPet = p => exactly(p, 'claude,codex,on,pane,size,system,top') && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
   && [p.claude, p.codex, p.system].every(petName) && spot(p.top) && spot(p.pane)
   && { on: p.on, size: p.size, claude: p.claude, codex: p.codex, system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
-export function checkSettings(value) {
+export function checkSettings(file) {
+  // nextChat (the Settings switch that opens /next for Chat at startup) is optional and off when missing, as bento is.
+  const { nextChat, ...value } = file && typeof file === 'object' && !Array.isArray(file) ? file : {};
+  if (!(nextChat === undefined || typeof nextChat === 'boolean')) return null;
   if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(value.xfer) || typeof value.closeOnSend !== 'boolean' || !Number.isFinite(value.zoom)
       || typeof value.name !== 'string' || !NAME.test(value.name)
       || value.zoom < 0.5 || value.zoom > 3 || !(exactly(value.focus, 'chat,dev,mission') || exactly(value.focus, 'bento,chat,dev,mission'))
@@ -90,7 +93,7 @@ export function checkSettings(value) {
   if (![focus.chat, focus.dev, focus.mission, ...bento].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission || focus.bento)) return null;
   if (!pet.chat || !pet.dev || !pet.mission) return null;
   return { zoom: value.zoom, closeOnSend: value.closeOnSend, focus: { chat: focus.chat, dev: focus.dev, mission: focus.mission, ...(bento.length ? { bento: focus.bento } : {}) }, pet, name: value.name,
-    xfer: { fileMiB: value.xfer.fileMiB, files: value.xfer.files, sendGiB: value.xfer.sendGiB } };
+    xfer: { fileMiB: value.xfer.fileMiB, files: value.xfer.files, sendGiB: value.xfer.sendGiB }, ...(nextChat ? { nextChat } : {}) };
 }
 // Older files: no pet, one pet name, or one pet per agent ({ claude, codex, system }) become every focus's pets, shown in Chat only.
 // Files from before the name get the account's (below). startLast (0.1.8's "Start in my last focus mode") went with the landing
@@ -164,7 +167,7 @@ export async function createDesktop({ state, open } = {}) {
   const appSite = async () => {
     const files = await assets(webDist);
     const policy = key => `default-src 'none'; script-src 'self' ${inlineHashes(files.get(key).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'`;
-    // Each page allows only its own inline scripts: the shell's, and /next's island loader (so P9_NEXT=1 can open it).
+    // Each page allows only its own inline scripts: the shell's, and /next's island loader (Settings' new Chat switch opens it).
     const next = new URL(NEXT_URL).pathname;
     return { files, csp: policy('/index.html'), pages: new Map(files.has(next) ? [[next, policy(next)]] : []) };
   };
@@ -431,8 +434,9 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
-  // ponytail: only chat calls are open to /next until it takes over the shell; the installed app never loads it.
-  const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;
+  // The window opens /next for Chat when Settings' "New Chat screen" is on (read here, once, at startup), or in a source
+  // checkout started with P9_NEXT=1. ponytail: only chat calls are open to /next until it takes over the shell.
+  const PAGE_URL = settings.nextChat === true || (source && process.env.P9_NEXT === '1') ? NEXT_URL : APP_URL;
   // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in shell.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
@@ -1433,6 +1437,24 @@ export async function createDesktop({ state, open } = {}) {
     window.webContents.setZoomFactor(settings.zoom);
     devView?.webContents.setZoomFactor(settings.zoom);
     return settings;
+  });
+  // The new Chat screen switch: true or false, from whichever page is open; saved, then P9 starts again on the other page.
+  // The daemon and its chats keep running across the restart. P9_NO_RELAUNCH=1 lets a test see the save without a second app.
+  ipcMain.handle('p9:next-chat', async (event, ...args) => {
+    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
+    const next = checkSettings({ ...settings, nextChat: args[0] });
+    const saved = settingsSaving.then(async () => {
+      await writeFile(settingsFile + '.tmp', JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+      await rename(settingsFile + '.tmp', settingsFile);
+    });
+    settingsSaving = saved.catch(() => {});
+    await saved;
+    settings = next;
+    // Not a quit: "Dies with app" stops chats only when the user leaves P9, so before-quit's Stop All is skipped.
+    stoppingBeforeQuit = true;
+    if (process.env.P9_NO_RELAUNCH !== '1') app.relaunch();
+    setImmediate(() => app.quit());
+    return { restarting: true };
   });
   petsIpc(outer);
   // New chat folder (threat model row 24): the system dialog returns an inside folder relative to the workspace,

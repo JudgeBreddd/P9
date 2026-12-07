@@ -194,9 +194,9 @@ test('installed app routes never link or navigate to /next', async () => {
       if (entry.isDirectory()) await scan(full);
       else if (entry.isFile() && /\.(astro|html|mjs|js|cjs|ts|tsx)$/.test(entry.name)) {
         let text = await readFile(full, 'utf8');
-        // The desktop's one way in (#698): a source checkout started with P9_NEXT=1, never the installed app. Those lines only,
-        // and only while the gate is there.
-        if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;"))
+        // The desktop's one way in: Settings' new Chat switch, read at startup (or P9_NEXT=1 in a source checkout). Those lines
+        // only, and only while that gate is there.
+        if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = settings.nextChat === true || (source && process.env.P9_NEXT === '1') ? NEXT_URL : APP_URL;"))
           text = text.replace("export const NEXT_URL = 'p9://app/next/index.html';", '');
         if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
       }

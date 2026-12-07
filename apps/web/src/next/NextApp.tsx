@@ -420,6 +420,23 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
+// The way back from the Settings switch that opened this screen: P9 saves it off and starts again on the old screen.
+// Shown only in the app, where the window's bridge has the switch.
+function OldScreen() {
+  const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
+  const [busy, setBusy] = React.useState(false)
+  if (!nextChat) return null
+  return (
+    <div className="mt-4 flex items-center justify-center gap-3">
+      <Button type="button" variant="outline" size="sm" disabled={busy}
+        onClick={() => { setBusy(true); nextChat(false).catch(() => setBusy(false)) }}>
+        {busy ? "Restarting…" : "Back to the old screen"}
+      </Button>
+      <span className="text-[12px] text-muted-foreground">P9 restarts; running chats carry on.</span>
+    </div>
+  )
+}
+
 const PAGE_COPY: Record<SidebarFooterAction, { title: string; body: string }> = {
   settings: { title: "Settings", body: "Tool step visibility, Anymouse, Guard status, and daemon preferences wire in Phase 3 Part 2." },
   usage: { title: "Usage", body: "The full usage page (each plan, its pace and history) moves over from P9 in Phase 3 Part 2." },
@@ -1644,6 +1661,7 @@ export default function NextApp() {
                   </Button>
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
+                {page === "settings" && <OldScreen />}
               </div>
             ) : snap.focus !== "chat" ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
@@ -1653,6 +1671,7 @@ export default function NextApp() {
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
                 </p>
+                <OldScreen />
                 <Button
                   type="button"
                   variant="default"

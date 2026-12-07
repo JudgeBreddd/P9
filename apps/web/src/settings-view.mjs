@@ -450,6 +450,8 @@ function renderSettings() {
     + (window.p9?.setSettings ? `<div class="set-row"><span><strong>Zoom</strong><span class="muted sm">Ctrl = and Ctrl - from the shell; Ctrl 0 resets</span></span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="icon-sm" id="zOut" title="Zoom out">−</button><span class="mono" id="zVal">${Math.round(outer.settings.zoom * 100)}%</span><button data-slot="button" data-variant="outline" data-size="icon-sm" id="zIn" title="Zoom in">+</button><button data-slot="button" data-variant="ghost" data-size="sm" id="zReset">Reset</button>${info('Makes everything in this window bigger or smaller, in every focus mode.', 'settings')}</div>` : '')
     + `<label class="set-row"><span><strong>Your name</strong><span class="muted sm">Cards waiting on you put this name after "needs". Empty: no name.</span></span><span class="spacer"></span><input data-slot="input" id="setName" maxlength="40" autocomplete="off" spellcheck="false">${info('Cards that wait on you put this name after "needs". Empty: no name.', 'settings')}</label>`
     + box('setCloseSend', 'Close the chat window on send', outer.settings.closeOnSend, 'A chat opened from a card or the Notification Center closes once your message is sent.', false, 'A chat window opened from a Chat Focus card or the Notification Center closes once you send your message.')
+    // The new Chat screen: P9 restarts into it; its own Settings has the way back. Running chats carry on (the daemon keeps them).
+    + (window.p9?.nextChat ? box('setNextChat', 'New Chat screen (restarts P9)', false, '', false, 'Chats keep running.') : '')
     // The daemon keeps this one (it starts the shells, the phone's too); null: it did not answer, so the box is disabled.
     + (window.p9?.terminal ? box('setGreeting', 'Show the shell\'s welcome message in terminals', outer.termGreeting !== false, outer.termGreeting === null ? 'P9 did not answer; try again in a moment.' : 'Off: new terminals skip the greeting fish prints (a logo or fastfetch) and get P9_NO_GREETING=1 for your shell config. PowerShell always starts without its logo.', outer.termGreeting === null, 'The welcome text a shell prints when a new P9 terminal opens. Terminals already open keep theirs.') : '')
     // A3 (3): the daemon keeps this one too (the ledger's telemetry-tab), so the phone follows it; /usage says how it is set.
@@ -481,6 +483,8 @@ function renderSettings() {
     if (!Number.isFinite(n)) { el.value = outer.settings.xfer[k]; return; }
     saveSettings({ ...outer.settings, xfer: { ...outer.settings.xfer, [k]: Math.min(outer.XFER_SETTINGS[k][2], Math.max(1, n)) } }); }; });
   outer.$('#setCloseSend').onchange = e => saveSettings({ ...outer.settings, closeOnSend: e.target.checked });
+  // A save that fails leaves the box ticked until Settings is drawn again; the app is still on this screen.
+  if (window.p9?.nextChat) outer.$('#setNextChat').onchange = () => window.p9.nextChat(true);
   if (outer.$('#setUsageTabs')) outer.$('#setUsageTabs').onchange = async e => {
     // One change at a time (the box is off until the daemon answers), so two quick changes cannot land out of order. When it
     // settles only this row changes: a whole redraw would drop a Your name edit not yet committed.
