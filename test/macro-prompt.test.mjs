@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, restart } from './helpers.mjs';
 import { fake, until, pause } from './delegate-helpers.mjs';
 
@@ -126,4 +127,26 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
     const stop = await Promise.race([call(instance, '/stop-all', 'POST', {}), pause(15000).then(() => 'hung')]);
     assert.deepEqual([got, stop === 'hung' ? 'hung' : 'answered'], [[400, 400, 400], 'answered'], 'a malformed id was taken, or held Stop All');
   });
+});
+
+// The Last run mark is written with its message in one transaction; when that joint write fails, the message is still
+// recorded once on its own (the message matters, the mark is a label), and the mark is left as it was.
+test('a prompt macro whose Last run write fails is still recorded once, without the mark', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id;
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  const id = randomUUID();
+  assert.equal((await call(instance, `/projects/${project}/macros/${id}`, 'PUT', { name: 'A', kind: 'prompt', text: 'Macro A' })).status, 200);
+  const list = async () => (await call(instance, `/projects/${project}/macros`)).body;
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  db.exec("CREATE TRIGGER no_mark BEFORE INSERT ON prefs WHEN NEW.key LIKE 'macro-last:%' BEGIN SELECT RAISE(ABORT, 'mark refused'); END");
+  const send = async () => { const from = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+    assert.ok((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'Macro A', macro: id, rev: (await list()).macros[0].rev })).status < 300);
+    await until(instance, (e) => e.conversation === chat && e.type === 'turn-end', from);
+    return (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.filter((e) => e.type === 'user').map((e) => [e.data.text, e.data.macro]); };
+  assert.deepEqual(await send(), [['Macro A', id]], 'the message is recorded once, with its macro');
+  assert.equal((await list()).last ?? null, null, 'the failed mark left no Last run');
+  db.exec('DROP TRIGGER no_mark');
+  assert.deepEqual(await send(), [['Macro A', id]]);
+  assert.equal((await list()).last, id, 'with the write working again, the mark lands with the message');
 });

@@ -102,7 +102,11 @@ test('projects: New project (three places, adopt offer, shared folder), the page
   await page.locator('#pjInstr').fill('Use metric.\nKeep it short.\nCite the plan.\nOne more line.');
   await until(async () => (await call(instance, '/projects/' + garden.id)).project.instructions.startsWith('Use metric.'), 'instructions saved while typing');
   await page.locator('#projPage [data-pj=edit]').click();
-  await page.locator('#projPage .instr-all', { hasText: 'Show 1 more line' }).waitFor({ timeout: 5000 });
+  // A CI miss (#647, #580) names what the page held: the box still open, or the page drawn from an older record.
+  await page.locator('#projPage .instr-all', { hasText: 'Show 1 more line' }).waitFor({ timeout: 5000 }).catch(async (e) => {
+    const sec = await page.locator('#projPage .sec', { has: page.locator('#pjInstrH') }).innerText().catch(() => '(none)');
+    throw new Error(`${e.message}\ninstructions section: ${JSON.stringify(sec)}\nbox open: ${await page.locator('#pjInstr').count()}\ndaemon: ${JSON.stringify((await call(instance, '/projects/' + garden.id)).project.instructions)}`);
+  });
 
   // Added files: add, listed with a size, removed.
   await page.locator('#projPage ~ input[type=file]').setInputFiles({ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n') });
