@@ -279,8 +279,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.notEqual(composerBorder, 'rgba(0, 0, 0, 0)', `composer border shows while focused (got ${composerBorder})`);
   await page.locator('textarea[aria-label="Message composer"]').blur();
 
-  // Sidebar footer: Usage (bars), Terminal, Split view, Settings; each opens its page and toggles closed
-  for (const label of ['Usage', 'Terminal', 'Split view', 'Settings']) {
+  // Sidebar footer: Usage (bars), Terminal and Split view each open their page and toggle closed; Settings opens its window
+  for (const label of ['Usage', 'Terminal', 'Split view']) {
     const btn = page.locator(`[data-slot="sidebar-footer"] button[aria-label="${label}"]`);
     await btn.click();
     await page.waitForTimeout(100);
@@ -289,6 +289,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
     await page.waitForTimeout(100);
     assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, `${label} closes on second click`);
   }
+  await page.locator('[data-slot="sidebar-footer"] button[aria-label="Settings"]').click();
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor();
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'Settings is a window, not a footer page');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'detached' });
 
   // Breadcrumb sits at the chat's left edge, not with the centred reading column
   const crumb = await page.locator('[data-slot="breadcrumb-column"]').boundingBox();
@@ -677,9 +682,9 @@ test('review #683 r1c #1: every cards control shares one open state across width
 
 test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
-  await page.click('button[aria-label="Settings"]');
+  await page.click('[data-slot="sidebar-footer"] button[aria-label="Usage"]');
   await page.waitForTimeout(200);
-  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Settings page opens');
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Usage page opens');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'the chosen chat replaces the page');

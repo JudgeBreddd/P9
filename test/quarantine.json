@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "file": "test/git-actions.test.mjs",
+    "name": "Git actions window: the card shows the branch and changes, and Commit with one file unticked commits only the other",
+    "row": "O380",
+    "since": "2026-12-07"
+  }
+]

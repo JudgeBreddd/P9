@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { say } from "./say"
+import { settings } from "./settings"
 
 export type Item = { name: string; title: string; project: string; age: string; hash: string; content: string }
 type State = { queue: Item[]; dir: string | null; quiet: Set<string>; seen: boolean }
@@ -46,6 +47,7 @@ const drafts = new Map<string, string>() // an answer is kept if the window clos
 export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Review) => void; back: () => void }) {
   const { queue, dir } = React.useSyncExternalStore(waiting.subscribe, waiting.get)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  const name = React.useSyncExternalStore(settings.subscribe, settings.get)?.name // Settings' Your name, as the old needsLabel
   const folder = dir ?? "waiting"
   const open = !!at && queue.length > 0
   // An emptied queue ends the window, so a later item only reaches the bell.
@@ -98,7 +100,7 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
             <>
               <DialogTitle>{`${i! + 1} of ${queue.length}` + (it.project ? ` · ${it.project}` : "")}</DialogTitle>
               <DialogDescription className="flex flex-col gap-1 text-foreground">
-                <span className="text-[12px] text-muted-foreground">needs you · {it.age}</span>
+                <span className="text-[12px] text-muted-foreground">{name ? "needs " + name : "needs you"} · {it.age}</span>
                 <span className="text-[13px]">{it.title}</span>
               </DialogDescription>
               <div className="flex min-h-0 flex-col gap-1 rounded-lg border p-2" aria-label={folder + "/" + it.name}>

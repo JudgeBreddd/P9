@@ -890,7 +890,8 @@ export async function createDesktop({ state, open } = {}) {
     greeting: body => !Object.keys(body).length ? ['GET', '/terminal-greeting'] : Object.keys(body).join() === 'show' && typeof body.show === 'boolean' && ['POST', '/terminal-greeting', { show: body.show }] };
   ipcMain.handle('p9:terminal', async (event, ...args) => {
     const [action, payload = {}] = args;
-    if (!fromApp(event) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+    // /next's Settings asks only for the welcome message setting; terminals themselves are the old screen's.
+    if (!(fromApp(event) || (action === 'greeting' && fromPage(event))) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = terminalRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -1423,8 +1424,8 @@ export async function createDesktop({ state, open } = {}) {
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length > 1) throw new Error('ipc-sender-refused');
+    // The loaded page: the old screen's Settings, or /next's (which sends the whole object back, its New Chat switch too).
+    if (!fromPage(event) || args.length > 1) throw new Error('ipc-sender-refused');
     if (!args.length) return settings;
     const next = checkSettings(args[0]);
     if (!next) throw new Error('settings-refused');
@@ -1541,8 +1542,7 @@ export async function createDesktop({ state, open } = {}) {
     return { removed: args[0] };
   });
   ipcMain.handle('p9:open-docs', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length > 1 || (args.length && !GUIDE_SECTIONS.includes(args[0]))) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length > 1 || (args.length && !GUIDE_SECTIONS.includes(args[0]))) throw new Error('ipc-sender-refused');
     const url = args.length ? GUIDE_URL + args[0] : DOCS_URL;
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [url], { shell: false, stdio: 'ignore' }).on('error', () => {});
     else await shell.openExternal(url);
@@ -1633,7 +1633,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   // A3 (3) Settings > General: show (true) or hide (false) the Usage tabs; the answer is { show } as the daemon keeps it.
   ipcMain.handle('p9:telemetry-tab', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
     try { return await daemonRequest(state, 'POST', '/telemetry-tab', { show: args[0] }); }
     catch (error) { return failedReply(error); }
