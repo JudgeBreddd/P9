@@ -92,7 +92,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
-import { SettingsWindow } from "./settings"
+import { SettingsWindow, type Runners } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -2071,7 +2071,8 @@ export default function NextApp() {
         <div className="flex shrink-0 items-center gap-1">
         <Bell chats={snap.chats} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
         <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />}
-          follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)} />
+          follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
+          runners={() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }} />
         <Button
           type="button"
           variant="ghost"

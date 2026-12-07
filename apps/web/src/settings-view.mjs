@@ -3,6 +3,7 @@ import { esc, info, modes, LOOSE, runnerPicks, profileModel } from './helpers.mj
 import { missionKeys, missionShown, missionValue, PATH_KEYS } from './mission-files.mjs';
 import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, freeLocked, modesKnown, modesNote, changeFree } from './security.mjs';
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
+import { DELEGATION, SPRINTS } from './delegation.mjs';
 import { WIZ_ERR } from './wiz-err.mjs';
 import { bentoOff } from './k9-mount.mjs';
 const none = () => null; // a failed call that is read as no answer
@@ -235,26 +236,20 @@ function delegationGroup() {
   const sel = (attr, label, aria, opts, now) => `<label class="set-pick">${label}<select data-slot="input" ${attr}${off} aria-label="${aria}">${(now && !opts.some(([v]) => v === now) ? [...opts, [now, now]] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
   // One row per worker, in the order a chat's workers start. A row on a provider profile offers that profile's models.
   const row = (w, i) => { const p = runnerPicks(outer, w, { first: ['', 'The parent chat\'s'], attr: k => `data-dg-${k}="${i}"`, aria: k => `Worker ${i + 1} ${k}`, off });
-    return `<div class="set-row set-dg" data-dg-worker="${i}"><span><strong>Worker ${i + 1}</strong>${p.empty ? `<span class="muted sm">Start one ${esc(outer.names[p.a])} chat first: its models and efforts are listed here after that.</span>` : ''}</span>` + p.html + '</div>'; };
-  return `<fieldset class="set-group" id="setDelegation"><legend>Delegation ${info('Delegate: your agent starts worker chats to help with the job in front of it.', 'settings')}</legend>`
-    + '<p class="muted sm" data-dg-what>Delegate is for everyday work. While your agent builds something, it can start a few workers to take parts of it: on the same agent, or on any agent or provider profile set up in P9. Each worker is an ordinary chat, listed in the sidebar under the chat that started it; you can open it, read what it is doing and send it a message. A worker never runs in a wider mode than the chat that started it, and its approvals and questions also show in that chat, so you answer them from one place. The agent decides what each worker does. There is no plan, no fixed roles and no review step unless the agent sets one up.</p>'
-    + `<div class="set-row"><span><strong>Who may start workers</strong><span class="muted sm">Off: agents cannot start workers. Ask me first: P9 asks you in the chat before a chat's first worker. Agent decides: no question beyond the mode's own.</span></span>`
-    + sel('data-dg-start', '', 'Who may start workers', [['off', 'Off'], ['ask', 'Ask me first'], ['agent', 'Agent decides']], d?.start ?? 'ask') + '</div>'
-    + `<div class="set-row"><span><strong>Workers per chat</strong><span class="muted sm">The most workers one chat may have running at once. Each has a row below: the first worker a chat starts runs on Worker 1, the next on Worker 2. A row is free again when its worker is stopped. An agent that names its own agent, model or effort for a worker gets that one.</span></span>`
+    return `<div class="set-row set-dg" data-dg-worker="${i}"><span><strong>Worker ${i + 1}</strong>${p.empty ? `<span class="muted sm">${esc(DELEGATION.empty(outer.names[p.a]))}</span>` : ''}</span>` + p.html + '</div>'; };
+  return `<fieldset class="set-group" id="setDelegation"><legend>Delegation ${info(DELEGATION.info, 'settings')}</legend>`
+    + `<p class="muted sm" data-dg-what>${DELEGATION.what}</p>`
+    + `<div class="set-row"><span><strong>Who may start workers</strong><span class="muted sm">${DELEGATION.who}</span></span>`
+    + sel('data-dg-start', '', 'Who may start workers', DELEGATION.starts, d?.start ?? 'ask') + '</div>'
+    + `<div class="set-row"><span><strong>Workers per chat</strong><span class="muted sm">${DELEGATION.perChat}</span></span>`
     + sel('data-dg-max', '', 'Workers per chat', Array.from({ length: 20 }, (_, i) => [String(i + 1), String(i + 1)]), String(d?.max ?? 5)) + '</div>'
-    + (d ? d.workers.map(row).join('') + '<p class="muted sm" data-dg-roles>Worker 1, Worker 2 and on are for Delegate. A sprint sets each of its chats\' agent, model and effort in its own roles.</p>' : '<p class="muted sm" data-dg-wait>Reading from P9…</p>') + (delegationNote ? `<p class="muted sm" data-dg-note>${esc(delegationNote)}</p>` : '') + '</fieldset>';
+    + (d ? d.workers.map(row).join('') + `<p class="muted sm" data-dg-roles>${DELEGATION.roles}</p>` : '<p class="muted sm" data-dg-wait>Reading from P9…</p>') + (delegationNote ? `<p class="muted sm" data-dg-note>${esc(delegationNote)}</p>` : '') + '</fieldset>';
 }
 // Sprints: text only, so it is drawn once with the page and never by drawDelegation (which replaces #setDelegation alone).
 function sprintGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
-  return `<fieldset class="set-group" id="setSprint"><legend>Sprints ${info('A sprint: a planned build with set roles, a written plan and a review, run by a lead chat, meant to keep going for days with nobody watching.', 'settings')}</legend>`
-    + '<p class="muted sm">A sprint is for a big build that runs over days or weeks, often while you are away. Unlike Delegate, it is set up before anything runs and kept on rails while it runs: a written plan, fixed roles, rules sent with every message from the lead, and a review before any work counts. You start it on purpose: an agent prepares it with you, and P9 asks you before it starts, in every mode. Your yes is the approval of its plan.</p>'
-    + '<div class="set-row"><span><strong>Roles</strong><span class="muted sm">The lead runs the sprint: it hands out the work, reads the checks and merges. The reviewer only reviews. Each worker has one job. Each role names its own provider, model and effort; P9 starts every chat exactly on them, or names the role it cannot start before any chat is made.</span></span></div>'
-    + '<div class="set-row"><span><strong>A plan written down</strong><span class="muted sm">P9 keeps the sprint\'s files in its folder: the plan, the roles, the rules sent with every message from the lead, and each role\'s instructions, first task and notes. You, the lead and the workers can all edit them. When the sprint is in a project, they are on that project\'s page under the sprint\'s name.</span></span></div>'
-    + '<div class="set-row"><span><strong>A branch per worker</strong><span class="muted sm">A worker given its own folder works on its own git branch, in a copy of the repository that P9 keeps. Your own folder is only read, never changed by the agents. Each worker has its own folder and its own branch, and its work arrives as that branch to review.</span></span></div>'
-    + '<div class="set-row"><span><strong>Ready means checked</strong><span class="muted sm">A worker marks its task ready only with a result for every check and its weakest part, and only when everything in its folder is committed. A review counts only from a chat that did not do the work.</span></span></div>'
-    + '<div class="set-row"><span><strong>Where you follow it</strong><span class="muted sm">The lead chat shows a sprint card with each worker, its task and its state. The workers are listed under the lead in the sidebar; click one to open its chat.</span></span></div>'
-    + '<div class="set-row"><span><strong>Sprint settings</strong><span class="muted sm">A project\'s source to clone from and its own setup command: that project\'s page, under Sprints.</span></span></div></fieldset>';
+  return `<fieldset class="set-group" id="setSprint"><legend>Sprints ${info(SPRINTS.info, 'settings')}</legend><p class="muted sm">${SPRINTS.intro}</p>`
+    + SPRINTS.rows.map(([t, n]) => `<div class="set-row"><span><strong>${t}</strong><span class="muted sm">${n}</span></span></div>`).join('') + '</fieldset>';
 }
 // O197: how P9 tells a chat about its workers, per kind: a note (a line that starts no turn) or a message (starts or joins its
 // turn). The daemon keeps it (GET and POST /notices, desktop only); read once, then drawn again on its own, as Delegation is.
@@ -351,7 +346,7 @@ function bindDelegation() {
     const want = { start: v('[data-dg-start]'), max, workers: Array.from({ length: max }, (_, i) => { const agent = v(`[data-dg-agent="${i}"]`), keep = agent && String(i) !== changed;
       return { agent, model: keep ? v(`[data-dg-model="${i}"]`) : profileModel(outer, agent), effort: keep ? v(`[data-dg-effort="${i}"]`) : '' }; }) };
     const r = await window.p9.chat('delegation', want).catch(none);
-    if (r?.status === 200) { delegation = r.body; delegationNote = ''; } else delegationNote = 'Not saved: P9 did not take it. Try again in a moment.';
+    if (r?.status === 200) { delegation = r.body; delegationNote = ''; } else delegationNote = DELEGATION.notSaved;
     drawDelegation();
   }; });
 }
