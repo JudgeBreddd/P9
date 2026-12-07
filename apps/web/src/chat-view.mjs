@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
@@ -200,15 +200,6 @@ function newSession(agent, model, project = null, profile = '') {
 // (/files/folders); with either switch on, or a server P9 older than that route, it walks the workspace (/files/list) and
 // says why it stops at the workspace's top instead of silently not going up. The daemon checks the folder again at start.
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
-const FOLDER_WHY = {
-  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
-  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
-};
-const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
-  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
-  : r?.status === 404 ? `There is no folder at ${to} on the server.`
-  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
-  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
 // Send to remote from a chat outside the workspace (U4) opens it too: ask lists the remote through main (the window's daemon
 // may be this computer's), note says why it opened, verb names the foot ('Lands in:').
 const pickRemoteFolder = ({ ask = (kind, path) => window.p9.mission(kind, { path }), title = 'Choose a folder on the server', note = '', verb = 'Start in' } = {}) => new Promise(done => {

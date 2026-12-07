@@ -509,6 +509,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (active === old) show(id); else emit();
   };
   const swappers = new Set();
+  let remotePick = null;
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
@@ -769,14 +770,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
     onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },
+    // The page's server folder picker, for pickFolder when the window says the agent is on the server: a folder, or undefined.
+    onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      const picked = await pickFolder?.().catch(() => undefined);
-      // ponytail: the server folder browser is not on /next yet, so an agent on the server says so instead.
-      const note = picked?.remote ? 'Choosing a folder on the server is on the old screen for now.' : picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
+      let picked = await pickFolder?.().catch(() => undefined);
+      // An agent on the server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined.
+      if (picked?.remote) picked = remotePick ? await remotePick().catch(() => undefined) : undefined;
+      const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
       if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
     },
