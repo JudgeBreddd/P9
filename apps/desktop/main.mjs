@@ -1513,7 +1513,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   // Restart and Repair (M2, MT1): local-service.mjs; main checks the sender and passes the dialog and the remote in.
   const service = repair => async (event, ...args) => {
-    if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     return local.service(repair);
   };
   ipcMain.handle('p9:restart-service', service(false));
@@ -1521,7 +1521,7 @@ export async function createDesktop({ state, open } = {}) {
   // MT1 Rebuild + reload, source checkouts only: pnpm build in this checkout, then the window loads the new build. Chats live
   // in the daemon and keep running; daemon code still needs Restart. P9_BUILD names another command (the tests' stand-in).
   ipcMain.handle('p9:rebuild', async (event, ...args) => {
-    if (!fromApp(event) || args.length || !source) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length || !source) throw new Error('ipc-sender-refused');
     rebuilding = true;
     try {
       const [command, more] = process.env.P9_BUILD ? [process.env.P9_BUILD, []] : ['pnpm', ['build']];
@@ -1554,8 +1554,7 @@ export async function createDesktop({ state, open } = {}) {
     const answer = whatsNew; whatsNew = null; return answer;
   });
   ipcMain.handle('p9:open-updates', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [RELEASES_URL], { shell: false, stdio: 'ignore' }).on('error', () => {});
     else await shell.openExternal(RELEASES_URL);
     return { opened: true };
@@ -1583,7 +1582,7 @@ export async function createDesktop({ state, open } = {}) {
       buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true })).response === 0 ? 'now' : 'later' });
   ipcMain.handle('p9:updates', async (event, ...args) => {
     const action = updateAction(args);
-    if (!fromApp(event) || !action) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || !action) throw new Error('ipc-sender-refused');
     return (await updater)[action](args[0]);
   });
   // A link in an agent reply (threat model row 18): one plain http(s) address, checked again here, opens in the browser.

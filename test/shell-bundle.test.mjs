@@ -55,7 +55,10 @@ const dist = path.join(root, 'apps/web/dist');
 // 476315: the old Settings' "New Chat screen" switch (one box and its handler, in the shell's startup Settings code), after two trims.
 // 476335: that row's "i" tip (every Settings row has one), after two trims (476521 -> 476374 -> 476335).
 // 476369: the same switch measured merged with main's Write it words (write-why.mjs): 34 more once both minify together.
-const BUDGET = 476369;
+// 476443: /next's Settings gets the Maintenance group, sharing the restart notice (wiz-err.mjs) and the Updates line with
+// the old screen, after two trims.
+// 476451: that restart notice made one function both screens call (+8 after two trims: 476482 -> 476453 -> 476451).
+const BUDGET = 476451;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

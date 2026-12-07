@@ -7,6 +7,8 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { say } from "./say"
+import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
+import { serviceNote } from "../wiz-err.mjs"
 
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 type Saved = { zoom: number; name: string } & Record<string, unknown>
@@ -115,7 +117,61 @@ function General({ back }: { back: React.ReactNode }) {
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
       )}
+      <Maintenance />
       {back}
+    </div>
+  )
+}
+
+// The old screen's Maintenance group (maintenance.mjs): the Updates row, the Nightly switch and the fixes, each where this
+// window offers it. Refresh Mission is left out: /next has no Mission.
+type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
+function Maintenance() {
+  const [u, setU] = React.useState<Updates | null>(null)
+  const [busy, setBusy] = React.useState<string | null>(null)
+  const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
+  React.useEffect(() => { if (p9()?.updates) ask() }, [ask])
+  // A check or download in progress: its next state, while the window is open.
+  React.useEffect(() => {
+    if (!u || !["checking", "downloading"].includes(u.state)) return
+    const t = setTimeout(() => ask(), 2000)
+    return () => clearTimeout(t)
+  }, [u, ask])
+  const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
+  // Restart and Repair: the old screen's notice (serviceNote).
+  const service = async (repair: boolean) => {
+    setBusy(repair ? "mtRepair" : "mtRestart")
+    const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
+    setBusy(null)
+    const note = serviceNote(r, repair)
+    if (note) say(note, true)
+  }
+  const rebuild = async () => {
+    setBusy("mtRebuild")
+    const r = await p9().rebuild().catch(() => ({ error: "build-failed" })) // done: the window reloads
+    setBusy(null)
+    if (r.error) say({ kind: "not rebuilt", txt: "Could not rebuild P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")", level: "bad" }, true)
+  }
+  const run: Record<string, () => void> = { mtReload: () => location.reload(), mtRestart: () => service(false), mtRepair: () => service(true), mtRebuild: rebuild }
+  return (
+    <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>
+      {shown && (
+        <Row title="Updates" note={updateLine(shown)}>
+          {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
+            : opens(shown) ? <Button variant="outline" size="sm" onClick={() => p9().openUpdates()}>Check now</Button>
+            : <Button variant="outline" size="sm" disabled={["off", "checking", "downloading"].includes(shown.state)} onClick={() => ask({ check: true })}>Check now</Button>}
+        </Row>
+      )}
+      {shown && shown.state !== "off" && (
+        <Box title="Nightly builds" on={!!shown.nightly} busy={false} change={(nightly) => ask({ nightly })}
+          note={NIGHTLY_NOTE} />
+      )}
+      {MAINTENANCE.filter((m) => run[m.id] && m.when()).map((m) => (
+        <Row key={m.id} title={m.label} note={m.tip}>
+          <Button variant="outline" size="sm" disabled={busy === m.id} onClick={run[m.id]}>{busy === "mtRebuild" && m.id === "mtRebuild" ? "Rebuilding…" : m.label.split(" ")[0]}</Button>
+        </Row>
+      ))}
     </div>
   )
 }
