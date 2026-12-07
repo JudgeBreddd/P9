@@ -83,6 +83,22 @@ test('Git write: the prompt holds only the picked files\' changes, or the branch
 
 // A first commit's message reads the working files the commit takes, not an older staged copy; a picked name is that file,
 // never a glob over others.
+test('Git write: a rename\'s old name not picked is only taken out, never read from disk, as the commit takes it', async (t) => {
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-gitw-')), repo = path.join(top, 'repo');
+  t.after(() => rm(top, { recursive: true, force: true }));
+  const g = await repoAt(repo, top), id = randomUUID(), asked = [];
+  const git = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => repo }, writer: { who: () => ({ provider: 'claude' }), write: async (w, prompt) => { asked.push(prompt); return { text: 'Move it' }; } } });
+  // git mv old.txt moved.txt, then a new old.txt marked intent-to-add: only moved.txt is picked.
+  await writeFile(path.join(repo, 'old.txt'), 'NEW-OLD-MARK\n'); g('add', '-N', 'old.txt');
+  const r = await git.act(id, { action: 'write', kind: 'commit', files: ['moved.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  const p = asked.at(-1);
+  assert.doesNotMatch(p, /NEW-OLD-MARK/, 'the unpicked file now at the old name is not sent');
+  assert.match(p, /^deleted file mode \d+$/m, 'the old name is sent as taken out');
+  assert.match(p, /^-old$/m, 'with HEAD\'s copy of it');
+  assert.deepEqual([...p.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).sort(), ['moved.txt', 'old.txt']);
+});
+
 test('Git write: a first commit reads the working files, and picked names are literal paths', async (t) => {
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-gitw-')), repo = path.join(top, 'repo');
   t.after(() => rm(top, { recursive: true, force: true }));
