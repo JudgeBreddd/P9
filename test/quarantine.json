@@ -4,5 +4,11 @@
     "name": "Git actions window: the card shows the branch and changes, and Commit with one file unticked commits only the other",
     "row": "O380",
     "since": "2026-12-07"
+  },
+  {
+    "file": "test/self-update.test.mjs",
+    "name": "update, laptop: the done event carries the whole setup list from the report beside the result",
+    "row": "O382",
+    "since": "2026-12-07"
   }
 ]
