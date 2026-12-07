@@ -12,7 +12,7 @@ import { ReviewWindow, waiting, type Review } from "./waiting"
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
 
-export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: string) => void }) {
+export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
   const [shown, setShown] = React.useState(false)
   const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
   const open = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
@@ -37,15 +37,8 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
   ]
   const n = rows.length + items.length + kept.length
   React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.code !== "KeyN") return
-      e.preventDefault()
-      setShown((v) => !v)
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  // Its key and its command-list row are one registry entry (the page's Ctrl+K list runs the keys).
+  React.useEffect(() => cmds?.set("bell", [["Notification Center", () => setShown((v) => !v), { hint: "Ctrl Shift N", key: (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN" }]]), [cmds])
   const chatRow = (c: Chat, title: string) => (
     <li key={c.id}>
       <Button
