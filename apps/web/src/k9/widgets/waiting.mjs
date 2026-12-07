@@ -12,7 +12,7 @@ import { answerOf, head, list, minLine, panel } from './data.mjs';
 import { askAgent } from '../omakase.mjs';
 import {
   WAIT_LIMIT, WAIT_SORT, SORTS, LIMIT_DEFAULT, ANSWER_MAX, DECISIONS, groupWaiting, titleOf, oneLine, decisionText, claudePrompt, chatTitleFor,
-  RECORD_TILE, recordOf, recordSummary, SWEEP_BUTTON, nextSweep, sweepWhen, choicesOf, choiceAnswer,
+  RECORD_TILE, recordOf, recordSummary, SWEEP_BUTTON, nextSweep, sweepWhen, choicesOf, choiceAnswer, sideInset,
 } from '../waiting-items.mjs';
 
 const limitOf = (d) => d?.[WAIT_LIMIT] ?? LIMIT_DEFAULT;
@@ -219,6 +219,20 @@ function mountWaiting(box, inst, ctx) {
     if (all) snap = allSnap(ps); else snap = ps.find((p) => p.name === cur) ?? snap;
     draw(`[data-k9w="sort"][data-s="${s}"]`);
   };
+  // Fit the panel and its veil to the nearest box around the board that clips (P9's Bento pane), not the window.
+  // A clipping box shorter than half the window (a small wrapper) is passed over; the walk stops below html and body.
+  const fitSide = () => {
+    if (!side) return;
+    const doc = box.ownerDocument, win = doc.defaultView, root = doc.documentElement, winH = win.innerHeight;
+    let clip = null;
+    for (let el = host; el && el !== root && el !== doc.body; el = el.parentElement) {
+      if (win.getComputedStyle(el).overflow === 'visible') continue;
+      const r = el.getBoundingClientRect();
+      if (r.height >= winH / 2) { clip = r; break; }
+    }
+    const ins = sideInset(clip, winH);
+    for (const e of [side, veil]) { e.style.top = ins.top + 'px'; e.style.bottom = ins.bottom + 'px'; }
+  };
   const openSide = (name) => {
     if (!side) {
       side = box.ownerDocument.createElement('aside');
@@ -228,6 +242,7 @@ function mountWaiting(box, inst, ctx) {
       veil = box.ownerDocument.createElement('div'); veil.className = 'k9-side-veil';
       veil.addEventListener('click', () => { if (!busy) close(); });
       host.append(veil, side);
+      fitSide(); box.ownerDocument.defaultView.addEventListener('resize', fitSide); // a resized or turned window fits it again
     }
     markOpen();
   };
@@ -268,6 +283,7 @@ function mountWaiting(box, inst, ctx) {
   const close = (back = true) => {
     const was = cur, wasRec = rec, wasAll = all; rec = false; all = false;
     document.documentElement.classList.remove('k9-side-open');
+    box.ownerDocument.defaultView.removeEventListener('resize', fitSide);
     side?.remove(); veil?.remove(); side = null; veil = null; cur = null; snap = null;
     for (const b of box.querySelectorAll('[data-k9w="open"], [data-k9w="record"], [data-k9w="all"]')) b.setAttribute('aria-expanded', 'false');
     if (back) ((wasRec ? box.querySelector('[data-k9w="record"]') : null) ?? (wasAll ? box.querySelector('[data-k9w="all"]') : null) ?? rowOf(was) ?? box.querySelector('[data-k9w="open"]') ?? box.closest('.grid-stack-item')?.querySelector('[data-k9="menu"]'))?.focus();

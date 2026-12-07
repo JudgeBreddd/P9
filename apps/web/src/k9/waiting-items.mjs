@@ -198,3 +198,11 @@ export function recordSummary(r, limit) {
     bars: { answered: [r.sameDay, r.within3, r.longer], open: [r.open.length - past, past] },
   };
 }
+
+// The side panel's top and bottom (phase 12): inside the box that clips the board, so a host app's header and
+// status line stay clear (P9 draws its header over the Bento pane); the whole window when nothing clips.
+export function sideInset(clip, winH) {
+  if (!clip || !(winH > 0)) return { top: 0, bottom: 0 };
+  const top = Math.max(0, Math.round(clip.top)), bottom = Math.max(0, Math.round(winH - clip.bottom));
+  return top + bottom < winH ? { top, bottom } : { top: 0, bottom: 0 };
+}
