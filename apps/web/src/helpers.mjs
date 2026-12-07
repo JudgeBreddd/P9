@@ -173,7 +173,7 @@ const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: coloured
 // F10 b: a path in a reply becomes a link (chat-paths.mjs), loaded with the first reply drawn so the startup JS carries
 // none of it; that reply draws again when it arrives (codeColoursVersion). The desktop (chat-view.mjs) or the phone sets
 // ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop
-// also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat).
+// also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat), and marks a markdown link to a path.
 /** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any) => string }} */
 export const pathAsk = { ask: null, usable: () => false, redraw: () => {}, links: html => html };
 let pathsAsked;
@@ -261,11 +261,12 @@ export const limitItems = (limits, names) => limitLines(limits, names).map((l) =
 export const limitCard = (limits, names) => { const lines = limitLines(limits, names); return lines.find((l) => limits[l.id]) ?? lines[0]; };
 
 // A workspace image from the Files pane, desktop and phone (rows 23/26/27 adds): read-only, through GET /files/image, which names
-// the type from the bytes. fileImageSrc lets only that type and plain base64 into an img tag; anything else is null.
-export const FILE_IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+// the type from the bytes (png, jpeg, gif, webp, svg+xml). fileImageSrc lets only an image type and plain base64 into an img tag (where
+// even an svg runs no script and fetches nothing); anything else is null.
+export const FILE_IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 export const fileImageError = { 'not-an-image': 'Not a PNG, JPEG, GIF or WebP image. P9 checks the file\'s first bytes, not its name.',
   'request-refused': 'P9 does not show this file: it is over 6 MB, a link, or a locked name.', 'not-found': 'This file is no longer on disk.' };
-export const fileImageSrc = body => /^image\/(png|jpeg|gif|webp)$/.test(body?.mimeType) && typeof body.data === 'string' && /^[A-Za-z0-9+/]+=*$/.test(body.data)
+export const fileImageSrc = body => /^image\/[\w+]+$/.test(body?.mimeType) && typeof body.data === 'string' && /^[A-Za-z0-9+/]+=*$/.test(body.data)
   ? 'data:' + body.mimeType + ';base64,' + body.data : null;
 // One Provider / Model / Effort picker (O227: it lists Claude, Codex and provider profiles) wherever a chat's runner is chosen (Settings > Delegation, a sprint's role rows), so
 // both offer the same agents, models and efforts. w: { agent, model, effort }; first: the Agent list's empty choice;

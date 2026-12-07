@@ -86,3 +86,7 @@ export function previewUrl(u) {
   if (!x || !['http:', 'https:'].includes(x.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) || x.username || x.password || x.port === '0') return null;
   return { url: x, host: x.hostname.replace(/^\[|\]$/g, ''), port: Number(x.port) || (x.protocol === 'https:' ? 443 : 80) };
 }
+
+// A program's file kind. Desktop main refuses to hand one to a default app, which would run it, as a second check behind the
+// daemon's own rule (only listed document and media kinds go to a default app); the executable bit is checked there too.
+export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|hta|cpl|msc|jar|vbs|vbe|vb|jse|ws|wsf|wsh|wsc|sct|chm|hlp|application|appref-ms|gadget|xll|ppkg|settingcontent-ms|msu|mst|cab|diagcab|reg|inf|scf|app|command|pkg|dmg|appimage|desktop|deb|rpm|run|bin|flatpak|snap|apk|elf|so|dll|dylib|o|out|iso|img)$/i;

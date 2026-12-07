@@ -1614,6 +1614,27 @@ on), in the chat's In P9 project files, or, only in Unrestricted mode, anywhere 
 (state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
+What a click opens, by kind (F10 b reopened, 2026-12-06):
+
+- Only listed document and media kinds (docx, xlsx, pptx, OpenDocument, rtf, epub, common audio and video, fonts and
+  archives; no format that can carry macros) go to a default app. Everything else, including every script and program
+  type and any unknown kind, opens as words in P9's editor, where a binary file shows as not readable.
+- A picture or an `.svg` shows in an `<img>`, so an svg's scripts never run and it fetches nothing. The daemon only
+  calls a file an svg when its name ends `.svg`, it has no zero byte and its first 4 KB hold an `<svg` tag.
+- A pdf opens in its own window with the built-in viewer. That window has no preload, its own session (`p9-pdf`), every
+  permission refused, no navigation and no new windows.
+- A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
+  sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
+  execute bit (outside Windows).
+- A chat running on a remote daemon has the file on that server, so a pdf or another kind is refused there, with a
+  message that says why.
+- A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
+  `mailto:`) stays dead text.
+- A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
+  absolute path through `GET`/`PUT /files`, which ask for Unrestricted mode again at every read and save. The folder
+  passes the same checks as a Dev Focus folder, P9's own folders and a locked name on the way are refused, and a save
+  keeps the hash guard, so a file changed meanwhile is a conflict, not an overwrite.
+
 ## Files you send in a chat
 
 Since v0.1.9 (A2 step 1) a file of any type sent with a chat message is saved on your computer, in
