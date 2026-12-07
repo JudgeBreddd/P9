@@ -184,6 +184,14 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       return r;
     },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
+    macros: s => lists.get(s.project)?.macros ?? [],
+    // A macro saved (m) or deleted (gone: its id) from /next's form: the list takes the daemon's answer at once,
+    // so Save and run runs the rev just saved, and is read again at the next draw (a save can take a role from another).
+    macroSaved(pid, m, gone) {
+      const l = lists.get(pid);
+      if (l) l.macros = gone ? l.macros.filter(x => x.id !== gone) : l.macros.some(x => x.id === m.id) ? l.macros.map(x => x.id === m.id ? m : x) : [...l.macros, m];
+      listStale.add(pid);
+    },
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
   };
 }

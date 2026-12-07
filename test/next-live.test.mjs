@@ -3098,6 +3098,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
   assert.equal(await page.evaluate(() => window.p9.chat('delegation', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
+  for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
   assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'a full delete from /next reaches the daemon (the page asks first)');
   assert.equal(await page.evaluate(() => window.p9.chat('gitAct', { id: '11111111-1111-4111-8111-111111111111', act: { action: 'pull', root: '/srv/w', branch: 'main', head: null } }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the git row\'s actions go through (row 177a)');
@@ -4155,5 +4156,147 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await page.locator('[data-git-item="pull"]').click();
   await said.filter({ hasText: 'Already up to date with main\'s upstream.' }).waitFor();
   assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
+  assert.deepEqual(errors, []);
+});
+
+test('live store: the macro form saves, edits and deletes in the open chat\'s project, the card takes each answer at once, a refusal and no answer are said', async (t) => {
+  const M1 = '44444444-4444-4444-8444-444444444444', M2 = '55555555-5555-4555-8555-555555555555';
+  let list = [{ id: M1, rev: 'r1', name: 'Run tests', kind: 'command', command: 'pnpm t' }], next = [];
+  const b = bridge({ act: (a, body) => a === 'macros' ? body.id === 'p1' && { status: 200, body: { macros: list } }
+    : a === 'macroRuns' ? { status: 200, body: { runs: [] } }
+    : a === 'saveMacro' || a === 'deleteMacro' ? (async x => {
+      // The daemon keeps what it saved, so the card's next read of the list has it.
+      const r = await (typeof x === 'function' ? x() : x), m = r.body?.macro;
+      if (r.status === 200) list = a === 'deleteMacro' ? list.filter(y => y.id !== body.macro) : [...list.filter(y => y.id !== m.id), m].sort((p, q) => (p.id > q.id) - (p.id < q.id));
+      return r;
+    })(next.shift()) : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.macros.length === 1);
+  assert.deepEqual(store.macroProject(), { id: 'p1', name: 'P9 · Event Horizon', macros: list }, 'the open chat\'s project and its macros');
+  const noOp = ({ op, ...x }) => x, sent = a => b.calls.filter(([x]) => x === a).map(([, y]) => noOp(y));
+  // A new one: no rev; the card shows it before the list is read again.
+  const made = { id: M2, rev: 'r9', name: 'Lint', kind: 'command', command: 'pnpm lint' };
+  next.push({ status: 200, body: { macro: made, released: [] } });
+  let r = await store.saveMacro('p1', M2, undefined, { name: 'Lint', kind: 'command', command: 'pnpm lint' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(sent('saveMacro'), [{ id: 'p1', macro: M2, fields: { name: 'Lint', kind: 'command', command: 'pnpm lint' } }], 'a new macro is sent with no rev');
+  assert.deepEqual(store.getState().macros.map(m => m.title), ['Run tests', 'Lint'], 'the saved macro is on the card at once');
+  // An edit: the rev as it opened, and the card row takes the new rev (so Save and run runs what was saved).
+  next.push({ status: 200, body: { macro: { ...list[0], rev: 'r2', name: 'Run all tests' } } });
+  await store.saveMacro('p1', M1, 'r1', { name: 'Run all tests', kind: 'command', command: 'pnpm t' });
+  assert.deepEqual(sent('saveMacro')[1], { id: 'p1', macro: M1, rev: 'r1', fields: { name: 'Run all tests', kind: 'command', command: 'pnpm t' } });
+  assert.deepEqual(store.macroProject().macros.map(m => [m.name, m.rev]), [['Run all tests', 'r2'], ['Lint', 'r9']]);
+  // A refusal comes back as the daemon said it, and changes nothing.
+  next.push({ status: 409, body: { error: 'key-taken' } });
+  r = await store.saveMacro('p1', M2, 'r9', { name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+R' });
+  assert.deepEqual(r, { status: 409, body: { error: 'key-taken' } });
+  assert.equal(store.macroProject().macros.length, 2);
+  // Delete: its rev; the row goes at once.
+  next.push({ status: 200, body: {} });
+  await store.deleteMacro('p1', M2, 'r9');
+  assert.deepEqual(sent('deleteMacro'), [{ id: 'p1', macro: M2, rev: 'r9' }]);
+  assert.deepEqual(store.getState().macros.map(m => m.title), ['Run all tests'], 'the deleted macro left the card');
+  // No answer from the daemon: daemon-unavailable, nothing changed.
+  next.push(() => Promise.reject(new Error('gone')));
+  r = await store.saveMacro('p1', M1, 'r2', { name: 'X', kind: 'command', command: 'x' });
+  assert.deepEqual(r, { status: 503, body: { error: 'daemon-unavailable' } }, 'no answer reads as the daemon not answering');
+  assert.deepEqual(store.macroProject().macros.map(m => m.name), ['Run all tests']);
+  // The list is read again after a save (a save can take a role from another macro).
+  await waitFor(() => b.calls.filter(([a]) => a === 'macros').length >= 2, 'the list read again after a save');
+});
+
+test('/next: the macro form adds, refuses a taken key, edits, and deletes after its ask, sending the fields typed', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let list = [{ id: '44444444-4444-4444-8444-444444444444', rev: 'r1', name: 'Run tests', kind: 'command', command: 'pnpm t', key: 'Alt+R', settle: true }];
+    window.sent = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'saveMacro') {
+        const { op, ...b } = body; window.sent.push(['saveMacro', b]);
+        const m = { ...b.fields, id: b.macro, rev: 'r' + (window.sent.length + 1) };
+        const released = b.fields.settle ? list.filter(x => x.settle && x.id !== b.macro).map(x => ({ name: x.name, roles: ['settle'] })) : [];
+        list = [...list.filter(x => x.id !== b.macro).map(x => b.fields.settle ? { ...x, settle: undefined } : x), m];
+        return { status: 200, body: { macro: m, released } };
+      }
+      if (action === 'deleteMacro') { const { op, ...b } = body; window.sent.push(['deleteMacro', b]); list = list.filter(x => x.id !== b.macro); return { status: 200, body: {} }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const sent = () => page.evaluate(() => window.sent);
+  await page.locator('[data-macro-id]').first().waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  const dlg = page.locator('[data-slot="macro-form"]'), err = dlg.locator('[data-slot="macro-form-err"]');
+  await dlg.getByText('Add macro').waitFor();
+  await dlg.getByText('A command or prompt for every chat in').waitFor();
+  // Save with nothing typed: the first rule, nothing sent.
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.equal(await err.textContent(), 'Give it a name.');
+  await dlg.locator('[name="name"]').fill('Lint');
+  await dlg.locator('[name="body"]').fill('pnpm lint');
+  // A key P9 keeps, then one another macro has: each refused under the form, nothing sent.
+  const key = dlg.locator('[name="key"]');
+  await key.focus(); await page.keyboard.press('Control+KeyS');
+  assert.equal(await key.inputValue(), 'Ctrl+S', 'the key box takes the press');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.equal(await err.textContent(), 'Ctrl S is P9\'s key for “Save (the editor, and a chat box\'s drafts)”. Pick another key.');
+  await key.focus(); await page.keyboard.press('Alt+KeyR');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.equal(await err.textContent(), '“Run tests” already uses Alt+R. Pick another key.');
+  await key.focus(); await page.keyboard.press('Backspace');
+  assert.equal(await key.inputValue(), '', 'Backspace clears it');
+  // Run when the chat settles: the note names the macro it takes the role from.
+  await dlg.locator('label', { hasText: 'Run when the chat settles' }).locator('[role="checkbox"], input[type="checkbox"]').first().click();
+  assert.equal(await dlg.locator('[data-slot="macro-roles"]').textContent(), 'Saving this: “Run tests” stops running when the chat settles.');
+  assert.deepEqual(await sent(), [], 'no refused form was sent');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  const [[a1, s1]] = await sent();
+  assert.equal(a1, 'saveMacro');
+  assert.match(s1.macro, /^[0-9a-f-]{36}$/, 'a new id');
+  assert.deepEqual(s1, { id: 'p1', macro: s1.macro, fields: { name: 'Lint', kind: 'command', command: 'pnpm lint', settle: true } }, 'exactly the fields typed, no rev for a new one');
+  assert.equal(await page.locator('[data-slot="macro-said"]').textContent(), '“Run tests” stops running when the chat settles.', 'the role it took is said');
+  await page.locator(`[data-macro-id="${s1.macro}"]`).waitFor();
+  // Edit it: the form opens on what was saved, and sends the rev it opened on.
+  await page.locator(`[data-macro-id="${s1.macro}"]`).hover();
+  await page.getByRole('button', { name: 'Edit Lint', exact: true }).click();
+  await dlg.getByText('Edit macro').waitFor();
+  assert.equal(await dlg.locator('[name="name"]').inputValue(), 'Lint');
+  assert.equal(await dlg.locator('[name="body"]').inputValue(), 'pnpm lint');
+  await dlg.locator('[name="name"]').fill('Lint all');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual((await sent())[1], ['saveMacro', { id: 'p1', macro: s1.macro, rev: 'r2', fields: { name: 'Lint all', kind: 'command', command: 'pnpm lint', settle: true } }]);
+  await page.getByRole('button', { name: 'Edit Lint all', exact: true }).waitFor({ state: 'attached' });
+  // Delete asks first; Keep it keeps it; Delete macro sends its rev and the row goes.
+  await page.locator(`[data-macro-id="${s1.macro}"]`).hover();
+  await page.getByRole('button', { name: 'Edit Lint all', exact: true }).click();
+  await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dlg.getByText('Delete “Lint all”? It goes from every chat in this project.').waitFor();
+  await dlg.getByRole('button', { name: 'Keep it', exact: true }).click();
+  assert.equal((await sent()).length, 2, 'Keep it sends nothing');
+  await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dlg.getByRole('button', { name: 'Delete macro', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual((await sent())[2], ['deleteMacro', { id: 'p1', macro: s1.macro, rev: 'r3' }]);
+  await page.locator(`[data-macro-id="${s1.macro}"]`).waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
