@@ -1016,6 +1016,13 @@ export default function NextApp() {
     if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
     else if (el && followRef.current) el.scrollTop = el.scrollHeight
   }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
+  // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
+  // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
+  const readTopRef = React.useRef(0)
+  React.useLayoutEffect(() => {
+    const el = threadScrollRef.current
+    if (el && !page) el.scrollTop = followRef.current ? el.scrollHeight : readTopRef.current
+  }, [page])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -1681,6 +1688,8 @@ export default function NextApp() {
             onScroll={(e) => {
               if (!boxOpenRef.current) setSel(null)
               const el = e.currentTarget
+              if (page) return // the page's own scroll is not where the chat was read
+              readTopRef.current = el.scrollTop
               followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"

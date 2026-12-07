@@ -1090,6 +1090,70 @@ test('/next: the top bar leaves the window buttons their room and drags the wind
   assert.deepEqual(errors, []);
 });
 
+test('/next: opening and closing a dialog keeps the open chat where it was read', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [];
+  for (let i = 0; i < 40; i++) HISTORY.push(ev(HISTORY.length + 1, A, 'user', { text: `Question ${i}` }),
+    ev(HISTORY.length + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: 'm' + i }),
+    ev(HISTORY.length + 3, A, 'turn-end', { stopReason: 'end_turn' }));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), setSettings: async s => s, mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'agents') return { status: 200, body: { agents: [] } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'delegation') return { status: 200, body: { start: 'ask', perChat: 2, workers: [] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Question 39', { exact: true }).waitFor({ timeout: 15000 });
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  const top = () => scroller.evaluate(e => Math.round(e.scrollTop));
+  const bottomGap = () => scroller.evaluate(e => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+  await scroller.hover();
+  await page.mouse.wheel(0, -1500);
+  await page.waitForTimeout(500);
+  const before = await top();
+  assert.ok(before > 1000 && await bottomGap() > 1000, 'read from the middle');
+  // The Settings window is a dialog over the chat.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.equal(await top(), before, 'Settings opened and closed keeps the place');
+  // A footer page (Usage) draws in the chat's own scroller, and its short body scrolls it to the top; Done puts the reader back.
+  const footerPage = async () => {
+    await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+    await page.locator('[data-slot="footer-page"]').waitFor();
+    await page.locator('[data-slot="footer-page"]').getByRole('button', { name: 'Done', exact: true }).click();
+    await page.locator('[data-slot="footer-page"]').waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+  };
+  await footerPage();
+  assert.equal(await top(), before, 'a footer page opened and closed keeps the place');
+  // Following the bottom, it comes back to the bottom.
+  await scroller.evaluate(e => { e.scrollTop = e.scrollHeight; });
+  await page.waitForTimeout(300);
+  await footerPage();
+  assert.ok(await bottomGap() < 48, 'following the bottom comes back to the bottom');
+  assert.deepEqual(errors, []);
+});
+
 // Stop during needs-review, by a click on the page: the composer's Stop shows for an open approval, and its click cancels.
 test('/next: Stop with an approval open is a click on the page, and it cancels the turn', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
