@@ -82,6 +82,7 @@ import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
+import { commands } from "../commands.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
@@ -95,6 +96,7 @@ import { Bell } from "./bell"
 import { SettingsWindow, type Runners } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -516,6 +518,19 @@ export default function NextApp() {
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   const [page, setPage] = React.useState<FooterPage | null>(null)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
+  const [cmdsOpen, setCmdsOpen] = React.useState(false)
+  const cmds = React.useMemo(() => {
+    const c = commands()
+    c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => setPage("usage")])
+    return c
+  }, [])
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { cmds.key(e) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [cmds])
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
@@ -1237,6 +1252,11 @@ export default function NextApp() {
     store.selectChat(id)
     setPage(null)
     setMobileDrawer(null)
+  }
+  // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
+  const commandRows = (q: string) => {
+    const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
+    return [...cmds.rows(q), ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
   const handleAttachChip = (label: string) => {
@@ -2069,7 +2089,8 @@ export default function NextApp() {
 
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
-        <Bell chats={snap.chats} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
+        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }} />

@@ -4880,6 +4880,63 @@ test('/next: a press on the toast stack does not close an open dialog', { timeou
   assert.deepEqual(errors, []);
 });
 
+test('/next: Ctrl+K opens the command list: its commands with their keys, then the open chats; typing narrows it, Enter runs the row', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  const box = page.getByRole('combobox', { name: 'Search commands and chats' }), rows = page.locator('[data-slot="command-item"]');
+  const labels = async () => (await rows.locator('span.truncate').allInnerTexts());
+  await page.keyboard.press('Control+KeyK');
+  await box.waitFor();
+  const all = await labels();
+  assert.deepEqual(all.slice(0, 3), ['Notification Center', 'Settings', 'Usage'], 'the commands first');
+  assert.deepEqual(all.slice(3).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one');
+  assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
+  assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
+  await box.fill('old');
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="command-item"]').length === 1);
+  assert.match(await rows.first().innerText(), /Old chat[\s\S]*No project · /, 'a chat row says where it lives and when');
+  if (!process.env.GITHUB_ACTIONS) { await box.fill(''); await page.waitForTimeout(500); console.log('P9_SHOT commands ' + (await page.screenshot()).toString('base64')); await box.fill('old'); }
+  await page.keyboard.press('Enter');
+  await box.waitFor({ state: 'detached' });
+  await page.locator('[data-active="true"]').filter({ hasText: 'Old chat' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+KeyK');
+  await box.fill('zzz');
+  await page.getByText('Nothing matches.').waitFor();
+  await box.fill('settings');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="settings-window"]').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+KeyK');
+  await box.waitFor();
+  await page.keyboard.press('Control+KeyK');
+  await box.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+KeyK');
+  await box.fill('notification');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="notification-center"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the waiting folder in the bell: new items need you, old ones wait, the review window saves and skips', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
