@@ -1726,6 +1726,32 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(sends(b).at(-1).mode, 'Look');
 });
 
+// Settings' Unrestricted mode moves the chats already open (the old screen's rule): on, each to its agent's loosest mode;
+// off, one on that mode back to the mode a new chat starts in. A profile chat keeps its profile's mode.
+test('live store: Unrestricted mode moves the open chats to the loosest mode and back; a profile chat keeps its own', async (t) => {
+  const A = 'chat-f1', P = 'chat-f2';
+  const list = [{ id: A, provider: 'twelfth', title: 'Plain', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' },
+    { id: P, provider: 'twelfth', title: 'Profiled', folder: '/w', created: T0, used: T0 + 9000, state: 'idle', profile: { id: 'p', name: 'Careful', model: 'm' } }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', first: 'Ask', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' }), ev(2, P, 'mode', { mode: 'look', name: 'Look' })],
+    act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const mode = () => store.getState().modelConfig.permission;
+  store.followFree(true);
+  assert.equal(mode(), 'Free', 'on: the open chat goes to the loosest mode, with no question');
+  assert.equal(store.getState().modeAsk, null);
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).mode, 'Free');
+  store.followFree(false);
+  assert.equal(mode(), 'Ask', 'off: back to the mode a new chat starts in');
+  store.selectChat(P);
+  await until(store, s => s.activeChatId === P && s.modelConfig.permission === 'Look');
+  store.followFree(true);
+  assert.equal(mode(), 'Look', 'a profile chat keeps its own mode');
+});
+
 // A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
 // collaboration picker's plan option, entered and left through that picker; a changed mode list reads GET /agents again.
 test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
@@ -3164,6 +3190,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await said(() => window.p9.terminal('list')), 'refused');
   assert.equal(typeof (await said(() => window.p9.telemetryTab(true).then(r => r.status))), 'number', 'so does the Usage tabs switch');
   assert.equal(typeof (await said(() => window.p9.updates().then(r => r.state))), 'string', 'the Updates row reads the updater');
+  // Security settings: the agent lock (read, and a write that changes nothing) and File protection reach main from /next.
+  assert.equal(typeof (await said(() => window.p9.chat('lock', {}).then(r => r.status))), 'number', 'Security settings read the agent lock');
+  assert.equal(typeof (await said(() => window.p9.chat('setLock', { on: false }).then(r => r.status))), 'number', 'and set it');
+  assert.equal(typeof (await said(() => window.p9.fileProtection().then(r => r.status))), 'number', 'and read File protection');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -5120,4 +5150,85 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
   await off.win.getByRole('button', { name: 'Check now' }).click();
   await off.page.waitForFunction(() => window.calls.some(c => c[0] === 'openUpdates'));
   assert.deepEqual(off.errors, []);
+});
+
+test('/next: Settings → General has the Security settings: the lock and File protection through the daemon, Unrestricted mode as one change', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.calls = []; window.refuse = false;
+    let lock = false, prot = true;
+    const agents = [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }, { name: 'Wide open', tier: 4 }] }];
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      setSettings: async s => s,
+      openLink: async () => ({ opened: true }),
+      mission: async () => new Promise(() => {}),
+      // A write answers the setting as it now is, with its rev; window.refuse makes File protection refuse.
+      fileProtection: async (...a) => {
+        if (!a.length) return { status: 200, body: { on: prot } };
+        window.calls.push(['protect', ...a]);
+        if (window.refuse) return { status: 403, body: { error: 'refused' } };
+        prot = a[0]; return { status: 200, body: { on: prot, rev: 'p' + window.calls.length } };
+      },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'lock') return { status: 200, body: { on: lock } };
+        if (action === 'setLock') { window.calls.push(['lock', body]); lock = body.on; return { status: 200, body: { on: lock, rev: 'l' + window.calls.length } }; }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-security"]');
+  await win.waitFor({ timeout: 15000 });
+  const box = name => win.getByRole('checkbox', { name, exact: true });
+  const state = name => page.evaluate(n => { const b = document.querySelector(`[data-slot="settings-security"] [role="checkbox"][aria-label="${n}"]`);
+    return b && (b.hasAttribute('data-disabled') ? 'off-limits' : b.getAttribute('aria-checked')); }, name);
+  const settled = (name, want) => page.waitForFunction(([n, w]) => { const b = document.querySelector(`[data-slot="settings-security"] [role="checkbox"][aria-label="${n}"]`);
+    return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === w; }, [name, want]);
+  const [LOCK, PROT, WARN, LINKS, FREE] = ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Ask before opening agent links', 'Unrestricted mode'];
+  // Read from the daemon: the lock off, protection on; the device's warnings and link question on; Unrestricted off.
+  await settled(LOCK, 'false'); await settled(PROT, 'true'); await settled(LINKS, 'true');
+  // Unrestricted and the warnings wait for the agents' modes, then open.
+  await settled(WARN, 'true'); await settled(FREE, 'false');
+  if (!process.env.GITHUB_ACTIONS) { await win.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT security ' + (await page.screenshot()).toString('base64')); }
+  // One switch: the lock goes to the daemon and shows its answer.
+  await box(LOCK).click();
+  await settled(LOCK, 'true');
+  await box(LOCK).click();
+  await settled(LOCK, 'false');
+  // Unrestricted on: File protection off (the lock is already off), then the device's part: no warnings, new chats loosest.
+  await box(FREE).click();
+  await settled(FREE, 'true');
+  assert.deepEqual([await state(PROT), await state(WARN)], ['false', 'false']);
+  await win.getByText('Off: the editor, here and on your phone, can open and change any file, including secrets and .git.').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode-default:claude')), 'Wide open');
+  // Off puts the defaults back, the link question too.
+  await box(LINKS).click();
+  await settled(LINKS, 'false');
+  await box(FREE).click();
+  await settled(FREE, 'false');
+  assert.deepEqual([await state(PROT), await state(WARN), await state(LINKS), await state(LOCK)], ['true', 'true', 'true', 'false'], 'the lock stays off');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode-default:claude')), null);
+  // A refusal changes nothing and says why.
+  await page.evaluate(() => { window.refuse = true; });
+  await box(FREE).click();
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'Unrestricted mode: Not changed: refused.' }).waitFor();
+  await settled(FREE, 'false');
+  assert.deepEqual(await page.evaluate(() => window.calls), [['lock', { on: true }], ['lock', { on: false }], ['protect', false], ['protect', true], ['protect', false]]);
+  assert.deepEqual(errors, []);
 });
