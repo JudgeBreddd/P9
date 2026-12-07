@@ -1,7 +1,7 @@
-// Git actions on /next's Workspace card (row 177a; the old screen's git-card.mjs): the row's button (Commit, Push or
-// Pull, as git-state.mjs quickAction picks), its menu, the commit dialog and the push confirmation. NextApp loads it
-// lazily, only for a live chat with a git status. The rules and words are git-state.mjs's, shared with the old card.
-// View PR, Open PR and the PR row come with row 177b; Write it with 177c.
+// Git actions on /next's Workspace card (the old screen's git-card.mjs): the row's button (Commit, Push or Pull, as
+// git-state.mjs quickAction picks), its menu, the commit dialog and the push confirmation. NextApp loads it lazily, only
+// for a live chat with a git status. The rules and words are git-state.mjs's, shared with the old card.
+// ponytail: no PR row, View PR, Open PR or Write it yet; the old card has them.
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -24,7 +24,7 @@ const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat, so an answer that lands after a switch to another chat is not shown on that chat's card.
 export default function GitActions({ chatId, st, run, act }: { chatId: string; st: GitStatus; run: string | null; act: (a: Act, label: string) => Promise<GitAnswer> }) {
-  // ponytail: an answer's words show in a line under the row, as /next has no notices yet (row 179 moves them there).
+  // ponytail: an answer's words show in a line under the row, as /next has no notices yet.
   const [said, setSaid] = React.useState<{ txt: string; level: string } | null>(null)
   const [committing, setCommitting] = React.useState(false)
   const [push, setPush] = React.useState<PushAsk | null>(null)
@@ -48,7 +48,7 @@ export default function GitActions({ chatId, st, run, act }: { chatId: string; s
     <div data-slot="git-actions" className="mt-1.5 flex flex-col gap-1 pl-5">
       <div className="flex items-center">
         <Button type="button" variant="outline" size="xs" data-slot="git-go" disabled={!!q.disabled} title={q.disabled ? q.why : undefined}
-          onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-[11.5px]">
+          onClick={() => q.action && go(q.action)} className="h-7 rounded-l-lg rounded-r-none border-r-0 px-2.5 text-xs">
           {q.label}
         </Button>
         <DropdownMenu>
@@ -59,13 +59,13 @@ export default function GitActions({ chatId, st, run, act }: { chatId: string; s
             {items.map((i) => (
               <DropdownMenuItem key={i.action} data-git-item={i.action} disabled={i.disabled} onClick={() => go(i.action)} className="flex-col items-start gap-0">
                 <span>{i.label}</span>
-                {i.disabled && i.why && <small className="text-[11px] text-muted-foreground">{i.why}</small>}
+                {i.disabled && i.why && <small className="text-xs text-muted-foreground">{i.why}</small>}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {said && <p data-slot="git-said" data-level={said.level} role="status" className={"text-[11.5px] " + (said.level === "ok" ? "text-muted-foreground" : "text-destructive")}>{said.txt}</p>}
+      {said && <p data-slot="git-said" data-level={said.level} role="status" className={"text-xs " + (said.level === "ok" ? "text-muted-foreground" : "text-destructive")}>{said.txt}</p>}
       {committing && <CommitDialog chatId={chatId} st={st} close={() => setCommitting(false)} send={send} />}
       <Dialog open={!!push} onOpenChange={(open) => { if (!open) setPush(null) }}>
         <DialogContent data-slot="git-push-ask" showCloseButton={false} className="sm:max-w-md">
@@ -91,7 +91,10 @@ export default function GitActions({ chatId, st, run, act }: { chatId: string; s
 
 // The commit dialog (git-card.mjs commitDialog): the files, all ticked (untick to leave one out), the message, an optional
 // new branch, Commit and Cancel. On the default branch, or one P9 cannot tell is not it, it says so and the button names it.
-function CommitDialog({ chatId, st, close, send }: { chatId: string; st: GitStatus; close: () => void; send: (a: Act) => Promise<void> }) {
+function CommitDialog({ chatId, st: live, close, send }: { chatId: string; st: GitStatus; close: () => void; send: (a: Act) => Promise<void> }) {
+  // The status as the dialog opened: a read meanwhile (a turn's end) adds no file, and the head and stamp sent are the
+  // ones the user saw, so the daemon refuses a commit whose branch or staging moved since.
+  const [st] = React.useState(live)
   const was = drafts.get(chatId)
   const [off, setOff] = React.useState<string[]>(() => (was?.off ?? []).filter((p) => st.files.some((f) => f.path === p)))
   const [message, setMessage] = React.useState(was?.message ?? "")

@@ -1386,7 +1386,7 @@ export default function NextApp() {
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
                 // ponytail: the Files panel draws the fake store's tree, so a live chat's real folder opens nothing until it reads that folder.
                 onOpenFolder={isLive ? undefined : () => setShowFiles((v) => !v)}
-                // A live chat's git actions (row 177a); the preview's fake rows have none.
+                // A live chat's git actions; the preview's fake rows have none.
                 git={isLive && liveGit?.st && snap.activeChatId && (
                   <React.Suspense fallback={null}>
                     <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run}

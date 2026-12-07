@@ -4035,7 +4035,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.deepEqual(errors, []);
 });
 
-// Row 177a: /next's git actions go through the live store, one at a time per chat; the answer's status replaces the shown
+// /next's git actions go through the live store, one at a time per chat; the answer's status replaces the shown
 // one and the folder is read again; no answer reads as daemon-unavailable (git-card.mjs send).
 test('live store: a git action runs one at a time, its answer\'s status shows, and the folder is read again', async (t) => {
   const ST = { root: '/w', branch: 'next/x', head: 'abc1234', ahead: 0, behind: 0, files: [{ path: 'a', xy: ' M' }] };
@@ -4068,7 +4068,7 @@ test('live store: a git action runs one at a time, its answer\'s status shows, a
   assert.deepEqual(await lost, { status: 503, body: { error: 'daemon-unavailable' } });
 });
 
-// Row 177a: the Workspace card's git row on a live chat: Commit opens the dialog (ticks, message, the default branch on its
+// The Workspace card's git row on a live chat: Commit opens the dialog (ticks, message, the default branch on its
 // button), a refused commit says why under the row and reopens with what was typed, Push asks first and sends the
 // confirmation, Pull from the menu; each answer's words are git-state.mjs's.
 test('/next: the git row commits, pushes after its confirmation and pulls, and says each answer', { timeout: 60000 }, async (t) => {
@@ -4086,7 +4086,9 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
     const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
       ahead: 0, behind: 0, stamp: 's1', files: [{ path: 'a.txt', xy: ' M' }, { path: 'b.txt', xy: '??' }] };
     let cur = ST, n = 0;
-    window.sent = [];
+    window.sent = []; window.reads = 0;
+    // A file changed elsewhere (an agent's turn) while the commit form is open.
+    window.grow = () => { cur = { ...cur, stamp: 's2', files: [...cur.files, { path: 'c.txt', xy: '??' }] }; };
     // The daemon's answers to each git action, in order.
     const ANSWERS = [
       () => ({ status: 409, body: { error: 'step-failed', step: 'hook', output: 'lint failed' } }),
@@ -4100,7 +4102,7 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'gitStatus') return { status: 200, body: cur };
+      if (action === 'gitStatus') { window.reads++; return { status: 200, body: cur }; }
       if (action === 'macros') return { status: 200, body: { macros: [] } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
@@ -4127,11 +4129,19 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await go.click();
   assert.equal(await dlg.locator('textarea').inputValue(), 'Fix the thing', 'a refused commit reopens with its message');
   assert.equal(await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and its ticks');
+  // The status read again while the form is open (here on the window's focus) changes nothing it commits.
+  const reads = await page.evaluate(() => window.reads);
+  await page.evaluate(() => { window.grow(); window.dispatchEvent(new Event('focus')); });
+  await page.waitForFunction(r => window.reads > r, reads);
+  await page.waitForTimeout(200);
+  assert.equal(await dlg.locator('label', { hasText: 'c.txt' }).count(), 0, 'a file changed after the form opened is not in it');
   await dlg.locator('input[name="nb"]').fill('feat/x');
   assert.equal(await ok.textContent(), 'Commit on feat/x', 'a new branch names it instead');
   await dlg.locator('input[name="nb"]').fill('');
   await ok.click();
   await said.filter({ hasText: /^Committed$/ }).waitFor();
+  assert.deepEqual((await sent())[1], { action: 'commit', root: '/w', branch: 'main', head: 'abc1234', stamp: 's1', message: 'Fix the thing', files: ['a.txt'], confirmDefault: true },
+    'the files, head and stamp as the form opened on them, so the daemon refuses a commit whose staging changed since');
   await go.filter({ hasText: 'Push' }).click();
   const ask = page.locator('[data-slot="git-push-ask"]');
   await ask.getByText('is the default branch of').waitFor();
