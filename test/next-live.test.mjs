@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -2129,6 +2129,15 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op'\)/, 'from /next the New chats defaults are only read, never saved');
 });
 
+test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
+  const dir = new URL('../apps/web/src/next/', import.meta.url), main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  let src = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) src += await readFile(new URL(f, dir), 'utf8');
+  const asked = [...new Set([...src.matchAll(/\bmission\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  const allowed = JSON.parse(/const NEXT_MISSION = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
+  assert.ok(asked.includes('overview') && asked.includes('answer'), 'the waiting folder\'s actions were found: ' + asked);
+  assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -3138,10 +3147,13 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
-  // Review #878: the server folder picker's walk reaches main from /next; the rest of mission and Setup's picks do not.
+  // Review #878: the server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
+  // the rest of mission and Setup's picks do not.
   assert.equal(typeof (await said(() => window.p9.mission('folders', { path: '' }).then(r => r.status))), 'number', 'the walk reaches main');
   assert.equal(typeof (await said(() => window.p9.mission('list', { path: '' }).then(r => r.status))), 'number', 'so does its workspace walk, with a switch on (review #878 r2)');
-  assert.equal(await said(() => window.p9.mission('overview', {})), 'refused');
+  assert.equal(typeof (await said(() => window.p9.mission('overview').then(r => r.status))), 'number', 'the waiting folder\'s queue reaches main');
+  assert.equal(typeof (await said(() => window.p9.mission('answer', { name: 'x.md', hash: 'h', answer: 'a' }).then(r => r.status))), 'number', 'so does an answer');
+  assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
@@ -3153,7 +3165,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     const proc = launched.at(-1), gone = new Promise(r => proc.once('exit', r));
     assert.equal(await win.evaluate(v => window.p9.nextChat('yes').then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), on), 'refused', 'only a boolean');
     // The app quits as soon as it has saved, so the page may close before the answer comes back.
-    await win.evaluate(v => { window.p9.nextChat(v); }, on);
+    await win.evaluate(v => { window.p9.nextChat(v); }, on).catch(e => { if (!/has been closed/.test(e.message)) throw e; });
     await gone;
   };
   const installed = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' });
@@ -4825,5 +4837,100 @@ test('/next: a press on the toast stack does not close an open dialog', { timeou
   await page.waitForTimeout(400); // a close would have started by now
   assert.equal(await center.count(), 1, 'the center stays open');
   assert.equal(await center.getAttribute('data-closed'), null, 'and is not closing');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the waiting folder in the bell: new items need you, old ones wait, the review window saves and skips', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 1, stamp: 's1', files: [] };
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    let waits = [{ name: 'old.md', title: 'Pick a port', project: '', age: '2 d', hash: 'h0', content: 'Q1: which port?\nA.' }];
+    window.setQueue = q => { waits = q; };
+    window.answers = []; let refuse = 1;
+    window.p9 = { waits: () => waits, mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { waiting: '/w/_inbox', queue: waits } };
+      if (action === 'answer') { window.answers.push(body); if (refuse-- > 0) return { status: 409, body: { error: 'changed' } }; waits = waits.filter(q => q.name !== body.name); return { status: 200, body: {} }; }
+      return new Promise(() => {});
+    }, chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]'), win = page.locator('[data-slot="review-window"]');
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor({ timeout: 15000 }); // there at the first read: quiet
+  await page.evaluate(() => window.setQueue([{ name: 'old.md', title: 'Pick a port', project: '', age: '2 d', hash: 'h0', content: 'Q1: which port?\nA.' },
+    { name: 'new.md', title: 'Ship it?', project: 'p9', age: '1 m', hash: 'h1', content: 'Q1: ship tonight?\nA.' }]));
+  await bell.click();
+  const rows = center.locator('[data-slot="center-waiting"]');
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), ['1 item needs you\n_inbox/ · p9', '1 item in _inbox/\nwaiting'], 'new first, then the old count');
+  assert.equal(await bell.getAttribute('aria-label'), 'Notification Center (2)');
+  await rows.first().click();
+  await win.waitFor();
+  assert.match(await win.locator('h2').innerText(), /^2 of 2 · p9$/);
+  assert.equal(await win.locator('[data-slot="review-file"]').innerText(), 'Q1: ship tonight?\nA.');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT review ' + (await page.screenshot()).toString('base64')); }
+  const toast = page.locator('[data-slot="toast"]');
+  await win.locator('[data-slot="review-save"]').click();
+  await toast.filter({ hasText: 'Write an answer first.' }).waitFor();
+  await win.locator('[data-slot="review-answer"]').fill('yes\n  tonight');
+  // An item arriving before the open one, on the reload after a refused save, does not move the window or lose the answer.
+  await page.evaluate(() => window.setQueue([{ name: 'a.md', title: 'First?', project: '', age: '0 m', hash: 'ha', content: 'Q1: first?\nA.' }, ...window.p9.waits()]));
+  await win.locator('[data-slot="review-save"]').click();
+  await toast.filter({ hasText: '_inbox/new.md changed on disk since you opened it' }).waitFor();
+  await win.locator('h2').filter({ hasText: /^3 of 3 · p9$/ }).waitFor();
+  assert.equal(await win.locator('[data-slot="review-answer"]').inputValue(), 'yes\n  tonight');
+  await win.locator('[data-slot="review-save"]').click();
+  await toast.filter({ hasText: 'Answer saved to _inbox/new.md' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.answers.at(-1)), { name: 'new.md', hash: 'h1', answer: 'yes tonight' }, 'lines joined, as the old answer');
+  await win.locator('h2').filter({ hasText: /^2 of 2$/ }).waitFor(); // it moves on to what is left
+  await win.locator('[data-slot="review-skip"]').click();
+  await win.waitFor({ state: 'detached' });
+  await bell.click();
+  await rows.filter({ hasText: '1 item in _inbox/' }).click();
+  await win.locator('[data-slot="review-row"]').first().waitFor();
+  assert.match(await win.locator('h2').innerText(), /^2 items need you$/);
+  await win.getByRole('button', { name: 'Back' }).click();
+  await center.waitFor();
+  // Saving the last item ends the window; an item arriving later reaches only the bell.
+  await page.evaluate(() => window.setQueue([{ name: 'z.md', title: 'Last?', project: '', age: '0 m', hash: 'hz', content: 'Q1: last?\nA.' }]));
+  await page.keyboard.press('Escape');
+  await center.waitFor({ state: 'detached' });
+  await bell.click();
+  await rows.filter({ hasText: '1 item needs you' }).click();
+  await win.locator('h2').filter({ hasText: /^1 of 1$/ }).waitFor();
+  await win.locator('[data-slot="review-answer"]').fill('done');
+  await win.locator('[data-slot="review-save"]').click();
+  await win.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.setQueue([{ name: 'y.md', title: 'Later', project: '', age: '0 m', hash: 'hy', content: 'Q1: later?\nA.' }]));
+  await bell.click();
+  await rows.filter({ hasText: '1 item needs you' }).waitFor();
+  assert.equal(await win.count(), 0, 'the review window stays closed');
   assert.deepEqual(errors, []);
 });

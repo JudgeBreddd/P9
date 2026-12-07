@@ -1,5 +1,5 @@
 // The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
-// you, chats that finished off screen (the unseen mark), then notices kept from say() until dismissed. Ctrl+Shift+N
+// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
 // one-notice window (the old kind 'alert'), whose Back and Dismiss return here.
 import * as React from "react"
@@ -7,6 +7,7 @@ import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, type Notice } from "./say"
+import { ReviewWindow, waiting, type Review } from "./waiting"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -19,12 +20,23 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
   if (open) last.current = open
   const win = open ?? last.current
   const leave = (back: boolean) => { alertWindow.close(); if (back) setShown(true) }
+  const q = React.useSyncExternalStore(waiting.subscribe, waiting.get)
+  const [review, setReview] = React.useState<Review>(null)
+  const needs = chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` }))
+  // The waiting folder's rows, between the chats that need you and the finished ones, as the old cardList.
+  const fresh = q.queue.filter((x) => !q.quiet.has(x.name)), old = q.queue.length - fresh.length, folder = (q.dir ?? "waiting") + "/"
+  const items = [
+    ...(fresh.length ? [{ key: "reviews", title: fresh.length === 1 ? "1 item needs you" : fresh.length + " items need you",
+      sub: folder + (fresh[0].project ? " · " + fresh[0].project : ""), at: fresh.length === 1 ? fresh[0].name : null }] : []),
+    ...(old ? [{ key: "waiting", title: (old === 1 ? "1 item" : old + " items") + " in " + folder, sub: "waiting", at: null }] : []),
+  ]
   const rows = [
-    ...chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` })),
+    ...needs,
     ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
     ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} finished` })),
   ]
-  const n = rows.length + kept.length
+  const n = rows.length + items.length + kept.length
+  React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.code !== "KeyN") return
@@ -34,6 +46,19 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [])
+  const chatRow = (c: Chat, title: string) => (
+    <li key={c.id}>
+      <Button
+        variant="ghost"
+        data-slot="center-chat"
+        className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+        onClick={() => { setShown(false); openChat(c.id) }}
+      >
+        <span className="text-[13px] font-medium">{title}</span>
+        <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{c.title}</span>
+      </Button>
+    </li>
+  )
   return (
     <>
       <Button
@@ -61,19 +86,21 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
             <DialogDescription>Nothing waiting on you.</DialogDescription>
           ) : (
             <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
-              {rows.map(({ c, title }) => (
-                <li key={c.id}>
+              {rows.slice(0, needs.length).map(({ c, title }) => chatRow(c, title))}
+              {items.map((x) => (
+                <li key={x.key}>
                   <Button
                     variant="ghost"
-                    data-slot="center-chat"
+                    data-slot="center-waiting"
                     className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
-                    onClick={() => { setShown(false); openChat(c.id) }}
+                    onClick={() => { setShown(false); setReview({ name: x.at, back: true }) }}
                   >
-                    <span className="text-[13px] font-medium">{title}</span>
-                    <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{c.title}</span>
+                    <span className="text-[13px] font-medium">{x.title}</span>
+                    <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{x.sub}</span>
                   </Button>
                 </li>
               ))}
+              {rows.slice(needs.length).map(({ c, title }) => chatRow(c, title))}
               {kept.map((a: Notice, i) => (
                 <li key={i} data-slot="center-notice" data-level={a.level ?? ""} className="flex items-start gap-2 px-2 py-1.5">
                   <Button
@@ -97,6 +124,7 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
           )}
         </DialogContent>
       </Dialog>
+      <ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} />
       <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
         {win && (
           <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="sm:max-w-md">
