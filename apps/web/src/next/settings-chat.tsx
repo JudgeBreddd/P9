@@ -161,7 +161,7 @@ function StartsIn() {
         <DialogContent data-slot="starts-ask" showCloseButton={false} className="sm:max-w-md">
           <DialogTitle className="text-destructive">{ask && `Turn on ${ask.m} for ${NAMES[ask.a] ?? ask.a}?`}</DialogTitle>
           <DialogDescription>{ask && (LOOSE as Record<string, string>)[ask.m]}</DialogDescription>
-          <p className="text-[12px] text-muted-foreground">New chats start in it. The agent lock in Settings still overrides it.</p>
+          <p className="text-xs text-muted-foreground">New chats start in it. The agent lock in Settings still overrides it.</p>
           <DialogFooter>
             <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
             <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
