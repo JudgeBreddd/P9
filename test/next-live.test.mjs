@@ -3069,23 +3069,27 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     const r = await call(`/chat/events?after=${after}&wait=2000`);
     ended = r.body.events.some(e => e.conversation === id && e.type === 'turn-end'); after = r.body.cursor;
   }
-  const open = async extra => {
+  const open = async (extra, kept) => {
     // One cleanup, registered before launch (a launch that fails leaves no profile behind): the app is closed, killed if
     // it has not exited in 15 s, and only then its profile removed (node runs t.after hooks in the order they were added).
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
-    let app;
+    // kept: an earlier launch's folder, opened again with its profile (the Settings switch is read at startup).
+    const dir = kept ?? await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
+    opened.push(dir);
+    let app, proc; // proc is kept at launch: an app that already quit (the Settings switch) has none to ask for
     const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
     t.after(async () => {
-      const proc = app?.process();
       if (app) await within(app.close().catch(() => {}), 15000);
       if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
       await rm(dir, { recursive: true, force: true });
     });
     const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
+    if (!extra.P9_NEXT) delete env.P9_NEXT;
     app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
+    proc = app.process(); launched.push(proc);
     return app.firstWindow();
   };
-  const page = await open({ P9_OPEN_URL: 'true' });
+  const opened = [], launched = [];
+  const page = await open({ P9_NEXT: '1', P9_OPEN_URL: 'true' });
   await page.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
   assert.equal(page.url(), 'p9://app/next/index.html');
   assert.ok(await page.getByText('hello from next', { exact: true }).first().isVisible(), 'the user message is drawn');
@@ -3139,9 +3143,32 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.mission('list', { path: '' }).then(r => r.status))), 'number', 'so does its workspace walk, with a switch on (review #878 r2)');
   assert.equal(await said(() => window.p9.mission('overview', {})), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
-  const packaged = await open({ P9_PACKAGED: '1' });
+  const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
+  // The installed app's Settings switch: on from the old screen, saved, and the app quits to start again (P9_NO_RELAUNCH
+  // keeps it to the save here); the next start opens /next, whose way back saves it off again.
+  const settingsOf = dir => readFile(path.join(dir, 'profile', 'p9-settings.json'), 'utf8').then(JSON.parse);
+  const quits = async (win, on) => {
+    const proc = launched.at(-1), gone = new Promise(r => proc.once('exit', r));
+    assert.equal(await win.evaluate(v => window.p9.nextChat('yes').then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), on), 'refused', 'only a boolean');
+    // The app quits as soon as it has saved, so the page may close before the answer comes back.
+    await win.evaluate(v => { window.p9.nextChat(v); }, on);
+    await gone;
+  };
+  const installed = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' });
+  await installed.locator('#setDlg').waitFor({ state: 'attached', timeout: 30000 });
+  assert.equal(installed.url(), 'p9://app/');
+  const dir = opened.at(-1);
+  await quits(installed, true);
+  assert.equal((await settingsOf(dir)).nextChat, true, 'the switch is saved');
+  const switched = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' }, dir);
+  await switched.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(switched.url(), 'p9://app/next/index.html', 'the installed app starts on /next with the switch on');
+  await switched.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await switched.getByRole('button', { name: 'Back to the old screen', exact: true }).waitFor({ timeout: 5000 });
+  await quits(switched, false);
+  assert.equal('nextChat' in (await settingsOf(dir)), false, 'off again');
 });
 
 // Transcript replay: a stored chat's shape (test/fixtures/replay/codex-short.json, scrubbed by scripts/export-chat.mjs
