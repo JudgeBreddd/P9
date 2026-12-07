@@ -2257,7 +2257,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
-// 184e1: a handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
+// A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
 // must reach one that also takes fromPage (the loaded page). The mocked page tests never go through main's handlers.
 test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
@@ -5595,7 +5595,7 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
   assert.deepEqual(errors, []);
 });
 
-// 184e1: the old screen's Remote group (settings-view.mjs serverRow, openOnRow) on /next's Remote Connect page.
+// The old screen's Remote group (settings-view.mjs serverRow, openOnRow) on /next's Remote Connect page.
 test('/next: Settings → Remote Connect lists the remotes with Connect, Remove, the keep pick and Offer a P9 key again; Add remote, Open P9 on and Use this computer', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
