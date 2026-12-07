@@ -18,7 +18,10 @@ import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocke
 
 const ChatFocusPage = React.lazy(() => import("./settings-chat"))
 const GitPage = React.lazy(() => import("./settings-git"))
-const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
+const RemotePage = React.lazy(() => import("./settings-remote"))
+export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
+// Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
+export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 type Saved = { zoom: number; name: string } & Record<string, unknown>
 const p9 = () => (window as any).p9
 
@@ -39,7 +42,7 @@ export const settings = {
 // (a zoom step, the name saved on blur and then a zoom click) would otherwise send the first one's old value and undo it.
 // The newest ask, once answered, clears it.
 let want: Saved | null = null, asks = 0
-const save = (patch: Partial<Saved>) => {
+export const save = (patch: Partial<Saved>) => {
   const mine = ++asks
   want = { ...(want ?? saved!), ...patch }
   return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
@@ -339,8 +342,9 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners }) {
+export function SettingsWindow({ open, close, back, follow, runners, at }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
+  React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (
@@ -358,6 +362,7 @@ export function SettingsWindow({ open, close, back, follow, runners }: { open: b
               {page === "General" ? <General back={back} follow={follow} runners={runners} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /></React.Suspense>
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
+                : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
                 : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>
           </div>

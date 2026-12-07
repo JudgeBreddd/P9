@@ -4000,7 +4000,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 // Send to remote on /next: the button beside Phone, the Send files ask for the chat's folder, the press's notice, main's
 // move events drawn as the chat falling into the black hole, "Open it on <host>?" and "Finish the move?" after a reload.
 // The chunk loads only on first use.
-test('/next send to remote: the button, the files ask, the move drawn with Cancel, Open it on the remote, refusals and Finish the move', { timeout: 90000 }, async (t) => {
+test('/next send to remote: the button, the files ask, the move drawn with Cancel, Open it on the remote, refusals with Open Settings at a limit\'s Send files box, and Finish the move', { timeout: 90000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -4028,6 +4028,8 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
       const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
       window.p9 = {
         getStatus: async () => ({ status: 'ok' }),
+        getSettings: async () => window.__settings ??= { zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true },
+        setSettings: keep('setSettings', s => (window.__settings = s)),
         server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
         xferPlan: keep('xferPlan', () => window.__plan), xferFolders: keep('xferFolders', (kind, at) => window.__folders(kind, at)), sendToServer: keep('sendToServer', () => window.__sent), cancelMove: keep('cancelMove', () => ({ ok: true })),
         onMove: (fn) => { window.__move = fn; },
@@ -4144,7 +4146,32 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await btn.click();
   await page.locator('[data-slot="xfer-ask"]').getByText('One file is over the 64 GiB limit.', { exact: true }).waitFor();
   assert.deepEqual((await calls(page, 'sendToServer')).at(-1), [A, plan.id, null, false], 'a plan with nothing to ask sends at once');
+  assert.equal(await page.locator('[data-slot="xfer-ask"]').getByRole('button', { name: 'Open Settings' }).count(), 0, 'a refusal naming no setting has only Close');
   await page.locator('[data-slot="xfer-ask"]').getByRole('button', { name: 'Close' }).click();
+  // A refusal naming its limit: Open Settings goes to Remote Connect's Send files with that limit's box focused.
+  await page.evaluate(() => { window.__sent = { status: 413, body: { error: 'limit', setting: 'fileMiB', message: 'One file is over the 512 MiB limit. Change it in Settings, Largest file to send.' } }; });
+  await btn.click();
+  await page.locator('[data-slot="xfer-ask"]').getByRole('button', { name: 'Open Settings' }).click();
+  const sw = page.locator('[data-slot="settings-window"]'), largest = sw.getByRole('spinbutton', { name: 'Largest file to send' });
+  await page.waitForFunction(() => document.activeElement?.id === 'xfer-fileMiB', null, { timeout: 15000 });
+  assert.equal(await sw.locator('nav').getByRole('button', { name: 'Remote Connect', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await sw.locator('[data-slot="settings-send-files"]').getByRole('spinbutton').evaluateAll(els => els.map(e => [e.getAttribute('aria-label'), e.value])),
+    [['Largest file to send', '512'], ['Most files in one send', '20000'], ['Most data in one send', '4']]);
+  assert.ok(await sw.getByText('MiB, 1 to 65,536', { exact: true }).isVisible());
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT send-files ' + (await page.screenshot()).toString('base64')); }
+  // A typed value saves on Enter, the rest of the settings kept; out of range goes to the nearest end; not a number puts it back.
+  const saved = async () => (await calls(page, 'setSettings')).map(([s]) => s.xfer);
+  await largest.fill('1024'); await largest.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'setSettings').length === 1);
+  assert.equal((await calls(page, 'setSettings'))[0][0].nextChat, true);
+  await largest.fill('999999'); await largest.press('Enter');
+  await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'setSettings').length === 2);
+  assert.equal(await largest.inputValue(), '65536');
+  const most = sw.getByRole('spinbutton', { name: 'Most data in one send' });
+  await most.fill(''); await most.press('Tab');
+  assert.equal(await most.inputValue(), '4');
+  await most.fill('4'); await most.press('Enter');
+  assert.deepEqual(await saved(), [{ fileMiB: 1024, files: 20000, sendGiB: 4 }, { fileMiB: 65536, files: 20000, sendGiB: 4 }], 'an unchanged or emptied value saves nothing');
   await page.close();
 
   // A reload that left a chat moving: no move event in 6 s, so Finish the move? (Not now keeps it).
