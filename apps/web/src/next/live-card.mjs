@@ -27,6 +27,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // gitSeen: every chat whose git was asked for, read or still reading (a turn's end in a shared checkout reaches it).
   // gitFailed: chats whose last git read got no answer.
   const gitStale = new Set(), listStale = new Set(), gitSeen = new Set(), gitFailed = new Set();
+  // gitRun: chat id -> the git action out (its label), one at a time per chat as on the old card.
+  const gitRun = new Map();
   let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
@@ -135,6 +137,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
           .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, ...runRow(r) }))],
+        // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
+        git: { st: st ?? null, run: gitRun.get(s.id) ?? null },
         usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
         workspace: {
@@ -167,6 +171,18 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
+    // A git action on a chat's folder (git-card.mjs send): one at a time; the answer's status replaces the shown one and the
+    // folder is read again. Resolves with the daemon's answer, or null when one is already out.
+    async gitAct(s, act, label) {
+      if (gitRun.has(s.id)) return null;
+      gitRun.set(s.id, label); emit();
+      let r = await call('gitAct', { id: s.id, act }).catch(() => null);
+      if (!r?.status) r = { status: 503, body: { error: 'daemon-unavailable' } };
+      gitRun.delete(s.id);
+      if (r.status === 200 && r.body?.git) git.set(s.id, { st: r.body.git });
+      gitStale.add(s.id); emit();
+      return r;
+    },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
   };

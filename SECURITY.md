@@ -1883,7 +1883,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 
 The chat card's git rows show the chat folder's branch and changes and commit there on the current branch
 (`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git as the person would in a terminal in that
-folder.
+folder. The `/next` Workspace card (`apps/web/src/next/git-actions.tsx`) sends the same commit, push and pull through
+the same desktop bridge (`gitAct` in its allowed actions, `apps/desktop/main.mjs` `NEXT_ACTIONS`).
 
 - **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
   hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.

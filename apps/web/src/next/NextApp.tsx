@@ -88,6 +88,8 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const GitActions = React.lazy(() => import("./git-actions"))
+import type { GitAnswer, GitStatus } from "./git-actions"
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -1330,6 +1332,7 @@ export default function NextApp() {
         status: "No git repository",
         scripts: [],
       }
+    const liveGit = (snap as { git?: { st: GitStatus | null; run: string | null } }).git
     const wrapClass = cn("pointer-events-auto relative", floating && "next-fade-edge-l")
     const panelClass = floating
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
@@ -1383,6 +1386,13 @@ export default function NextApp() {
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
                 // ponytail: the Files panel draws the fake store's tree, so a live chat's real folder opens nothing until it reads that folder.
                 onOpenFolder={isLive ? undefined : () => setShowFiles((v) => !v)}
+                // A live chat's git actions; the preview's fake rows have none.
+                git={isLive && liveGit?.st && snap.activeChatId && (
+                  <React.Suspense fallback={null}>
+                    <GitActions key={snap.activeChatId} chatId={snap.activeChatId} st={liveGit.st} run={liveGit.run}
+                      act={(a, label) => (store as unknown as { gitAct: (a: object, l: string) => Promise<GitAnswer> }).gitAct(a, label)} />
+                  </React.Suspense>
+                )}
                 tasks={snap.tasks}
                 onStopTask={(id) => store.stopTask(id)}
                 onOpenDev={() => store.setFocus("dev")}

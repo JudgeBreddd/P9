@@ -3100,6 +3100,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
   assert.equal(await page.evaluate(() => window.p9.chat('deleteChat', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'a full delete from /next reaches the daemon (the page asks first)');
+  assert.equal(await page.evaluate(() => window.p9.chat('gitAct', { id: '11111111-1111-4111-8111-111111111111', act: { action: 'pull', root: '/srv/w', branch: 'main', head: null } }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the git row\'s actions go through (row 177a)');
   // Remote mode's asks answer /next (here with nothing waiting); the old screen's other remote settings still refuse it.
   const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
@@ -4031,5 +4032,128 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Old chat' }).waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-after-move')), null, 'the mark is used once');
   await page.close();
+  assert.deepEqual(errors, []);
+});
+
+// /next's git actions go through the live store, one at a time per chat; the answer's status replaces the shown
+// one and the folder is read again; no answer reads as daemon-unavailable (git-card.mjs send).
+test('live store: a git action runs one at a time, its answer\'s status shows, and the folder is read again', async (t) => {
+  const ST = { root: '/w', branch: 'next/x', head: 'abc1234', ahead: 0, behind: 0, files: [{ path: 'a', xy: ' M' }] };
+  let release, answer = null;
+  const b = bridge({ act: (action) => action === 'gitAct' ? new Promise((r, no) => { release = () => answer ? r(answer) : no(new Error('gone')); }) : ({
+    macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } },
+    chatFolder: { status: 200, body: { folder: '/w', branch: 'next/x', cursor: 8 } },
+    gitStatus: { status: 200, body: ST },
+  })[action] || null });
+  const acts = () => b.calls.filter(([a]) => a === 'gitAct').length;
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.git?.st?.branch === 'next/x');
+  assert.deepEqual(s.git, { st: ST, run: null });
+  const act = { action: 'push', root: '/w', branch: 'next/x', head: 'abc1234' };
+  const first = store.gitAct(act, 'Pushing…');
+  s = await until(store, s => s.git.run === 'Pushing…');
+  assert.equal(await store.gitAct(act, 'Pushing…'), null, 'a second action while one is out sends nothing');
+  const reads = b.calls.filter(([a]) => a === 'gitStatus').length;
+  await waitFor(() => acts() === 1, 'the action reached the bridge');
+  answer = { status: 200, body: { ref: 'next/x', remote: 'origin', tracked: true, git: { ...ST, files: [], ahead: 0, head: 'def5678' } } };
+  release();
+  assert.equal((await first).body.ref, 'next/x', 'the daemon\'s answer comes back to the card');
+  s = await until(store, s => s.git.run === null && s.git.st.head === 'def5678');
+  assert.deepEqual(b.calls.filter(([a]) => a === 'gitAct').map(([, x]) => [x.id, x.act]), [[A, act]], 'one action, on the open chat');
+  await waitFor(() => b.calls.filter(([a]) => a === 'gitStatus').length > reads, 'the folder is read again after the action');
+  answer = null; // the bridge threw: no answer at all
+  const lost = store.gitAct(act, 'Pushing…');
+  await waitFor(() => acts() === 2, 'the second action reached the bridge'); release();
+  assert.deepEqual(await lost, { status: 503, body: { error: 'daemon-unavailable' } });
+});
+
+// The Workspace card's git row on a live chat: Commit opens the dialog (ticks, message, the default branch on its
+// button), a refused commit says why under the row and reopens with what was typed, Push asks first and sends the
+// confirmation, Pull from the menu; each answer's words are git-state.mjs's.
+test('/next: the git row commits, pushes after its confirmation and pulls, and says each answer', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 0, stamp: 's1', files: [{ path: 'a.txt', xy: ' M' }, { path: 'b.txt', xy: '??' }] };
+    let cur = ST, n = 0;
+    window.sent = []; window.reads = 0;
+    // A file changed elsewhere (an agent's turn) while the commit form is open.
+    window.grow = () => { cur = { ...cur, stamp: 's2', files: [...cur.files, { path: 'c.txt', xy: '??' }] }; };
+    // The daemon's answers to each git action, in order.
+    const ANSWERS = [
+      () => ({ status: 409, body: { error: 'step-failed', step: 'hook', output: 'lint failed' } }),
+      () => ({ status: 200, body: { git: (cur = { ...ST, files: [], ahead: 1, head: 'def5678' }) } }),
+      () => ({ status: 409, body: { error: 'confirm-push', ref: 'main', remote: 'origin', label: 'git@example.com:o/r.git', isDefault: true, token: 't1' } }),
+      () => ({ status: 200, body: { ref: 'main', remote: 'origin', tracked: true, git: (cur = { ...cur, ahead: 0 }) } }),
+      () => ({ status: 200, body: { upToDate: true, git: cur } }),
+    ];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'gitStatus') { window.reads++; return { status: 200, body: cur }; }
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') { window.sent.push(body.act); return ANSWERS[n++](); }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const go = page.locator('[data-slot="git-go"]'), said = page.locator('[data-slot="git-said"]');
+  await go.filter({ hasText: 'Commit' }).waitFor({ timeout: 15000 });
+  const sent = () => page.evaluate(() => window.sent);
+  await go.click();
+  const dlg = page.locator('[data-slot="git-commit"]');
+  await dlg.getByText('the default branch').waitFor();
+  const ok = dlg.locator('[data-slot="git-commit-ok"]');
+  assert.equal(await ok.textContent(), 'Commit to main', 'the button names the default branch');
+  await ok.click();
+  await dlg.getByRole('alert').filter({ hasText: 'Write a commit message.' }).waitFor();
+  await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').click();
+  await dlg.locator('textarea').fill('Fix the thing');
+  await ok.click();
+  await said.filter({ hasText: 'A commit hook refused it: lint failed' }).waitFor();
+  assert.deepEqual((await sent())[0], { action: 'commit', root: '/w', branch: 'main', head: 'abc1234', stamp: 's1', message: 'Fix the thing', files: ['a.txt'], confirmDefault: true });
+  await go.click();
+  assert.equal(await dlg.locator('textarea').inputValue(), 'Fix the thing', 'a refused commit reopens with its message');
+  assert.equal(await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and its ticks');
+  // The status read again while the form is open (here on the window's focus) changes nothing it commits.
+  const reads = await page.evaluate(() => window.reads);
+  await page.evaluate(() => { window.grow(); window.dispatchEvent(new Event('focus')); });
+  await page.waitForFunction(r => window.reads > r, reads);
+  await page.waitForTimeout(200);
+  assert.equal(await dlg.locator('label', { hasText: 'c.txt' }).count(), 0, 'a file changed after the form opened is not in it');
+  await dlg.locator('input[name="nb"]').fill('feat/x');
+  assert.equal(await ok.textContent(), 'Commit on feat/x', 'a new branch names it instead');
+  await dlg.locator('input[name="nb"]').fill('');
+  await ok.click();
+  await said.filter({ hasText: /^Committed$/ }).waitFor();
+  assert.deepEqual((await sent())[1], { action: 'commit', root: '/w', branch: 'main', head: 'abc1234', stamp: 's1', message: 'Fix the thing', files: ['a.txt'], confirmDefault: true },
+    'the files, head and stamp as the form opened on them, so the daemon refuses a commit whose staging changed since');
+  await go.filter({ hasText: 'Push' }).click();
+  const ask = page.locator('[data-slot="git-push-ask"]');
+  await ask.getByText('is the default branch of').waitFor();
+  assert.ok((await ask.textContent()).includes('git@example.com:o/r.git'), 'the push names where it goes');
+  await ask.getByRole('button', { name: 'Push to main' }).click();
+  await said.filter({ hasText: 'Pushed to main on origin' }).waitFor();
+  assert.deepEqual((await sent()).slice(2).map(a => [a.action, a.confirm]), [['push', undefined], ['push', 't1']], 'the push is sent again with the confirmation');
+  await go.filter({ hasText: 'Up to date' }).waitFor();
+  assert.ok(await go.isDisabled(), 'nothing to push');
+  await page.locator('[data-slot="git-menu"]').click();
+  await page.locator('[data-git-item="pull"]').click();
+  await said.filter({ hasText: 'Already up to date with main\'s upstream.' }).waitFor();
+  assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
   assert.deepEqual(errors, []);
 });
