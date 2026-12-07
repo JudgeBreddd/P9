@@ -5702,6 +5702,113 @@ test('/next: Settings → Remote Connect lists the remotes with Connect, Remove,
   assert.deepEqual(errors, []);
 });
 
+test('/next: Settings → Remote Connect lists the phones asking and signed in, with Approve, Refuse and Remove, a phone that asks while open, and Try again when the list fails', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  // host: the remote this window works on (null: this computer). window.devStatus: what the daemon's /devices answers.
+  const open = async (host, status) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(([host, status]) => {
+      window.calls = []; window.devStatus = status; window.fail = false;
+      const soon = Date.now() + 10 * 60000, day = Date.UTC(2026, 11, 1);
+      window.enrollments = [{ id: 'e1', name: 'Pixel', state: 'pending', code: '4821', expires: soon }, { id: 'e2', name: 'iPad', state: 'approved', code: '1111', expires: soon }];
+      window.devices = [{ id: 'd1', name: 'Fold', state: 'active', created: day }, { id: 'd2', name: 'Old phone', state: 'revoked', created: day }, { id: 'd3', name: 'Tab', state: 'locked', created: day }];
+      window.p9 = {
+        version: '0.1.9',
+        getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
+        setSettings: async s => s,
+        server: async () => ({ host, last: null, connected: true, error: null, hosts: [], remotes: [], keep: {}, noKey: [], openOn: null }),
+        remotes: async () => ({ remotes: [] }),
+        mission: async () => new Promise(() => {}),
+        chat: async (action, body) => {
+          if (action === 'devices') return window.devStatus === 200 ? { status: 200, body: { devices: window.devices, enrollments: window.enrollments } } : { status: window.devStatus, body: {} };
+          if (action.startsWith('device')) {
+            window.calls.push([action, body]);
+            if (window.fail) return { status: 409, body: {} };
+            if (action === 'deviceApprove') window.enrollments = window.enrollments.map(e => e.id === body.id ? { ...e, state: 'approved' } : e);
+            if (action === 'deviceRefuse') window.enrollments = window.enrollments.filter(e => e.id !== body.id);
+            if (action === 'deviceRemove') window.devices = window.devices.map(d => d.id === body.id ? { ...d, state: 'revoked' } : d);
+            return { status: 200, body: {} };
+          }
+          if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'agents') return { status: 200, body: { agents: [] } };
+          if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+          return new Promise(() => {});
+        },
+      };
+    }, [host, status]);
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Remote Connect', exact: true }).click();
+    const g = page.locator('[data-slot="settings-devices"]');
+    await g.waitFor({ timeout: 15000 });
+    return { page, g };
+  };
+  const { page, g } = await open(null, 200);
+  // Waiting for approval: a pending ask shows its code with Approve and Refuse; an approved one only Refuse.
+  await g.getByText('Waiting for approval', { exact: true }).waitFor();
+  await g.getByText(/^Code 4821 · asks until .+\. Approve only if the phone shows this code\.$/).waitFor();
+  await g.getByText(/^Approved: waiting for the phone to finish, until /).waitFor();
+  assert.equal(await g.getByRole('button', { name: 'Approve iPad' }).count(), 0);
+  // Signed in: a revoked device is not listed; a locked one says so.
+  await g.getByText('Signed in', { exact: true }).waitFor();
+  await g.getByText('Fold', { exact: true }).waitFor();
+  await g.getByText(/^Locked · Added /).waitFor();
+  assert.equal(await g.getByText('Old phone').count(), 0);
+  if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); console.log('P9_SHOT settings-devices ' + (await page.screenshot()).toString('base64')); }
+  // Approve: the list is asked again, so Pixel now waits for the phone.
+  await g.getByRole('button', { name: 'Approve Pixel' }).click();
+  await g.getByRole('button', { name: 'Approve Pixel' }).waitFor({ state: 'detached' });
+  // A refused press says so above a fresh list; the next good press clears it.
+  await page.evaluate(() => { window.fail = true; });
+  await g.getByRole('button', { name: 'Refuse iPad' }).click();
+  await g.getByRole('alert').filter({ hasText: 'Not done for iPad: P9 did not take it (it may have lapsed or been answered already). The list below is fresh.' }).waitFor();
+  await page.evaluate(() => { window.fail = false; });
+  await g.getByRole('button', { name: 'Refuse iPad' }).click();
+  await g.getByRole('button', { name: 'Refuse iPad' }).waitFor({ state: 'detached' });
+  assert.equal(await g.getByRole('alert').count(), 0);
+  // Remove asks first: No sends nothing, Yes signs it out.
+  page.once('dialog', d => { assert.match(d.message(), /^Remove Fold\? It is signed out at once/); d.dismiss(); });
+  await g.getByRole('button', { name: 'Remove Fold' }).click();
+  await page.waitForTimeout(300);
+  page.once('dialog', d => d.accept());
+  await g.getByRole('button', { name: 'Remove Fold' }).click();
+  await g.getByRole('button', { name: 'Remove Fold' }).waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    ['deviceApprove', { id: 'e1' }], ['deviceRefuse', { id: 'e2' }], ['deviceRefuse', { id: 'e2' }], ['deviceRemove', { id: 'd1' }],
+  ]);
+  // A phone that asks while the page is open shows without a press.
+  await page.evaluate(() => { window.enrollments = [...window.enrollments, { id: 'e3', name: 'Watch', state: 'pending', code: '9090', expires: Date.now() + 60000 }]; });
+  await g.getByRole('button', { name: 'Approve Watch' }).waitFor({ timeout: 8000 });
+  // The daemon does not answer: the list goes, and Try again brings it back.
+  await page.evaluate(() => { window.devStatus = 500; });
+  await g.getByRole('button', { name: 'Refresh' }).click();
+  await g.getByRole('alert').filter({ hasText: 'this P9 did not answer, so the devices are not shown. Try again in a moment.' }).waitFor();
+  assert.equal(await g.getByText('Signed in', { exact: true }).count(), 0);
+  await page.evaluate(() => { window.devStatus = 200; });
+  await g.getByRole('button', { name: 'Try again' }).click();
+  await g.getByRole('button', { name: 'Approve Watch' }).waitFor();
+  // No phones yet, then phone access off, named by the P9 it is on.
+  await page.evaluate(() => { window.enrollments = []; window.devices = []; });
+  await g.getByRole('button', { name: 'Refresh' }).click();
+  await g.getByText("No phones yet. Open this P9's phone link on the phone; its request shows here.").waitFor();
+  const off = await open('box', 404);
+  await off.g.getByText('Phone access is off on P9 on box, so no phone can ask.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop idle chats through the daemon', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

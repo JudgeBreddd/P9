@@ -1,5 +1,5 @@
 // Settings > Remote Connect on /next: the old screen's Remote group (settings-view.mjs serverRow, openOnRow and their wiring)
-// and its Send files group (the data-xfer-limit rows).
+// its Devices group (devices-view.mjs drawDevices) and its Send files group (the data-xfer-limit rows).
 // The limits are desktop settings (main's settings.xfer, checked by desktop/xfer.mjs before anything is copied), saved
 // through settings.tsx's save like zoom. Loaded with the page, so startup carries none of it.
 import * as React from "react"
@@ -82,6 +82,65 @@ function Remote() {
   )
 }
 
+// Phone enrollments waiting for this window, and the devices signed in (the daemon's owner-only /devices routes; a phone
+// has no such route). Asks again every 5 s while the page is open, so a phone that asks shows without a press.
+// ponytail: polling, not a pushed event; one small socket request every 5 s while the page is open.
+type Device = { id: string; name: string; state: string; created: number }
+type Enroll = { id: string; name: string; state: string; code: string; expires: number }
+const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+function Devices() {
+  const [r, setR] = React.useState<{ status: number; body?: { devices?: Device[]; enrollments?: Enroll[] } } | null | undefined>(undefined)
+  const [where, setWhere] = React.useState("this P9")
+  const [note, setNote] = React.useState("")
+  const seq = React.useRef(0)
+  const load = React.useCallback(() => {
+    const mine = ++seq.current // a newer ask (Refresh, a press, the timer) owns the list
+    p9().chat("devices", {}).catch(() => null).then((x: typeof r) => { if (mine === seq.current) setR(x) })
+  }, [])
+  React.useEffect(() => {
+    p9().server?.().then((x: Server) => { if (x?.host) setWhere("P9 on " + x.host) }, () => {})
+    load(); const t = setInterval(load, 5000)
+    return () => { clearInterval(t); seq.current++ }
+  }, [load])
+  if (!p9()?.chat) return null
+  // Each call names its action in place, so the bridge guard test (next-live) sees it.
+  const act = async (d: { name: string }, ask: () => Promise<{ status: number }>) => {
+    const done = await ask().catch(() => null)
+    setNote(done?.status === 200 ? "" : `Not done for ${d.name}: P9 did not take it (it may have lapsed or been answered already). The list below is fresh.`)
+    load()
+  }
+  const asks = r?.status === 200 ? r.body?.enrollments ?? [] : [], have = r?.status === 200 ? (r.body?.devices ?? []).filter(d => d.state !== "revoked") : []
+  return (
+    <div data-slot="settings-devices" className="flex flex-col">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
+        title="Phones that asked to use this P9 over the network, and the ones signed in. Only this window approves or removes one; a phone cannot.">Devices</span>
+      {r === undefined ? <p className="text-xs text-muted-foreground">Loading…</p>
+        : r?.status === 404 ? <p className="text-xs text-muted-foreground">Phone access is off on {where}, so no phone can ask.</p>
+        : r?.status !== 200 ? <p role="alert" className="text-xs text-destructive">{where} did not answer, so the devices are not shown. Try again in a moment.</p>
+        : <>
+          {asks.length > 0 && <p className="pt-1 text-xs font-medium">Waiting for approval</p>}
+          {asks.map(e => (
+            <Row key={e.id} title={e.name} note={e.state === "approved" ? `Approved: waiting for the phone to finish, until ${at(e.expires)}` : `Code ${e.code} · asks until ${at(e.expires)}. Approve only if the phone shows this code.`}>
+              {e.state === "pending" && <Button size="sm" aria-label={"Approve " + e.name} onClick={() => act(e, () => p9().chat("deviceApprove", { id: e.id }))}>Approve</Button>}
+              <Button variant="outline" size="sm" aria-label={"Refuse " + e.name} onClick={() => act(e, () => p9().chat("deviceRefuse", { id: e.id }))}>Refuse</Button>
+            </Row>
+          ))}
+          {have.length > 0 && <p className="pt-1 text-xs font-medium">Signed in</p>}
+          {have.map(d => (
+            <Row key={d.id} title={d.name} note={(d.state === "locked" ? "Locked · " : "") + "Added " + new Date(d.created).toLocaleDateString()}>
+              <Button variant="ghost" size="sm" aria-label={"Remove " + d.name} onClick={() => confirm(`Remove ${d.name}? It is signed out at once and has to ask again to come back.`) && act(d, () => p9().chat("deviceRemove", { id: d.id }))}>Remove</Button>
+            </Row>
+          ))}
+          {!asks.length && !have.length && <p className="text-xs text-muted-foreground">No phones yet. Open {where}'s phone link on the phone; its request shows here.</p>}
+        </>}
+      <div className="flex items-center gap-2 py-2">
+        {note && <p role="alert" className="flex-1 text-xs text-destructive">{note}</p>}
+        <Button variant="outline" size="sm" className="ml-auto" onClick={load}>{r && r.status !== 200 && r.status !== 404 || r === null ? "Try again" : "Refresh"}</Button>
+      </div>
+    </div>
+  )
+}
+
 function SendFiles({ at }: { at?: SettingsAt | null }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   const xfer = s?.xfer as Record<string, number> | undefined
@@ -112,6 +171,6 @@ function SendFiles({ at }: { at?: SettingsAt | null }) {
 }
 
 export default function RemotePage({ at }: { at?: SettingsAt | null }) {
-  if (!p9()?.xferPlan && !p9()?.remotes) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><Remote /><SendFiles at={at} /></div>
+  if (!p9()?.xferPlan && !p9()?.remotes && !p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  return <div className="flex flex-col"><Remote /><Devices /><SendFiles at={at} /></div>
 }
