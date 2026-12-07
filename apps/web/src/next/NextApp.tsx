@@ -93,7 +93,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
-import { SettingsWindow, type Runners } from "./settings"
+import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
@@ -518,6 +518,7 @@ export default function NextApp() {
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   const [page, setPage] = React.useState<FooterPage | null>(null)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
   const cmds = React.useMemo(() => {
@@ -2116,7 +2117,7 @@ export default function NextApp() {
         <div className="flex shrink-0 items-center gap-1">
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />}
+        <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }} />
         <Button
@@ -2322,7 +2323,8 @@ export default function NextApp() {
             />
           </React.Suspense>
         )}
-        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus} />}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
+          openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
     </div>
     </Toaster>

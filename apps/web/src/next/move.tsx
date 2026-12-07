@@ -51,15 +51,15 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches // reduced 
 const keep = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* storage off */ } }
 const pane = () => document.querySelector<HTMLElement>('[data-slot="chat-main"]')
 
-export default function Move({ store, press, last, active, ids, bus }: {
-  store: MoveStore; press: { id: string; n: number } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus
+export default function Move({ store, press, last, active, ids, bus, openSetting }: {
+  store: MoveStore; press: { id: string; n: number } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus; openSetting: (k: string) => void
 }) {
   const p9 = (window as unknown as { p9: Bridge }).p9
   const [fx, setFx] = React.useState<Fx | null>(null)
   const [ask, setAsk] = React.useState<Ask | null>(null)
   const [never, setNever] = React.useState(false)
   // The Send files ask (one choice for the whole list; a delete is asked) and a refusal.
-  const [xfer, setXfer] = React.useState<{ p: Plan; done: (a: [string | null, boolean] | null) => void } | { refused: { message?: string; error?: string } } | null>(null)
+  const [xfer, setXfer] = React.useState<{ p: Plan; done: (a: [string | null, boolean] | null) => void } | { refused: { message?: string; error?: string; setting?: string } } | null>(null)
   const [deleteToo, setDeleteToo] = React.useState(false)
   const [folders, setFolders] = React.useState<FolderPick | null>(null)
   const pickRemote = (o: Omit<FolderPick, "done">) => new Promise<string | undefined>((done) => setFolders({ ...o, done: (f) => { setFolders(null); done(f) } }))
@@ -258,10 +258,12 @@ export default function Move({ store, press, last, active, ids, bus }: {
               {choices.map(([v, look, label]) => <Button key={v} type="button" variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
             </DialogFooter>
           </> : <>
-            {/* ponytail: a limit's Open Settings button waits for /next's Settings to show the send limits. */}
             <DialogTitle>Not sent</DialogTitle>
             <DialogDescription>{xfer && "refused" in xfer ? xfer.refused.message || xfer.refused.error || "No answer." : ""}</DialogDescription>
-            <DialogFooter><Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
+            <DialogFooter>
+              {xfer && "refused" in xfer && xfer.refused.setting && <Button type="button" onClick={() => { const k = (xfer as { refused: { setting: string } }).refused.setting; setXfer(null); openSetting(k) }}>Open Settings</Button>}
+              <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button>
+            </DialogFooter>
           </>}
         </DialogContent>
       </Dialog>
