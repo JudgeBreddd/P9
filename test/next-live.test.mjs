@@ -2257,6 +2257,25 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
+// A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
+// must reach one that also takes fromPage (the loaded page). The mocked page tests never go through main's handlers.
+test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const preload = await readFile(new URL('../apps/desktop/preload.cjs', import.meta.url), 'utf8');
+  const dir = new URL('../apps/web/src/next/', import.meta.url);
+  let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
+  const used = [...new Set([...pages.matchAll(/\bp9\(\)\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))];
+  assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
+  const refused = used.filter(fn => {
+    const ch = new RegExp('\\b' + fn + ':[^\\n]*?ipcRenderer\\.invoke\\(\'(p9:[a-z-]+)\'').exec(preload)?.[1];
+    const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
+    if (at < 0) return false;
+    const next = main.indexOf('ipcMain.handle(', at + 10), body = main.slice(at, next < 0 ? undefined : next);
+    return body.includes('fromApp(event)') && !body.includes('fromPage(event)');
+  });
+  assert.deepEqual(refused, [], 'the desktop refuses these from /next');
+});
+
 test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
   const dir = new URL('../apps/web/src/next/', import.meta.url), main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   let src = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) src += await readFile(new URL(f, dir), 'utf8');
@@ -3270,11 +3289,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('gitAct', { id: '11111111-1111-4111-8111-111111111111', act: { action: 'pull', root: '/srv/w', branch: 'main', head: null } }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the git row\'s actions go through (row 177a)');
   assert.equal(await page.evaluate(() => window.p9.chat('gitPr', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the branch PR read goes through');
   assert.deepEqual(await page.evaluate(() => window.p9.openLink('https://github.com/o/r/pull/7').catch(e => e.message)), { opened: true }, 'View PR opens its link from /next');
-  // Remote mode's asks answer /next (here with nothing waiting); the old screen's other remote settings still refuse it.
+  // Remote mode's asks answer /next (here with nothing waiting), and so does Settings → Remote Connect's keep pick.
   const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
-  assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
+  assert.deepEqual(await said(() => window.p9.remoteKeepSetting('box', null)), { keep: {} }, 'the keep pick reaches main from /next');
   // Review #878: the server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
   // the rest of mission and Setup's picks do not.
   assert.equal(typeof (await said(() => window.p9.mission('folders', { path: '' }).then(r => r.status))), 'number', 'the walk reaches main');
@@ -5573,6 +5592,113 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
     { provider: 'codex', model: null, effort: null, style: 'Something else' },
     { provider: null, model: null, effort: null, style: 'Conventional commits' },
   ]);
+  assert.deepEqual(errors, []);
+});
+
+// The old screen's Remote group (settings-view.mjs serverRow, openOnRow) on /next's Remote Connect page.
+test('/next: Settings → Remote Connect lists the remotes with Connect, Remove, the keep pick and Offer a P9 key again; Add remote, Open P9 on and Use this computer', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  // host: the remote this window works on (null: this computer), as main's p9:server answers with no args.
+  const open = async host => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(host => {
+      window.calls = []; window.refuse = false;
+      let info = { host, last: 'box', connected: true, error: null, hosts: ['devbox'], remotes: ['box'], keep: { box: true }, noKey: ['box'], openOn: null };
+      const keep = (name, answer) => async (...a) => { window.calls.push([name, ...a]); return answer(...a); };
+      window.p9 = {
+        version: '0.1.9',
+        getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+        setSettings: async s => s,
+        xferPlan: async () => ({}),
+        server: keep('server', (...a) => a.length ? { ok: true } : info),
+        remotes: keep('remotes', (action, h) => {
+          if (window.refuse) throw new Error('refused');
+          if (action === 'open-on') { info = { ...info, openOn: h }; return { remotes: info.remotes, openOn: h }; }
+          info = { ...info, remotes: action === 'add' ? [...info.remotes, h] : info.remotes.filter(x => x !== h) };
+          return { remotes: info.remotes };
+        }),
+        remoteKeepSetting: keep('remoteKeepSetting', (h, c) => { const k = { ...info.keep }; if (c === null) delete k[h]; else k[h] = c; info = { ...info, keep: k }; return { keep: k }; }),
+        sshKeySetting: keep('sshKeySetting', h => { info = { ...info, noKey: info.noKey.filter(x => x !== h) }; return { noKey: info.noKey }; }),
+        mission: async () => new Promise(() => {}),
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'agents') return { status: 200, body: { agents: [] } };
+          if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+          return new Promise(() => {});
+        },
+      };
+    }, host);
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Remote Connect', exact: true }).click();
+    const g = page.locator('[data-slot="settings-remote"]');
+    await g.waitFor({ timeout: 15000 });
+    return { page, g };
+  };
+  const { page, g } = await open(null);
+  const calls = () => page.evaluate(() => window.calls.filter(c => !(c[0] === 'server' && c.length === 1)));
+  const settled = (name, want) => page.waitForFunction(([n, w]) => document.querySelector(`[data-slot="settings-remote"] button[aria-label="${n}"]`)?.dataset.value === w, [name, want]);
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await g.getByRole('button', { name, exact: true }).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  // On this computer: the added remote first, then ~/.ssh/config's; only the added one can be removed; no Use this computer.
+  await g.getByText('This window works on this computer. Connect to a remote to work on its P9 over ssh.').waitFor();
+  await g.getByText('Added here', { exact: true }).waitFor(); await g.getByText('From ~/.ssh/config', { exact: true }).waitFor();
+  assert.equal(await g.getByRole('button', { name: 'Remove box' }).count(), 1);
+  assert.equal(await g.getByRole('button', { name: 'Remove devbox' }).count(), 0);
+  assert.equal(await g.getByRole('button', { name: 'Use this computer' }).count(), 0);
+  await page.locator('[data-slot="settings-send-files"]').waitFor(); // Send files stays below it
+  // The keep pick: what P9 on the remote does when you disconnect.
+  await settled('P9 on box when you disconnect', 'keep');
+  await choose('P9 on box when you disconnect', 'Temporary'); await settled('P9 on box when you disconnect', 'stop');
+  await choose('P9 on box when you disconnect', 'Ask'); await settled('P9 on box when you disconnect', '');
+  // Offer a P9 key again, only for a remote that said Don't ask again; it goes once main takes it.
+  await g.getByRole('button', { name: 'Offer a P9 key again' }).click();
+  await g.getByRole('button', { name: 'Offer a P9 key again' }).waitFor({ state: 'detached' });
+  // Open P9 on: where it was last until picked; a refusal says so and keeps what main has.
+  await settled('Open P9 on', 'last');
+  await choose('Open P9 on', 'box'); await settled('Open P9 on', 'box');
+  await page.evaluate(() => { window.refuse = true; });
+  await choose('Open P9 on', 'This computer');
+  await g.getByRole('alert').filter({ hasText: 'Not saved. P9 will open where it did before.' }).waitFor();
+  await settled('Open P9 on', 'box');
+  await page.evaluate(() => { window.refuse = false; });
+  // Add remote: the old screen's rule first (nothing sent), then a good name is added and the box empties.
+  const name = g.getByLabel('Remote to add');
+  await name.fill('bad name!'); await g.getByRole('button', { name: 'Add remote' }).click();
+  await g.getByRole('alert').filter({ hasText: 'A remote is a Host name from ~/.ssh/config or user@address' }).waitFor();
+  await name.fill('  me@10.0.0.2 '); await g.getByRole('button', { name: 'Add remote' }).click();
+  await g.getByRole('button', { name: 'Remove me@10.0.0.2' }).waitFor();
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await g.getByRole('alert').count(), 0, 'a save clears the last refusal');
+  if (!process.env.GITHUB_ACTIONS) { await g.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); console.log('P9_SHOT settings-remote ' + (await page.screenshot()).toString('base64')); }
+  await g.getByRole('button', { name: 'Remove box' }).click();
+  await g.getByText('Added here', { exact: true }).waitFor(); // only me@10.0.0.2 is still added here
+  await g.getByRole('button', { name: 'Remove box' }).waitFor({ state: 'detached' });
+  await g.getByRole('button', { name: 'Connect to devbox' }).click();
+  assert.deepEqual(await calls(), [
+    ['remoteKeepSetting', 'box', false], ['remoteKeepSetting', 'box', null], ['sshKeySetting', 'box'], ['remotes', 'open-on', 'box'], ['remotes', 'open-on', ''],
+    ['remotes', 'add', 'me@10.0.0.2'], ['remotes', 'remove', 'box'], ['server', 'devbox'],
+  ]);
+  // On a remote: that row says Connected instead of Connect, it cannot be removed, and Use this computer goes back.
+  const on = await open('box');
+  await on.g.getByText('This window works on box. Chats there keep running when you switch or quit.').waitFor();
+  await on.g.getByText('Connected', { exact: true }).waitFor();
+  assert.equal(await on.g.getByRole('button', { name: 'Connect to box' }).count(), 0);
+  assert.equal(await on.g.getByRole('button', { name: 'Remove box' }).count(), 0);
+  await on.g.getByRole('button', { name: 'Use this computer' }).click();
+  assert.deepEqual(await on.page.evaluate(() => window.calls.at(-1)), ['server', null]);
   assert.deepEqual(errors, []);
 });
 

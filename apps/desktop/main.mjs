@@ -1025,7 +1025,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   // Settings > Remote's Offer a P9 key again: the remote's Don't ask again is gone.
   ipcMain.handle('p9:ssh-key-setting', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || typeof args[0] !== 'string' || !HOST.test(args[0])) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 1 || typeof args[0] !== 'string' || !HOST.test(args[0])) throw new Error('ipc-sender-refused');
     noKey = noKey.filter(h => h !== args[0]);
     await keepServer();
     return { noKey };
@@ -1090,7 +1090,7 @@ export async function createDesktop({ state, open } = {}) {
   // Settings > Remote: the stored choice for one remote (true, false, or null: ask). This window's remote gets it now.
   ipcMain.handle('p9:remote-keep-setting', async (event, ...args) => {
     const [host, choice] = args;
-    if (!fromApp(event) || args.length !== 2 || typeof host !== 'string' || !HOST.test(host) || ![true, false, null].includes(choice)) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 2 || typeof host !== 'string' || !HOST.test(host) || ![true, false, null].includes(choice)) throw new Error('ipc-sender-refused');
     await keeper.set(host, host === serverHost && server ? !!server.background : null, choice);
     return { keep: keeper.keep };
   });
@@ -1099,7 +1099,7 @@ export async function createDesktop({ state, open } = {}) {
     const [action, host] = args;
     // 0.1.8: 'open-on' keeps Settings > Open P9 on: null (where it was last), '' (this computer) or a host.
     const okHost = typeof host === 'string' && HOST.test(host), ok = action === 'open-on' ? host === null || host === '' || okHost : ['add', 'remove'].includes(action) && okHost;
-    if (!fromApp(event) || args.length !== 2 || !ok) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 2 || !ok) throw new Error('ipc-sender-refused');
     // The answer is what the file holds after this save, not the newest choice still in the queue. A save that fails
     // gives its choice up (unless a newer choice was made since, even the same value), so no later save writes it unasked.
     if (action === 'open-on') { const turn = ++openOnTurn; openOn = host; try { await keepServer(); } catch (error) { if (turn === openOnTurn) openOn = openOnKept; throw error; } return { remotes, openOn: openOnKept }; }
