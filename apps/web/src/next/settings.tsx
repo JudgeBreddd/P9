@@ -13,6 +13,7 @@ import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs
 import { serviceNote } from "../wiz-err.mjs"
 import { DELEGATION, SPRINTS } from "../delegation.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
+import { runnerChoices, profileModel } from "../helpers.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
@@ -137,7 +138,6 @@ function General({ back, follow, runners }: { back: React.ReactNode; follow: (on
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[] }[] }
 type Worker = { agent: string; model: string; effort: string }
 type Deleg = { start: string; max: number; workers: Worker[] }
-const opts = (list: any) => (list?.options ?? []).map((o: any) => [o.value, o.name] as [string, string])
 function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
   // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
   const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices
@@ -163,7 +163,6 @@ function Delegation({ runners }: { runners: () => Runners }) {
   if (!p9()?.chat) return null
   const { agents, profiles } = runners()
   const nameOf = (a: string) => agents.find((x) => x.id === a)?.name ?? a
-  const firstModel = (a: string) => profiles.find((p) => "profile:" + p.id === a)?.models[0] ?? ""
   // A worker whose provider just changed starts with no model or effort (a profile: its first model): the old ones were the other agent's.
   const send = async (next: Deleg) => {
     setBusy(true)
@@ -190,15 +189,13 @@ function Delegation({ runners }: { runners: () => Runners }) {
       </Row>
       {!d && <p className="py-2 text-xs text-muted-foreground">Reading from P9…</p>}
       {d?.workers.map((w, i) => {
-        const prof = profiles.find((p) => "profile:" + p.id === w.agent), a = prof ? "claude" : w.agent
-        const models: [string, string][] = [["", "Not set"], ...(prof ? prof.models.map((m) => [m, m] as [string, string]) : opts((lastModels as any)[a]))]
-        const efforts: [string, string][] = [["", "Not set"], ...opts(((lastPickers as any)[a] ?? []).find((p: any) => pickerKind(p) === "effort"))]
+        const { a, models, efforts, empty } = runnerChoices({ profiles, lastModels, lastPickers, pickerKind }, w) as { a: string; models: [string, string][]; efforts: [string, string][]; empty: boolean }
         const label = `Worker ${i + 1}`
         return (
-          <Row key={i} title={label} note={a && models.length < 2 && efforts.length < 2 ? DELEGATION.empty(nameOf(a)) : undefined}>
+          <Row key={i} title={label} note={empty ? DELEGATION.empty(nameOf(a)) : undefined}>
             <Pick label={label + " agent"} value={w.agent} off={off}
               choices={[["", "The parent chat's"], ...agents.map((x) => [x.id, x.name] as [string, string]), ...profiles.map((p) => ["profile:" + p.id, p.name] as [string, string])]}
-              change={(agent) => setWorker(i, { agent, model: firstModel(agent), effort: "" })} />
+              change={(agent) => setWorker(i, { agent, model: profileModel({ profiles }, agent), effort: "" })} />
             {w.agent && <Pick label={label + " model"} value={w.model} choices={models} off={off} change={(model) => setWorker(i, { model })} />}
             {w.agent && <Pick label={label + " effort"} value={w.effort} choices={efforts} off={off} change={(effort) => setWorker(i, { effort })} />}
           </Row>

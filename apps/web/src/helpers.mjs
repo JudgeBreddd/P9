@@ -274,14 +274,20 @@ export const fileImageSrc = body => /^image\/[\w+]+$/.test(body?.mimeType) && ty
 // lists are not known yet (they arrive when one chat of it has started). O170: the Model pick shows what the file holds
 // (Not set for ""), and picking a profile saves its first model (profileModel), as no change event comes for a pick already shown.
 export const profileModel = (o, a) => o.profiles.find(p => 'profile:' + p.id === a)?.models[0] ?? '';
+// One worker's choices, shared by every runner picker (this HTML one and /next's Settings): the agent a pick runs (a
+// profile runs claude), its model and effort lists, and whether that agent offers nothing to pick yet.
+export function runnerChoices(o, w) {
+  const prof = w.agent.startsWith('profile:') ? o.profiles.find(p => 'profile:' + p.id === w.agent) : null, a = prof ? 'claude' : w.agent;
+  const models = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
+  const efforts = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
+  return { a, models, efforts, empty: !!a && models.length < 2 && efforts.length < 2 };
+}
 export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
   const sel = (kind, label, opts, now) => `<label class="set-pick">${label}<select data-slot="input" ${attr(kind)}${off} aria-label="${esc(aria(kind))}">${(now && !opts.some(([v]) => v === now) ? [...opts, [now, now]] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-  const prof = w.agent.startsWith('profile:') ? o.profiles.find(p => 'profile:' + p.id === w.agent) : null, a = prof ? 'claude' : w.agent;
-  const ml = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
-  const el = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
+  const { a, models, efforts, empty } = runnerChoices(o, w);
   const agents = [first, ...Object.keys(modes).map(x => [x, o.names[x]]), ...o.profiles.map(p => ['profile:' + p.id, p.name])];
-  return { a, empty: !!a && ml.length < 2 && el.length < 2, html: sel('agent', 'Provider', agents, w.agent)
-    + (w.agent ? sel('model', 'Model', ml, w.model) + sel('effort', 'Effort', el, w.effort) : '') };
+  return { a, empty, html: sel('agent', 'Provider', agents, w.agent)
+    + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
 }
 
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
