@@ -281,3 +281,14 @@ body {
 [data-slot="toast-viewport"] {
   z-index: 60;
 }
+
+/* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
+   overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a
+   browser the env() values are unset, so the room is 0 and nothing drags. */
+.next-topbar {
+  -webkit-app-region: drag;
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.75rem);
+}
+.next-topbar :is(button, a, input, [role="tab"], [role="tablist"]) {
+  -webkit-app-region: no-drag;
+}

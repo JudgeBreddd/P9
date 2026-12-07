@@ -2076,7 +2076,7 @@ export default function NextApp() {
       className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
     >
       {/* Calm 48px borderless top bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+      <header className="next-topbar flex h-12 shrink-0 items-center justify-between gap-2 px-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
