@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { say } from "./say"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
-import { WIZ_ERR } from "../wiz-err.mjs"
+import { serviceNote } from "../wiz-err.mjs"
 
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 type Saved = { zoom: number; name: string } & Record<string, unknown>
@@ -138,15 +138,13 @@ function Maintenance() {
     return () => clearTimeout(t)
   }, [u, ask])
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
-  // Restart and Repair: the old restartP9's words; a Cancel in main's own window says nothing.
+  // Restart and Repair: the old screen's notice (serviceNote).
   const service = async (repair: boolean) => {
     setBusy(repair ? "mtRepair" : "mtRestart")
     const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
     setBusy(null)
-    if (r.cancelled) return
-    const done = repair ? "repaired" : "restarted"
-    say({ kind: r.restarted ? done : "not " + done, level: r.restarted ? "ok" : "bad", txt: r.restarted ? "P9 " + done + "."
-      : (WIZ_ERR as Record<string, string[]>)[r.error]?.join(" ") ?? "Could not " + (repair ? "repair" : "restart") + " P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")" }, true)
+    const note = serviceNote(r, repair)
+    if (note) say(note, true)
   }
   const rebuild = async () => {
     setBusy("mtRebuild")

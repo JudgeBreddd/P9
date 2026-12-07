@@ -6,6 +6,7 @@ import { freeName, templateWords } from './onboarding.mjs';
 import { checklistHtml, checklistAnswer, checklistAction } from './checklist.mjs';
 import { partOrder, PARTS, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { mountCard } from './artifact.mjs';
+import { serviceNote } from './wiz-err.mjs';
 
 export function installMission(outer) {
 const tint = s => ` style="--tint:${outer.CTP[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % outer.CTP.length]}"`;
@@ -63,9 +64,8 @@ async function restartP9(button, repair) {
   if (button) button.disabled = true;
   const r = await (repair ? window.p9.repairService() : window.p9.restartService()).catch(() => ({ error: (repair ? 'repair' : 'restart') + '-failed' }));
   if (button) button.disabled = false;
-  if (r.cancelled) return;
-  const done = repair ? 'repaired' : 'restarted';
-  outer.toast({ kind: r.restarted ? done : 'not ' + done, txt: r.restarted ? 'P9 ' + done + '.' : outer.WIZ_ERR[r.error]?.join(' ') ?? 'Could not ' + (repair ? 'repair' : 'restart') + ' P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')', level: r.restarted ? 'ok' : 'bad' }, true);
+  const note = serviceNote(r, repair);
+  note && outer.toast(note, true);
   if (r.restarted) loadMission();
 }
 // Overview reads overlap (the 20 s poll, a Mission click, a turn's end) and can answer out of order; an answer older than one

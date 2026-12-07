@@ -39,3 +39,9 @@ export const WIZ_ERR = {
   'server-mode-local-only': ["That changes this computer's P9, and this window is working on a remote.", 'Switch to Local (the top-bar badge or Settings > Remote Connect), then try again.'],
   'path-is-a-file': ['That path names a file where P9 needs a folder.', 'Pick a folder for it, or move that file out of the way, then Create again.'],
 };
+// A restart's or repair's answer as the notice both Settings screens show; a Cancel in main's own window has none.
+export const serviceNote = (r, repair) => {
+  const verb = repair ? 'repair' : 'restart', done = verb + 'ed';
+  return !r.cancelled && { kind: r.restarted ? done : 'not ' + done, level: r.restarted ? 'ok' : 'bad', txt: r.restarted ? 'P9 ' + done + '.'
+    : WIZ_ERR[r.error]?.join(' ') ?? 'Could not ' + verb + ' P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')' };
+};
