@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark, prRow, prTask, METHOD } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, failText, gitSaid, prMark, prRow, prTask, METHOD } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -155,40 +155,22 @@ export function installGit(outer, { renderChats }) {
       return r;
     }
     if (act.action === 'pull') {
-      if (r.status === 200) {
-        g.st = r.body.git ?? g.st;
-        outer.toast({ kind: 'git', txt: r.body.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(r.body.to).slice(0, 7)}.`, level: 'ok' }, true);
-      } else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      if (r.status === 200) g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
       refresh(s);
       return r;
     }
     if (act.action === 'push') {
-      if (r.status === 200) {
-        g.st = r.body.git ?? g.st;
-        outer.toast({ kind: 'git', txt: `Pushed to ${r.body.ref} on ${r.body.remote}` + (r.body.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: r.body.tracked ? 'ok' : 'warn' }, true);
-      } else if (r.body?.error === 'confirm-push') { refresh(s); pushConfirm(s, act, r.body); return r; }
-      else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      if (r.body?.error === 'confirm-push') { refresh(s); pushConfirm(s, act, r.body); return r; }
+      if (r.status === 200) g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
       refresh(s);
       return r;
     }
-    if (r.status === 200) {
-      drafts.delete(s.id);
-      const to = r.body.branch ?? act.branch; g.st = r.body.git ?? g.st;
-      outer.toast({ kind: 'git', txt: r.body.moved ? (r.body.branch ? `Committed on the new branch ${to}. The folder moved to another branch meanwhile, so it stays there and its staging was left as it is.` : `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.`)
-        : r.body.branch ? newBranchText(r.body, to) : 'Committed', level: r.body.branch && (r.body.git?.branch !== to || r.body.switched !== true) ? 'warn' : 'ok' }, true);
-    } else {
-      const b = r.body ?? {};
-      outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
-    }
+    if (r.status === 200) { drafts.delete(s.id); g.st = r.body.git ?? g.st; }
+    outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
     refresh(s);
     return r;
-  }
-  // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
-  function failText(r) {
-    const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
-    return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
-      : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
-      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
   // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
