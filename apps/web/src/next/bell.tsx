@@ -1,11 +1,12 @@
 // The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
 // you, chats that finished off screen (the unseen mark), then notices kept from say() until dismissed. Ctrl+Shift+N
-// opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus.
+// opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
+// one-notice window (the old kind 'alert'), whose Back and Dismiss return here.
 import * as React from "react"
 import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { notices, type Notice } from "./say"
+import { alertWindow, notices, type Notice } from "./say"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -13,6 +14,11 @@ const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-inter
 export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: string) => void }) {
   const [shown, setShown] = React.useState(false)
   const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
+  const open = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
+  const last = React.useRef(open) // the window's words stay through its own fade-out
+  if (open) last.current = open
+  const win = open ?? last.current
+  const leave = (back: boolean) => { alertWindow.close(); if (back) setShown(true) }
   const rows = [
     ...chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` })),
     ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
@@ -70,11 +76,18 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
               ))}
               {kept.map((a: Notice, i) => (
                 <li key={i} data-slot="center-notice" data-level={a.level ?? ""} className="flex items-start gap-2 px-2 py-1.5">
-                  <span aria-hidden className={"mt-1.5 size-2 shrink-0 rounded-full " + (LEVEL[a.level ?? ""] ?? "bg-muted-foreground")} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-[13px]">{a.txt}</span>
-                    <span className="text-[12px] text-muted-foreground">{a.kind}</span>
-                  </span>
+                  <Button
+                    variant="ghost"
+                    data-slot="center-notice-open"
+                    className="h-auto min-w-0 flex-1 items-start justify-start gap-2 px-1 py-0.5 text-left font-normal whitespace-normal"
+                    onClick={() => { setShown(false); alertWindow.show(a, true) }}
+                  >
+                    <span aria-hidden className={"mt-1.5 size-2 shrink-0 rounded-full " + (LEVEL[a.level ?? ""] ?? "bg-muted-foreground")} />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-[13px]">{a.txt}</span>
+                      <span className="text-[12px] text-muted-foreground">{a.kind}</span>
+                    </span>
+                  </Button>
                   <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => notices.dismiss(a)}>
                     <XIcon className="size-3.5" />
                   </Button>
@@ -83,6 +96,22 @@ export function Bell({ chats, open: openChat }: { chats: Chat[]; open: (id: stri
             </ul>
           )}
         </DialogContent>
+      </Dialog>
+      <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
+        {win && (
+          <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="sm:max-w-md">
+            <DialogTitle className="flex items-center gap-2">
+              <span aria-hidden className={"size-2 rounded-full " + (LEVEL[win.a.level ?? ""] ?? "bg-muted-foreground")} />
+              {win.a.kind}
+            </DialogTitle>
+            <DialogDescription className="text-[13px] whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
+            <div className="flex items-center gap-2">
+              {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
+              <span className="flex-1" />
+              <Button variant="outline" size="sm" onClick={() => { notices.dismiss(win.a); leave(win.back) }}>Dismiss</Button>
+            </div>
+          </DialogContent>
+        )}
       </Dialog>
     </>
   )

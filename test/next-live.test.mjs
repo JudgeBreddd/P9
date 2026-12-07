@@ -4713,3 +4713,66 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
 });
+
+test('/next: a notice opens its one-notice window from its toast or its row in the center; Back and Dismiss return to the center', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 1, stamp: 's1', files: [] };
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]'), win = page.locator('[data-slot="alert-window"]');
+  const pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
+  await pull.waitFor({ timeout: 15000 });
+  await pull.click();
+  const toast = page.locator('[data-slot="toast"][data-type="warning"]');
+  await toast.locator('[data-slot="toast-action"]', { hasText: 'Open' }).click();
+  await win.waitFor();
+  assert.equal(await win.getByRole('heading').innerText(), 'git', 'the kind is the title');
+  assert.equal(await win.getAttribute('data-level'), 'warn');
+  await win.getByText('The pull step failed: not possible to fast-forward').waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Back' }).count(), 0, 'opened from its toast: nothing to go back to');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT alert ' + (await page.screenshot()).toString('base64')); }
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor(); // closing is not dismissing
+  await bell.click();
+  await center.locator('[data-slot="center-notice-open"]').click();
+  await center.waitFor({ state: 'detached' });
+  await win.getByRole('button', { name: 'Back' }).click();
+  await win.waitFor({ state: 'detached' });
+  await center.locator('[data-slot="center-notice-open"]').click();
+  await win.getByRole('button', { name: 'Dismiss' }).click();
+  await win.waitFor({ state: 'detached' });
+  await center.getByText('Nothing waiting on you.').waitFor();
+  assert.equal(await bell.getAttribute('aria-label'), 'Notification Center', 'dismissed from its window, it leaves the center');
+  assert.deepEqual(errors, []);
+});
