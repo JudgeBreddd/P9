@@ -11,6 +11,8 @@ export const ANSWER_MAX = 4000; // P9's mission answer refuses more
 export const PARK_DAYS = 14;
 export const WAIT_LIMIT = Symbol('k9 waiting limit'); // overview[WAIT_LIMIT] = this space's limit, read by the Waiting widget
 export const limitKey = (space) => 'k9.waiting.v1.' + String(space ?? '');
+export const WAIT_SORT = Symbol('k9 waiting sort'); // overview[WAIT_SORT] = this space's order, 'oldest' or 'newest'
+export const SORTS = ['oldest', 'newest'];
 
 const DAY = 864e5;
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -20,10 +22,17 @@ export const limitOk = (n) => Number.isInteger(n) && n >= LIMIT_MIN && n <= LIMI
 export function loadLimit(storage, space) {
   try { const v = JSON.parse(storage.getItem(limitKey(space)) ?? 'null')?.limit; return limitOk(v) ? v : LIMIT_DEFAULT; } catch { return LIMIT_DEFAULT; }
 }
-export function saveLimit(storage, space, n) {
-  if (!limitOk(n)) return false;
-  try { storage.setItem(limitKey(space), JSON.stringify({ limit: n })); return true; } catch { return false; }
+// What is kept for a space: { limit, sort }. Each save keeps the other value.
+function keptOf(storage, space) {
+  try { const v = JSON.parse(storage.getItem(limitKey(space)) ?? 'null'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
 }
+function keep(storage, space, patch) {
+  try { storage.setItem(limitKey(space), JSON.stringify({ ...keptOf(storage, space), ...patch })); return true; } catch { return false; }
+}
+export const saveLimit = (storage, space, n) => limitOk(n) && keep(storage, space, { limit: n });
+// The order of the tile's project rows and the panel's cards, kept beside the limit; 'oldest' unless 'newest' was kept.
+export const loadSort = (storage, space) => { const s = keptOf(storage, space).sort; return SORTS.includes(s) ? s : SORTS[0]; };
+export const saveSort = (storage, space, sort) => SORTS.includes(sort) && keep(storage, space, { sort });
 // What a typed limit says: '' when it is fine, else one sentence.
 export const limitProblem = (s) => (/^\s*\d+\s*$/.test(String(s ?? '')) && limitOk(Number(s)) ? '' : `A whole number of days, ${LIMIT_MIN} to ${LIMIT_MAX}.`);
 
@@ -61,8 +70,10 @@ export const titleOf = (q) => (typeof q?.title === 'string' && q.title.trim()) ?
 
 // queue -> [{ name, fromFile, items, count, oldest, due }]: projects with an item past the limit first, then by the
 // oldest item, then by name. Each item gets { age, written, due }; inside a project the oldest come first.
-export function groupWaiting(queue, limit, today) {
-  const m = new Map();
+// sort 'oldest' (the default): oldest card first, projects with a past-limit card first, then by their oldest card.
+// sort 'newest': newest card first, projects by their newest card.
+export function groupWaiting(queue, limit, today, sort = 'oldest') {
+  const newest = sort === 'newest', m = new Map();
   for (const q of list(queue)) {
     if (!q || typeof q !== 'object' || typeof q.name !== 'string') continue;
     const p = projectOf(q), age = ageOf(q, today);
@@ -72,9 +83,10 @@ export function groupWaiting(queue, limit, today) {
     g.items.push({ ...q, age, written: writtenOf(q.content), due: age >= limit });
   }
   return [...m.values()].map((g) => {
-    g.items.sort((a, b) => b.age - a.age || a.name.localeCompare(b.name));
-    return { ...g, count: g.items.length, oldest: g.items[0].age, due: g.items.filter((i) => i.due).length };
-  }).sort((a, b) => (b.due > 0) - (a.due > 0) || b.oldest - a.oldest || a.name.localeCompare(b.name));
+    g.items.sort((a, b) => (newest ? a.age - b.age : b.age - a.age) || a.name.localeCompare(b.name));
+    const ages = g.items.map((i) => i.age);
+    return { ...g, count: g.items.length, oldest: Math.max(...ages), newest: Math.min(...ages), due: g.items.filter((i) => i.due).length };
+  }).sort((a, b) => (newest ? a.newest - b.newest : (b.due > 0) - (a.due > 0) || b.oldest - a.oldest) || a.name.localeCompare(b.name));
 }
 
 // A typed answer as P9 takes it: one line (line breaks become " / "), no control characters, trimmed.
@@ -143,11 +155,12 @@ export function sweepWhen(at, now, timeZone) {
   return `${clock}, in ${[h && `${h} h`, (m || !h) && `${m} min`].filter(Boolean).join(' ')}`;
 }
 
-// The one chat a save starts for a project ("Send to Claude now").
-export const chatTitleFor = (project) => { const t = 'Waiting: ' + String(project).replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
+// The one chat a save starts ("Send to Claude now"): for a project, or (project null) for the panel with every project.
+export const chatTitleFor = (project) => { const t = 'Waiting: ' + (project == null ? 'all projects' : String(project).replace(/\s+/g, ' ').trim()); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 export function claudePrompt(project, names) {
   return [
-    `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in P9 Mission Control.`,
+    project == null ? 'I just answered waiting items from several projects in P9 Mission Control.'
+      : `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in P9 Mission Control.`,
     'Each answer is now on the A. line of its file in the waiting folder:',
     ...list(names).map((n) => '- ' + n),
     '',

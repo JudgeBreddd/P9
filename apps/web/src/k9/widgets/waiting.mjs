@@ -11,12 +11,16 @@ import { icon } from '../icons.mjs';
 import { answerOf, head, list, minLine, panel } from './data.mjs';
 import { askAgent } from '../omakase.mjs';
 import {
-  WAIT_LIMIT, LIMIT_DEFAULT, ANSWER_MAX, DECISIONS, groupWaiting, titleOf, oneLine, decisionText, claudePrompt, chatTitleFor,
+  WAIT_LIMIT, WAIT_SORT, SORTS, LIMIT_DEFAULT, ANSWER_MAX, DECISIONS, groupWaiting, titleOf, oneLine, decisionText, claudePrompt, chatTitleFor,
   RECORD_TILE, recordOf, recordSummary, SWEEP_BUTTON, nextSweep, sweepWhen, choicesOf, choiceAnswer,
 } from '../waiting-items.mjs';
 
-const NORM_ROWS = 6;
 const limitOf = (d) => d?.[WAIT_LIMIT] ?? LIMIT_DEFAULT;
+const sortOf = (d) => (SORTS.includes(d?.[WAIT_SORT]) ? d[WAIT_SORT] : SORTS[0]);
+// Oldest / Newest first (phase 11): one setting for the tile's rows and the panel's cards, kept per space by k9.mjs.
+const sortHtml = (d) => `<div class="k9-wait-sort" role="group" aria-label="Order">${SORTS.map((s) => `<button type="button" class="k9-action" data-k9w="sort" data-s="${s}" aria-pressed="${sortOf(d) === s}">${s === 'oldest' ? 'Oldest' : 'Newest'} first</button>`).join('')}</div>`;
+// The title opens every waiting card (phase 11, builder: "regardless of minimal, reg, and expanded").
+const ALL_ATTRS = 'data-k9w="all" aria-haspopup="dialog" aria-expanded="false" title="Show every waiting card"';
 const queueOf = (d) => list(d?.queue).filter((x) => x && typeof x === 'object');
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 // Your record shows only where the space has the record data tile (its script makes the numbers).
@@ -28,15 +32,16 @@ const sweepAt = (now) => sweepWhen(nextSweep(now), now);
 
 // The rows (also redrawn by mount after a save).
 export function rowsHtml(d, view, today = Date.now()) {
-  const limit = limitOf(d), ps = groupWaiting(queueOf(d), limit, today);
+  const limit = limitOf(d), ps = groupWaiting(queueOf(d), limit, today, sortOf(d));
   // Your record sits on the foot line, so it costs the tile no extra row.
   const rec = hasRecord(d) ? '<button type="button" class="k9-action k9-wait-rec" data-k9w="record" aria-haspopup="dialog" aria-expanded="false">Your record</button>' : '';
   if (!ps.length) return `<div class="k9-wait-foot"><p class="k9-note">Nothing in P9's waiting folder.</p>${rec}</div>`;
-  const shown = view === 'exp' ? ps : ps.slice(0, NORM_ROWS), past = ps.filter((p) => p.due).length;
-  return `<ul class="k9-rows k9-wait-rows">${shown.map((p) => `<li><button type="button" class="k9-wrow" data-k9w="open" data-p="${esc(p.name)}" aria-haspopup="dialog">`
-      + `<span class="k9-wrow-t"><span>${esc(p.name)}</span><small>${p.count} waiting · <span${p.oldest >= limit ? ' class="k9-old"' : ''}>oldest ${p.oldest} d</span></small></span>`
+  const past = ps.filter((p) => p.due).length, newest = sortOf(d) === 'newest';
+  // Every project, in a list that scrolls when the tile is short (phase 11: no "Expanded view shows all").
+  return (ps.length > 1 ? sortHtml(d) : '')
+    + `<ul class="k9-rows k9-wait-rows">${ps.map((p) => `<li><button type="button" class="k9-wrow" data-k9w="open" data-p="${esc(p.name)}" aria-haspopup="dialog">`
+      + `<span class="k9-wrow-t"><span>${esc(p.name)}</span><small>${p.count} waiting · ${newest && p.count > 1 ? `newest ${p.newest} d · ` : ''}<span${p.oldest >= limit ? ' class="k9-old"' : ''}>oldest ${p.oldest} d</span></small></span>`
       + `${p.due ? `<em data-l="bad">${p.due} to decide</em>` : ''}</button></li>`).join('')}</ul>`
-    + (ps.length > shown.length ? `<p class="k9-note">and ${plural(ps.length - shown.length, 'more project')} (Expanded view shows all).</p>` : '')
     + `<div class="k9-wait-foot"><p class="k9-note">Decide after ${limit} days · ${plural(past, 'project')} past it</p>${rec}</div>`;
 }
 
@@ -48,10 +53,13 @@ export default {
     const q = queueOf(d);
     if (view === 'min') {
       if (!q.length) return minLine(inst.title, inst.mark, 'Nothing waiting');
-      const ps = groupWaiting(q, limitOf(d), Date.now()), due = ps.reduce((n, p) => n + p.due, 0);
-      return minLine(inst.title, inst.mark, `${q.length} · ${plural(ps.length, 'project')}${due ? ` · ${due} to decide` : ` · ${titleOf(ps[0].items[0])}`}`, false, due ? 'bad' : '');
+      const ps = groupWaiting(q, limitOf(d), Date.now(), sortOf(d)), due = ps.reduce((n, p) => n + p.due, 0);
+      // Its line opens every card in the side panel, not the pop-up other Minimal tiles open.
+      return minLine(inst.title, inst.mark, `${q.length} · ${plural(ps.length, 'project')}${due ? ` · ${due} to decide` : ` · ${titleOf(ps[0].items[0])}`}`, false, due ? 'bad' : '')
+        .replace(/data-k9="peek" aria-haspopup="dialog" aria-expanded="false" title="[^"]*"/, ALL_ATTRS);
     }
-    return head(inst.title, inst.mark) + (q.length ? `<p class="k9-stat"><b>${q.length}</b><span>${q.length === 1 ? 'item' : 'items'}</span></p>` : '')
+    const top = q.length ? head(inst.title, inst.mark).replace(/<h2>(.*?)<\/h2>/, `<h2><button type="button" class="k9-wait-all" ${ALL_ATTRS}>$1</button></h2>`) : head(inst.title, inst.mark);
+    return top + (q.length ? `<p class="k9-stat"><b>${q.length}</b><span>${q.length === 1 ? 'item' : 'items'}</span></p>` : '')
       + `<div class="k9-wait-list">${rowsHtml(d, view)}</div><p class="k9-note k9-wait-msg" role="status" aria-live="polite"></p>`;
   },
   mount: mountWaiting,
@@ -78,15 +86,26 @@ function mountWaiting(box, inst, ctx) {
   const state = new Map(); // by file name: { kind: 'saved'|'conflict'|'error', why? }
   let side = null, cur = null, snap = null, at = 0, busy = false, veil = null; // veil: dims the board, a press on it closes the panel
   let rec = false, recAsk = 0; // rec: the panel shows Your record (no project); recAsk drops a late answer after a close
+  let all = false; // all: the panel shows every project's cards (the title opened it, phase 11); cur is null then
   const today = () => Date.now();
-  const groups = () => groupWaiting(queueOf(d), limitOf(d), today());
+  const groups = () => groupWaiting(queueOf(d), limitOf(d), today(), sortOf(d));
+  // Every project as one snap: its items in the groups' order, each knowing its project.
+  const allSnap = (ps) => {
+    const items = ps.flatMap((p) => p.items.map((it) => ({ ...it, proj: p.name })));
+    return { name: null, groups: ps, items, count: items.length, oldest: Math.max(0, ...items.map((it) => it.age)) };
+  };
   const msg = (html) => { const m = box.querySelector('.k9-wait-msg'); if (m) m.innerHTML = html; };
-  // Which row (or Your record) the open panel belongs to; a redraw makes the buttons anew, so it marks them again.
+  // Which row (or the title, or Your record) the open panel belongs to; a redraw makes the buttons anew, so it marks them again.
   const markOpen = () => {
-    for (const b of box.querySelectorAll('[data-k9w="open"]')) b.setAttribute('aria-expanded', String(!!side && b.dataset.p === cur));
+    for (const b of box.querySelectorAll('[data-k9w="open"]')) b.setAttribute('aria-expanded', String(!!side && !all && b.dataset.p === cur));
+    box.querySelector('[data-k9w="all"]')?.setAttribute('aria-expanded', String(!!side && all));
     box.querySelector('[data-k9w="record"]')?.setAttribute('aria-expanded', String(!!side && rec));
   };
-  const redrawRows = () => { const l = box.querySelector('.k9-wait-list'); if (l) l.innerHTML = rowsHtml(d, ctx.view); markOpen(); };
+  const redrawRows = () => {
+    const l = box.querySelector('.k9-wait-list'); if (l) l.innerHTML = rowsHtml(d, ctx.view);
+    const t = box.querySelector('.k9-wait-all'); if (t && !queueOf(d).length) t.replaceWith(...t.childNodes); // nothing left to show: the title is text again
+    markOpen();
+  };
   const rowOf = (name) => [...box.querySelectorAll('[data-k9w="open"]')].find((b) => b.dataset.p === name);
 
   const card = (it, i) => {
@@ -111,14 +130,22 @@ function mountWaiting(box, inst, ctx) {
       + (it.due ? `<div class="k9-q-dec" role="group" aria-label="Or decide: ${esc(t)}"><span class="k9-or">or</span>${DECISIONS.map(([k, l]) => `<button type="button" class="k9-action" data-k9w="dec" data-d="${k}" data-n="${esc(it.name)}" aria-pressed="${dec === k}">${l}</button>`).join('')}</div>` : '')
       + note + '</div>';
   };
+  // The items the old-item rule covers: a project's panel, all of them; the panel with every project, only the projects
+  // the builder answered or decided something in (an untouched project waits, as it would on the tile).
+  const ruled = () => {
+    const items = snap?.items ?? [];
+    if (!all) return items;
+    const hit = new Set(items.filter((it) => state.get(it.name) || decided.get(it.name) || answerFor(it)).map((it) => it.proj));
+    return items.filter((it) => hit.has(it.proj));
+  };
   // Past-limit items an answer or a decision is still missing from (the ones that can be saved).
-  const missing = () => (snap?.items ?? []).filter((it) => it.due && it.answerable !== false && !state.get(it.name)
+  const missing = () => ruled().filter((it) => it.due && it.answerable !== false && !state.get(it.name)
     && !decided.get(it.name) && !answerFor(it));
   // What an item sends without a decision: its typed words, else its pressed choice (yes / no, or the option's number).
   function answerFor(it) { return oneLine(answers.get(it.name)) || (chosen.has(it.name) ? choiceAnswer(choicesOf(it.content), chosen.get(it.name)) : ''); }
   const left = () => {
     const el = side?.querySelector('.k9-side-left'); if (!el) return;
-    const n = missing().length, due = (snap?.items ?? []).some((it) => it.due);
+    const n = missing().length, due = ruled().some((it) => it.due);
     const todo = (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
     const nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
     const what = na + nd ? `Save sends ${[na && plural(na, 'answer'), nd && plural(nd, 'decision')].filter(Boolean).join(' and ')}`
@@ -127,19 +154,34 @@ function mountWaiting(box, inst, ctx) {
     el.textContent = n ? `${plural(n, 'old item')} still need${n === 1 ? 's' : ''} a decision` : [due && 'Every old item has an answer or a decision.', what].filter(Boolean).join(' ');
   };
   const draw = (focus) => {
-    const ps = groups(), i = ps.findIndex((p) => p.name === cur);
-    const due = snap.items.filter((it) => it.due), fresh = snap.items.filter((it) => !it.due), limit = limitOf(d);
+    const ps = groups(), i = ps.findIndex((p) => p.name === cur), limit = limitOf(d);
     const send = side.querySelector('[data-k9w="send"]')?.checked ?? true, sweep = hasSweep(d);
-    side.innerHTML = `<div class="k9-side-nav"><span>Waiting on you · ${i >= 0 ? `project ${i + 1} of ${ps.length}` : 'saved'}</span><span class="k9-side-navb">`
-      + `<button type="button" class="k9-iconbtn" data-k9w="prev" aria-label="Previous project (Up arrow)" title="Previous project">${icon('up')}</button>`
-      + `<button type="button" class="k9-iconbtn" data-k9w="next" aria-label="Next project (Down arrow)" title="Next project">${icon('down')}</button>`
-      + `<button type="button" class="k9-iconbtn" data-k9w="close" aria-label="Close (Esc)" title="Close (Esc)">${icon('x')}</button></span></div>`
-      + `<h2 id="${pid}-title" class="k9-side-title">${esc(cur)}</h2>`
-      + `<p class="k9-side-from">${snap.count} waiting · oldest ${snap.oldest} d${snap.fromFile ? ' · project from the file name' : ''}</p>`
-      + (due.length ? `<h3 class="k9-side-h is-old">Older than ${limit} days: decide each one</h3>${due.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '')
-      + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${fresh.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '')
+    const closeBtn = `<button type="button" class="k9-iconbtn" data-k9w="close" aria-label="Close (Esc)" title="Close (Esc)">${icon('x')}</button>`;
+    const sorter = snap.items.length > 1 ? sortHtml(d) : '';
+    let top, body;
+    if (all) { // every project: a heading each, its cards in the chosen order; no previous / next
+      top = `<div class="k9-side-nav"><span>Waiting on you · every project</span><span class="k9-side-navb">${closeBtn}</span></div>`
+        + `<h2 id="${pid}-title" class="k9-side-title">Every waiting card</h2>`
+        + `<p class="k9-side-from">${snap.count} waiting in ${plural(snap.groups.length, 'project')} · oldest ${snap.oldest} d</p>${sorter}`;
+      body = snap.groups.map((p) => {
+        const its = snap.items.filter((it) => it.proj === p.name), old = its.filter((it) => it.due).length;
+        return `<section class="k9-side-proj" aria-label="${esc(p.name)}"><h3 class="k9-side-h">${esc(p.name)} <small>${p.count} waiting${p.fromFile ? ' · project from the file name' : ''}</small></h3>`
+          + (old ? `<p class="k9-side-old">${plural(old, 'card')} older than ${limit} days: answer anything here and each one needs a decision.</p>` : '')
+          + its.map((it) => card(it, snap.items.indexOf(it))).join('') + '</section>';
+      }).join('');
+    } else {
+      const due = snap.items.filter((it) => it.due), fresh = snap.items.filter((it) => !it.due);
+      top = `<div class="k9-side-nav"><span>Waiting on you · ${i >= 0 ? `project ${i + 1} of ${ps.length}` : 'saved'}</span><span class="k9-side-navb">`
+        + `<button type="button" class="k9-iconbtn" data-k9w="prev" aria-label="Previous project (Up arrow)" title="Previous project">${icon('up')}</button>`
+        + `<button type="button" class="k9-iconbtn" data-k9w="next" aria-label="Next project (Down arrow)" title="Next project">${icon('down')}</button>${closeBtn}</span></div>`
+        + `<h2 id="${pid}-title" class="k9-side-title">${esc(cur)}</h2>`
+        + `<p class="k9-side-from">${snap.count} waiting · oldest ${snap.oldest} d${snap.fromFile ? ' · project from the file name' : ''}</p>${sorter}`;
+      body = (due.length ? `<h3 class="k9-side-h is-old">Older than ${limit} days: decide each one</h3>${due.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '')
+        + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${fresh.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '');
+    }
+    side.innerHTML = top + body
       + `<fieldset class="k9-side-via"><legend>When I save</legend><label><input type="${sweep ? `radio" name="${pid}-via` : 'checkbox'}" data-k9w="send"${send ? ' checked' : ''}><span>Send to Claude now`
-      + `<small>one Claude chat for ${esc(cur)} with every answer and decision saved</small></span></label>`
+      + `<small>${all ? 'one Claude chat' : `one Claude chat for ${esc(cur)}`} with every answer and decision saved</small></span></label>`
       + (sweep ? `<label><input type="radio" name="${pid}-via" data-k9w="sweep"${send ? '' : ' checked'}><span>Leave them for the sweep`
         + '<small>every 2 hours a Claude run carries out plain answers; anything big (delete, publish, pay...) stays for you</small></span></label>' : '')
       + '</fieldset>'
@@ -154,9 +196,28 @@ function mountWaiting(box, inst, ctx) {
     if (busy) return; // a save names its project: nothing moves until it is done
     const p = groups().find((x) => x.name === name);
     if (!p) return close();
-    cur = name; snap = p; at = groups().indexOf(p); rec = false;
+    cur = name; snap = p; at = groups().indexOf(p); rec = false; all = false;
     openSide(name);
     draw(focus);
+  };
+  const showAll = (focus = true) => {
+    if (busy) return;
+    const ps = groups();
+    if (!ps.length) return close();
+    cur = null; snap = allSnap(ps); rec = false; all = true;
+    openSide(null);
+    draw(focus);
+  };
+  // A new order (from the tile or the panel): kept per space, the rows and an open panel follow it.
+  const setSort = (s) => {
+    if (busy || !SORTS.includes(s) || s === sortOf(d)) return;
+    d[WAIT_SORT] = s; ctx.keepSort?.(s);
+    redrawRows(); // it makes the tile's sort buttons anew, so the pressed one gets focus back
+    if (!side) return void box.querySelector(`[data-k9w="sort"][data-s="${s}"]`)?.focus();
+    if (rec) return;
+    const ps = groups();
+    if (all) snap = allSnap(ps); else snap = ps.find((p) => p.name === cur) ?? snap;
+    draw(`[data-k9w="sort"][data-s="${s}"]`);
   };
   const openSide = (name) => {
     if (!side) {
@@ -192,7 +253,7 @@ function mountWaiting(box, inst, ctx) {
   };
   const showRecord = async () => {
     if (busy) return;
-    cur = null; snap = null; rec = true; openSide(null);
+    cur = null; snap = null; rec = true; all = false; openSide(null);
     drawRecord(null); side.focus({ preventScroll: true });
     const ask = ++recAsk;
     const r = await Promise.resolve().then(() => bridge.mission('data', { id: RECORD_TILE })).catch(() => null);
@@ -205,14 +266,14 @@ function mountWaiting(box, inst, ctx) {
     drawRecord(answerOf(r));
   };
   const close = (back = true) => {
-    const was = cur, wasRec = rec; rec = false;
+    const was = cur, wasRec = rec, wasAll = all; rec = false; all = false;
     document.documentElement.classList.remove('k9-side-open');
     side?.remove(); veil?.remove(); side = null; veil = null; cur = null; snap = null;
-    for (const b of box.querySelectorAll('[data-k9w="open"], [data-k9w="record"]')) b.setAttribute('aria-expanded', 'false');
-    if (back) ((wasRec ? box.querySelector('[data-k9w="record"]') : null) ?? rowOf(was) ?? box.querySelector('[data-k9w="open"]') ?? box.closest('.grid-stack-item')?.querySelector('[data-k9="menu"]'))?.focus();
+    for (const b of box.querySelectorAll('[data-k9w="open"], [data-k9w="record"], [data-k9w="all"]')) b.setAttribute('aria-expanded', 'false');
+    if (back) ((wasRec ? box.querySelector('[data-k9w="record"]') : null) ?? (wasAll ? box.querySelector('[data-k9w="all"]') : null) ?? rowOf(was) ?? box.querySelector('[data-k9w="open"]') ?? box.closest('.grid-stack-item')?.querySelector('[data-k9="menu"]'))?.focus();
   };
   const step = (dir) => {
-    if (busy || rec) return;
+    if (busy || rec || all) return;
     const ps = groups(); if (!ps.length) return close();
     const i = ps.findIndex((p) => p.name === cur), from = i >= 0 ? i : at - (dir > 0 ? 1 : 0);
     show(ps[(from + dir + ps.length * 2) % ps.length].name);
@@ -257,7 +318,7 @@ function mountWaiting(box, inst, ctx) {
     } else if (saved.length && sweep) chatLine = ` · the next sweep runs at ${sweepAt(today())}`;
     busy = false; delete box.dataset.k9Busy;
     const failed = out.length - saved.length;
-    if (saved.length) msg(`Saved ${plural(saved.length, 'answer')} for ${esc(project)}${chatLine}.`);
+    if (saved.length) msg(`Saved ${plural(saved.length, 'answer')}${project == null ? '' : ` for ${esc(project)}`}${chatLine}.`);
     if (!side) return;
     if (!failed) return close();
     draw(false);
@@ -274,6 +335,7 @@ function mountWaiting(box, inst, ctx) {
     if (a === 'prev' || a === 'next') return step(a === 'next' ? 1 : -1);
     if (a === 'save') return void save();
     if (a === 'rallow') return void allowRecord();
+    if (a === 'sort') return setSort(b.dataset.s);
     if (a === 'dec') {
       const n = b.dataset.n; if (decided.get(n) === b.dataset.d) decided.delete(n); else decided.set(n, b.dataset.d);
       return draw(`[data-k9w="dec"][data-d="${b.dataset.d}"][data-n="${CSS.escape(n)}"]`);
@@ -298,19 +360,23 @@ function mountWaiting(box, inst, ctx) {
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); return close(); }
     if (e.key === 'Tab') { // the panel keeps focus while it shows (it covers the board's right side)
-      const all = [...side.querySelectorAll('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')];
-      const first = all[0], last = all[all.length - 1];
+      const tabbable = [...side.querySelectorAll('button:not(:disabled), textarea:not(:disabled), input:not(:disabled)')];
+      const first = tabbable[0], last = tabbable[tabbable.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === side)) { e.preventDefault(); last?.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
       return;
     }
     if (e.target.matches('textarea, input')) return;
+    if (all || rec) return; // a long list: the arrows scroll it
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); step(e.key === 'ArrowDown' ? 1 : -1); }
   }
   const onBox = (e) => {
-    const b = e.target.closest('[data-k9w]');
+    // Anywhere on the Minimal line opens every card, as other Minimal lines open their pop-up (not in Edit layout: a drag).
+    const b = e.target.closest('[data-k9w]') ?? (box.closest('.k9-editing') ? null : e.target.closest('.k9-min')?.querySelector('[data-k9w="all"]'));
     if (!b || !box.contains(b)) return;
     if (b.dataset.k9w === 'open') return show(b.dataset.p);
+    if (b.dataset.k9w === 'all') return box.closest('.k9-editing') ? undefined : showAll(); // Edit layout: the title is the drag handle
+    if (b.dataset.k9w === 'sort') return setSort(b.dataset.s);
     if (b.dataset.k9w === 'record') return void showRecord();
     if (b.dataset.k9w === 'chat' && ctx.openChat) return void Promise.resolve().then(() => ctx.openChat(b.dataset.id)).catch(() => msg('P9 could not open the chat. It is in your chat list.'));
   };
