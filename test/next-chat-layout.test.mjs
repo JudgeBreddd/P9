@@ -537,15 +537,16 @@ test('review #683 r2 #16: a click on the resize handle never lets a window resiz
   assert.ok(Math.abs(after - saved) <= 1, `saved width ${saved} replaced by ${after} after a click and a window resize`);
 });
 
-test('review #683 r2 #17: Ctrl+K is not swallowed (the shortcut is cut until search is wired)', { timeout: 30000 }, async (t) => {
+test('review #683 r2 #17: Ctrl+K is the command list\'s key: the page takes it and opens the list, and shows no stray Ctrl K hint', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 900, height: 800 });
+  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no Ctrl K hint on the page');
   const prevented = await page.evaluate(() => {
     const e = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
     document.body.dispatchEvent(e);
     return e.defaultPrevented;
   });
-  assert.equal(prevented, false, 'Ctrl+K must reach the browser');
-  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no shortcut hint without a shortcut');
+  assert.equal(prevented, true, 'Ctrl+K is taken by the page, not the browser');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).waitFor({ timeout: 5000 });
 });
 
 test('side cards start closed below 1400px and the header button opens them; 1440 starts open', { timeout: 40000 }, async (t) => {
