@@ -1725,6 +1725,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   `macros-file-invalid`) rather than drop what it could not read. Fields are type-checked, never coerced.
 - **Who changes them (S10).** The list is on both listeners; saving and deleting one are desktop-only (403 on the phone
   listener). A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
+  `/next`'s macro form saves and deletes through the same desktop bridge calls (`saveMacro`, `deleteMacro` in
+  `apps/desktop/main.mjs` `NEXT_ACTIONS`), so the same routes and checks apply.
 - **The phone (S10, PR6c).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
   macros with their whole command and runs or stops them through the same run and stop routes (the rev and the run it
   showed). Saving and deleting stay desktop-only; prompt macros are not offered there. The sheet's reads and presses end

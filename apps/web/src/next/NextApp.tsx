@@ -90,6 +90,8 @@ const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitStatus } from "./git-actions"
+// The add/edit macro form: loaded on the first New or edit press.
+const MacroForm = React.lazy(() => import("./macro-form"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -532,6 +534,16 @@ export default function NextApp() {
   const [leaving, setLeaving] = React.useState(false)
   // Remote mode: each answer, for the connecting layer and its asks; askNow asks at once after one of them is answered.
   const [remote, setRemote] = React.useState<Status | null>(null)
+  // The macro form open on a project (macro null: a new one), and what its last save said (a role it took from another).
+  const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  const [macroSaid, setMacroSaid] = React.useState("")
+  // ponytail: macroSaid stands in for the old screen's toast until /next has toasts.
+  const openMacro = (id: string | null) => {
+    const project = (store as any).macroProject?.()
+    if (!project) return
+    setMacroSaid("")
+    setMacroEdit({ project, macro: id ? project.macros.find((m: { id: string }) => m.id === id) ?? null : null })
+  }
   const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
@@ -1431,7 +1443,8 @@ export default function NextApp() {
                     macros={on("macros") ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
-                    onNew={live ? undefined : () =>
+                    onEdit={live ? (id) => openMacro(id) : undefined}
+                    onNew={live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",
@@ -1442,6 +1455,7 @@ export default function NextApp() {
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                   />
                 )}
+                {macroSaid && on("macros") && <p data-slot="macro-said" className="text-xs text-muted-foreground">{macroSaid}</p>}
                 {showUsage && (
                   <UsagePace
                     className="border-t border-border pt-3"
@@ -2219,6 +2233,19 @@ export default function NextApp() {
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {macroEdit && (
+          <React.Suspense fallback={null}>
+            <MacroForm
+              project={macroEdit.project}
+              macro={macroEdit.macro}
+              save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
+              remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
+              saved={(_m, said) => setMacroSaid(said)}
+              run={(m) => store.toggleMacro(m.id, "run")}
+              close={() => setMacroEdit(null)}
+            />
+          </React.Suspense>
+        )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus} />}
       </footer>
     </div>

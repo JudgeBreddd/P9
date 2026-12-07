@@ -557,6 +557,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // While a run goes it waits in the daemon behind it ('queue', as the box says). Resolves to null once the daemon took
   // it (its own user event draws it), or to the reason it was not, the text going back in the box (the old screen's words).
   // macro: { id, rev } of a prompt macro (the card's run): sent as the entry is now; refused, nothing goes back in the box.
+  const macroWrite = async (pid, asked, gone) => {
+    const r = await asked;
+    if (!r?.status) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (r.status === 200) { card.macroSaved(pid, r.body?.macro, gone); emit(); }
+    return r;
+  };
   const send = (id, text, files = [], keep, macro) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     // An open question or approval: sent bare, the daemon steers it in and declines the ask, as the old screen's send does
@@ -734,6 +740,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     watchUsage() { return card.watch(); },
     // A git action on the open chat's folder (next/git-actions.tsx): the daemon's answer, or null when none was sent.
     gitAct(act, label) { const s = chats.get(active); return s?.loaded ? card.gitAct(s, act, label) : Promise.resolve(null); },
+    // The macro form (next/macro-form.tsx) for the open chat's project: its id, name and macros; null with none.
+    macroProject() {
+      const s = chats.get(active);
+      return s?.loaded && s.project ? { id: s.project, name: projects.find(p => p.id === s.project)?.name ?? 'Project', macros: card.macros(s) } : null;
+    },
+    // A save or delete from that form, for the project it opened on (the old form's saveMacro and deleteMacro). No answer
+    // reads as daemon-unavailable; a 200 puts the daemon's macro in the card's list.
+    saveMacro: (pid, macro, rev, fields) => macroWrite(pid, call('saveMacro', { id: pid, macro, ...(rev && { rev }), fields })),
+    deleteMacro: (pid, macro, rev) => macroWrite(pid, call('deleteMacro', { id: pid, macro, rev }), macro),
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
     // macro was removed can still be stopped.
     toggleMacro(macroId, want) {
