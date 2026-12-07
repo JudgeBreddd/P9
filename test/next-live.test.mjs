@@ -1058,6 +1058,38 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   assert.deepEqual(errors, []);
 });
 
+test('/next: the top bar leaves the window buttons their room and drags the window, its buttons still pressable', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bar = page.locator('header.next-topbar');
+  await bar.waitFor({ timeout: 15000 });
+  // The room is the window's titlebar-area (env(), unset in a browser, so only the bar's own 12px here). The rule must win
+  // over the bar's px-3: given a 99px room, the bar's right padding follows it.
+  const pad = await page.evaluate(() => {
+    const rule = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules] } catch { return [] } }).find(r => r.selectorText === '.next-topbar');
+    const before = getComputedStyle(document.querySelector('header')).paddingRight;
+    const text = rule.style.paddingRight; rule.style.paddingRight = '99px';
+    const after = getComputedStyle(document.querySelector('header')).paddingRight;
+    return { text, before, after };
+  });
+  assert.match(pad.text, /env\(titlebar-area-x, ?0px\).*env\(titlebar-area-width, ?100vw\)/);
+  assert.equal(pad.before, '12px');
+  assert.equal(pad.after, '99px', 'the window-buttons room wins over px-3');
+  // The bar drags the window; what is pressed in it does not.
+  assert.equal(await bar.evaluate(e => getComputedStyle(e).webkitAppRegion), 'drag');
+  for (const el of await bar.locator('button, input').all()) assert.equal(await el.evaluate(e => getComputedStyle(e).webkitAppRegion), 'no-drag');
+  assert.deepEqual(errors, []);
+});
+
 // Stop during needs-review, by a click on the page: the composer's Stop shows for an open approval, and its click cancels.
 test('/next: Stop with an approval open is a click on the page, and it cancels the turn', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
