@@ -3105,6 +3105,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.equal(await said(() => window.p9.remoteKeepSetting('box', null)), 'refused');
+  // Review #878: the server folder picker's walk reaches main from /next; the rest of mission and Setup's picks do not.
+  assert.equal(typeof (await said(() => window.p9.mission('folders', { path: '' }).then(r => r.status))), 'number', 'the walk reaches main');
+  assert.equal(await said(() => window.p9.mission('overview', {})), 'refused');
+  assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   const packaged = await open({ P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
