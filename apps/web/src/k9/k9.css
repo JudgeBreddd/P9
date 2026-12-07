@@ -458,8 +458,8 @@
 .k9-peek.is-form .k9-peek-box > .k9-body, .k9-peek.is-form .k9-peek-box > .k9-cardbox { flex: none; }
 .k9-peek.is-form .k9-chips { margin-top: 0; }
 .k9-peek.is-modal {
-  left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: var(--k9-pw, min(560px, calc(100vw - 32px))); height: var(--k9-ph, auto); max-height: min(86vh, 760px);
+  left: var(--k9-fx, 50%); top: calc(var(--k9-ft, 0px) + var(--k9-fh, 100vh) / 2); transform: translate(-50%, -50%); /* centred in the box that clips the board (P9's Bento pane), else the window */
+  width: var(--k9-pw, min(560px, calc(var(--k9-fw, 100vw) - 32px))); height: var(--k9-ph, auto); max-height: min(calc(var(--k9-fh, 100vh) * 0.86), 760px);
   overscroll-behavior: contain;
 }
 .k9-toast {
@@ -702,7 +702,7 @@ textarea.k9-qn-in { min-height: 84px; resize: vertical; }
 @media (max-width: 700px), (pointer: coarse) {
   html.k9-side-open, html.k9-side-open body { overflow: hidden; }
   html.k9-modal-open, html.k9-modal-open body { overflow: hidden; }
-  .k9-peek.is-modal { left: 0; top: 0; transform: none; width: 100vw; height: 100dvh; max-height: none; border-radius: 0; border: 0; }
+  .k9-peek.is-modal { left: var(--k9-fl, 0px); top: var(--k9-ft, 0px); transform: none; width: var(--k9-fw, 100vw); height: var(--k9-fh, 100dvh); max-height: none; border-radius: 0; border: 0; }
   .k9-q-ans, .k9-input-num, .k9-qn-in, .k9-run .k9-input, .k9-set-form .k9-input { font-size: 16px; }
   .k9-set-check { min-height: 44px; }
   .k9-qn-bar .k9-action, .k9-fold-file { min-height: 44px; }

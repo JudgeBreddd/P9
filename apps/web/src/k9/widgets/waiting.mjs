@@ -6,6 +6,7 @@
 // Everything from P9 goes through esc. The grouping and the answer text are in waiting-items.mjs (pure, unit tested).
 // Your record (phase 8): where the space has the record data tile, a button opens the same side panel with how fast
 // waiting items get answered, read with mission('data', { id: RECORD_TILE }) like any data tile (Allow first).
+import { clipBox } from '../fit.mjs';
 import { esc } from '../html.mjs';
 import { icon } from '../icons.mjs';
 import { answerOf, head, list, minLine, panel } from './data.mjs';
@@ -219,18 +220,10 @@ function mountWaiting(box, inst, ctx) {
     if (all) snap = allSnap(ps); else snap = ps.find((p) => p.name === cur) ?? snap;
     draw(`[data-k9w="sort"][data-s="${s}"]`);
   };
-  // Fit the panel and its veil to the nearest box around the board that clips (P9's Bento pane), not the window.
-  // A clipping box shorter than half the window (a small wrapper) is passed over; the walk stops below html and body.
+  // Fit the panel and its veil to the nearest box around the board that clips (P9's Bento pane), not the window (fit.mjs).
   const fitSide = () => {
     if (!side) return;
-    const doc = box.ownerDocument, win = doc.defaultView, root = doc.documentElement, winH = win.innerHeight;
-    let clip = null;
-    for (let el = host; el && el !== root && el !== doc.body; el = el.parentElement) {
-      if (win.getComputedStyle(el).overflow === 'visible') continue;
-      const r = el.getBoundingClientRect();
-      if (r.height >= winH / 2) { clip = r; break; }
-    }
-    const ins = sideInset(clip, winH);
+    const ins = sideInset(clipBox(host), box.ownerDocument.defaultView.innerHeight);
     for (const e of [side, veil]) { e.style.top = ins.top + 'px'; e.style.bottom = ins.bottom + 'px'; }
   };
   const openSide = (name) => {
