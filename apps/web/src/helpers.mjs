@@ -277,7 +277,7 @@ export const profileModel = (o, a) => o.profiles.find(p => 'profile:' + p.id ===
 // One worker's choices, shared by every runner picker (this HTML one and /next's Settings): the agent a pick runs (a
 // profile runs claude), its model and effort lists, and whether that agent offers nothing to pick yet.
 export function runnerChoices(o, w) {
-  const prof = w.agent.startsWith('profile:') ? o.profiles.find(p => 'profile:' + p.id === w.agent) : null, a = prof ? 'claude' : w.agent;
+  const prof = o.profiles.find(p => 'profile:' + p.id === w.agent), a = prof ? 'claude' : w.agent;
   const models = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
   const efforts = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
   return { a, models, efforts, empty: !!a && models.length < 2 && efforts.length < 2 };
