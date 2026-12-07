@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -2127,6 +2127,15 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op'\)/, 'from /next the New chats defaults are only read, never saved');
+});
+
+test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
+  const dir = new URL('../apps/web/src/next/', import.meta.url), main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  let src = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) src += await readFile(new URL(f, dir), 'utf8');
+  const asked = [...new Set([...src.matchAll(/\bmission\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  const allowed = JSON.parse(/const NEXT_MISSION = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
+  assert.ok(asked.includes('overview') && asked.includes('answer'), 'the waiting folder\'s actions were found: ' + asked);
+  assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
 });
 
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
