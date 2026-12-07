@@ -2070,7 +2070,8 @@ export default function NextApp() {
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
         <Bell chats={snap.chats} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
-        <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />} />
+        <SettingsWindow open={settingsOpen} close={() => setSettingsOpen(false)} back={<OldScreen />}
+          follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)} />
         <Button
           type="button"
           variant="ghost"

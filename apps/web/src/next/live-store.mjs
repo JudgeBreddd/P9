@@ -8,7 +8,7 @@ import { chatFailed, modes, LOOSE, imgSrc, md } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
-import { fillAgents, sentMode, startMode, NO_MOVE } from '../security.mjs';
+import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -850,6 +850,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     answerMode(answer) {
       const a = ask; ask = null; const s = a && chats.get(a.id);
       if (s && (answer === 'yes' || answer === 'never')) { if (answer === 'never') store('p9-mode-ok:' + a.mode, '1'); setMode(s, a.mode); }
+      emit();
+    },
+    // Settings' Unrestricted mode: the chats already open follow it (the old screen's rule). On: each goes to its agent's
+    // loosest mode. Off: one on that mode, or with it picked, goes back to the mode a new chat starts in. A profile chat
+    // keeps its profile's mode.
+    followFree(on) {
+      for (const s of chats.values()) {
+        const m = LOOSEST[s.agent]; if (!m || s.profile) continue;
+        const to = on ? m : (s.modePick || s.mode) === m ? startMode(s.agent) : null; if (to) setMode(s, to);
+      }
       emit();
     },
     toggleFavoriteModel(id) {

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { say } from "./say"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
 import { serviceNote } from "../wiz-err.mjs"
+import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 type Saved = { zoom: number; name: string } & Record<string, unknown>
@@ -64,7 +65,7 @@ function Box({ title, note, on, busy, change }: { title: string; note: string; o
   )
 }
 
-function General({ back }: { back: React.ReactNode }) {
+function General({ back, follow }: { back: React.ReactNode; follow: (on: boolean) => void }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -117,8 +118,76 @@ function General({ back }: { back: React.ReactNode }) {
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, here and on the phone. P9 still records every turn."} />
       )}
+      <Security follow={follow} />
       <Maintenance />
       {back}
+    </div>
+  )
+}
+
+// The old screen's Security settings (security.mjs, shared with the phone): the daemon's agent lock and File protection,
+// this device's warnings and link question, and Unrestricted mode for all of them at once.
+const START = "p9-mode-default:" // Unrestricted mode sets the mode new chats start in, as the old screen
+const OPEN_TOO = " On this computer the chats already open switch too, and back when it is turned off."
+type OnOff = boolean | null | undefined // undefined: still reading; null: P9 did not answer
+type Key = "lock" | "protect"
+const answer = (p: Promise<any>) => p.then((r) => (r?.status === 200 ? r.body : { error: r?.body?.error }), () => ({}))
+const onOf = (b: any): boolean | null => (typeof b?.on === "boolean" ? b.on : null)
+const read = (key: Key) => answer(key === "protect" ? p9().fileProtection() : p9().chat("lock", {}))
+const write = (key: Key, want: boolean, rev?: string) =>
+  answer(key === "protect" ? p9().fileProtection(want, ...(rev ? [rev] : [])) : p9().chat("setLock", { on: want, ...(rev && { rev }) }))
+function Security({ follow }: { follow: (on: boolean) => void }) {
+  const [state, setState] = React.useState<{ lock: OnOff; protect: OnOff }>({ lock: undefined, protect: undefined })
+  const [busy, setBusy] = React.useState(false)
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  const hasLock = !!p9()?.chat, hasProtect = !!p9()?.fileProtection
+  React.useEffect(() => {
+    if (hasLock) read("lock").then((b) => setState((s) => ({ ...s, lock: onOf(b) })))
+    if (hasProtect) read("protect").then((b) => setState((s) => ({ ...s, protect: onOf(b) })))
+  }, [hasLock, hasProtect])
+  // One switch: what the daemon answers is shown; a refusal or no answer keeps what was there (the old screen's rule).
+  const one = async (key: Key, on: boolean) => {
+    setBusy(true)
+    const b = await write(key, on)
+    setBusy(false)
+    setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] }))
+  }
+  const { lock, protect } = state, known = modesKnown()
+  const free = async (on: boolean) => {
+    if (on && freeLocked(lock ?? null, protect ?? null)) return redraw()
+    // With protection already off, main's own warning never shows, so this asks once itself.
+    if (on && protect === false && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + OPEN_TOO)) return redraw()
+    setBusy(true)
+    const r = await changeFree(on, { lock, protect }, write, read)
+    setState({ lock: r.state.lock, protect: r.state.protect })
+    setBusy(false)
+    if (r.note) say({ kind: "security", txt: "Unrestricted mode: " + r.note, level: "bad" }, true)
+    if (!r.ok) return
+    setWarnsLoose(!on); setStarts(on, START); follow(on)
+    if (!on) localStorage.removeItem("p9-link-ok") // off asks before agent links again
+    redraw()
+  }
+  return (
+    <div data-slot="settings-security" className="flex flex-col divide-y divide-border">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Security settings</span>
+      {hasLock && (
+        <Box title={SECURITY.lock[0]} on={lock === true} busy={busy || lock == null} change={(v) => one("lock", v)}
+          note={lock === null ? SECURITY.unknown : SECURITY.lock[1]} />
+      )}
+      {hasProtect && (
+        <Box title={SECURITY.protect[0]} on={protect !== false} busy={busy || protect == null} change={(v) => one("protect", v)}
+          note={protect === null ? SECURITY.unknown : protect === false ? SECURITY.protectOff : SECURITY.protect[1]} />
+      )}
+      <Box title={SECURITY.warn[0]} on={warnsLoose()} busy={busy || !known} change={(v) => { setWarnsLoose(v); redraw() }}
+        note={known ? SECURITY.warn[1] : modesNote()} />
+      {p9()?.openLink && (
+        <Box title={SECURITY.links[0]} on={!localStorage.getItem("p9-link-ok")} busy={busy} note={SECURITY.links[1]}
+          change={(v) => { if (v) localStorage.removeItem("p9-link-ok"); else localStorage.setItem("p9-link-ok", "1"); redraw() }} />
+      )}
+      {hasLock && hasProtect && (
+        <Box title={SECURITY.unrestricted[0]} on={unrestricted(lock ?? null, protect ?? null, START)} busy={busy || freeLocked(lock ?? null, protect ?? null)}
+          change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + OPEN_TOO} />
+      )}
     </div>
   )
 }
@@ -176,7 +245,7 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, back }: { open: boolean; close: () => void; back: React.ReactNode }) {
+export function SettingsWindow({ open, close, back, follow }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
@@ -192,7 +261,7 @@ export function SettingsWindow({ open, close, back }: { open: boolean; close: ()
               ))}
             </nav>
             <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
-              {page === "General" ? <General back={back} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
+              {page === "General" ? <General back={back} follow={follow} /> : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
             </section>
           </div>
         </DialogContent>
