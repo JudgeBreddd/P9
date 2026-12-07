@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
+import { say } from "./say"
 
 type GitFile = { path: string; from?: string; xy: string; filtered?: boolean }
 export type GitStatus = { root: string; branch: string | null; head?: string | null; stamp?: unknown; isDefault?: boolean; files: GitFile[]; more?: boolean }
@@ -33,7 +34,7 @@ const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => 
 // What the commit dialog held, per chat, until a commit lands (git-card.mjs drafts): a refused one reopens with it.
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
-// NextApp keys it by chat, so an answer that lands after a switch to another chat is not shown on that chat's card.
+// NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
 export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, toComposer }: {
   chatId: string; st: GitStatus; run: string | null; pr: GitPr
   act: (a: Act, label: string) => Promise<GitAnswer>
@@ -46,14 +47,13 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   /** Fix and Resolve: the task goes into the chat's box, after what is typed there; the person sends it. */
   toComposer: (text: string) => void
 }) {
-  // ponytail: an answer's words show in a line under the row, as /next has no notices yet.
-  const [said, setSaid] = React.useState<{ txt: string; level: string } | null>(null)
+  // An answer's words, as the old card's toasts say them (kind git); a finished one does not wait in the Notification Center.
+  const tell = (a: { txt: string; level: string }, done = false) => say({ kind: "git", ...a }, done)
   const [committing, setCommitting] = React.useState(false)
   const [push, setPush] = React.useState<PushAsk | null>(null)
   const [merge, setMerge] = React.useState<MergeAsk | null>(null)
   const [opening, setOpening] = React.useState<PrAsk | null>(null)
   const send = async (a: Act) => {
-    setSaid(null)
     const r = await act(a, runOf(a))
     if (!r) return
     if (a.action === "push" && r.body?.error === "confirm-push") return setPush({ act: a, c: r.body })
@@ -61,20 +61,19 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     if (a.action === "open-pr" && r.body?.error === "confirm-pr") return setOpening({ act: a, c: r.body })
     if (a.action === "commit" && r.status === 200) drafts.delete(chatId)
     if (a.action === "open-pr") {
-      if (r.status !== 200) return setSaid({ txt: failText(r), level: "warn" })
+      if (r.status !== 200) return tell({ txt: failText(r), level: "warn" })
       const p = r.body.pr
       prDrafts.delete(draftKey(chatId, r.body))
-      return setSaid({ txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? " as a draft" : ""}. View PR opens it.`, level: "ok" })
+      return tell({ txt: r.body.reused ? `This branch already has pull request #${p.number}; View PR opens it.` : `Opened pull request #${p.number} on ${p.repo}${p.isDraft ? " as a draft" : ""}. View PR opens it.`, level: "ok" }, true)
     }
     if (a.action === "merge" || a.action === "ready")
-      return setSaid(r.status === 200 ? { txt: r.body.merged ? `Merged pull request #${r.body.number} on ${r.body.repo}.` : `Pull request #${r.body.number} is ready for review.`, level: "ok" } : { txt: failText(r), level: "warn" })
-    setSaid(gitSaid(a, r))
+      return r.status === 200 ? tell({ txt: r.body.merged ? `Merged pull request #${r.body.number} on ${r.body.repo}.` : `Pull request #${r.body.number} is ready for review.`, level: "ok" }, true) : tell({ txt: failText(r), level: "warn" })
+    tell(gitSaid(a, r), r.status === 200)
   }
   const view = async () => {
-    setSaid(null)
     const v = await viewPr()
-    if (!v.url) return setSaid({ txt: v.why ?? "The pull request did not open.", level: "warn" })
-    Promise.resolve().then(() => (window as any).p9.openLink(v.url)).catch(() => setSaid({ txt: "The pull request did not open.", level: "warn" }))
+    if (!v.url) return tell({ txt: v.why ?? "The pull request did not open.", level: "warn" })
+    Promise.resolve().then(() => (window as any).p9.openLink(v.url)).catch(() => tell({ txt: "The pull request did not open.", level: "warn" }, true))
   }
   const go = (action: string) => {
     if (run) return
@@ -128,7 +127,6 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {said && <p data-slot="git-said" data-level={said.level} role="status" className={"text-xs " + (said.level === "ok" ? "text-muted-foreground" : "text-destructive")}>{said.txt}</p>}
       <Dialog open={!!merge} onOpenChange={(open) => { if (!open) setMerge(null) }}>
         <DialogContent data-slot="git-merge-ask" showCloseButton={false} className="sm:max-w-md">
           {merge && (

@@ -4214,7 +4214,7 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
     } };
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const go = page.locator('[data-slot="git-go"]'), said = page.locator('[data-slot="git-said"]');
+  const go = page.locator('[data-slot="git-go"]'), said = page.locator('[data-slot="toast-title"]');
   await go.filter({ hasText: 'Commit' }).waitFor({ timeout: 15000 });
   const sent = () => page.evaluate(() => window.sent);
   await go.click();
@@ -4228,9 +4228,21 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await dlg.locator('textarea').fill('Fix the thing');
   await ok.click();
   await said.filter({ hasText: 'A commit hook refused it: lint failed' }).waitFor();
+  // A notice bottom right, as the old card's toast: its level and kind, held while the pointer is on it, gone 6 s after it leaves.
+  const notice = page.locator('[data-slot="toast"]', { hasText: 'A commit hook refused it' });
+  assert.deepEqual([await notice.getAttribute('data-type'), await notice.locator('[data-slot="toast-description"]').textContent()], ['warning', 'git']);
+  const at = await notice.boundingBox(), vp = page.viewportSize();
+  assert.ok(at.x + at.width > vp.width - 40 && at.y + at.height > vp.height - 40, 'bottom right: ' + JSON.stringify(at));
   assert.deepEqual((await sent())[0], { action: 'commit', root: '/w', branch: 'main', head: 'abc1234', stamp: 's1', message: 'Fix the thing', files: ['a.txt'], confirmDefault: true });
   await go.click();
   assert.equal(await dlg.locator('textarea').inputValue(), 'Fix the thing', 'a refused commit reopens with its message');
+  // Over an open dialog, as the old toasts rise above one: the pointer reaches it (hover fails on a covered element).
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT notice ' + (await page.screenshot()).toString('base64')); } // after the dialog's own fade-in
+  await notice.hover({ timeout: 3000 });
+  await page.waitForTimeout(6500);
+  assert.equal(await notice.count(), 1, 'hovering holds it past its 6 s');
+  await page.mouse.move(5, 5);
+  await notice.waitFor({ state: 'detached', timeout: 9000 });
   assert.equal(await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and its ticks');
   // The status read again while the form is open (here on the window's focus) changes nothing it commits.
   const reads = await page.evaluate(() => window.reads);
@@ -4306,7 +4318,7 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
     } };
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const row = page.locator('[data-slot="git-pr"]'), prGo = row.locator('[data-slot="git-pr-go"]'), said = page.locator('[data-slot="git-said"]');
+  const row = page.locator('[data-slot="git-pr"]'), prGo = row.locator('[data-slot="git-pr-go"]'), said = page.locator('[data-slot="toast-title"]');
   const sent = () => page.evaluate(() => window.sent);
   const menu = async () => { await page.locator('[data-slot="git-menu"]').click(); await page.locator('[data-git-item="view-pr"]').waitFor(); };
   await prGo.filter({ hasText: 'Ready' }).waitFor({ timeout: 15000 });
@@ -4577,7 +4589,9 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
   assert.equal(a1, 'saveMacro');
   assert.match(s1.macro, /^[0-9a-f-]{36}$/, 'a new id');
   assert.deepEqual(s1, { id: 'p1', macro: s1.macro, fields: { name: 'Lint', kind: 'command', command: 'pnpm lint', settle: true } }, 'exactly the fields typed, no rev for a new one');
-  assert.equal(await page.locator('[data-slot="macro-said"]').textContent(), '“Run tests” stops running when the chat settles.', 'the role it took is said');
+  const took = page.locator('[data-slot="toast"]', { hasText: '“Run tests” stops running when the chat settles.' });
+  await took.waitFor();
+  assert.equal(await took.locator('[data-slot="toast-description"]').textContent(), 'macro', 'the role it took is said in a notice');
   await page.locator(`[data-macro-id="${s1.macro}"]`).waitFor();
   // Edit it: the form opens on what was saved, and sends the rev it opened on.
   await page.locator(`[data-macro-id="${s1.macro}"]`).hover();
