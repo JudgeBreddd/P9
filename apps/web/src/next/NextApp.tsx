@@ -1780,8 +1780,12 @@ export default function NextApp() {
               if (!boxOpenRef.current) setSel(null)
               const el = e.currentTarget
               if (page || projectPage) return // the page's own scroll is not where the chat was read
+              // The reader wins over the follow: any move up stops it, even inside the 48 px band (else the next line pulls the
+              // view back down mid-scroll and it jumps). A move up that only shrinking content made sits at the bottom, so it does not count.
+              const below = el.scrollHeight - el.scrollTop - el.clientHeight
+              if (el.scrollTop < readTopRef.current - 1 && below > 2) followRef.current = false
+              else if (below < 48) followRef.current = true
               readTopRef.current = el.scrollTop
-              followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
           >
