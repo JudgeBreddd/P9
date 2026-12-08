@@ -8,7 +8,7 @@ import '../styles/code-colours.css';
 <html lang="en" class="dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>P9 — Event Horizon (Next)</title>
   </head>
   <body class="bg-background text-foreground antialiased">
@@ -20,6 +20,18 @@ import '../styles/code-colours.css';
       import { createRoot } from 'react-dom/client';
       import NextApp from '../next/NextApp';
       createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
+      // The page is the size of the visible viewport, so the composer stays above an on-screen keyboard: Android resizes
+      // the page (interactive-widget above), iOS Safari leaves it and shrinks and offsets visualViewport instead. The shell
+      // reads --vvh and --vvtop (NextApp.tsx), as the old phone page does (phone.ts fit()).
+      const fit = () => {
+        const vv = window.visualViewport, root = document.documentElement.style;
+        root.setProperty('--vvh', (vv?.height ?? innerHeight) + 'px');
+        root.setProperty('--vvtop', (vv?.offsetTop ?? 0) + 'px');
+      };
+      window.visualViewport?.addEventListener('resize', fit);
+      window.visualViewport?.addEventListener('scroll', fit);
+      addEventListener('resize', fit);
+      fit();
     </script>
   </body>
 </html>

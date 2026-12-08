@@ -423,12 +423,13 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
 });
 
 // Review round 1 on #683: one test per blocking finding (each failed before its fix).
-async function openNext(t, viewport) {
+async function openNext(t, viewport, init) {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
+  if (init) await page.addInitScript(init);
   await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(300);
   return { page, context };
@@ -777,4 +778,35 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   await page.waitForTimeout(150);
   assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset from the keyboard brings macros back');
+});
+
+// A test browser opens no on-screen keyboard, so visualViewport is stood in for: a keyboard shrinks it (Android, and iOS
+// Safari, which also offsets it when it scrolls the page up), and the composer must stay whole above it.
+test('/next on a phone: the composer stays fully above the on-screen keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 }, () => {
+    const vv = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { get: () => vv, configurable: true });
+    window.keyboard = (height, offsetTop) => { Object.assign(vv, { height, offsetTop }); vv.dispatchEvent(new Event('resize')); };
+  });
+  const box = () => page.evaluate(() => {
+    const c = document.querySelector('[data-slot="composer"]').getBoundingClientRect();
+    return { top: Math.round(c.top), bottom: Math.round(c.bottom) };
+  });
+  const open = await box();
+  assert.ok(open.bottom <= 844 && open.top > 400, 'no keyboard: the composer sits at the bottom of the screen');
+  // A keyboard 400 px tall: the visible part is the top 444 px.
+  await page.evaluate(() => window.keyboard(444, 0));
+  await page.waitForTimeout(150);
+  const up = await box();
+  assert.ok(up.bottom <= 444 && up.top >= 0, `the composer is whole above the keyboard (${up.top}-${up.bottom}, visible 0-444)`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-keyboard ' + (await page.screenshot()).toString('base64'));
+  // iOS: the page was scrolled up 200 px under the visible part, which now shows 200-644.
+  await page.evaluate(() => window.keyboard(444, 200));
+  await page.waitForTimeout(150);
+  const ios = await box();
+  assert.ok(ios.top >= 200 && ios.bottom <= 644, `the composer is whole in the visible part (${ios.top}-${ios.bottom}, visible 200-644)`);
+  // The keyboard closes: back to the full screen.
+  await page.evaluate(() => window.keyboard(844, 0));
+  await page.waitForTimeout(150);
+  assert.deepEqual(await box(), open, 'the keyboard closed puts the composer back');
 });
