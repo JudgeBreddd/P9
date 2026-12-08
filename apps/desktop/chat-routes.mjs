@@ -19,7 +19,7 @@ export const chatRoutes = (AGENT_IDS) => {
     || (Array.isArray(value) && value.length <= 16 && value.every(short))
     || (key === 'notes_roots' && typeof value === 'object' && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => name.length <= 64 && short(folder)))));
   return {
-    list: () => ['GET', '/chat?lists=fresh'], // O47: with each agent's model lists
+    list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places (chat-view.mjs).
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
@@ -39,7 +39,7 @@ export const chatRoutes = (AGENT_IDS) => {
     heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
-    // O48 provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
+    // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],
     profileRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['DELETE', '/profiles/' + id],
