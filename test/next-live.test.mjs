@@ -7015,6 +7015,54 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
 });
 
 
+// The first start after an update says so on /next too, as the old screen does: the version, one line per change and the
+// full list's link. Close closes it and a reload does not bring it back (main answers once per start).
+test('/next in the desktop app says what is new after an update, once', { timeout: 120000 }, async t => {
+  const { _electron } = await import('@playwright/test');
+  const { daemon } = await import('./helpers.mjs');
+  const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
+  const { existsSync } = await import('node:fs');
+  const os = await import('node:os');
+  const instance = await daemon(t);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-next-news-'));
+  const profile = path.join(dir, 'profile'), opened = path.join(dir, 'opened');
+  await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-version.txt'), '0.1.5');
+  await writeFile(path.join(dir, 'open'), '#!/bin/sh\necho "$1" > ' + JSON.stringify(opened) + '\n', { mode: 0o755 });
+  const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const env = { ...process.env, P9_NEXT: '1', P9_OPEN_URL: path.join(dir, 'open') }; delete env.ELECTRON_RUN_AS_NODE;
+  let app, proc;
+  const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
+  t.after(async () => {
+    if (app) await within(app.close().catch(() => {}), 15000);
+    if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
+    await rm(dir, { recursive: true, force: true });
+  });
+  app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, timeout: 20000 });
+  proc = app.process();
+  const page = await app.firstWindow();
+  const dlg = page.locator('[data-slot="whats-new"]');
+  await dlg.waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}`); });
+  assert.equal(page.url(), 'p9://app/next/index.html');
+  assert.equal(await dlg.getByRole('heading').textContent(), 'Updated to ' + version);
+  const { WHATS_NEW } = await import('../apps/web/src/whats-new.mjs');
+  const changes = WHATS_NEW.version === version ? WHATS_NEW.changes : [];
+  assert.equal(await dlg.locator('p').first().textContent(), `P9 went from 0.1.5 to ${version}.${changes.length ? ' What changed:' : ''}`);
+  assert.deepEqual(await dlg.locator('li').allTextContents(), changes);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT whats-new ' + png.toString('base64'));
+  await dlg.getByRole('button', { name: 'Full list of changes' }).click();
+  for (const end = Date.now() + 10000; Date.now() < end && !existsSync(opened); await new Promise(r => setTimeout(r, 100)));
+  assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  await page.reload();
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.p9.whatsNew()), null, 'asked once per start');
+  assert.equal(await dlg.count(), 0);
+});
+
 test('/next: the setup wizard opens itself on the first start, picks and signs in an agent, says each failure and its fix, Skip leaves the Set up row in the bell', { timeout: 120000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
