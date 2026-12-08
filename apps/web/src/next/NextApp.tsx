@@ -96,6 +96,7 @@ import { Bell } from "./bell"
 import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
@@ -519,12 +520,13 @@ export default function NextApp() {
   const [page, setPage] = React.useState<FooterPage | null>(null)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
+  const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => setPage("usage")])
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => setPage("usage")], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])
   React.useEffect(() => {
@@ -2115,6 +2117,8 @@ export default function NextApp() {
 
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
+        {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
+        {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}

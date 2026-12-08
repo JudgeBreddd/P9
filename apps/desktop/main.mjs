@@ -591,8 +591,8 @@ export async function createDesktop({ state, open } = {}) {
   // this exact prefix (anymouse.mjs NEW_ISSUE) may open (in the user's browser). ponytail: P9_OPEN_URL swaps the browser for a test logger.
   ipcMain.handle('p9:anymouse', async (event, ...args) => {
     const [payload] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length !== 1 || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+    // The old screen's top bar and /next's (the loaded page) both send it.
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 1 || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
     let result;
     // A bug note carries p9 doctor's check of this computer (scripts/doctor.mjs), names, addresses and keys removed; the

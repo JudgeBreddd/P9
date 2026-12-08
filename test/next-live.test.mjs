@@ -2258,7 +2258,8 @@ test('every action the live store asks the bridge for is one the desktop lets /n
 });
 
 // A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
-// must reach one that also takes fromPage (the loaded page). The mocked page tests never go through main's handlers.
+// must reach one that also takes fromPage (the loaded page), whether it checks fromApp or APP_URL by hand. The mocked
+// page tests never go through main's handlers.
 test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   const preload = await readFile(new URL('../apps/desktop/preload.cjs', import.meta.url), 'utf8');
@@ -2271,7 +2272,7 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
     if (at < 0) return false;
     const next = main.indexOf('ipcMain.handle(', at + 10), body = main.slice(at, next < 0 ? undefined : next);
-    return body.includes('fromApp(event)') && !body.includes('fromPage(event)');
+    return /fromApp\(event\)|APP_URL/.test(body) && !/fromPage\(event\)|PAGE_URL/.test(body);
   });
   assert.deepEqual(refused, [], 'the desktop refuses these from /next');
 });
@@ -5057,7 +5058,7 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await box.waitFor();
   const all = await labels();
   assert.deepEqual(all.slice(0, 3), ['Notification Center', 'Settings', 'Usage'], 'the commands first');
-  assert.deepEqual(all.slice(3).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one');
+  assert.deepEqual(all.slice(3).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, and no Anymouse without the desktop');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');
@@ -5807,6 +5808,104 @@ test('/next: Settings → Remote Connect lists the phones asking and signed in, 
   await g.getByText("No phones yet. Open this P9's phone link on the phone; its request shows here.").waitFor();
   const off = await open('box', 404);
   await off.g.getByText('Phone access is off on P9 on box, so no phone can ask.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Anymouse in the top bar sends an idea, a bug or a gripe, counts to 50,000, offers GitHub in the browser when the token is refused, and keeps or clears the note as the old screen does', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', e => errors.push(e.message));
+  // window.amAnswers: what the desktop answers each send, in turn.
+  await page.addInitScript(() => {
+    window.notes = []; window.amAnswers = [];
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
+      setSettings: async s => s,
+      server: async () => ({ host: null, last: null, connected: true, error: null, hosts: [], remotes: [], keep: {}, noKey: [], openOn: null }),
+      remotes: async () => ({ remotes: [] }),
+      mission: async () => new Promise(() => {}),
+      anymouse: async (note) => { window.notes.push(note); return window.amAnswers.shift(); },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  const top = page.locator('header.next-topbar');
+  const box = page.locator('[data-slot="anymouse"]'), text = box.getByRole('textbox', { name: 'Your note' });
+  const send = box.getByRole('button', { name: 'Send', exact: true }), web = box.getByRole('button', { name: 'Open on GitHub' });
+  await top.getByRole('button', { name: 'Anymouse', exact: true }).click();
+  await box.getByText('An idea, a bug or a gripe. It becomes an issue on P9\'s GitHub.', { exact: false }).waitFor();
+  await box.getByText('0 / 50,000', { exact: true }).waitFor();
+  assert.equal(await send.isDisabled(), true);
+  assert.equal(await box.getByRole('radio', { name: 'Idea' }).getAttribute('aria-checked'), 'true');
+  // Kind and count: Bug is picked; over 50,000 the count says how many too many, the text stays and Send waits.
+  await box.getByRole('radio', { name: 'Bug' }).click();
+  assert.equal(await box.getByRole('radio', { name: 'Bug' }).getAttribute('aria-checked'), 'true');
+  await text.fill('x'.repeat(50002));
+  await box.getByText('50,002 / 50,000: 2 too many. Your text is kept; shorten it to send.', { exact: true }).waitFor();
+  assert.equal(await send.isDisabled(), true);
+  assert.equal(await text.getAttribute('aria-invalid'), 'true');
+  await text.fill('The bell forgets the last chat');
+  await box.getByText('30 / 50,000', { exact: true }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT anymouse ' + (await page.screenshot()).toString('base64')); }
+  // GitHub refuses the token: the error shows with Open on GitHub, and the note stays.
+  await page.evaluate(() => { window.amAnswers = [{ status: 502, body: { error: 'GitHub refused P9\'s token.', refused: true } }]; });
+  await send.click();
+  await box.getByRole('status').filter({ hasText: 'GitHub refused P9\'s token.' }).waitFor();
+  assert.equal(await text.inputValue(), 'The bell forgets the last chat');
+  // The browser way, cut: GitHub got only the start, so the box stays open with the note to paste from.
+  await page.evaluate(() => { window.amAnswers = [{ status: 200, body: { opened: true, cut: true, kept: 7000, total: 9000 } }]; });
+  await web.click();
+  await box.getByRole('status').filter({ hasText: 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy. It was too long for a link, so GitHub got only the start (the first 7,000 of 9,000 characters); paste the rest from here.' }).waitFor();
+  assert.equal(await text.inputValue(), 'The bell forgets the last chat');
+  assert.equal(await web.count(), 0, 'Open on GitHub shows only after a refusal, as on the old screen');
+  // The browser way, whole: the box closes; the next open starts empty, as GitHub has it all.
+  await page.evaluate(() => { window.amAnswers = [{ status: 502, body: { error: 'GitHub refused P9\'s token.', refused: true } }, { status: 200, body: { opened: true } }]; });
+  await send.click();
+  await web.click();
+  await box.waitFor({ state: 'detached' });
+  await top.getByRole('button', { name: 'Anymouse', exact: true }).click();
+  await box.getByText('0 / 50,000', { exact: true }).waitFor();
+  assert.equal(await web.count(), 0);
+  // Ctrl+K has it too, with the desktop: the row opens the same box.
+  await box.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await box.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+KeyK');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Anymouse');
+  await page.keyboard.press('Enter');
+  await box.getByText('0 / 50,000', { exact: true }).waitFor();
+  // Filed by the token: the box empties and names the issue. Closed, a typed note stays for the next open.
+  await text.fill('Gripe: too many clicks');
+  await box.getByRole('radio', { name: 'Gripe' }).click();
+  await page.evaluate(() => { window.amAnswers = [{ status: 200, body: { number: 42 } }]; });
+  await send.click();
+  await box.getByRole('status').filter({ hasText: 'Sent as issue #42. Thanks.' }).waitFor();
+  assert.equal(await text.inputValue(), '');
+  await text.fill('half a thought');
+  await box.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await box.waitFor({ state: 'detached' });
+  await top.getByRole('button', { name: 'Anymouse', exact: true }).click();
+  assert.equal(await text.inputValue(), 'half a thought');
+  assert.deepEqual(await page.evaluate(() => window.notes.map(n => [n.kind, n.text, n.browser ?? false, typeof n.page])), [
+    ['bug', 'The bell forgets the last chat', false, 'string'], ['bug', 'The bell forgets the last chat', true, 'string'],
+    ['bug', 'The bell forgets the last chat', false, 'string'], ['bug', 'The bell forgets the last chat', true, 'string'], ['gripe', 'Gripe: too many clicks', false, 'string'],
+  ]);
   assert.deepEqual(errors, []);
 });
 
