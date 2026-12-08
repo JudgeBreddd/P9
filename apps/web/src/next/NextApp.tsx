@@ -353,6 +353,7 @@ type ChatThread = {
   askable?: boolean // live: other chats in its project may ask it a question
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
+  report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
   messages: ChatMessage[]
   loading?: boolean
   loadError?: string | null
@@ -613,6 +614,8 @@ export default function NextApp() {
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
+  const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
   // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
   // already shown connected keeps its line through a slow poll, as main reconnects on its own. No bridge (the browser
@@ -2014,6 +2017,26 @@ export default function NextApp() {
                   ))}
                 </div>
               )}
+              {/* The open worker report, folded to its title: the title slides it up and down, its x closes it. */}
+              {activeChat?.report && (() => {
+                const rep = activeChat.report, up = reportsUp.has(rep.key)
+                return (
+                  <div data-slot="worker-report" className="rounded-xl border border-border bg-panel/95 text-sm">
+                    <div className="flex items-center gap-1 pr-1">
+                      <Button type="button" variant="ghost" size="sm" className="flex-1 justify-start" aria-expanded={up} title={up ? "Slide the report down" : "Slide the report up"}
+                        onClick={() => setReportsUp((v) => { const n = new Set(v); if (up) n.delete(rep.key); else n.add(rep.key); return n })}>
+                        {up ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                        <span className="truncate">Worker report{rep.worker ? ` · ${rep.worker}` : ""}</span>
+                      </Button>
+                      <Button type="button" variant="ghost" size="icon-xs" aria-label="Close the worker report" title="Close this report: it stays in the chat, and the next one shows here"
+                        onClick={() => (store as unknown as { closeReport?: (id: string) => void }).closeReport?.(activeChat.id)}>
+                        <XIcon />
+                      </Button>
+                    </div>
+                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} /></div>}
+                  </div>
+                )
+              })()}
 
               {slashList.length > 0 && (
                 <div className="relative">

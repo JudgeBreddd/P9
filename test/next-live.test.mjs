@@ -6832,3 +6832,78 @@ test('/next: the cards an agent pinned show above the composer, with their id an
   assert.ok(stack.h <= stack.vh * 0.35 + 1 && stack.sh > stack.h, 'capped at about a third of the window, the rest scrolls: ' + JSON.stringify(stack));
   assert.deepEqual(errors, []);
 });
+
+test('live store: the newest worker report shows above the composer, its line left out of the chat until it is closed, and an archived worker\'s never', async (t) => {
+  const b = bridge({ history: [...HISTORY, ev(9, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'B is done' })] });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === A);
+  const lines = () => chat().messages.filter(m => m.author === 'Worker report').map(m => m.text);
+  await until(store, s => s.chats.find(c => c.id === A).report);
+  assert.deepEqual(({ ...chat().report, key: typeof chat().report.key }), { key: 'string', text: 'B is done', worker: 'Old chat' }, 'the report and its worker');
+  assert.ok(!lines().includes('B is done'), 'not also a line in the chat');
+  store.closeReport(A);
+  assert.equal(chat().report, null, 'closed');
+  assert.ok(lines().includes('B is done'), 'it stays in the chat as its line');
+  b.push(ev(10, A, 'card', { id: 'ready-' + C, kind: 'report', text: 'C is done' }));
+  await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.author === 'Worker report' && m.text === 'C is done'));
+  assert.equal(chat().report, null, 'an archived worker\'s report is not shown, and the closed one stays closed');
+  b.push(ev(11, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'B again: done twice' }));
+  await until(store, s => s.chats.find(c => c.id === A).report?.text === 'B again: done twice');
+  assert.ok(!lines().includes('B again: done twice'), 'a new report from the same worker shows again');
+});
+
+test('/next: the worker report shows folded to its title above the composer, slides up and down, and its x closes it for good', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const history = [...HISTORY, ev(9, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'Shipped **4b33af2a**.\n- tests green' })];
+  await page.addInitScript(({ LIST, history }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const composer = page.getByRole('textbox', { name: 'Message composer' });
+  await composer.waitFor({ timeout: 15000 });
+  const rep = page.locator('[data-slot="worker-report"]');
+  const title = rep.getByRole('button', { name: 'Worker report · Old chat' });
+  await title.waitFor();
+  assert.equal(await title.getAttribute('aria-expanded'), 'false');
+  assert.equal(await rep.locator('[data-md]').count(), 0, 'folded: only its title');
+  assert.equal(await page.getByText('Shipped').count(), 0, 'not also a line in the chat');
+  const box = await composer.boundingBox(), r = await rep.boundingBox();
+  assert.ok(r.y + r.height <= box.y, 'above the composer');
+  await title.click();
+  assert.equal(await rep.locator('strong').textContent(), '4b33af2a', 'slid up: the report as Markdown');
+  assert.deepEqual(await rep.locator('li').allTextContents(), ['tests green']);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-report ' + (await page.screenshot()).toString('base64'));
+  await title.click();
+  assert.equal(await rep.locator('[data-md]').count(), 0, 'slid down again');
+  await rep.getByRole('button', { name: 'Close the worker report' }).click();
+  await rep.waitFor({ state: 'detached' });
+  const kept = page.locator('[data-md]', { hasText: 'Shipped 4b33af2a.' });
+  await kept.waitFor();
+  assert.equal(await kept.locator('strong').textContent(), '4b33af2a', 'closed, it stays in the chat, drawn as Markdown');
+  assert.equal(await page.getByText('Worker report', { exact: true }).count(), 1, 'under its own name');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-report-kept ' + (await page.screenshot()).toString('base64'));
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-reports-closed')).length), 1, 'kept under the old screen\'s key');
+  await page.reload();
+  await composer.waitFor({ timeout: 15000 });
+  await kept.waitFor();
+  assert.equal(await rep.count(), 0, 'still closed after a reload');
+  assert.deepEqual(errors, []);
+});
