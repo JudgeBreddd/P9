@@ -7093,7 +7093,7 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   });
   // The wizard's chunk refused first: the dialog says so in words, and Try again loads it.
   let refuse = true;
-  await page.route(/setup-wizard[^/]*\.js$/, r => refuse ? r.abort() : r.continue());
+  await page.route(/setup-steps[^/]*\.js$/, r => refuse ? r.abort() : r.continue());
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const missing = page.locator('[data-slot="setup-missing"]'), wiz = page.locator('[data-slot="setup-wizard"]');
   await missing.waitFor({ timeout: 15000 });

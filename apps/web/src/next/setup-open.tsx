@@ -1,6 +1,6 @@
 // The setup wizard's opener on /next (the old screen's welcome() and firstStart, settings-view.mjs and controller.mjs):
 // what /setup said last, the bell's Set up row, the one open on the first start, and the dialog that says so in words
-// when the wizard's own chunk (setup-wizard.tsx) could not load. Kept small: the screens load on first use.
+// when the wizard's own chunk (setup-steps.tsx; not setup-wizard, so the old screen keeps the one chunk of that name) could not load. Kept small: the screens load on first use.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -59,7 +59,7 @@ export async function firstStart() {
   if (!walked && !skipped() && failing(setup)) openSetup()
 }
 
-const Wizard = () => import("./setup-wizard")
+const Wizard = () => import("./setup-steps")
 type WizardMod = Awaited<ReturnType<typeof Wizard>>
 // Mounted once by the page: the wizard while open, loaded on its first open. A failed load (P9 updated under this window,
 // so the file it asks for is gone) says so with Reload and Try again; the next open tries again too.
