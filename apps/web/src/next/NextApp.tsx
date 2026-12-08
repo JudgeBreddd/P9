@@ -766,11 +766,11 @@ export default function NextApp() {
   const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
   // A worker's notes file, read-only, as it is now: read again each time Notes opens it (the daemon's notes call), in the old screen's words.
   const [workerNotes, setWorkerNotes] = React.useState<{ id: string; title: string; text: string } | null>(null)
-  const openNotes = async (c: Chat) => {
+  const openNotes = async (c: ChatThread) => {
     setWorkerNotes({ id: c.id, title: c.title, text: "Reading the notes…" })
     const r = await Promise.resolve().then(() => (window as any).p9.chat("notes", { id: c.id })).catch(() => null)
     const text = r?.status === 200 ? r.body.text || "(empty)" : r?.status === 404 ? "This worker has no notes file yet." : "The notes could not be read."
-    setWorkerNotes((n) => n?.id === c.id ? { ...n, text } : n) // an answer for a dialog closed since is dropped
+    setWorkerNotes((n) => n && n.id === c.id ? { ...n, text } : n) // an answer for a dialog closed since is dropped
   }
   const openPhone = async (id: string) => {
     const r = await Promise.resolve().then(() => (window as any).p9.chat("missionFiles", {})).catch(() => null)
