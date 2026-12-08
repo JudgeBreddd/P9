@@ -3295,6 +3295,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.deepEqual(await said(() => window.p9.remoteKeepSetting('box', null)), { keep: {} }, 'the keep pick reaches main from /next');
+  assert.deepEqual(await said(() => window.p9.preview({ url: null })), { ok: true }, 'the Preview panel reaches main from /next (row 176c)');
   assert.equal(typeof (await said(() => window.p9.chat('devices', {}).then(r => r.status))), 'number', 'Remote Connect\'s Devices list reaches the daemon from /next');
   // Review #878: the server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
   // the rest of mission and Setup's picks do not.
@@ -4871,6 +4872,71 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.match(b.id, /^[0-9a-f-]{36}$/, 'the open chat');
   assert.deepEqual({ ...b, id: undefined }, { id: undefined, macro: 'm-ship', rev: 'r1', trigger: 'click', inputs: ['912', 'G3'] }, 'Run (or Enter) sends the inputs in order with the run');
   await page.locator('[data-macro-id="m-ship"][data-running="true"]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+// Row 176c: /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
+// view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
+// view aside while a dialog is open, says the old refusal words, and ends the view when closed.
+test('/next: the Preview panel places the desktop view over its area, hides it under a dialog, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const list = [{ id: 'm-serve', rev: 'r1', name: 'Serve', kind: 'command', command: 'pnpm dev', url: 'http://127.0.0.1:5173/', openPreview: true },
+      { id: 'm-docs', rev: 'r1', name: 'Docs', kind: 'command', command: 'pnpm docs', url: 'http://localhost:9000/' },
+      { id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint' }];
+    window.asks = [];
+    window.p9 = { preview: async (p) => { window.asks.push(p); return p.url?.includes(':9000') ? { error: 'preview-port-refused' } : { ok: true }; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: list } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+        if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+        if (action === 'runMacro') return { status: 201, body: { run: { id: 'r1', macro: body.macro, state: 'running', started: Date.now() } } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const panel = page.locator('[data-slot="preview-panel"]'), area = panel.locator('[data-slot="preview-area"]');
+  const last = () => page.evaluate(() => window.asks.at(-1));
+  await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-macro-id="m-lint"] [data-slot="macro-preview"]').count(), 0, 'a macro with no preview address has no Open preview');
+  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area.
+  await page.locator('[data-macro-id="m-serve"] button').first().click();
+  await panel.getByText('Preview · Serve').waitFor();
+  await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
+  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.find(a => a.visible));
+  assert.deepEqual(first, { visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), reload: true }, 'the view lies exactly over the area and loads the page');
+  assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT preview-panel ' + (await page.screenshot()).toString('base64')); }
+  // A dialog over the page: the view steps aside, and comes back (without loading again) once it closes.
+  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-edit"]').click();
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  assert.equal((await last()).reload, undefined, 'coming back only places the view');
+  // A row's Open preview: another address loads; the desktop's refusal shows the old screen's words and hides the view.
+  await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
+  await panel.getByText('Preview · Docs').waitFor();
+  await area.getByText("The server only opens a saved macro's preview address. Save the macro's preview URL, then Reload.").waitFor();
+  assert.ok(await page.evaluate(() => window.asks.some(a => a.url === 'http://localhost:9000/' && a.reload)), 'the new address is loaded');
+  assert.equal((await last()).visible, false, 'a refused page leaves no view over the panel');
+  // Closing the panel ends the view.
+  await panel.getByRole('button', { name: 'Close Preview · Docs' }).click();
+  await panel.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.url === null);
   assert.deepEqual(errors, []);
 });
 
