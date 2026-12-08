@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { WIZ_ERR } from "../wiz-err.mjs"
 import { cleanName, save, settings } from "./settings"
 import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
+import { Remote } from "./settings-remote"
 
 const p9 = () => (window as any).p9
 // The terminal step only where P9 uses tmux (null: not on this system).
@@ -49,6 +50,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const [code, setCode] = React.useState("")
   const [pw, setPw] = React.useState<Record<string, string>>({})
   const [mode, setMode] = React.useState("")
+  const [remote, setRemote] = React.useState(false)
   const [remoteCommand, setRemoteCommand] = React.useState<string | null>(null)
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const [name, setName] = React.useState<string | null>(null)
@@ -165,6 +167,10 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     body = <>
       <p className="text-sm">A few checks make P9 yours: a workspace folder it can write to{s?.tmux === null ? " and" : ","} an agent you are signed in to{s?.tmux === null ? "" : " and the terminal"}. About five minutes.</p>
       <p className="text-xs text-muted-foreground">Skip any time. The Set up card then waits in the Notification Center until every check passes.</p>
+      {p9()?.server && <Row name="Work on a remote over ssh?" note="This window can use P9 on another machine. Once connected, you choose how P9 runs there: kept running, so your phone and this desktop reach it any time, or only while you are connected. A remote with no P9 yet gets it installed when you say so.">
+        <Button variant="outline" size="sm" onClick={() => setRemote((v) => !v)}>{remote ? "Hide" : "Connect to a remote"}</Button>
+      </Row>}
+      {remote && <Remote />}
     </>
   } else if (key === "workspace") {
     title = "Your workspace"
@@ -302,7 +308,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : key === "agents" && !(s && (setupDone(s) as Record<string, boolean>).agents) ? <>
             <span className="text-xs text-muted-foreground">Sign in to one to go on, or Skip.</span>
             <Button disabled>Next</Button>
-          </> : !last && <Button onClick={() => { keepName(); setI(i + 1) }}>{key === "welcome" ? "Start" : "Next"}</Button>}
+          </> : !last && <Button onClick={() => { keepName(); setI(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

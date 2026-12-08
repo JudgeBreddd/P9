@@ -19,8 +19,8 @@ const HOST = /^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/
 const KEEP: [string, string][] = [["", "Ask"], ["keep", "Always on"], ["stop", "Temporary"]]
 
 // The remotes added here, then the Host aliases of ~/.ssh/config. Connect and Use this computer: main reloads the window
-// onto the chosen P9, so nothing here draws again.
-function Remote() {
+// onto the chosen P9, so nothing here draws again. The setup wizard's welcome shows these rows too.
+export function Remote() {
   const [s, setS] = React.useState<Server | null>(null)
   const [name, setName] = React.useState("")
   const [err, setErr] = React.useState("")
