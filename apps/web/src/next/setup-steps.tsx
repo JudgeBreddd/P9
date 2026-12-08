@@ -199,7 +199,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const leave = () => { keepName(); close() }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) leave() }}>
-      <DialogContent data-slot="setup-wizard" data-step={key} className="sm:max-w-lg">
+      <DialogContent data-slot="setup-wizard" data-step={key} showCloseButton={false} className="sm:max-w-lg">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="text-xs">Step {i + 1} of {STEPS.length}</DialogDescription>
         <div className="flex flex-col gap-2">{body}</div>
