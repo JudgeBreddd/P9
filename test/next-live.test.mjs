@@ -1399,6 +1399,14 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-edit ' + png.toString('base64'));
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // Leaving the page right after typing still sends what was typed.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Keep it short. Leave fast.');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short. Leave fast.'));
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Keep it short. Leave fast.', { exact: true }).waitFor();
   // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
   await pj.getByRole('button', { name: 'Delete project…' }).click();
   const dlg = page.getByRole('dialog');

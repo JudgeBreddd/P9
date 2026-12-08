@@ -84,6 +84,10 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
   const [asking, setAsking] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // The text typed but not yet sent, so leaving the page sends it instead of dropping it.
+  const pending = React.useRef<{ pid: string; v: string } | null>(null)
+  const sendRef = React.useRef(update)
+  sendRef.current = update
   React.useEffect(() => {
     let live = true
     setAll(false); setEditing(false); setNote(""); setAsking(false)
@@ -108,7 +112,7 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
   // Saves what is in the box; true when nothing is left unsaved. Text typed while a save is out stays a draft.
   const saveText = async (v: string) => {
     if (!p) return true
-    clearTimeout(timer.current)
+    clearTimeout(timer.current); pending.current = null
     if (v === (p.instructions ?? "")) { drafts.delete(p.id); return true }
     drafts.set(p.id, v)
     const r = await update(p.id, { instructions: v })
@@ -117,13 +121,21 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
     setNote(""); adopt(r.body.project); setSaved(true); setTimeout(() => setSaved(false), 1500)
     return !drafts.has(p.id)
   }
-  const type = (v: string) => { setText(v); clearTimeout(timer.current); timer.current = setTimeout(() => saveText(v), SAVE_AFTER_MS) }
+  const type = (v: string) => {
+    setText(v); clearTimeout(timer.current)
+    if (p) { drafts.set(p.id, v); pending.current = { pid: p.id, v } }
+    timer.current = setTimeout(() => saveText(v), SAVE_AFTER_MS)
+  }
   const edit = async () => {
     if (!p) return
     if (!editing) { setText(drafts.get(p.id) ?? p.instructions ?? ""); setEditing(true); return }
     if (await saveText(text)) setEditing(false)
   }
-  React.useEffect(() => () => clearTimeout(timer.current), [])
+  React.useEffect(() => () => {
+    clearTimeout(timer.current)
+    const q = pending.current
+    if (q) sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) })
+  }, [])
   const kidsAll = chats.filter((c) => c.projectId === id)
   const del = async () => {
     if (!p) return
