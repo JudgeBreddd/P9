@@ -608,6 +608,8 @@ export default function NextApp() {
   const isLive = "live" in snap
   const readProject = React.useCallback((id: string) => (store as unknown as { readProject: (id: string) => Promise<{ status?: number; body?: { project?: never } }> }).readProject(id), [store])
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
+  const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
+  const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
@@ -1761,6 +1763,8 @@ export default function NextApp() {
                 read={readProject}
                 update={updateProject}
                 remove={deleteProject}
+                addFile={addProjectFile}
+                removeFile={removeProjectFile}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}

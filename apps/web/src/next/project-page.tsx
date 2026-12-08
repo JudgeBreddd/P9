@@ -1,5 +1,5 @@
 import * as React from "react"
-import { AlertTriangleIcon, FolderIcon, PlusIcon } from "lucide-react"
+import { AlertTriangleIcon, FileIcon, FolderIcon, PlusIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -17,9 +17,21 @@ type Project = {
   work: { kind: string; folder: string | null }
   found: boolean
   instructions?: string
+  files?: { name: string; size: number }[]
 }
 type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null }
-type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[] } }
+type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
+
+// What the daemon's refusals mean, in the old page's words.
+const FILE_ERR: Record<string, string> = {
+  "file-exists": "a file with that name is already added",
+  "too-many-files": "this project has the most files it can hold (200)",
+  "files-unavailable": "P9's folder for this project's files is missing",
+  "unknown-file": "it was already removed",
+  "request-refused": "P9 refused that name",
+}
+const MAX_FILE = 4 * 1024 * 1024
+const size = (n: number) => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"
 
 const STATE: Record<string, string> = { running: "Working", "needs-review": "Needs you" }
 
@@ -64,11 +76,13 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, chats, onOpenChat, onNewChat, onClose }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
   remove: (id: string) => Promise<Read>
+  addFile: (id: string, name: string, data: string) => Promise<Read>
+  removeFile: (id: string, name: string) => Promise<Read>
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -83,6 +97,7 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
   const [saved, setSaved] = React.useState(false)
   const [asking, setAsking] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
+  const [over, setOver] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The text typed but not yet sent, so leaving the page sends it instead of dropping it.
   const pending = React.useRef<{ pid: string; v: string } | null>(null)
@@ -136,6 +151,38 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
     const q = pending.current
     if (q) sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) })
   }, [])
+  // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
+  const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
+  const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
+  const addFiles = async (list: File[]) => {
+    if (!p) return
+    const why: string[] = []
+    for (const file of list) {
+      if (file.size > MAX_FILE) { why.push(`${file.name} is over 4 MB, the most one added file can be.`); continue }
+      const bytes = new Uint8Array(await file.arrayBuffer()); let bin = ""
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      const r = await addFile(p.id, file.name, btoa(bin))
+      if (r?.status === 201) takeFiles(r.body?.files)
+      else why.push(`${file.name}: ${fileErr(r)}.`)
+    }
+    setNote(why.length ? `Not added: ${why.join(" ")}` : "")
+  }
+  // The system's own file picker (no input in the page; next-drift keeps raw controls out).
+  const pickFiles = () => {
+    const el = Object.assign(document.createElement("input"), { type: "file", multiple: true })
+    el.onchange = () => void addFiles([...(el.files ?? [])])
+    el.click()
+  }
+  const dropFiles = (e: React.DragEvent) => {
+    e.preventDefault(); e.stopPropagation(); setOver(false)
+    const files = [...e.dataTransfer.items].filter((i) => i.kind === "file" && !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter((f): f is File => !!f)
+    if (files.length) void addFiles(files)
+  }
+  const unFile = async (name: string) => {
+    if (!p) return
+    const r = await removeFile(p.id, name)
+    if (r?.status === 200) { setNote(""); takeFiles(r.body?.files) } else setNote(`Not removed: ${name}: ${fileErr(r)}.`)
+  }
   const kidsAll = chats.filter((c) => c.projectId === id)
   const del = async () => {
     if (!p) return
@@ -150,7 +197,7 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
   const rest = lines.length - 3
 
   return (
-    <div data-slot="project-page" className="mt-6 flex flex-col gap-6">
+    <div data-slot="project-page" className="mt-6 flex flex-col gap-6" onDragOver={(e) => e.stopPropagation()} onDrop={(e) => { e.preventDefault(); e.stopPropagation() }}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           {p ? (
@@ -228,6 +275,33 @@ export function ProjectPage({ id, read, update, remove, chats, onOpenChat, onNew
               </>
             ) : (
               <p className="text-sm text-muted-foreground">None yet. Add a few lines every chat in this project should follow.</p>
+            )}
+          </section>
+
+          <section aria-labelledby="pj-files" data-slot="project-files" data-over={over || undefined}
+            className="-mx-2 flex flex-col gap-1 rounded-lg px-2 py-1 data-[over]:bg-muted"
+            onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); e.stopPropagation(); setOver(true) } }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+            onDrop={dropFiles}>
+            <div className="flex items-center gap-2">
+              <h2 id="pj-files" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                {p.work.kind === "p9" ? "Files" : "Added files"} {!!p.files?.length && <span className="ml-1 font-normal">{p.files.length}</span>}
+              </h2>
+              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" title="Kept in P9 and handed to every chat in this project" onClick={pickFiles}>
+                <PlusIcon /> Add files
+              </Button>
+            </div>
+            {p.files?.length ? p.files.map((f) => (
+              <div key={f.name} data-slot="project-file" className="group flex items-center gap-3 px-2 py-1 text-sm">
+                <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-foreground" title={f.name}>{f.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{size(f.size)}</span>
+                <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground opacity-60 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${f.name}`} title={`Remove ${f.name}`} onClick={() => void unFile(f.name)}>
+                  <XIcon />
+                </Button>
+              </div>
+            )) : (
+              <p className="text-sm text-muted-foreground">Drop files here, or Add files. Every chat in this project gets them.</p>
             )}
           </section>
 
