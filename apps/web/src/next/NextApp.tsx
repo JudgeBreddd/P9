@@ -2231,7 +2231,7 @@ export default function NextApp() {
     <Toaster>
     <div
       data-slot="next-app-shell"
-      className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
+      className="fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"
     >
       {/* Calm 48px borderless top bar */}
       <header className="next-topbar flex h-12 shrink-0 items-center justify-between gap-2 px-3">
