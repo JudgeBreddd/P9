@@ -431,10 +431,17 @@ function useMediaQuery(query: string): boolean {
 }
 
 // The way back from the Settings switch that opened this screen: P9 saves it off and starts again on the old screen.
-// Shown only in the app, where the window's bridge has the switch.
+// On a phone it is the Usage tab's switch: off, and back to the phone page. Shown only where there is a switch.
 function OldScreen() {
   const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
   const [busy, setBusy] = React.useState(false)
+  if (!nextChat && document.querySelector('meta[name="p9-remote"]')) return (
+    <div className="mt-4 flex items-center justify-center gap-3">
+      <Button type="button" variant="outline" size="sm"
+        onClick={() => { localStorage.removeItem("p9-next-chat"); location.replace("/phone/") }}>Back to the old screen</Button>
+      <span className="text-xs text-muted-foreground">Terminal, Mission and Files are there.</span>
+    </div>
+  )
   if (!nextChat) return null
   return (
     <div className="mt-4 flex items-center justify-center gap-3">

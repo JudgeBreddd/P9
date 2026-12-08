@@ -201,6 +201,10 @@ test('installed app routes never link or navigate to /next', async () => {
         // A phone's way in: the remote listener serves /next/ to a signed-in phone (its two routes only; nothing links there).
         if (rel === 'apps/server/server.mjs')
           text = text.replace("remoteApp.get('/next', (c) => c.redirect('/next/'));", '').replace("remoteApp.get('/next/', async (c) =>", '');
+        // The phone's way in: the Usage tab's switch, and the phone page opening /next/ while it is on.
+        if (rel === 'apps/web/src/phone.ts')
+          text = text.replace("if (localStorage.getItem('p9-next-chat') === '1' && !location.hash) location.replace('/next/');", '')
+            .replace("localStorage.setItem('p9-next-chat', '1'); location.replace('/next/');", '');
         if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
       }
     }

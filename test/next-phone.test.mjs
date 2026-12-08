@@ -100,3 +100,42 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
   await page.getByText('echo:hello from the phone', { exact: true }).waitFor({ timeout: 30000 });
   assert.deepEqual(refused, []);
 });
+
+const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+
+test('the phone\'s Usage switch opens /next, and its Back returns to the phone page', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-switch-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('nav [data-nav="usage"]').click();
+  const use = page.getByRole('button', { name: 'Use the new Chat screen', exact: true });
+  await use.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-usage-switch');
+  await use.click();
+  await page.waitForURL((u) => u.pathname === '/next/');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await shot(page, 'phone-next-chat');
+  // While it is on, the phone page (where a sign-in lands) opens /next.
+  await page.goto(server.origin + '/phone/');
+  await page.waitForURL((u) => u.pathname === '/next/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
+  await back.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-back');
+  await back.click();
+  await page.waitForURL((u) => u.pathname === '/phone/');
+  await page.locator('nav [data-nav="terminal"]').waitFor();
+  assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), null);
+});
