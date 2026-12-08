@@ -543,7 +543,7 @@ export default function NextApp() {
   const [page, setPage] = React.useState<FooterPage | null>(null)
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
-  // Any other chat opened (the bell, New chat, a row) closes it.
+  // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
@@ -1050,7 +1050,7 @@ export default function NextApp() {
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
     const pressed = earlierRef.current
     if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
-    else if (el && followRef.current) el.scrollTop = el.scrollHeight
+    else if (el && followRef.current && !page && !projectPage) el.scrollTop = el.scrollHeight // a page drawn in this scroller keeps its own place
   }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
   // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
   // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
@@ -2188,7 +2188,7 @@ export default function NextApp() {
         <div className="flex shrink-0 items-center gap-1">
         {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
-        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
