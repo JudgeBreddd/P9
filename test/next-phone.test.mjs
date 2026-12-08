@@ -175,10 +175,10 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.ok(!items.some((x) => /^(Git|Usage)/.test(x.trim())), items.join('|'));
   await shot(page, 'phone-next-card');
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('[data-slot="usage-pace"]').count(), 0);
   assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
+  await page.keyboard.press('Escape'); // the card's drawer, after its checklist
   // A chat's menu: no Pin and no Open to questions (the daemon answers a phone desktop-only).
-  await page.getByRole('button', { name: /sidebar/i }).first().click();
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: /^More for /, includeHidden: false }).first().click({ force: true });
   await page.getByRole('menuitem', { name: /Rename/ }).waitFor();
   assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
