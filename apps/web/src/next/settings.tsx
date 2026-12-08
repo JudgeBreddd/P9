@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { say } from "./say"
+import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
 import { serviceNote } from "../wiz-err.mjs"
 import { DELEGATION, SPRINTS } from "../delegation.mjs"
@@ -76,7 +77,7 @@ function Box({ title, note, on, busy, change }: { title: string; note: string; o
   )
 }
 
-function General({ back, follow, runners }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners }) {
+function General({ back, follow, runners, close }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -106,6 +107,11 @@ function General({ back, follow, runners }: { back: React.ReactNode; follow: (on
         {p9()?.openDocs ? <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
           : <a className={buttonVariants({ variant: "outline", size: "sm" })} href="https://github.com/JudgeBreddd/P9#readme" target="_blank" rel="noreferrer">P9 docs on GitHub</a>}
       </Row>
+      {p9()?.chat && (
+        <Row title="Setup" note="The setup wizard: the workspace folder, your name and what is still to do.">
+          <Button variant="outline" size="sm" onClick={() => { close(); openSetup() }}>Setup</Button>
+        </Row>
+      )}
       {s && (
         <Row title="Zoom" note="Makes everything in this window bigger or smaller.">
           <Button variant="outline" size="icon-sm" title="Zoom out" onClick={() => zoomTo(zoomNow() - 0.1)}>−</Button>
@@ -363,7 +369,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
               ))}
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General back={back} follow={follow} runners={runners} />
+              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

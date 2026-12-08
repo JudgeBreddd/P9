@@ -1,0 +1,85 @@
+// The setup wizard's opener on /next (the old screen's welcome() and firstStart, settings-view.mjs and controller.mjs):
+// what /setup said last, the bell's Set up row, the one open on the first start, and the dialog that says so in words
+// when the wizard's own chunk (setup-wizard.tsx) could not load. Kept small: the screens load on first use.
+import * as React from "react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { setupDone, STEP_NAMES } from "../wiz-err.mjs"
+
+export type Setup = Record<string, any> | null
+const p9 = () => (window as any).p9
+let setup: Setup = null, open = false
+const listeners = new Set<() => void>()
+const tell = () => listeners.forEach((fn) => fn())
+const subscribe = (fn: () => void) => { listeners.add(fn); return () => void listeners.delete(fn) }
+
+// The checks the wizard counts on this computer: the pick and Mission's files are left out, as the old card leaves them,
+// and the terminal off Linux (tmux null).
+export const rowsOf = (s: NonNullable<Setup>) => {
+  const d = setupDone(s) as Record<string, boolean>
+  return Object.keys(STEP_NAMES).filter((k) => k !== "mission" && (k !== "terminal" || s.tmux !== null)).map((k) => ({ k, name: (STEP_NAMES as Record<string, string>)[k], done: !!d[k] }))
+}
+const failing = (s: Setup) => !!s && rowsOf(s).some((r) => !r.done)
+
+// /setup through the chat bridge; null when the daemon does not answer, or this window runs on a remote that does not.
+export async function loadSetup(): Promise<Setup> {
+  if (!p9()?.chat) return null
+  const st = await p9().getStatus?.().catch(() => null)
+  if (st?.mode === "server" && st.status !== "ok") return null
+  const r = await p9().chat("setup", {}).catch(() => null)
+  return r?.status === 200 ? r.body : null
+}
+export const setupStore = {
+  get: () => setup,
+  set: (s: Setup) => { setup = s; tell() },
+  isOpen: () => open,
+  subscribe,
+}
+export const openSetup = () => { open = true; tell() }
+export const closeSetup = () => { open = false; tell(); void checkSetup() }
+export const checkSetup = async () => setupStore.set(await loadSetup())
+
+// The Set up row: there while a check fails, skipped or not (Skip only stops the wizard opening itself).
+export function useSetupRow() {
+  const s = React.useSyncExternalStore(subscribe, setupStore.get)
+  if (!failing(s)) return null
+  const rows = rowsOf(s!), left = rows.filter((r) => !r.done)
+  return { title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: left.map((r) => r.name).join(" · ") }
+}
+
+const skipped = () => { try { return localStorage.getItem("p9-welcome-skipped") === "1" } catch { return false } }
+export const skipSetup = () => { try { localStorage.setItem("p9-welcome-skipped", "1") } catch { /* private window */ } }
+// The first start (the same mark the old screen keeps, so a computer already set up there is not asked again): the
+// wizard opens itself while a check fails and setup was not skipped. Every start reads /setup once for the bell's row.
+export async function firstStart() {
+  if (!p9()?.chat) return
+  let walked = true
+  if (p9().firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
+  await checkSetup()
+  if (!walked && !skipped() && failing(setup)) openSetup()
+}
+
+const Wizard = () => import("./setup-wizard")
+type WizardMod = Awaited<ReturnType<typeof Wizard>>
+// Mounted once by the page: the wizard while open, loaded on its first open. A failed load (P9 updated under this window,
+// so the file it asks for is gone) says so with Reload and Try again; the next open tries again too.
+export function SetupHost() {
+  const shown = React.useSyncExternalStore(subscribe, setupStore.isOpen)
+  const [mod, setMod] = React.useState<WizardMod | null>(null)
+  const [failed, setFailed] = React.useState(false)
+  const load = React.useCallback(() => { setFailed(false); Wizard().then(setMod, () => setFailed(true)) }, [])
+  React.useEffect(() => { if (shown && !mod) load() }, [shown, mod, load])
+  if (mod) return <mod.SetupWizard open={shown} close={closeSetup} />
+  return (
+    <Dialog open={shown && failed} onOpenChange={(o) => { if (!o) closeSetup() }}>
+      <DialogContent data-slot="setup-missing" className="sm:max-w-md">
+        <DialogTitle>Setup</DialogTitle>
+        <DialogDescription>The setup wizard could not load. P9 may have been updated: reload the window, or try again.</DialogDescription>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => location.reload()}>Reload</Button>
+          <Button onClick={load}>Try again</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
