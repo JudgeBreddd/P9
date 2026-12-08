@@ -6765,3 +6765,61 @@ test('/next: Settings → General has Delegation and Sprints: each worker\'s pro
   ]);
   assert.deepEqual(errors, []);
 });
+
+test('live store: the cards an agent pinned, a card replaced by its id, taken down by unpin, and worker reports left out', async (t) => {
+  const R = 'ready-' + B;
+  const b = bridge({ history: [...HISTORY, ev(9, A, 'card', { id: 'status', kind: 'note', text: 'Deploying' }), ev(10, A, 'card', { id: R, kind: 'report', text: 'Done' })] });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const cards = () => store.getState().chats.find(c => c.id === A).cards;
+  await until(store, s => s.chats.find(c => c.id === A).cards.length === 1);
+  assert.deepEqual(cards(), [{ id: 'status', kind: 'note', text: 'Deploying' }], 'the pinned card, not the worker report');
+  b.push(ev(11, A, 'card', { id: 'status', kind: 'note', text: 'Deployed' }), ev(12, A, 'card', { id: 'risks', kind: 'list', text: '- none' }));
+  await until(store, s => s.chats.find(c => c.id === A).cards.length === 2);
+  assert.deepEqual(cards().map(c => [c.id, c.text]), [['status', 'Deployed'], ['risks', '- none']], 'the same id replaced in its place, a new one after it');
+  b.push(ev(13, A, 'unpin', { id: 'status' }));
+  await until(store, s => s.chats.find(c => c.id === A).cards.length === 1);
+  assert.deepEqual(cards().map(c => c.id), ['risks'], 'unpin takes it down');
+});
+
+test('/next: the cards an agent pinned show above the composer, with their id and kind, Markdown drawn and HTML as text', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const history = [...HISTORY,
+    ev(9, A, 'card', { id: 'status', kind: 'note', text: 'Deploy is **green**. <b>raw</b> ![chart](https://x.test/c.png)' }),
+    ev(10, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'Worker done' }),
+    ev(11, A, 'card', { id: 'risks', kind: 'list', text: '- none left\n- one watched' })];
+  await page.addInitScript(({ LIST, history }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 11 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 11 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  const card = page.locator('[data-slot="pinned-card"]');
+  await card.first().waitFor();
+  assert.deepEqual(await card.evaluateAll(e => e.map(x => x.dataset.card)), ['status', 'risks'], 'the pinned cards in order; the worker report is not one');
+  assert.equal(await card.first().locator('div').first().textContent(), 'status · note');
+  assert.equal(await card.first().locator('strong').textContent(), 'green', 'Markdown drawn');
+  assert.match(await card.first().textContent(), /<b>raw<\/b>/, 'HTML shown as text');
+  assert.equal(await card.first().locator('img, b').count(), 0, 'no picture and no raw tag drawn');
+  assert.deepEqual(await card.nth(1).locator('li').allTextContents(), ['none left', 'one watched']);
+  const box = await page.getByRole('textbox', { name: 'Message composer' }).boundingBox(), last = await card.last().boundingBox();
+  assert.ok(last.y + last.height <= box.y, 'above the composer');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned-cards ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});

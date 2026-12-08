@@ -352,6 +352,7 @@ type ChatThread = {
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
+  cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   messages: ChatMessage[]
   loading?: boolean
   loadError?: string | null
@@ -2001,6 +2002,17 @@ export default function NextApp() {
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
+              )}
+              {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
+              {!!activeChat?.cards?.length && (
+                <div data-slot="pinned-cards" aria-label="Pinned" className="flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
+                  {activeChat.cards.map((c) => (
+                    <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-[13px]">
+                      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
+                      <Markdown text={c.text} />
+                    </div>
+                  ))}
+                </div>
               )}
 
               {slashList.length > 0 && (
