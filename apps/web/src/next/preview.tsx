@@ -5,7 +5,7 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
-import { PREVIEW_WHY } from "../preview-words.mjs"
+import { PREVIEW_WHY } from "../macro-rules.mjs"
 
 export type PreviewAt = { url: string; name: string }
 type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean }

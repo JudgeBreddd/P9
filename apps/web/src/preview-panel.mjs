@@ -2,9 +2,8 @@
 // carries none of it. The page itself is the desktop's own view laid over the panel's area (preview-ipc.mjs, p9:preview);
 // like the editor view it draws above this page, so it steps aside while a dialog is open or a menu reaches over it.
 import { esc } from './helpers.mjs';
-import { PREVIEW_WHY } from './preview-words.mjs';
+import { PREVIEW_WHY as WHY } from './macro-rules.mjs';
 
-const WHY = PREVIEW_WHY;
 let at = null, watch = null, frame = 0, sent = ''; // at: { url, name, error } while the panel is open; sent: the last ask
 
 export function openPreview(outer, m) {
