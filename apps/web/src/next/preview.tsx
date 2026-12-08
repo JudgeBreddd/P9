@@ -33,7 +33,6 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
   const [error, setError] = React.useState<string | null>(null)
   const [reloads, setReloads] = React.useState(0)
   const ask = bridge()
-  React.useEffect(() => setError(null), [at.url])
   React.useEffect(() => {
     const el = area.current
     if (!ask || !el || error) return
@@ -53,7 +52,7 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
     const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) }
     const size = new ResizeObserver(soon), page = new MutationObserver(soon)
     size.observe(el)
-    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state", "style"] })
+    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
     window.addEventListener("resize", soon)
     window.addEventListener("scroll", soon, true)
     place()

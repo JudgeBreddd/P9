@@ -4928,6 +4928,11 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
   assert.equal((await last()).reload, undefined, 'coming back only places the view');
+  const loads = () => page.evaluate(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length);
+  assert.equal(await loads(), 1);
+  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
+  await page.waitForFunction(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length === 2);
+  assert.equal(await loads(), 2, 'opening the same page again loads it again');
   // A row's Open preview: another address loads; the desktop's refusal shows the old screen's words and hides the view.
   await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
   await panel.getByText('Preview · Docs').waitFor();

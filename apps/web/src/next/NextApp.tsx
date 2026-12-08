@@ -479,8 +479,9 @@ export default function NextApp() {
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
   // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
-  const [preview, setPreview] = React.useState<import("./preview").PreviewAt | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { setPreview({ url: at.url, name: at.name }); setCardsPref(true) }
+  // Each open is a new one (n), so a run of the same macro loads its page again.
+  const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
+  const showPreview = (at: import("./preview").PreviewAt) => { setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -1465,7 +1466,7 @@ export default function NextApp() {
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
           <div className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
 
