@@ -4822,6 +4822,61 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
   assert.deepEqual(errors, []);
 });
 
+test('/next: a project with no macros adds its first from the card, and a chat outside a project has no New', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let list = [];
+    window.sent = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'saveMacro') {
+        const { op, ...b } = body; window.sent.push(b);
+        const m = { ...b.fields, id: b.macro, rev: 'r1' }; list = [m];
+        return { status: 200, body: { macro: m, released: [] } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const card = page.locator('[data-slot="macro-card"]'), newBtn = card.getByRole('button', { name: 'New', exact: true });
+  // The project's chat with no macros yet: the card's Macros heading and its New, no rows.
+  await newBtn.waitFor({ timeout: 15000 });
+  assert.equal(await card.locator('[data-macro-id]').count(), 0, 'no macros yet');
+  await newBtn.click();
+  const dlg = page.locator('[data-slot="macro-form"]');
+  await dlg.getByText('Add macro').waitFor();
+  await dlg.locator('[name="name"]').fill('Lint');
+  await dlg.locator('[name="body"]').fill('pnpm lint');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  const [s1] = await page.evaluate(() => window.sent);
+  assert.deepEqual(s1, { id: 'p1', macro: s1.macro, fields: { name: 'Lint', kind: 'command', command: 'pnpm lint' } }, 'the first macro is saved in the chat\'s project');
+  await card.locator(`[data-macro-id="${s1.macro}"]`).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-first-macro ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  // A chat outside any project: macros belong to a project, so there is no New to press.
+  await page.getByText('Old chat', { exact: true }).click();
+  await newBtn.waitFor({ state: 'detached', timeout: 10000 });
+  await page.getByText('Deploy check', { exact: true }).first().click();
+  await newBtn.waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a macro with inputs asks for them before it runs; Cancel runs nothing, Run sends them in order', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

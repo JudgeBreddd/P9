@@ -1548,8 +1548,9 @@ export default function NextApp() {
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
                     onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
-                    // A phone has no macro editor: the daemon saves macros only for the desktop.
-                    onNew={isPhone ? undefined : live ? () => openMacro(null) : () =>
+                    // A phone has no macro editor: the daemon saves macros only for the desktop. Macros belong to a
+                    // project, so a live chat outside one has no New (it would open nothing).
+                    onNew={isPhone || (live && !(activeChat as { projectId?: string } | undefined)?.projectId) ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",
