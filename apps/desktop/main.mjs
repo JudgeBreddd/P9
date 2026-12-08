@@ -947,14 +947,14 @@ export async function createDesktop({ state, open } = {}) {
   // admin window shows it); the password then runs that remote's command, computed there again. One check, one password.
   let depsChecked = null;
   ipcMain.handle('p9:remote-deps-check', async (event, ...args) => {
-    if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length) throw new Error('ipc-sender-refused');
     if (!serverHost || !server) return { error: 'not-connected' };
     const host = serverHost, r = await remoteDeps(host, sshCommand);
     depsChecked = r.phase === 'admin' && serverHost === host ? host : null;
     return depsChecked ? { command: r.command } : { error: r.phase === 'none' ? 'nothing-to-install' : 'remote-deps-failed' };
   });
   ipcMain.handle('p9:remote-deps', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 1 || !PASSWORD(args[0])) throw new Error('ipc-sender-refused');
     if (!serverHost || !server || depsChecked !== serverHost) return { error: 'remote-deps-refused' };
     depsChecked = null;
     const { phase } = await remoteDeps(serverHost, sshCommand, args[0]);
@@ -963,7 +963,7 @@ export async function createDesktop({ state, open } = {}) {
   // Row 61 (commit C): the wizard's Install for tmux or ssh on this computer, with the admin password typed there. The page
   // names the package only; the command is deps.mjs's own for a package missing now. Not in remote mode: that list is the remote's.
   ipcMain.handle('p9:admin-install', async (event, ...args) => {
-    if (!fromApp(event) || !adminArgs(args)) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || !adminArgs(args)) throw new Error('ipc-sender-refused');
     if (serverHost) return { error: 'admin-remote' };
     const command = await adminCommand(args[0]);
     return command ? adminLocal(command, args[1]) : { error: 'nothing-to-install' };
