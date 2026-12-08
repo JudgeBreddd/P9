@@ -690,6 +690,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
+    // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
+    updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body)) loadProjects(); return r; }),
+    deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     addChat: newChat,
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.

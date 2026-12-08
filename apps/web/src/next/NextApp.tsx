@@ -607,6 +607,8 @@ export default function NextApp() {
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   const readProject = React.useCallback((id: string) => (store as unknown as { readProject: (id: string) => Promise<{ status?: number; body?: { project?: never } }> }).readProject(id), [store])
+  const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
+  const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
   // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
@@ -1757,6 +1759,8 @@ export default function NextApp() {
               <ProjectPage
                 id={projectPage}
                 read={readProject}
+                update={updateProject}
+                remove={deleteProject}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}

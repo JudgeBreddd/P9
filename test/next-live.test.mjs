@@ -1304,8 +1304,8 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   await box.waitFor({ timeout: 15000 });
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]');
-  await pj.getByRole('heading', { name: 'P9 · Event Horizon' }).waitFor();
-  assert.equal(await pj.getByText('The app itself').count(), 1, 'its line');
+  await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
+  assert.equal(await pj.getByLabel('What it is about').inputValue(), 'The app itself', 'its line');
   assert.match(await pj.locator('[data-slot="project-folder"]').innerText(), /Work folder\s*\/work\/app/);
   assert.equal(await pj.getByText('one\ntwo\nthree', { exact: true }).count(), 1, 'the first 3 lines of its instructions');
   assert.equal(await box.count(), 0, 'no message box on the page');
@@ -1325,6 +1325,104 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   await pj.getByRole('button', { name: 'New chat' }).click();
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'create' && b.project === 'p1'));
   assert.equal(await pj.count(), 0, 'New chat closes the page');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the project page renames, edits its line and instructions (kept while refused), and deletes after asking', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const D = '44444444-4444-4444-8444-444444444444';
+  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
+  await page.addInitScript(({ list, project, HISTORY }) => {
+    window.calls = []; let refuse = 1;
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: project.gone ? [] : [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      // The first instructions save is refused, so the typed text must stay and go again.
+      if (action === 'updateProject') { if ('instructions' in body && refuse-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list, project, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  const name = pj.getByLabel('Project name'), about = pj.getByLabel('What it is about');
+  await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
+  const updates = () => page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, { op, ...b }]) => b)); // op: the bridge's own call id
+  // Rename: Enter saves, and the box keeps the new name.
+  await name.fill('  Event   Horizon app ');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.name));
+  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon app' }], 'the name, spaces tidied');
+  assert.equal(await name.inputValue(), 'Event Horizon app');
+  // The rows and the breadcrumb read the new name too (the daemon sends no event for a rename).
+  await page.waitForFunction(() => !document.body.innerText.includes('P9 · Event Horizon'));
+  // Escape puts the line back and saves nothing; an emptied name goes back too.
+  await about.fill('zzz');
+  await about.press('Escape');
+  assert.equal(await about.inputValue(), 'The app itself');
+  await name.fill('');
+  await name.press('Tab');
+  assert.equal(await name.inputValue(), 'Event Horizon app', 'an empty name is not saved');
+  await about.fill('The desktop app');
+  await about.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about));
+  assert.deepEqual((await updates()).length, 2, 'Escape and the empty name sent nothing');
+  // Instructions: saved as typed. The first save is refused: the text stays, says so, and goes again on the next key.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  const instr = pj.getByRole('textbox', { name: 'Instructions' });
+  await instr.fill('Keep it short');
+  await pj.getByText('Not saved: busy.').waitFor();
+  assert.equal(await instr.inputValue(), 'Keep it short', 'the refused text is still in the box');
+  await pj.getByText('Kept here, not saved yet.', { exact: false }).waitFor();
+  await instr.press('End'); await instr.type('.');
+  await pj.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions), ['Keep it short', 'Keep it short.']);
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-edit ' + png.toString('base64'));
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // Leaving the page right after typing still sends what was typed.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Keep it short. Leave fast.');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short. Leave fast.'));
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Keep it short. Leave fast.', { exact: true }).waitFor();
+  // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
+  await pj.getByRole('button', { name: 'Delete project…' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByText('Delete “Event Horizon app”?').waitFor();
+  assert.match(await dlg.innerText(), /Your folder at \/work\/app is not touched\. Its 2 chats move out of the project and are kept\./);
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.calls.filter(([a]) => a === 'deleteProject').length), 0, 'Cancel deletes nothing');
+  await pj.getByRole('button', { name: 'Delete project…' }).click();
+  await dlg.getByText('Delete “Event Horizon app”?').waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished))); // the dialog's fade-in (a cancelled one rejects)
+  const shot = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-delete ' + shot.toString('base64'));
+  await dlg.getByRole('button', { name: 'Delete project' }).click();
+  await pj.getByText('Deleted. Its 2 chats are now outside any project.').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'deleteProject').map(([, { op, ...b }]) => b)), [{ id: 'p1' }]);
   assert.deepEqual(errors, []);
 });
 
