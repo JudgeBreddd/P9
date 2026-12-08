@@ -525,7 +525,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (active === old) show(id); else emit();
   };
   const swappers = new Set();
-  let remotePick = null;
+  let remotePick = null, inputsAsk = null;
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
@@ -793,7 +793,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
       if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); });
       else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
-      else call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click' }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); } else { changed(r); fail(r, m.name + ' did not start'); } });
+      // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
+      else (m.args?.length && inputsAsk ? inputsAsk(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
+        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click', ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); } else { changed(r); fail(r, m.name + ' did not start'); } }));
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
@@ -812,6 +814,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
     onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },
     // The page's server folder picker, for pickFolder when the window says the agent is on the server: a folder, or undefined.
+    // The page's inputs ask for a macro with inputs (next/macro-form.tsx MacroInputs): the values in order, or null.
+    onAskInputs(fn) { inputsAsk = fn; return () => { if (inputsAsk === fn) inputsAsk = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.

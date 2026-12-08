@@ -4821,6 +4821,59 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
   assert.deepEqual(errors, []);
 });
 
+test('/next: a macro with inputs asks for them before it runs; Cancel runs nothing, Run sends them in order', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const list = [{ id: 'm-ship', rev: 'r1', name: 'Ship', kind: 'command', command: 'ship $1 $2', args: ['PR number', { label: 'Row', choices: ['G2', 'G3'] }] }];
+    window.sent = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'runMacro') { const { op, ...b } = body; window.sent.push(b); return { status: 201, body: { run: { id: 'r1', macro: 'm-ship', state: 'running', started: Date.now() } } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = page.locator('[data-macro-id="m-ship"] button').first(), dlg = page.locator('[data-slot="macro-inputs"]');
+  await row.waitFor({ timeout: 15000 });
+  await row.click();
+  await dlg.getByText('Run Ship').waitFor();
+  assert.equal(await dlg.getByRole('textbox', { name: 'PR number' }).count(), 1, 'a box for a plain input');
+  const pick = dlg.getByRole('group', { name: 'Row' });
+  assert.deepEqual(await pick.getByRole('radio').allTextContents().catch(() => []).then(x => x.length ? x : pick.locator('button').allTextContents()), ['G2', 'G3'], 'an input with choices is a pick of them');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(await page.evaluate(() => window.sent), [], 'Cancel runs nothing');
+  await row.click();
+  await dlg.locator('[name="i0"]').fill('912');
+  await pick.getByText('G3', { exact: true }).click();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT macro-inputs ' + (await page.screenshot()).toString('base64')); }
+  await dlg.locator('[name="i0"]').press('Enter');
+  await dlg.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.sent.length === 1);
+  const [b] = await page.evaluate(() => window.sent);
+  assert.match(b.id, /^[0-9a-f-]{36}$/, 'the open chat');
+  assert.deepEqual({ ...b, id: undefined }, { id: undefined, macro: 'm-ship', rev: 'r1', trigger: 'click', inputs: ['912', 'G3'] }, 'Run (or Enter) sends the inputs in order with the run');
+  await page.locator('[data-macro-id="m-ship"][data-running="true"]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('live store: a turn that ends off screen leaves its unseen mark until the chat is on screen, an error marks it failed', async (t) => {
   const b = bridge();
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
@@ -5416,8 +5469,9 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
   await toast.filter({ hasText: 'P9 restarted.' }).waitFor();
   await win.getByRole('button', { name: 'Repair', exact: true }).click();
   await toast.filter({ hasText: 'This window runs on a second (dev) P9' }).waitFor();
-  // Rebuild: Rebuilding… while the build runs, then the failure with its detail.
-  await win.getByRole('button', { name: 'Rebuild', exact: true }).click();
+  // Rebuild: Rebuilding… while the build runs, then the failure with its detail. Clicked as an element, not a point: the
+  // Restart and Repair toasts can still sit over the window's bottom-right corner on a loaded run (seen 2026-12-07).
+  await win.getByRole('button', { name: 'Rebuild', exact: true }).dispatchEvent('click');
   await win.getByRole('button', { name: 'Rebuilding…' }).waitFor();
   assert.equal(await win.getByRole('button', { name: 'Rebuilding…' }).isDisabled(), true);
   await page.evaluate(() => window.release());
