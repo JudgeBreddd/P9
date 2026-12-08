@@ -110,6 +110,8 @@ export function toMessages(s, titleOf = () => null) {
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
     else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
   });
+  // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
+  if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
   for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
   return out;

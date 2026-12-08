@@ -99,6 +99,8 @@ function ThreadCard({
             <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
             <span>Working {thread.elapsed ?? "12s"}</span>
           </span>
+        ) : thread.state === "needs-review" ? (
+          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
