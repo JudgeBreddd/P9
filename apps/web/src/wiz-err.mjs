@@ -45,3 +45,7 @@ export const serviceNote = (r, repair) => {
   return !r.cancelled && { kind: r.restarted ? done : 'not ' + done, level: r.restarted ? 'ok' : 'bad', txt: r.restarted ? 'P9 ' + done + '.'
     : WIZ_ERR[r.error]?.join(' ') ?? 'Could not ' + verb + ' P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')' };
 };
+// The setup checks the wizard and its row count (both screens). pick: an agent installed or signed in; off Linux tmux is null and
+// counts as done (the dock's terminals are tmux there only).
+export function setupDone(s) { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
+export const STEP_NAMES = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Mission Control files', terminal: 'terminal' };

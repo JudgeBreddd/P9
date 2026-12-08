@@ -5,7 +5,7 @@ import { SECURITY, warnsLoose, unrestricted, setWarnsLoose, setStarts, LOOSEST, 
 import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 import { DELEGATION, SPRINTS, NOTICES, CHATS, hoursText, minutesText } from './delegation.mjs';
 
-import { WIZ_ERR } from './wiz-err.mjs';
+import { WIZ_ERR, setupDone, STEP_NAMES } from './wiz-err.mjs';
 import { bentoOff } from './k9-mount.mjs';
 const none = () => null; // a failed call that is read as no answer
 
@@ -551,10 +551,7 @@ async function loadSetup(paths) {
   const r = await outer.liveChat.call('setup', paths || {}, { quiet: true }).catch(none);
   return r?.status === 200 ? r.body : null;
 }
-// The four checks the card counts. Off Linux tmux is null and counts as done: the dock's terminals are tmux there only.
-// pick (item 15): an agent installed or signed in; while it is false the wizard asks Claude, Codex or both first. The
-// card leaves it out: a missing pick is a missing sign-in too.
-function setupDone(s) { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
+// setupDone and STEP_NAMES live in wiz-err.mjs (shared with /next). The card leaves pick out: a missing pick is a missing sign-in too.
 function welSkipped() { try { return localStorage.getItem('p9-welcome-skipped') === '1'; } catch { return false; } }
 // Item 15: the agents the wizard offers, each with the one line that says what it needs. CAT-1e: GET /agents, read when
 // the wizard opens (W.agents; read again on each refresh until one answers). An older remote's has no short: its name then.
@@ -565,7 +562,6 @@ const wizPicked = () => W.picked || AGENTS_PICK().filter(({ id }) => W.s?.[id + 
 const wizReady = () => { const on = wizPicked(); return on.length > 0 && on.every(a => W.s?.[a + 'Cli']); };
 // The admin screen's name for each system item /setup can report missing (deps.mjs wizardDependencies).
 const ADMIN_NAMES = { tmux: 'tmux', ssh: 'SSH client' };
-const STEP_NAMES = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Mission Control files', terminal: 'terminal' };
 async function checkSetup() {
   const s = await loadSetup();
   outer.S.setup = s && Object.values(setupDone(s)).includes(false) ? s : null;
