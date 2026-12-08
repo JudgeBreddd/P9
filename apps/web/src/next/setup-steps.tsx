@@ -1,6 +1,6 @@
 // The setup wizard on /next (the old screen's setup-wizard.mjs and settings-view.mjs welcome/wizRefresh), loaded on its
 // first open by setup-open.tsx: welcome, the workspace folder (Change the folder), which agent (Continue sets up the CLI
-// P9 ships), each agent's sign-in, your name and done, in the old words. It starts on the first check that fails,
+// P9 ships), each agent's sign-in, the terminal (tmux, with the admin password ask), your name and done, in the old words. It starts on the first check that fails,
 // re-reads /setup every 10 s while one does or a sign-in runs, and each failure says its cause, its fix and Retry (WIZ_ERR).
 import * as React from "react"
 import { Button } from "@/components/ui/button"
@@ -11,7 +11,10 @@ import { cleanName, save, settings } from "./settings"
 import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 
 const p9 = () => (window as any).p9
-const STEPS = ["welcome", "workspace", "pick", "agents", "you", "done"] as const
+// The terminal step only where P9 uses tmux (null: not on this system).
+const stepsOf = (s: Setup) => ["welcome", "workspace", "pick", "agents", ...(s?.tmux === null ? [] : ["terminal"]), "you", "done"]
+const ADMIN_NAMES: Record<string, string> = { tmux: "tmux", ssh: "SSH client" }
+const PW_ERR = ["wrong-password", "password-empty"] // fixed by Install again, not Retry
 type Note = { error?: string; detail?: string; info?: string }
 type Agent = { id: string; short: string; pick: string; account: string; signIn: string }
 type Login = { running?: boolean; url?: boolean; code?: string | null; unsupported?: boolean; exit?: number | null }
@@ -44,6 +47,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const [picked, setPicked] = React.useState<string[] | null>(null)
   const [login, setLogin] = React.useState<Record<string, Login>>({})
   const [code, setCode] = React.useState("")
+  const [pw, setPw] = React.useState<Record<string, string>>({})
+  const [mode, setMode] = React.useState("")
+  const [remoteCommand, setRemoteCommand] = React.useState<string | null>(null)
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const [name, setName] = React.useState<string | null>(null)
   const known = React.useRef<Agent[] | null>(null)
@@ -55,8 +61,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // Each open: read /setup, then start on the first step whose check fails.
   React.useEffect(() => {
     if (!open) return
-    setNotes({}); setName(null); setPicked(null); setCode("")
-    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, d ? STEPS.findIndex((k) => d[k] === false) : 0)) })
+    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null)
+    void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
+    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
   }, [open, refresh])
   const signing = Object.values(login).some((l) => l?.running)
   const failing = !s || !agents || signing || rowsOf(s).some((r) => !r.done)
@@ -66,15 +73,15 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     return () => clearInterval(t)
   }, [open, failing, refresh])
 
-  const key = STEPS[i]
-  const fail = (error: string, detail = "") => {
+  const STEPS = stepsOf(s), key = STEPS[Math.min(i, STEPS.length - 1)]
+  const fail = (error: string, detail = "", retry = !PW_ERR.includes(error)) => {
     const [cause, fix] = (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Retry."]
     return (
       <div role="alert" data-slot="wiz-fail" className="flex flex-col gap-1 rounded-md border border-status-interrupted/40 p-3">
         <strong className="text-sm">{cause}</strong>
         {detail && <span className="font-mono text-xs">{detail}</span>}
         <span className="text-xs text-muted-foreground">{fix}</span>
-        <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => { setNotes({}); void refresh() }}>Retry</Button>
+        {retry && <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => { setNotes({}); void refresh() }}>Retry</Button>}
       </div>
     )
   }
@@ -111,6 +118,44 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     void refresh()
   }
   const notInstalled = (name: string) => <p className="text-sm text-status-interrupted" data-slot="wiz-not-installed">{name} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>
+  // tmux or ssh on this computer: the password goes to desktop main once, and the field is emptied first.
+  const adminInstall = async (id: string) => {
+    const password = pw[id] ?? ""
+    setPw((o) => ({ ...o, [id]: "" }))
+    setBusy(true)
+    const r = password ? await p9().adminInstall(id, password).catch(() => ({ error: "admin-failed" })) : { error: "password-empty" }
+    setBusy(false)
+    note(id, r?.ok ? null : { error: r?.error || "admin-failed" })
+    void refresh()
+  }
+  // On a remote: the remote computes its own command (shown here), then the password runs it there; one check per password.
+  const remoteCheck = async () => {
+    setBusy(true)
+    const r = await p9().remoteDepsCheck().catch(() => ({ error: "remote-deps-failed" }))
+    setBusy(false)
+    setRemoteCommand(r?.command ?? null)
+    note("rdeps", r?.command ? null : { error: r?.error || "remote-deps-failed" })
+  }
+  const remoteInstall = async () => {
+    const password = pw.rdeps ?? ""
+    setPw((o) => ({ ...o, rdeps: "" }))
+    if (!password) return note("rdeps", { error: "password-empty" })
+    setBusy(true)
+    const r = await p9().remoteDeps(password).catch(() => ({ error: "admin-failed" }))
+    setBusy(false)
+    setRemoteCommand(null)
+    if (r?.error === "wrong-password") await remoteCheck()
+    note("rdeps", r?.ok ? null : { error: r?.error || "admin-failed" })
+    void refresh()
+  }
+  const password = (k: string, label: string, onEnter: () => void) => <>
+    <label className="text-xs" htmlFor={"wizPw-" + k}>{label}</label>
+    <div className="flex items-center gap-2">
+      <Input id={"wizPw-" + k} type="password" maxLength={1024} autoComplete="off" spellCheck={false} value={pw[k] ?? ""}
+        onChange={(e) => setPw((o) => ({ ...o, [k]: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") onEnter() }} />
+      <Button size="sm" aria-label={"Install " + (ADMIN_NAMES[k] || "with admin password")} disabled={busy} onClick={onEnter}>Install</Button>
+    </div>
+  </>
   const keepName = () => { if (name !== null && saved) void save({ name: cleanName(name) }) }
 
   let title: string, body: React.ReactNode
@@ -179,6 +224,49 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
         )
       })}
     </>
+  } else if (key === "terminal") {
+    // What P9 cannot carry: the reason first, then why it needs the admin password, then the command. In the desktop app on
+    // its own computer the password field and Install run it; on a remote, the remote shows its command and asks there.
+    const admin = (s!.dependencies || []).filter((x: any) => x.admin), ours = (id: string) => ["tmux", "ssh"].includes(id)
+    const here = !!p9()?.adminInstall && mode !== "server", there = !!p9()?.remoteDeps && mode === "server"
+    title = admin.length ? "Admin password required" : "Terminal"
+    body = admin.length ? <>
+      {admin.map((x: any) => {
+        const n = ADMIN_NAMES[x.id] || x.id, info = notes[x.id]
+        return (
+          <div key={x.id} data-slot="wiz-admin" data-admin={x.id} className="flex flex-col gap-2">
+            <Row name={n} note={x.why}><Yes ok={false} good="" bad="Not installed" /></Row>
+            <p className="text-xs text-muted-foreground">Everything else P9 needs comes with it or goes into your own folders. This one goes into the system itself, and only an admin can change that, so {there ? "the remote asks for your admin password there" : "your computer asks for your password"}.</p>
+            {x.command && here && ours(x.id) ? <>
+              <code className="font-mono text-xs" data-slot="wiz-command">{x.command}</code>
+              {password(x.id, "Admin password for your account on this computer", () => adminInstall(x.id))}
+              <p className="text-xs text-muted-foreground">P9 runs the command above as admin with it. It goes once to sudo on this computer; never saved, never shown in any log.</p>
+            </> : there && ours(x.id) ? null : x.command ? <>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 font-mono text-xs" data-slot="wiz-command">{x.command}</code>
+                <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : "Run it in your own terminal app and type your password there, then Retry."}</p>
+            </> : <p className="text-xs text-muted-foreground">Install it with your system's package manager, then Retry.</p>}
+            {info?.info && <p className="text-xs text-success">{info.info}</p>}
+            {info?.error && fail(info.error, info.detail, false)}
+          </div>
+        )
+      })}
+      {there && admin.some((x: any) => ours(x.id)) && (remoteCommand ? <>
+        <code className="font-mono text-xs" data-slot="wiz-command">{remoteCommand}</code>
+        {password("rdeps", "Admin password for your account on this remote", remoteInstall)}
+        <p className="text-xs text-muted-foreground">P9 runs the command above there as admin with it. Never saved, never shown in any log.</p>
+      </> : <>
+        <div><Button size="sm" disabled={busy} onClick={remoteCheck}>Install with admin password</Button></div>
+        <p className="text-xs text-muted-foreground">P9 asks for your admin password on this remote and shows the command it runs there. Never saved, never shown in any log.</p>
+      </>)}
+      {notes.rdeps?.error && fail(notes.rdeps.error, notes.rdeps.detail, false)}
+      <div><Button variant="outline" size="sm" disabled={busy} onClick={() => { setNotes({}); void refresh() }}>Retry</Button></div>
+    </> : <>
+      <Row name="tmux" note="The terminal dock runs real shells in tmux."><Yes ok={!!s!.tmux} good="Found" bad="Not found" /></Row>
+      {!s!.tmux && fail("tmux-not-found")}
+    </>
   } else if (key === "you") {
     title = "You"
     body = (
@@ -195,7 +283,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       <p className="text-xs text-muted-foreground">Settings → Setup opens this again.</p>
     </>
   }
-  const last = i === STEPS.length - 1
+  const last = key === "done"
   const leave = () => { keepName(); close() }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) leave() }}>

@@ -7217,3 +7217,96 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
   assert.deepEqual(errors, []);
 });
+
+test('/next: the setup wizard\'s terminal screen installs tmux with the admin password here, and on a remote asks there', { timeout: 120000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    // sessionStorage keeps the computer's state across the reload into remote mode.
+    const st = () => JSON.parse(sessionStorage.getItem('fake') || '{"tmux":false,"mode":"","asked":[],"checks":0}');
+    const put = s => sessionStorage.setItem('fake', JSON.stringify(s));
+    window.fake = { get: st, put };
+    const TMUX = { id: 'tmux', ok: false, admin: true, why: "P9's terminals run in tmux.", command: 'sudo apt-get install -y tmux' };
+    const SANDBOX = { id: 'sandbox', ok: false, admin: true, why: "An extra Ubuntu setting that lets P9's window use its sandbox.", command: 'sudo apparmor_parser -r /etc/apparmor.d/p9-electron' };
+    window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: 'Ada', nextChat: true }),
+      setSettings: async s => s,
+      getStatus: async () => ({ mode: st().mode, status: 'ok' }),
+      agentLogin: async () => ({ status: 200, body: {} }),
+      // Here: only the right password installs it. asked keeps which one came, never the text (the fake's state is in sessionStorage).
+      adminInstall: async (id, password) => { const f = st(); f.asked.push('install ' + id + (password === 'right' ? ' right' : ' wrong'));
+        if (password !== 'right') { put(f); return { error: 'wrong-password' }; } f.tmux = true; put(f); return { ok: true }; },
+      // On a remote: each password needs a check first.
+      remoteDepsCheck: async () => { const f = st(); f.checks++; put(f); return { command: 'sudo dnf install -y tmux' }; },
+      remoteDeps: async password => { const f = st(); f.asked.push(password === 'right' ? 'remote right' : 'remote wrong'); if (password !== 'right') { put(f); return { error: 'wrong-password' }; } f.tmux = true; put(f); return { ok: true }; },
+      chat: async function (action) {
+        if (action === 'setup') { const f = st();
+          return { status: 200, body: { workspace: '/work/mine', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: true, agyCli: false,
+            tmux: f.tmux, dependencies: f.tmux ? [] : f.mode === 'server' ? [TMUX] : [TMUX, SANDBOX], settingsPresent: false, found: {} } }; }
+        if (action === 'agents') return { status: 200, body: { agents: [
+          { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
+          { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' }] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        return new Promise(() => {});
+      } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const wiz = page.locator('[data-slot="setup-wizard"]');
+  // It opens on the first check that fails: the terminal.
+  await wiz.and(page.locator('[data-step="terminal"]')).waitFor({ timeout: 15000 });
+  assert.equal(await wiz.locator('h2').innerText(), 'Admin password required');
+  assert.match(await wiz.innerText(), /Step 5 of 7/);
+  const tmux = wiz.locator('[data-admin="tmux"]'), sandbox = wiz.locator('[data-admin="sandbox"]');
+  assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\s+sudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
+  // A command P9 cannot run with a password here is copied and run in your own terminal app.
+  assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Run it in your own terminal app and type your password there, then Retry\./);
+  // No password, then a wrong one: each says so, with no Retry beside it (Install again fixes it).
+  await tmux.getByRole('button', { name: 'Install tmux' }).click();
+  await tmux.locator('[data-slot="wiz-fail"]').filter({ hasText: 'Type your admin password first.' }).waitFor();
+  assert.equal(await tmux.getByRole('button', { name: 'Retry' }).count(), 0);
+  await tmux.getByLabel('Admin password for your account on this computer').fill('wrong');
+  await tmux.getByRole('button', { name: 'Install tmux' }).click();
+  await tmux.locator('[data-slot="wiz-fail"]').filter({ hasText: 'That password did not work.' }).waitFor();
+  assert.equal(await tmux.getByLabel('Admin password for your account on this computer').inputValue(), '', 'the field is emptied');
+  assert.equal(await wiz.getByRole('button', { name: 'Retry' }).count(), 1, "the screen's one Retry");
+  await tmux.getByLabel('Admin password for your account on this computer').fill('right');
+  await tmux.getByLabel('Admin password for your account on this computer').press('Enter');
+  // Installed: the screen re-reads /setup and shows tmux found.
+  await wiz.getByText('✓ Found').waitFor();
+  assert.equal(await wiz.locator('h2').innerText(), 'Terminal');
+  assert.deepEqual(await page.evaluate(() => window.fake.get().asked), ['install tmux wrong', 'install tmux right']);
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  await wiz.and(page.locator('[data-step="you"]')).waitFor();
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  assert.match(await wiz.innerText(), /Workspace folder\s*✓ Done\s*Agent sign-in\s*✓ Done\s*Terminal\s*✓ Done/);
+  await wiz.getByRole('button', { name: 'Close' }).click();
+
+  // On a remote: no password field here; one button asks the remote for its command, then the password runs it there.
+  await page.evaluate(() => { const f = window.fake.get(); f.tmux = false; f.mode = 'server'; f.asked = []; window.fake.put(f); });
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await wiz.and(page.locator('[data-step="terminal"]')).waitFor();
+  assert.match(await wiz.innerText(), /so the remote asks for your admin password there\./);
+  assert.equal(await wiz.getByLabel(/Admin password/).count(), 0);
+  await wiz.getByRole('button', { name: 'Install with admin password' }).click();
+  await wiz.locator('[data-slot="wiz-command"]').filter({ hasText: 'sudo dnf install -y tmux' }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT wizard-terminal ' + (await page.screenshot()).toString('base64')); }
+  await wiz.getByLabel('Admin password for your account on this remote').fill('wrong');
+  await wiz.getByRole('button', { name: 'Install with admin password' }).click();
+  // A wrong password checks again, so the next one can run.
+  await wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'That password did not work.' }).waitFor();
+  await wiz.getByLabel('Admin password for your account on this remote').fill('right');
+  await wiz.getByRole('button', { name: 'Install with admin password' }).click();
+  await wiz.getByText('✓ Found').waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.fake.get().asked, window.fake.get().checks]), [['remote wrong', 'remote right'], 2]);
+  assert.deepEqual(errors, []);
+});
