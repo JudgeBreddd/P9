@@ -7157,13 +7157,15 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: 'Setup', exact: true }).click();
   await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
-  assert.equal(await wiz.locator('h2').innerText(), 'Welcome to Event Horizon');
-  assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
   await wiz.getByRole('button', { name: 'Start' }).click();
   const down = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: "P9's background service is not answering." });
   await down.waitFor();
   assert.match(await down.innerText(), /It restarts on its own\. Retry in a few seconds\./);
   await down.getByRole('button', { name: 'Retry' }).click();
   await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
+  // Back on welcome, with /setup read: no terminal where tmux is not used.
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  assert.equal(await wiz.locator('h2').innerText(), 'Welcome to Event Horizon');
+  assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
   assert.deepEqual(errors, []);
 });
