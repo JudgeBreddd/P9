@@ -7026,6 +7026,58 @@ test('/next: the worker report shows folded to its title above the composer, sli
   assert.deepEqual(errors, []);
 });
 
+test('/next: on a phone, a chat another chat started sits right under it, and a family with one running chat is Working', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // Each child is newer than its parent, so by age alone it would be listed above it.
+  const id = n => `${n}${n}${n}${n}${n}${n}${n}${n}-0000-4000-8000-000000000000`, at = (n, s) => ({ created: T0 + s, used: T0 + s });
+  const list = [
+    { id: id(1), provider: 'claude', title: 'Lead', folder: '/w', project: 'p1', state: 'idle', ...at(1, 1000) },
+    { id: id(2), provider: 'claude', title: 'Worker one', folder: '/w', project: 'p1', state: 'idle', parent: id(1), ...at(2, 5000) },
+    { id: id(3), provider: 'codex', title: 'Helper of one', folder: '/w', project: 'p1', state: 'idle', parent: id(2), ...at(3, 9000) },
+    { id: id(4), provider: 'claude', title: 'Sprint', folder: '/w', project: 'p1', state: 'idle', ...at(4, 2000) },
+    { id: id(5), provider: 'claude', title: 'Sprint worker', folder: '/w', project: 'p1', state: 'turn', parent: id(4), ...at(5, 8000) },
+    { id: id(6), provider: 'claude', title: 'Gone lead', folder: '/w', project: 'p1', state: 'idle', archived: true, ...at(6, 500) },
+    { id: id(7), provider: 'claude', title: 'Left on its own', folder: '/w', project: 'p1', state: 'idle', parent: id(6), ...at(7, 7000) },
+  ];
+  await page.addInitScript(list => {
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      },
+    };
+  }, list);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 15000 });
+  await page.locator('[data-slot="sidebar-thread-card"]').first().waitFor({ timeout: 15000 });
+  const rows = slot => page.evaluate(s => [...document.querySelectorAll(`[data-slot="${s}"] [data-slot="sidebar-thread"]`)]
+    .map(r => [r.querySelector('[data-slot="sidebar-thread-card"]').textContent.match(/Lead|Worker one|Helper of one|Sprint worker|Sprint|Left on its own/)[0], Number(r.dataset.depth ?? 0)]), slot);
+  // The running worker takes its lead into Working, the lead first.
+  assert.deepEqual(await rows('sidebar-working-group'), [['Sprint', 0], ['Sprint worker', 1]]);
+  // A child under its parent, a grandchild under that; a chat whose parent is archived stands on its own.
+  const settled = await rows('sidebar-settled-group');
+  const lead = settled.findIndex(([n]) => n === 'Lead');
+  assert.deepEqual(settled.slice(lead, lead + 3), [['Lead', 0], ['Worker one', 1], ['Helper of one', 2]]);
+  assert.deepEqual(settled.find(([n]) => n === 'Left on its own'), ['Left on its own', 0]);
+  // Indented on screen, one step each.
+  const left = await page.evaluate(() => [...document.querySelectorAll('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread"]')].map(r => Math.round(r.getBoundingClientRect().left)));
+  const steps = [left[lead + 1] - left[lead], left[lead + 2] - left[lead + 1]];
+  assert.ok(steps.every(s => s >= 11 && s <= 13), `one 12 px step in for each level (${steps})`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-family ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a worker chat has Notes, its notes file read again each time it opens, with the old words for no file and a failed read', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
