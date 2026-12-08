@@ -129,7 +129,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
@@ -240,7 +240,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), state: state(s), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable,
+    updated: ago(s.used ?? s.created), state: state(s), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent,
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),

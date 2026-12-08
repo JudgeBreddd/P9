@@ -351,6 +351,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
@@ -763,6 +764,14 @@ export default function NextApp() {
   // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
   // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
   const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
+  // A worker's notes file, read-only, as it is now: read again each time Notes opens it (the daemon's notes call), in the old screen's words.
+  const [workerNotes, setWorkerNotes] = React.useState<{ id: string; title: string; text: string } | null>(null)
+  const openNotes = async (c: Chat) => {
+    setWorkerNotes({ id: c.id, title: c.title, text: "Reading the notes…" })
+    const r = await Promise.resolve().then(() => (window as any).p9.chat("notes", { id: c.id })).catch(() => null)
+    const text = r?.status === 200 ? r.body.text || "(empty)" : r?.status === 404 ? "This worker has no notes file yet." : "The notes could not be read."
+    setWorkerNotes((n) => n?.id === c.id ? { ...n, text } : n) // an answer for a dialog closed since is dropped
+  }
   const openPhone = async (id: string) => {
     const r = await Promise.resolve().then(() => (window as any).p9.chat("missionFiles", {})).catch(() => null)
     const mod = await import("../phone-link.mjs").catch(() => null)
@@ -1710,6 +1719,11 @@ export default function NextApp() {
                   Resume
                 </Button>
               )}
+              {isLive && activeChat?.worker && (
+                <Button type="button" variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
+                  Notes
+                </Button>
+              )}
               {isLive && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
@@ -2327,6 +2341,12 @@ export default function NextApp() {
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
               <Button onClick={() => answerLink("yes")}>Open</Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
+          <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
+            <DialogTitle className="truncate pr-6">Notes · {workerNotes?.title}</DialogTitle>
+            <pre data-notes-text className="max-h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
           </DialogContent>
         </Dialog>
         <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
