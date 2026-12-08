@@ -2007,8 +2007,8 @@ export default function NextApp() {
               {!!activeChat?.cards?.length && (
                 <div data-slot="pinned-cards" aria-label="Pinned" className="flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
                   {activeChat.cards.map((c) => (
-                    <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-[13px]">
-                      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
+                    <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
+                      <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
                       <Markdown text={c.text} />
                     </div>
                   ))}
