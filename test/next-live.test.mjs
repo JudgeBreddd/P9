@@ -1188,6 +1188,41 @@ test('/next: Stop with an approval open is a click on the page, and it cancels t
   assert.deepEqual(errors, []);
 });
 
+// A chat waiting on your answer says so: its row reads Needs you, and the step the ask holds reads waiting, not running.
+test('/next: a chat with a question open reads Needs you on its row, and its held step waits for your answer', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'q', title: 'Ask a question', kind: 'other', status: 'in_progress' }),
+    ev(3, A, 'question', { request: 'q1', message: 'Deploy where?', form: null })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Deploy where?').first().waitFor({ timeout: 15000 });
+  const row = page.locator('[data-slot="sidebar-thread-card"][data-active="true"]');
+  await row.getByText('Needs you', { exact: true }).waitFor();
+  assert.equal(await row.getByText(/^Working/).count(), 0, 'the row does not say it is working');
+  await page.getByRole('button', { name: 'Waiting for your answer' }).waitFor();
+  assert.equal(await page.getByText(/^Running \d+ steps?$/).count(), 0, 'no step says it is running');
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT needs-you ' + png.toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;

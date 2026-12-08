@@ -209,6 +209,7 @@ type ChatMessage = {
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
+  summary?: string // the folded line of the steps, when it says more than a count
   ask?: {
     question: string
     detail?: string
@@ -1808,7 +1809,7 @@ export default function NextApp() {
                           {msg.divider}
                         </div>
                       )}
-                      {msg.steps && <StepGroup steps={msg.steps} />}
+                      {msg.steps && <StepGroup steps={msg.steps} summary={msg.summary} />}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
