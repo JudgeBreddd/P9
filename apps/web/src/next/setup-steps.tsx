@@ -6,9 +6,9 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { WIZ_ERR, setupDone } from "../wiz-err.mjs"
+import { WIZ_ERR } from "../wiz-err.mjs"
 import { cleanName, save, settings } from "./settings"
-import { loadSetup, rowsOf, setupStore, skipSetup, type Setup } from "./setup-open"
+import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 
 const p9 = () => (window as any).p9
 const STEPS = ["welcome", "workspace", "you", "done"] as const
