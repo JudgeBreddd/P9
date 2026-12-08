@@ -333,10 +333,10 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // an older daemon without the route leaves the list empty.
   let loading = null;
   const loadProjects = () => !o.liveChat.on ? null : loading ||= (async () => { try { const r = await o.liveChat.call('projects', {}, { quiet: true });
-    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); o.renderTree?.(); /* the tree follows a Locate (files-view.mjs) */ openAsked(); } } finally { loading = null; } })();
-  // A sprint row pressed on /next switched P9 to this screen to open that sprint: its page, once, when the project is listed.
-  const openAsked = () => { const want = localStorage.getItem('p9-open-sprint'); if (!want) return; localStorage.removeItem('p9-open-sprint');
-    try { const { project, lead } = JSON.parse(want); if (o.S.projects.some(p => p.id === project)) o.openProject(project, lead); } catch {} };
+    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); o.renderTree?.(); /* the tree follows a Locate (files-view.mjs) */
+      // A sprint row pressed on /next switched P9 to this screen to open that sprint: its page, once the projects are in.
+      // No key: JSON.parse(undefined) throws into the catch. A project gone since is openProject's 404.
+      try { const w = JSON.parse(localStorage['p9-open-sprint']); delete localStorage['p9-open-sprint']; o.openProject(w.project, w.lead); } catch {} } } finally { loading = null; } })();
   // The project's name in a chat's header: its page once there is one (o.openProject); until then its group in the panel.
   addEventListener('click', e => { const b = e.target.closest?.('[data-goproj]'); if (!b) return; const id = b.dataset.goproj;
     if (o.openProject) return o.openProject(id);
