@@ -8,7 +8,7 @@ import { chatFailed, modes, LOOSE, imgSrc, md } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
-import { isReport } from '../pinned.mjs';
+import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
@@ -75,7 +75,7 @@ const partsOf = e => {
   if (parts && text.slice(at).trim()) parts.push({ text: text.slice(at).trim() });
   cuts.set(e, { n: e.text?.length, parts }); return parts;
 };
-export function toMessages(s, titleOf = () => null) {
+export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   let steps = null;
   s.events.forEach(e => {
@@ -105,7 +105,10 @@ export function toMessages(s, titleOf = () => null) {
       const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
-    else if (['notice', 'warn', 'error', 'report'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
+    else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
+    // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
+    else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
@@ -230,14 +233,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
+  // The worker report shown above the composer: the newest, unless it was closed here or on the old screen (the same kept
+  // keys) or its worker was archived. Its line in the chat is left out while it shows there.
+  const reportOf = s => openReport(s, SHUT.get(), id => !!chats.get(id.slice(6))?.archived);
+  const reportLine = (s, c) => { const e = s.events.findLast(x => x.t === 'report'); return c && e?.id === c.id && e.text === c.text ? e : null; };
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), state: state(s), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable,
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
+    report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
-    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendError: refused.get(s.id) ?? null,
@@ -790,6 +798,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
     // macro was removed can still be stopped.
+    // The report's x: closed in this browser until a newer report comes; it stays in the chat as its line.
+    closeReport(id) {
+      const s = chats.get(id), c = s && reportOf(s);
+      if (c) { SHUT.add(reportKey(s, c)); emit(); }
+    },
     toggleMacro(macroId, want) {
       const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId;
       const run = s?.loaded ? card.run(s, macroId) : null;
