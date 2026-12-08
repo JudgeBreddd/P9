@@ -1223,6 +1223,53 @@ test('/next: a chat with a question open reads Needs you on its row, and its hel
   assert.deepEqual(errors, []);
 });
 
+// Sending while the agent works: the old screen's Steer, Queue and Interrupt, each sent with its own when.
+test('/next: a running chat offers Steer, Queue and Interrupt for what is typed, and each goes as its kind', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.prompts = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'prompt') { window.prompts.push([body.text, body.when ?? null]); return { status: 202, body: {} }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Ship it', { exact: true }).first().waitFor({ timeout: 15000 });
+  const group = page.getByRole('group', { name: 'Send while the agent works' }), box = page.getByRole('textbox', { name: 'Message composer' });
+  assert.equal(await group.count(), 0, 'nothing typed: only Stop');
+  for (const [i, [label, when]] of [['Steer', 'steer'], ['Queue', 'queue'], ['Interrupt', 'now']].entries()) {
+    await box.fill('msg ' + label);
+    if (i === 0) {
+      const png = await page.screenshot();
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT mid-turn ' + png.toString('base64'));
+    }
+    await group.getByRole('button', { name: label, exact: true }).click();
+    await page.waitForFunction(n => window.prompts.length === n, i + 1);
+    assert.deepEqual((await page.evaluate(() => window.prompts))[i], ['msg ' + label, when]);
+    assert.equal(await box.inputValue(), '', label + ' empties the box');
+  }
+  // Enter still queues, as the send mark does.
+  await box.fill('by enter');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.prompts.length === 4);
+  assert.deepEqual((await page.evaluate(() => window.prompts))[3], ['by enter', 'queue']);
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;

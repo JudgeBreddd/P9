@@ -581,12 +581,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (r.status === 200) { card.macroSaved(pid, r.body?.macro, gone); emit(); }
     return r;
   };
-  const send = (id, text, files = [], keep, macro) => {
+  const send = (id, text, files = [], keep, macro, how) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     // An open question or approval: sent bare, the daemon steers it in and declines the ask, as the old screen's send does
     // (queued, it would wait behind an ask nobody answers); with messages already waiting, the daemon holds it behind them
     // and still declines. Otherwise one behind a send still on its way or a message the daemon holds queues, as there.
-    const s = chats.get(id), when = sending.get(id) || !s.pending && (s.held?.length || s.working) ? 'queue' : undefined;
+    // how: a mid-turn button's pick (the old screen's chip). Interrupt goes 'now': the daemon holds it first, stops the turn and
+    // sends it at that end. Steer goes into the turn when its step ends, but only with nothing ahead of it: one behind a send on
+    // its way or a held message still queues, never past them.
+    const s = chats.get(id), mid = !s.pending && !!s.working, behind = sending.get(id) || !s.pending && s.held?.length;
+    const when = how === 'now' && mid ? 'now' : behind ? 'queue' : mid ? (how === 'steer' ? 'steer' : 'queue') : undefined;
     store('p9-agent-last', s.agent); // the old screen's usedAgent: New chat starts on the agent last sent to
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
@@ -688,7 +692,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     addChat: newChat,
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
-    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; const c = chats.get(chatId); return role === 'user' && c?.loaded && !c.leaving && c.state !== 'moving' && c.state !== 'moved' && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep) : null; },
+    sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; const c = chats.get(chatId); return role === 'user' && c?.loaded && !c.leaving && c.state !== 'moving' && c.state !== 'moved' && (text.trim() || files.length) && !swaps.has(chatId) ? send(chatId, text, files, opts.keep, undefined, opts.when) : null; },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.

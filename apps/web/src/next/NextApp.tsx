@@ -1273,7 +1273,8 @@ export default function NextApp() {
     if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
     if (e.key === "Tab" || (e.key === "Enter" && draft !== `/${first.name}`)) { e.preventDefault(); e.stopPropagation(); setDraft(`/${first.name} `) }
   }
-  const handleSend = (text: string) => {
+  // how: Steer or Interrupt from the mid-turn buttons; Enter and the send mark queue it, as before.
+  const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
@@ -1284,7 +1285,7 @@ export default function NextApp() {
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
@@ -1990,6 +1991,14 @@ export default function NextApp() {
                       </Button>
                     ))}
                   </div>
+                </div>
+              )}
+              {/* Sending while the agent works, the old screen's three ways: Queue is Enter and the send mark. */}
+              {isLive && activeChat?.state === "running" && activeChat.canStop && !activeChat.stopping && (draft.trim() || quotes.length > 0 || files.length > 0) && (
+                <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="mb-1.5 flex flex-wrap justify-end gap-1">
+                  <Button type="button" variant="ghost" size="xs" title="Send into this turn when its current step ends" onClick={() => handleSend(draft, "steer")}>Steer</Button>
+                  <Button type="button" variant="ghost" size="xs" title="Send when this turn ends (Enter)" onClick={() => handleSend(draft)}>Queue</Button>
+                  <Button type="button" variant="ghost" size="xs" title="Stop this turn and send this now" onClick={() => handleSend(draft, "now")}>Interrupt</Button>
                 </div>
               )}
               <Composer
