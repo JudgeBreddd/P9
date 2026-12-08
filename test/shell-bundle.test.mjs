@@ -62,7 +62,9 @@ const dist = path.join(root, 'apps/web/dist');
 // trims (476732 -> 476663 -> 476618).
 // 476718: the old screen opens the sprint a /next project page asked for, once its projects are in, after two trims
 // (476792 -> 476753 -> 476718).
-const BUDGET = 476718;
+// 476725 (2026-12-08): /next's What's new imports the change list the old screen already loads (whats-new.mjs), so the
+// bundler moves that file into a chunk both pages share: 7 bytes of import between chunks, no old-screen code added, so no trim.
+const BUDGET = 476725;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.
