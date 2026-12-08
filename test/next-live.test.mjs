@@ -1154,6 +1154,72 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
   assert.deepEqual(errors, []);
 });
 
+// A phone reading the newest line of a running answer: the reader's scroll up wins over the follow, even a small one
+// inside the band where the view still counts as at the bottom; back at the bottom, it follows again.
+test('/next: on a phone, a scroll up during a running answer stays where the reader put it, and the bottom follows again', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [];
+  for (let i = 0; i < 20; i++) HISTORY.push(ev(HISTORY.length + 1, A, 'user', { text: `Question ${i}` }),
+    ev(HISTORY.length + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: 'm' + i }),
+    ...(i < 19 ? [ev(HISTORY.length + 3, A, 'turn-end', { stopReason: 'end_turn' })] : []));
+  await page.addInitScript(({ LIST, HISTORY, A }) => {
+    // The running answer grows by a line every 120 ms while window.streaming is on.
+    let next = 1000; window.streaming = true;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
+      if (action === 'events') {
+        await new Promise(r => setTimeout(r, 120));
+        if (!window.streaming) return { status: 200, body: { events: [], cursor: body.after } };
+        next++;
+        return { status: 200, body: { events: [{ cursor: next, conversation: A, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ` Line ${next}.` }, messageId: 'm19' } }], cursor: next } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, A });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Question 19', { exact: true }).waitFor({ timeout: 15000 });
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  const top = () => scroller.evaluate(e => e.scrollTop);
+  const bottomGap = () => scroller.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight);
+  await page.getByText('Line 1003.').waitFor();
+  assert.ok(await bottomGap() < 2, 'the running answer is followed at the bottom');
+  // A small scroll up, inside the 48 px band: the next lines leave the view where the reader put it.
+  await scroller.hover();
+  await page.mouse.wheel(0, -20);
+  await page.waitForTimeout(200);
+  const held = await top();
+  assert.ok(await bottomGap() >= 10, 'the wheel moved the view up');
+  const seen = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 4, seen);
+  assert.ok(Math.abs(await top() - held) < 1, 'four more lines did not pull the view back down');
+  // A big scroll up stays too.
+  await page.mouse.wheel(0, -600);
+  await page.waitForTimeout(200);
+  const far = await top();
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 7, seen);
+  assert.ok(Math.abs(await top() - far) < 1, 'reading higher up stays put');
+  // Back at the bottom, the answer is followed again.
+  await page.mouse.wheel(0, 5000);
+  await page.waitForTimeout(200);
+  const now = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 3, now);
+  assert.ok(await bottomGap() < 2, 'back at the bottom, it follows again');
+  await page.evaluate(() => { window.streaming = false; });
+  assert.deepEqual(errors, []);
+});
+
 // Stop during needs-review, by a click on the page: the composer's Stop shows for an open approval, and its click cancels.
 test('/next: Stop with an approval open is a click on the page, and it cancels the turn', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
