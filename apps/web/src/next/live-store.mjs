@@ -689,6 +689,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
+    readProject: id => call('project', { id }),
     addChat: newChat,
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
