@@ -5470,7 +5470,7 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
   await win.getByRole('button', { name: 'Repair', exact: true }).click();
   await toast.filter({ hasText: 'This window runs on a second (dev) P9' }).waitFor();
   // Rebuild: Rebuilding… while the build runs, then the failure with its detail. Clicked as an element, not a point: the
-  // Restart and Repair toasts can still sit over the window's bottom-right corner on a loaded run (seen 2026-12-07).
+  // Restart and Repair toasts can still sit over the window's bottom-right corner on a loaded run.
   await win.getByRole('button', { name: 'Rebuild', exact: true }).dispatchEvent('click');
   await win.getByRole('button', { name: 'Rebuilding…' }).waitFor();
   assert.equal(await win.getByRole('button', { name: 'Rebuilding…' }).isDisabled(), true);
