@@ -1419,7 +1419,8 @@ export async function createDesktop({ state, open } = {}) {
   });
   // Setup's Change the folder (threat model row 32): workspace-change.mjs; main passes the dialogs and the daemon calls in.
   ipcMain.handle('p9:workspace-change', async (event, ...args) => {
-    if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
+    // The old screen's Settings and wizard, or /next's wizard (the loaded page).
+    if (!(fromApp(event) || fromPage(event)) || args.length) throw new Error('ipc-sender-refused');
     return changeWorkspace({ platform: process.platform, serverHost, state, home: os.homedir(), resources: process.resourcesPath,
       health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,
       pick: async old => { const r = await dialog.showOpenDialog(window, { title: 'Choose the workspace folder', buttonLabel: 'Use this folder',

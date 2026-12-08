@@ -1,5 +1,5 @@
 // The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
-// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then notices kept from say() until dismissed. Ctrl+Shift+N
+// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
 // one-notice window (the old kind 'alert'), whose Back and Dismiss return here.
 import * as React from "react"
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, type Notice } from "./say"
 import { ReviewWindow, waiting, type Review } from "./waiting"
+import { openSetup, useSetupRow } from "./setup-open"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -35,7 +36,8 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
     ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
     ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} finished` })),
   ]
-  const n = rows.length + items.length + kept.length
+  const setup = useSetupRow() // the Set up row, while a setup check fails (setup-open.tsx)
+  const n = rows.length + items.length + (setup ? 1 : 0) + kept.length
   React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
   // Its key and its command-list row are one registry entry (the page's Ctrl+K list runs the keys).
   React.useEffect(() => cmds?.set("bell", [["Notification Center", () => setShown((v) => !v), { hint: "Ctrl Shift N", key: (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN" }]]), [cmds])
@@ -94,6 +96,15 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
                 </li>
               ))}
               {rows.slice(needs.length).map(({ c, title }) => chatRow(c, title))}
+              {setup && (
+                <li>
+                  <Button variant="ghost" data-slot="center-setup" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+                    onClick={() => { setShown(false); openSetup() }}>
+                    <span className="text-sm font-medium">{setup.title}</span>
+                    <span className="w-full truncate text-xs font-normal text-muted-foreground">{setup.sub}</span>
+                  </Button>
+                </li>
+              )}
               {kept.map((a: Notice, i) => (
                 <li key={i} data-slot="center-notice" data-level={a.level ?? ""} className="flex items-start gap-2 px-2 py-1.5">
                   <Button

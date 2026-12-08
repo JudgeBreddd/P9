@@ -7062,3 +7062,98 @@ test('/next in the desktop app says what is new after an update, once', { timeou
   assert.equal(await page.evaluate(() => window.p9.whatsNew()), null, 'asked once per start');
   assert.equal(await dlg.count(), 0);
 });
+test('/next: the setup wizard opens itself on the first start, says each failure and its fix, Skip leaves the Set up row in the bell', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    // sessionStorage keeps the daemon's answers across the reload; localStorage is the page's own.
+    const st = () => JSON.parse(sessionStorage.getItem('fake') || '{"writable":false,"down":0,"changes":0,"saved":[]}');
+    const put = s => sessionStorage.setItem('fake', JSON.stringify(s));
+    window.fake = { get: st, put };
+    window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
+      setSettings: async s => { const f = st(); f.saved.push(s.name); put(f); return s; },
+      getStatus: async () => ({ mode: '', status: 'ok' }),
+      workspaceChange: async () => { const f = st(); f.changes++; if (f.changes === 1) { put(f); return { error: 'workspace-refused' }; } f.writable = true; put(f); return { changed: true, workspace: '/work/mine' }; },
+      chat: async (action) => {
+        if (action === 'setup') { const f = st(); if (f.down > 0) { f.down--; put(f); return { status: 503, body: { error: 'daemon-unavailable' } }; }
+          return { status: 200, body: { workspace: f.writable ? '/work/mine' : '/work/app', writable: f.writable, claude: false, codex: false, agy: false, tmux: null, settingsPresent: false, found: {} } }; }
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'events') return new Promise(() => {});
+        return new Promise(() => {});
+      } };
+  });
+  // The wizard's chunk refused first: the dialog says so in words, and Try again loads it.
+  let refuse = true;
+  await page.route(/setup-steps[^/]*\.js$/, r => refuse ? r.abort() : r.continue());
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const missing = page.locator('[data-slot="setup-missing"]'), wiz = page.locator('[data-slot="setup-wizard"]');
+  await missing.waitFor({ timeout: 15000 });
+  assert.match(await missing.innerText(), /The setup wizard could not load\. P9 may have been updated: reload the window, or try again\./);
+  refuse = false;
+  await missing.getByRole('button', { name: 'Try again' }).click();
+  // It starts on the first check that fails: the folder P9 cannot write to, with its cause and fix.
+  await wiz.and(page.locator('[data-step="workspace"]')).waitFor();
+  assert.equal(await wiz.locator('h2').innerText(), 'Your workspace');
+  assert.match(await wiz.innerText(), /Step 2 of 4/);
+  assert.equal(await wiz.locator('[data-slot="wiz-workspace"]').innerText(), '/work/app');
+  assert.match(await wiz.innerText(), /P9 cannot write here/);
+  assert.equal(await wiz.locator('[data-slot="wiz-fail"]').count(), 1);
+  // A refused change says why; the next one moves the folder and the failures go.
+  await wiz.getByRole('button', { name: 'Change the folder' }).click();
+  await wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: "That folder can't be the workspace." }).waitFor();
+  assert.match(await wiz.innerText(), /Pick a folder of your own/);
+  await wiz.getByRole('button', { name: 'Change the folder' }).click();
+  await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
+  assert.match(await wiz.innerText(), /✓ P9 can write here/);
+  assert.equal(await wiz.locator('[data-slot="wiz-fail"]').count(), 0);
+  // Your name, saved as it is left; then done lists each check.
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  await wiz.getByLabel('Your name').fill('  Ada​ ');
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  await wiz.and(page.locator('[data-step="done"]')).waitFor();
+  await page.waitForFunction(() => window.fake.get().saved.at(-1) === 'Ada');
+  assert.equal(await wiz.locator('h2').innerText(), 'Almost there');
+  assert.match(await wiz.innerText(), /Workspace folder\s*✓ Done\s*Agent sign-in\s*Not done yet/);
+  assert.ok(!/Terminal/.test(await wiz.innerText()), 'no terminal row where tmux is not used');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT wizard ' + (await page.screenshot()).toString('base64')); }
+  // Back, then Skip: the wizard does not open itself again, the bell keeps the Set up row.
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  await wiz.getByRole('button', { name: 'Skip' }).click();
+  await wiz.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-welcome-skipped')), '1');
+  await page.locator('[data-slot="bell"][aria-label="Notification Center (1)"]').waitFor();
+  await page.locator('[data-slot="bell"]').click();
+  const row = page.locator('[data-slot="center-setup"]');
+  assert.equal(await row.innerText(), 'Set up · 1 of 2 done\nagent sign-in');
+  await row.click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  assert.equal(await wiz.locator('h2').innerText(), 'Welcome to Event Horizon');
+  assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
+  await page.keyboard.press('Escape');
+  await wiz.waitFor({ state: 'hidden' });
+  // A second start: no wizard by itself; Settings → Setup opens it, and a daemon not answering says so, with Retry.
+  await page.evaluate(() => { const f = window.fake.get(); f.down = 2; window.fake.put(f); });
+  await page.reload();
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.fake.get().down === 1); // the start's own read
+  assert.equal(await wiz.count(), 0, 'not opened by itself after the first start');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  await wiz.getByRole('button', { name: 'Start' }).click();
+  const down = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: "P9's background service is not answering." });
+  await down.waitFor();
+  assert.match(await down.innerText(), /It restarts on its own\. Retry in a few seconds\./);
+  await down.getByRole('button', { name: 'Retry' }).click();
+  await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
+  assert.deepEqual(errors, []);
+});

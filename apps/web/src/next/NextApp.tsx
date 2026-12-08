@@ -97,6 +97,7 @@ import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
 import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
+import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
@@ -492,6 +493,8 @@ export default function NextApp() {
     setSnap(store.getState())
     return () => { unsub() }
   }, [store])
+  // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
+  React.useEffect(() => { void firstStart() }, [])
 
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const isWide = useMediaQuery("(min-width: 64rem)")
@@ -2257,6 +2260,7 @@ export default function NextApp() {
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
         {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
+        <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
