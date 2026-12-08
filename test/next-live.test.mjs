@@ -7241,12 +7241,12 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
       setSettings: async s => s,
       getStatus: async () => ({ mode: st().mode, status: 'ok' }),
       agentLogin: async () => ({ status: 200, body: {} }),
-      // Here: only the right password installs it.
-      adminInstall: async (id, password) => { const f = st(); f.asked.push('install ' + id + ' ' + password);
+      // Here: only the right password installs it. asked keeps which one came, never the text (the fake's state is in sessionStorage).
+      adminInstall: async (id, password) => { const f = st(); f.asked.push('install ' + id + (password === 'right' ? ' right' : ' wrong'));
         if (password !== 'right') { put(f); return { error: 'wrong-password' }; } f.tmux = true; put(f); return { ok: true }; },
       // On a remote: each password needs a check first.
       remoteDepsCheck: async () => { const f = st(); f.checks++; put(f); return { command: 'sudo dnf install -y tmux' }; },
-      remoteDeps: async password => { const f = st(); f.asked.push('remote ' + password); if (password !== 'right') { put(f); return { error: 'wrong-password' }; } f.tmux = true; put(f); return { ok: true }; },
+      remoteDeps: async password => { const f = st(); f.asked.push(password === 'right' ? 'remote right' : 'remote wrong'); if (password !== 'right') { put(f); return { error: 'wrong-password' }; } f.tmux = true; put(f); return { ok: true }; },
       chat: async function (action) {
         if (action === 'setup') { const f = st();
           return { status: 200, body: { workspace: '/work/mine', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: true, agyCli: false,
