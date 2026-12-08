@@ -21,7 +21,7 @@ import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
 import { XFER_LIMITS, planFolder, resolve as resolveXfer, overLimit, runPlan, describe as describeXfer, noAnswer, open as openXfer, isFull } from './xfer.mjs';
-import { ORIGIN, TAIL_MAX, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, PROGRAM } from '../../packages/protocol/index.mjs';
+import { ORIGIN, FILE_PROTECTION_RISK, FRAME_CSP, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, PROGRAM } from '../../packages/protocol/index.mjs';
 import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
@@ -41,7 +41,7 @@ import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
-import { projectRoutes } from './project-routes.mjs';
+import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.mjs';
 
 export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
@@ -766,95 +766,7 @@ export async function createDesktop({ state, open } = {}) {
     return { data: (await readFile(pick.filePaths[0])).toString('base64'), mime };
   });
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-  const wizardPaths = body => Object.entries(body).every(([key, value]) => ['primary', 'registry', 'waiting', 'scripts_root'].includes(key) && typeof value === 'string' && value.length <= 400);
-  // Settings → Mission Control files (ST1/ST2): settings.json keys only, small values (null removes one); the daemon checks
-  // the rest as it checks the file itself.
-  const SETTINGS_KEYS = ['primary', 'registry', 'waiting', 'scripts_root', 'space', 'page_schemes', 'notes_roots'];
-  const short = value => typeof value === 'string' && value.length <= 400;
-  const settingsChange = body => Object.keys(body).length > 0 && Object.entries(body).every(([key, value]) => SETTINGS_KEYS.includes(key) && (value === null || short(value)
-    || (Array.isArray(value) && value.length <= 16 && value.every(short))
-    || (key === 'notes_roots' && typeof value === 'object' && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => name.length <= 64 && short(folder)))));
-  const chatRoutes = {
-    list: () => ['GET', '/chat?lists=fresh'], // O47: with each agent's model lists
-    // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
-    // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places (O249, chat-view.mjs).
-    events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
-      && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
-      && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}`],
-    create: body => ['POST', '/chat', body],
-    chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
-    // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
-    chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
-    prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
-    answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
-    cancel: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/cancel`],
-    note: ({ id: chat, text, ...rest }) => uuid(chat) && typeof text === 'string' && text.length <= 20000 && !Object.keys(rest).length && ['POST', `/chat/${chat}/note`, { text }], // I3: the Sprint View's Note
-    unhold: ({ id: chat, held, now }) => uuid(chat) && uuid(held) && (now === undefined || now === true) && ['POST', `/chat/${chat}/unhold`, { held, ...(now && { now }) }], // now (O255): the bolt, send it now
-    goal: ({ id: chat, action, ...rest }) => uuid(chat) && (action === 'set' || action === 'clear') && !Object.keys(rest).length && ['POST', `/chat/${chat}/goal`, { action }], // O265: the goal line's buttons
-    heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
-    stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
-    handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
-    // O48 provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
-    profiles: () => ['GET', '/profiles'],
-    profileSave: body => ['POST', '/profiles', body],
-    profileRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['DELETE', '/profiles/' + id],
-    // O205 Settings > Devices: the phones that asked and the ones signed in, over this socket only (the TCP port has no
-    // /devices); the page names an id, never a route.
-    devices: body => !Object.keys(body).length && ['GET', '/devices'],
-    deviceApprove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/approve`],
-    deviceRefuse: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/enrollments/${id}/refuse`],
-    deviceRemove: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['POST', `/devices/${id}/revoke`],
-    ...projectRoutes(uuid), // N1: projects and a chat's project, title, archive and delete
-    // D7/D8: an agent's sign-in command typed into a new terminal; the daemon holds the commands, the page only names one.
-    agentTerminal: ({ agent, action, ...rest }) => AGENT_IDS.includes(agent) && action === 'login' && !Object.keys(rest).length
-      && ['POST', '/setup/agent-terminal', { agent, action }],
-    // Item 15: the wizard's Install of the agents picked (launchers for the CLIs P9 ships), and a system package's admin
-    // command typed into a terminal (row 61); the daemon holds the commands, the page only names a dependency.
-    // Review 670 #3: the agents the connected daemon names (an older remote names two), each a boolean; the daemon checks the rest.
-    installAgents: body => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0
-      && Object.keys(body).every(a => AGENT_IDS.includes(a) && typeof body[a] === 'boolean')
-      && ['POST', '/setup/agents', Object.fromEntries(Object.keys(body).map(a => [a, body[a]]))],
-    adminTerminal: ({ id, ...rest }) => ['tmux', 'ssh'].includes(id) && !Object.keys(rest).length && ['POST', '/setup/admin-terminal', { id }],
-    // A worker's notes file (SECURITY.md § Sprint files): read-only; the daemon builds the name from the chat's parent and key.
-    notes: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['GET', `/chat/${chat}/notes`],
-    image: ({ id: chat, hash }) => uuid(chat) && typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && ['GET', `/chat/${chat}/images/${hash}`],
-    // O249: an agent's picture by its place in the events (the daemon's shot: "cursor/n"), fetched when it scrolls into view.
-    shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
-    lock: () => ['GET', '/agent-lock'],
-    agents: (body) => !Object.keys(body).length && ['GET', '/agents'], // CAT-1e: the catalog the setup wizard reads
-    // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them, and
-    // "Create my starter files" with them; {} is the settings file's paths, or the starter set in an empty folder.
-    setup: body => wizardPaths(body) && ['GET', '/setup' + (Object.keys(body).length ? '?' + new URLSearchParams(body) : '')],
-    starter: body => wizardPaths(body) && ['POST', '/setup/starter', body],
-    missionFiles: body => !Object.keys(body).length && ['GET', '/setup/settings'],
-    saveMissionFiles: body => settingsChange(body) && ['POST', '/setup/settings', body],
-    setLock: body => ['POST', '/agent-lock', body],
-    stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
-    // Settings > Delegation: {} reads it, anything else saves it (the daemon checks the shape).
-    delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
-    // Settings > New chats start in (O133): {} reads them, anything else saves them (the daemon checks the shape).
-    newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
-    // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
-    gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
-    // Settings > Notices (O197): {} reads them, anything else saves them (the daemon checks the shape).
-    notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
-    // Settings > Chats (O302): {} reads the hours, anything else saves them (the daemon checks the shape).
-    autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
-    idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
-  };
-  // /next's chat actions so far: reading the list, events and projects, sending and approve (MIGRATION-PLAN Part 2 PR 3),
-  // and a sent picture's copy (image, PR 3b). Each later PR adds the actions it wires (Stop, cancel, is PR 3d).
-  // Part 2 PR 4a3: create, deleteChat and profiles, so an empty chat can change agent (or a profile's model).
-  // The chat row's menu: move, rename, pin, archive, questions and delete (a full delete after the page's confirm, as on the old screen).
-  // Part 2 PR 5b: the card's live rows, the project's macros and the chat's runs (run, stop), its folder and its git status.
-  // Settings > Chat Focus's Provider profiles: save and remove (the list itself is 'profiles').
-  // Settings > Remote Connect's Devices: the list, and approve, refuse and remove (the daemon serves them on its owner-only socket).
-  // Settings: Notices, Archive unused chats and Stop idle chats (Chat Focus), the git writer (Git).
-  // New chat reads the saved New chats defaults (newChatDefaults with no fields, a GET); Settings > Chat Focus saves one field
-  // at a time with set. onlyEmpty (the old screen's one-time move of its own copy) stays the old screen's.
-  const NEXT_ACTIONS = ['list', 'events', 'projects', 'prompt', 'cancel', 'answer', 'image', 'shot', 'agents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation', 'notices', 'autoArchive', 'idleStop', 'gitWriter', 'profileSave', 'profileRemove', 'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove'];
+  const chatRoutes = makeChatRoutes(AGENT_IDS);
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;

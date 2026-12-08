@@ -16,7 +16,7 @@ const ALLOW = {
   'apps/desktop/dev-preload.cjs': 1,
   'apps/desktop/editor-host.mjs': 4,
   'apps/desktop/installed-offer.mjs': 1,
-  'apps/desktop/main.mjs': 23,
+  'apps/desktop/main.mjs': 15,
   'apps/desktop/pets-ipc.mjs': 2,
   'apps/desktop/project-routes.mjs': 8,
   'apps/desktop/remote.mjs': 4,

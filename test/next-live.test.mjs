@@ -2245,7 +2245,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const src = await readFile(new URL('../apps/web/src/next/live-store.mjs', import.meta.url), 'utf8');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   const asked = [...new Set([...src.matchAll(/\b(?:call|liveCall)\([^)]{0,20}'([a-z][a-zA-Z]*)'/g)].map(m => m[1]))];
-  const allowed = JSON.parse(/const NEXT_ACTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
+  const { NEXT_ACTIONS: allowed } = await import('../apps/desktop/chat-routes.mjs');
   assert.ok(asked.length >= 7, 'the store\'s actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
   // The pages call the bridge themselves too (Settings): every p9().chat("x") in a /next page is one the desktop lets through.
