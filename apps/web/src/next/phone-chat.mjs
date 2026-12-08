@@ -5,6 +5,10 @@ import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs
 import { csrfToken } from '../csrf.mjs';
 
 const refused = { status: 400, body: { error: 'request-refused' } };
+// Reads the live store makes on its own that the daemon refuses every phone (server.mjs: no /profiles on the phone's
+// listener, desktop() on git): answered here as the daemon would, so a phone's start asks nothing it is refused.
+// ponytail: kept by hand beside the daemon's routes; a read the daemon later opens to phones must leave this list.
+const DESKTOP_READS = { profiles: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
 export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin = () => location.replace('/login') } = {}) {
@@ -15,6 +19,7 @@ export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin 
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
     const route = (op === undefined || uuid(op)) && routes[action](rest);
     if (!route) return refused;
+    if (DESKTOP_READS[action]) return DESKTOP_READS[action];
     const [method, path, body] = route, write = method !== 'GET';
     const token = write ? csrf() : '';
     // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
