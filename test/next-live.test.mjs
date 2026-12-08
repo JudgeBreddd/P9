@@ -5288,6 +5288,18 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
     ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect']);
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT settings ' + (await page.screenshot()).toString('base64')); }
+  // One size on every page, and the body scrolls only up and down with the shared pill, its bar beside the words.
+  const body = win.locator('section[aria-label="General"]');
+  assert.deepEqual(await body.evaluate(e => [e.scrollWidth <= e.clientWidth, e.classList.contains('next-scroll'), getComputedStyle(e).overflowX, getComputedStyle(e).scrollbarGutter]), [true, true, 'hidden', 'stable']);
+  // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-zoom).
+  const size = async () => { await win.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished))); const b = await win.boundingBox(); return [Math.round(b.width), Math.round(b.height)]; };
+  const general = await size();
+  assert.ok(general[0] >= 880 && general[1] >= 660, 'bigger than before (672 wide, as tall as the page): ' + general);
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByText('Nothing to set here in this window.').waitFor();
+  assert.deepEqual(await size(), general, 'a short page keeps the same size');
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
   const calls = () => page.evaluate(() => window.calls);
   // Two quick zoom steps: the second builds on the first, and each save sends the whole object (the New Chat switch too).
   await win.getByTitle('Zoom in').click(); await win.getByTitle('Zoom in').click();

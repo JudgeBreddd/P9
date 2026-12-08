@@ -55,8 +55,8 @@ export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim()
 
 export function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 py-2">
-      <span className="flex min-w-0 flex-1 flex-col">
+    <div className="flex flex-wrap items-center gap-3 py-2">
+      <span className="flex min-w-0 flex-1 basis-48 flex-col">
         <span className="text-sm font-medium">{title}</span>
         {note && <span className="text-xs text-muted-foreground">{note}</span>}
       </span>
@@ -349,7 +349,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (
-        <DialogContent data-slot="settings-window" className="sm:max-w-2xl">
+        <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
           <DialogTitle>Settings</DialogTitle>
           <div className="flex min-h-0 gap-4">
             <nav aria-label="Settings pages" className="flex w-36 shrink-0 flex-col gap-0.5">
@@ -359,7 +359,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
                 </Button>
               ))}
             </nav>
-            <section aria-label={page} className="max-h-[60vh] min-w-0 flex-1 overflow-y-auto">
+            <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General back={back} follow={follow} runners={runners} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
