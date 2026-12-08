@@ -359,6 +359,12 @@ enrollment mutation; a missing or different Origin is 403.
   control (one opened while it was starting, or a hard reload) asks it to take over with a `claim` message. Only a
   page of P9's own origin can send that, and taking over changes only where that page's `/_astro/` files come from,
   so a forged `claim` gains nothing.
+- **A phone's /next.** The remote listener serves `/next/` (the desktop's new chat screen) to a signed-in phone, behind
+  the same session, Host and Origin checks as `/phone/`; with no session a browser is sent to `/login`. The page is the
+  desktop's own build with one `<meta name="p9-remote">` added, under the phone's CSP (`script-src 'self'`, no inline
+  script). Its chats call the routes the phone page already may, with the cookie, `x-p9-csrf` and an `x-p9-op` on every
+  write; it limits itself to `/next`'s actions, but that list is for tidiness, not a boundary: the daemon checks each
+  request as it checks the phone page's, and refuses a phone the desktop-only routes itself. It gains no new route.
 - **Phone errors in the server's log (threat model row O128).** The phone sends the shape of its own errors to the
   server's log through `POST /phone-error`, behind the same sign-in, Origin and CSRF checks as the rest of the phone:
   the error's type name, the page, build names, a failed file's path and up to 5 stack frames of P9's own origin as

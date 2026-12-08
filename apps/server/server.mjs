@@ -1233,6 +1233,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.get('/', (c) => c.redirect('/phone/'));
     remoteApp.get('/phone', (c) => c.redirect('/phone/'));
     remoteApp.get('/phone/', async (c) => c.html(await readAsset(path.join(webRoot, 'phone', 'index.html'), 'utf8')));
+    // A phone's /next: the desktop's build, marked so its chats talk to this listener over HTTP (next/phone-chat.mjs). Behind
+    // the same session as every other page here; the routes it calls are the ones the phone page already may.
+    remoteApp.get('/next', (c) => c.redirect('/next/'));
+    remoteApp.get('/next/', async (c) => c.html((await readAsset(path.join(webRoot, 'next', 'index.html'), 'utf8'))
+      .replace('<head>', '<head><meta name="p9-remote" content="1">')));
     remoteApp.get('/manifest.webmanifest', async (c) => c.body(await readAsset(path.join(webRoot, 'manifest.webmanifest')), 200,
       { 'content-type': types['.webmanifest'] }));
     remoteApp.get('/sw.js', async (c) => c.body(await readAsset(path.join(webRoot, 'sw.js')), 200,
