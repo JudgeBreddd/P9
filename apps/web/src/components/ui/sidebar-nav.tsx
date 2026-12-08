@@ -38,6 +38,8 @@ export type SidebarThread = {
   pinned?: boolean
   askable?: boolean
   canStop?: boolean
+  /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
+  depth?: number
   /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
   pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
 }
@@ -66,7 +68,7 @@ function ThreadCard({
 }) {
   const running = thread.state === "running"
   return (
-    <div data-slot="sidebar-thread" className="group/thread relative">
+    <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}>
     <Button
       type="button"
       variant="ghost"

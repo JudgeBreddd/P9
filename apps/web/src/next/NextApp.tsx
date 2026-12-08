@@ -354,6 +354,8 @@ type ChatThread = {
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
+  parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
+  depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
   goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
@@ -1181,8 +1183,19 @@ export default function NextApp() {
   const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
   // Working: a run going, or an ask waiting for you.
   const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
-  const workingThreads = visibleChats.filter((c) => !c.archived && busy(c))
-  const settledThreads = visibleChats.filter((c) => !c.archived && !busy(c)).sort((a, b) => Number(b.pinned) - Number(a.pinned)) // pinned first
+  // A chat another chat started sits right under it, one step in, in its parent's group: a family is Working while any
+  // chat in it is, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat whose parent
+  // is not listed here (archived, another project, filtered out) stands on its own.
+  // ponytail: no fold for a big family, as the old screen has for more than three; 8 steps deep at most.
+  const open = visibleChats.filter((c) => !c.archived)
+  const listed = new Set(open.map((c) => c.id))
+  const under = (c: ChatThread, depth: number): ChatThread[] =>
+    depth > 8 ? [] : open.filter((k) => k.parentId === c.id && k.id !== c.id).flatMap((k) => [{ ...k, depth }, ...under(k, depth + 1)])
+  const families = open
+    .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
+    .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
+  const workingThreads = families.filter((f) => f.some(busy)).flat()
+  const settledThreads = families.filter((f) => !f.some(busy)).sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
