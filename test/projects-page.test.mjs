@@ -1191,8 +1191,14 @@ test('projects: Sprint Setup page opens from the sprint\'s button on the project
   assert.equal(await title.textContent(), 'Sprint Setup');
   await back.click();
   await until(async () => (await page.locator('[data-pj="spopen"]').count()) === 3, 'three sprints listed');
+  // A sprint row pressed on /next leaves which sprint to open; this screen opens its page when it starts, once.
+  await page.evaluate((w) => localStorage.setItem('p9-open-sprint', w), JSON.stringify({ project: p.id, lead: run.sprint }));
+  await page.reload();
+  await page.locator(`[data-sp-page="${run.sprint}"]`).waitFor({ timeout: 15000 });
+  assert.equal(await title.textContent(), 'Sprint View');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-open-sprint')), null, 'read once');
   assert.deepEqual(errors, []);
-  console.log('PASS Sprint Setup page: the project page listed two sprints as buttons and no sprint files; the prep opened as Sprint Setup with its Start, roles and files; Back returned; the started one opened as Sprint View; New sprint landed in its Sprint Setup');
+  console.log('PASS Sprint Setup page: the project page listed two sprints as buttons and no sprint files; the prep opened as Sprint Setup with its Start, roles and files; Back returned; the started one opened as Sprint View; New sprint landed in its Sprint Setup; a sprint asked for from /next opened on reload');
 });
 
 // Instructions are saved 600 ms after the last key. A sprint's button pressed inside that time replaces the page, so the
