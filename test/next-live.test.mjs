@@ -6804,7 +6804,10 @@ test('/next: the cards an agent pinned show above the composer, with their id an
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 11 } };
-      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 11 } };
+      if (action === 'events' && body.only) {
+        const more = Array.from({ length: +(sessionStorage.getItem('more') ?? 0) }, (_, i) => ({ ...history[0], cursor: 20 + i, type: 'card', data: { id: 'n' + i, kind: 'note', text: 'line\n'.repeat(6) } }));
+        return { status: 200, body: { events: [...history, ...more].filter(e => body.only.includes(e.conversation)), cursor: 11 } };
+      }
       return new Promise(() => {});
     } };
   }, { LIST, history });
@@ -6821,5 +6824,11 @@ test('/next: the cards an agent pinned show above the composer, with their id an
   const box = await page.getByRole('textbox', { name: 'Message composer' }).boundingBox(), last = await card.last().boundingBox();
   assert.ok(last.y + last.height <= box.y, 'above the composer');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned-cards ' + (await page.screenshot()).toString('base64'));
+  // Many long cards: the stack stops at its height and scrolls, so the thread above keeps its room.
+  await page.evaluate(() => sessionStorage.setItem('more', '8'));
+  await page.reload();
+  await card.nth(9).waitFor({ state: 'attached' });
+  const stack = await page.locator('[data-slot="pinned-cards"]').evaluate(e => ({ h: e.clientHeight, sh: e.scrollHeight, vh: innerHeight }));
+  assert.ok(stack.h <= stack.vh * 0.35 + 1 && stack.sh > stack.h, 'capped at about a third of the window, the rest scrolls: ' + JSON.stringify(stack));
   assert.deepEqual(errors, []);
 });
