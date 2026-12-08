@@ -14,6 +14,18 @@ const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promis
 const MODAL = '[data-slot="dialog-content"], [role="dialog"], [role="alertdialog"]'
 const REACHING = ["context-menu-content", "context-menu-sub-content", "dropdown-menu-content", "dropdown-menu-sub-content", "popover-content", "tooltip-content", "toast-content"]
   .map((s) => `[data-slot="${s}"]`).join(", ") + ", [data-sonner-toast]"
+// The part of the area on screen: cut to the window and to each ancestor that clips (a stack that scrolls), so the view
+// never draws over what lies past them.
+function shown(el: HTMLElement): DOMRect {
+  let { left, top, right, bottom } = el.getBoundingClientRect()
+  right = Math.min(right, window.innerWidth); bottom = Math.min(bottom, window.innerHeight); left = Math.max(left, 0); top = Math.max(top, 0)
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (getComputedStyle(p).overflow === "visible") continue
+    const c = p.getBoundingClientRect()
+    left = Math.max(left, c.left); top = Math.max(top, c.top); right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom)
+  }
+  return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top))
+}
 const over = (a: DOMRect, b: DOMRect) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom
 
 export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClose: () => void; className?: string }) {
@@ -27,7 +39,7 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
     if (!ask || !el || error) return
     let sent = "", frame = 0, live = true, reload = true // the first ask after opening, or after Reload, loads the page
     const place = () => {
-      const r = el.getBoundingClientRect()
+      const r = shown(el)
       // A dialog the panel is drawn in (the cards' drawer at phone width) does not cover it.
       const covered = [...document.querySelectorAll(MODAL)].some((d) => !d.contains(el)) || [...document.querySelectorAll(REACHING)].some((p) => !el.contains(p) && over(p.getBoundingClientRect(), r))
       const visible = r.width > 0 && r.height > 0 && !covered

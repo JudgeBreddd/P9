@@ -1462,6 +1462,13 @@ export default function NextApp() {
 
     return (
       <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
+        {preview && (
+          <div className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          </div>
+        )}
+
         {showWorkspace && (
           <ContextMenu>
             {/* select-text: the card's text (a branch name) stays selectable inside the right-click area. */}
@@ -1572,12 +1579,6 @@ export default function NextApp() {
                 </div>
               </div>
             </Panel>
-          </div>
-        )}
-
-        {preview && (
-          <div className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
 

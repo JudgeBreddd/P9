@@ -4920,6 +4920,7 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.find(a => a.visible));
   assert.deepEqual(first, { visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), reload: true }, 'the view lies exactly over the area and loads the page');
   assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
+  assert.ok(first.y + first.height <= 900 && first.x + first.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(first));
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT preview-panel ' + (await page.screenshot()).toString('base64')); }
   // A dialog over the page: the view steps aside, and comes back (without loading again) once it closes.
   await page.locator('[data-macro-id="m-serve"] [data-slot="macro-edit"]').click();
