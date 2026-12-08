@@ -198,6 +198,9 @@ test('installed app routes never link or navigate to /next', async () => {
         // only, and only while that gate is there.
         if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = settings.nextChat === true || (source && process.env.P9_NEXT === '1') ? NEXT_URL : APP_URL;"))
           text = text.replace("export const NEXT_URL = 'p9://app/next/index.html';", '');
+        // A phone's way in: the remote listener serves /next/ to a signed-in phone (its two routes only; nothing links there).
+        if (rel === 'apps/server/server.mjs')
+          text = text.replace("remoteApp.get('/next', (c) => c.redirect('/next/'));", '').replace("remoteApp.get('/next/', async (c) =>", '');
         if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
       }
     }

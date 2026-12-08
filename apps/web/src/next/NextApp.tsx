@@ -77,6 +77,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
+import { phoneChat } from "./phone-chat.mjs"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -453,10 +454,12 @@ const PAGE_COPY: Record<FooterPage, { title: string; body: string }> = {
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
 
-// In the app (the window's bridge is there) the chats are live; in a plain browser and the layout tests, the fake store.
+// In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
+// are live over HTTP; in a plain browser and the layout tests, the fake store.
 function makeStore(): ReturnType<typeof createSeededFakeStore> {
   const fake = createSeededFakeStore()
-  return (window as { p9?: { chat?: unknown } }).p9?.chat ? createLiveStore(fake).start() : fake
+  if ((window as { p9?: { chat?: unknown } }).p9?.chat) return createLiveStore(fake).start()
+  return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat()).start() : fake
 }
 
 export default function NextApp() {

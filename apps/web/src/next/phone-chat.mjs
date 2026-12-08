@@ -1,0 +1,33 @@
+// A phone's /next: the live store's chat(action, body) over this origin's HTTP, as main.mjs's p9:chat is over the daemon's
+// socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
+// and refuses a phone the desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
+import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs';
+import { csrfToken } from '../csrf.mjs';
+
+const refused = { status: 400, body: { error: 'request-refused' } };
+
+// No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
+export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin = () => location.replace('/login') } = {}) {
+  const routes = chatRoutes([]);
+  return async (action, payload = {}) => {
+    if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
+    const { op, ...rest } = payload;
+    if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
+    const route = (op === undefined || uuid(op)) && routes[action](rest);
+    if (!route) return refused;
+    const [method, path, body] = route, write = method !== 'GET';
+    const token = write ? csrf() : '';
+    // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
+    if (write && !token) { toLogin(); return { status: 401, body: { error: 'login-required' } }; }
+    let response;
+    try {
+      response = await fetch(path, { method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
+    } catch {
+      // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
+      return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
+    }
+    if (response.status === 401) toLogin();
+    return { status: response.status, body: await response.json().catch(() => ({})) };
+  };
+}

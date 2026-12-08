@@ -3,7 +3,6 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/next.css';
 import '../styles/code-colours.css';
-import NextApp from '../next/NextApp';
 ---
 <!doctype html>
 <html lang="en" class="dark">
@@ -13,6 +12,14 @@ import NextApp from '../next/NextApp';
     <title>P9 — Event Horizon (Next)</title>
   </head>
   <body class="bg-background text-foreground antialiased">
-    <NextApp client:only="react" />
+    <!-- Mounted by a bundled script, not an island: a phone's /next is served under script-src 'self', which refuses
+         the island's inline loader. -->
+    <div id="next-root" class="contents"></div>
+    <script>
+      import { createElement } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import NextApp from '../next/NextApp';
+      createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
+    </script>
   </body>
 </html>

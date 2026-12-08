@@ -18,6 +18,7 @@ import { FILE_PROTECTION_RISK, partOrder, WIDGETS } from '../../../packages/prot
 import { DUWOP } from './theme-picker';
 import { onLookChange } from './lib/theme';
 import { pressHold } from './press-hold.mjs';
+import { csrfToken } from './csrf.mjs';
 
 type Json = Record<string, unknown>;
 type Usage = { state: 'recorded' | 'stale' | 'unavailable'; updatedAt: number | null; samples: number; discarded: number; tokens?: string; totals: { inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number }; contexts: { conversation: string; provider: string; used: number; size: number }[]; limits?: Record<string, Limits | null> & { signedOut?: string[] }; profiles?: { id: string; name: string; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; turns: number }[]; telemetryTab?: boolean };
@@ -130,18 +131,6 @@ function toLogin() {
     sessionStorage.setItem('p9-ended', '1');
   } catch {}
   location.replace('/login' + (openId ? '#chat=' + encodeURIComponent(openId) : ''));
-}
-// L1: the CSRF token outlives a closed or discarded tab (sessionStorage does not, and a phone drops it when the app is
-// swiped away while the cookie lives on), so a reopened app does not sign in again. It is kept no longer than a session can
-// last (auth.mjs SESSION_MAX_MS, 7 days; P2: the daemon ends it sooner when unused for 12 h), and a 401 or a login drops it.
-const CSRF_MS = 7 * 24 * 3600 * 1000;
-function csrfToken() {
-  const tab = sessionStorage.getItem('p9-csrf'); if (tab) return tab;
-  try {
-    const kept = JSON.parse(localStorage.getItem('p9-csrf') ?? 'null');
-    if (typeof kept?.token === 'string' && Date.now() - Number(kept.at) < CSRF_MS) { sessionStorage.setItem('p9-csrf', kept.token); return kept.token; }
-  } catch {}
-  return null;
 }
 // CAT-1f: each agent's name, from GET /agents once it answers; until then the two built in. Its modes are the answer's alone
 // (fillAgents, CAT-2).

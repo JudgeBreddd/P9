@@ -1,0 +1,98 @@
+// A phone's /next: the daemon serves /next/ to a signed-in phone, marked so its live store talks to the daemon over HTTP
+// (apps/web/src/next/phone-chat.mjs) with the phone's cookie, CSRF token and operation IDs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { chromium } from '@playwright/test';
+import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
+import { phoneChat } from '../apps/web/src/next/phone-chat.mjs';
+
+const OP = '11111111-2222-4333-8444-555555555555';
+const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true }) })) => {
+  const calls = [];
+  return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
+};
+
+test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
+  const f = fakeFetch();
+  let logins = 0;
+  const chat = phoneChat({ fetch: f.fetch, csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await chat('list', {}), { status: 200, body: { ok: true } });
+  assert.equal(f.calls[0].url, '/chat?lists=fresh');
+  assert.equal(f.calls[0].method, 'GET');
+  assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
+  const id = '99999999-8888-4777-8666-555555555555';
+  await chat('cancel', { op: OP, id });
+  const write = f.calls[1];
+  assert.equal(write.method, 'POST');
+  assert.equal(write.headers['x-p9-csrf'], 'tok');
+  assert.equal(write.headers['x-p9-op'], OP, 'the caller\'s operation ID, so a retry is the same operation');
+  // Actions /next does not use, a bad operation ID and bad fields are refused before anything is sent.
+  for (const [action, body] of [['agentTerminal', { agent: 'claude', action: 'login' }], ['nope', {}], ['cancel', { op: 'x', id }], ['newChatDefaults', { onlyEmpty: true }], ['list', []]])
+    assert.deepEqual(await chat(action, body), { status: 400, body: { error: 'request-refused' } }, action);
+  assert.equal(f.calls.length, 2);
+  assert.equal(logins, 0);
+});
+
+test('the phone chat signs in again on a 401 or a missing token, and a lost write is unsure', async () => {
+  let logins = 0;
+  const id = '99999999-8888-4777-8666-555555555555';
+  const none = fakeFetch();
+  assert.equal((await phoneChat({ fetch: none.fetch, csrf: () => null, toLogin: () => logins++ })('cancel', { id })).status, 401);
+  assert.equal(none.calls.length, 0, 'no write goes out without a token');
+  assert.equal(logins, 1);
+  const out = fakeFetch(() => ({ status: 401, json: async () => ({ error: 'login-required' }) }));
+  assert.equal((await phoneChat({ fetch: out.fetch, csrf: () => 'tok', toLogin: () => logins++ })('list', {})).status, 401);
+  assert.equal(logins, 2);
+  const lost = phoneChat({ fetch: async () => { throw new TypeError('network'); }, csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await lost('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } });
+  assert.deepEqual(await lost('list', {}), { status: 503, body: { error: 'daemon-unavailable' } }, 'a read is never unsure');
+});
+
+async function setup(paths) {
+  await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
+  await writeFile(path.join(paths.workspace, 'hub', 'registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
+  await writeFile(path.join(paths.directory, 'settings.json'), JSON.stringify({ registry: 'hub/registry.json', hub: 'hub', server_host: 'test-server' }));
+  return { args: ['--settings', path.join(paths.directory, 'settings.json'), '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+}
+
+test('a signed-in phone opens /next on the daemon and chats with the real agent', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // No session: the page is not served; a browser opening it goes to the login page.
+  const stranger = await browser.newPage();
+  await stranger.goto(server.origin + '/next/');
+  assert.equal(new URL(stranger.url()).pathname, '/login');
+
+  const device = await passkeyDevice(browser, server, 'next-phone-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  // No network in the dev space, so Chromium reports navigator.onLine false: the page is told it is online.
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const served = await server.remote('/next/', { session });
+  assert.equal(served.status, 200);
+  assert.match(served.text, /<meta name="p9-remote" content="1">/);
+  assert.doesNotMatch(served.text, /<script>/, 'no inline script: the phone\'s CSP is script-src \'self\'');
+
+  const { page } = device;
+  const refused = [];
+  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) refused.push(m.text()); });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 })
+    .catch(async (e) => { throw new Error(e.message + '\ntext: ' + (await page.locator('body').innerText().catch((x) => x.message)).slice(0, 600)); });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('hello from the phone');
+  await box.press('Enter');
+  await page.getByText('echo:hello from the phone', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(refused, []);
+});
