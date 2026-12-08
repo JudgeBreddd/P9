@@ -10,5 +10,11 @@
     "name": "update, laptop: the done event carries the whole setup list from the report beside the result",
     "row": "O382",
     "since": "2026-12-07"
+  },
+  {
+    "file": "test/next-live.test.mjs",
+    "name": "/next live: a stored chat replayed through the desktop app draws every turn with no page error",
+    "row": "O384",
+    "since": "2026-12-08"
   }
 ]
