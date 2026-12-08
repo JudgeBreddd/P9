@@ -1426,6 +1426,74 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   assert.deepEqual(errors, []);
 });
 
+test('/next: the project page lists its added files, adds them from the picker or a drop, says why one is refused, and removes one', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [{ name: 'notes.md', size: 2048 }], sprints: [] };
+  await page.addInitScript(({ project, LIST, HISTORY }) => {
+    window.calls = [];
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'addProjectFile') {
+        if (project.files.some(f => f.name === body.name)) return { status: 409, body: { error: 'file-exists' } };
+        project.files = [...project.files, { name: body.name, size: atob(body.data).length }].sort((a, b) => (a.name < b.name ? -1 : 1));
+        return { status: 201, body: { files: project.files } };
+      }
+      if (action === 'removeProjectFile') { project.files = project.files.filter(f => f.name !== body.name); return { status: 200, body: { files: project.files } }; }
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { project, LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  const rows = () => pj.locator('[data-slot="project-file"]').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim()));
+  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a); // op: the bridge's own call id
+  await pj.locator('[data-slot="project-file"]').first().waitFor();
+  assert.deepEqual(await rows(), ['notes.md 2 KB'], 'the files the project has, with their size');
+  assert.match(await pj.getByRole('heading', { name: /Added files/ }).textContent(), /Added files\s*1/);
+  // Add files: the system's picker; the file goes as base64 and the list is the daemon's answer.
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pj.getByRole('button', { name: 'Add files' }).click()]);
+  await chooser.setFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="project-file"]').length === 2);
+  assert.deepEqual(await sent('addProjectFile'), [{ id: 'p1', name: 'plan.txt', data: 'aGVsbG8=' }]);
+  assert.deepEqual(await rows(), ['notes.md 2 KB', 'plan.txt 5 B']);
+  // A drop on the section adds too, and nothing goes to the chat's message box; a name already there says why.
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['# drop'], 'drop.md', { type: 'text/markdown' }));
+    dt.items.add(new File(['again'], 'plan.txt', { type: 'text/plain' }));
+    document.querySelector('[data-slot="project-files"]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await pj.getByText('Not added: plan.txt: a file with that name is already added.').waitFor();
+  assert.deepEqual(await rows(), ['drop.md 6 B', 'notes.md 2 KB', 'plan.txt 5 B']);
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'the drop did not attach to the chat');
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-files ' + png.toString('base64'));
+  // Remove: one press, the row goes.
+  await pj.getByRole('button', { name: 'Remove notes.md' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="project-file"]').length === 2);
+  assert.deepEqual(await sent('removeProjectFile'), [{ id: 'p1', name: 'notes.md' }]);
+  assert.deepEqual(await rows(), ['drop.md 6 B', 'plan.txt 5 B']);
+  assert.equal(await pj.getByText(/Not added/).count(), 0, 'a good remove clears the note');
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;
