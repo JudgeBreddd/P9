@@ -72,10 +72,10 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
       className={className}
       actions={<Button variant="ghost" size="xs" data-slot="preview-reload" onClick={() => { setError(null); setReloads((n) => n + 1) }}>Reload</Button>}
     >
-      <code className="truncate px-3 pb-1.5 text-[11.5px] text-muted-foreground" title={at.url}>{at.url}</code>
+      <code className="truncate px-3 pb-1.5 text-xs text-muted-foreground" title={at.url}>{at.url}</code>
       <div ref={area} data-slot="preview-area" className="mx-3 mb-3 flex h-[min(56vh,460px)] items-center justify-center rounded-lg border border-border bg-background">
         {(!ask || error) && (
-          <p data-slot="preview-note" className="max-w-[240px] px-3 text-center text-[12.5px] text-muted-foreground">
+          <p data-slot="preview-note" className="max-w-60 px-3 text-center text-xs text-muted-foreground">
             {!ask ? "The preview opens in the P9 desktop app." : PREVIEW_WHY[error as keyof typeof PREVIEW_WHY] ?? PREVIEW_WHY["daemon-unavailable"]}
           </p>
         )}

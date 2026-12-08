@@ -4875,7 +4875,7 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.deepEqual(errors, []);
 });
 
-// Row 176c: /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
+// /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.
 test('/next: the Preview panel places the desktop view over its area, hides it under a dialog, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
