@@ -168,3 +168,35 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
     </Dialog>
   )
 }
+
+// The old screen's askInputs (macro-form.mjs): one box per input, a pick of its choices for one with choices (the first picked); Run sends them in order,
+// Cancel or closing sends null (nothing runs).
+export type MacroArg = string | { label: string; choices: string[] }
+export function MacroInputs({ macro, done }: { macro: { name: string; args: MacroArg[] }; done: (values: string[] | null) => void }) {
+  const [vals, setVals] = React.useState(() => macro.args.map((a) => (typeof a === "string" ? "" : a.choices[0] ?? "")))
+  const set = (i: number, v: string) => setVals((all) => all.map((x, j) => (j === i ? v : x)))
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) done(null) }}>
+      <DialogContent data-slot="macro-inputs" showCloseButton={false} className="sm:max-w-md">
+        <form noValidate onSubmit={(e) => { e.preventDefault(); done(vals) }} className="flex flex-col gap-3">
+          <DialogTitle>Run {macro.name}</DialogTitle>
+          <DialogDescription className="sr-only">The inputs this macro asks for.</DialogDescription>
+          {macro.args.map((a, i) => (
+            <div key={i} className="flex flex-col gap-1 text-sm">
+              {typeof a === "string" ? a : a.label}
+              {typeof a === "string"
+                ? <Input name={"i" + i} aria-label={a} maxLength={1000} autoComplete="off" spellCheck={false} autoFocus={i === 0} value={vals[i]} onChange={(e) => set(i, e.target.value)} />
+                : <ToggleGroup aria-label={a.label} data-input={i} size="sm" variant="outline" className="flex-wrap" value={[vals[i]]} onValueChange={(v: string[]) => v[0] && set(i, v[0])}>
+                    {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{c}</ToggleGroupItem>)}
+                  </ToggleGroup>}
+            </div>
+          ))}
+          <DialogFooter>
+            <Button type="button" variant="ghost" size="sm" onClick={() => done(null)}>Cancel</Button>
+            <Button type="submit" size="sm"><PlayIcon />Run</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

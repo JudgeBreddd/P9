@@ -96,6 +96,7 @@ import { Bell } from "./bell"
 import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -736,6 +737,10 @@ export default function NextApp() {
   // A chat replaced by one on another agent: its box (text, chips, files) moves over once every file still being read is in
   // (one dropped while waiting joins the chain, so it is waited for too). The old chat stays open until then.
   // An empty chat's folder button with the agent on the server: the server folder picker (the old screen's pickRemoteFolder).
+  // A macro with inputs: the store asks here before it runs it (the old screen's askInputs).
+  const [inputsAsk, setInputsAsk] = React.useState<{ macro: { name: string; args: import("./macro-form").MacroArg[] }; done: (v: string[] | null) => void } | null>(null)
+  React.useEffect(() => (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
+    setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
   React.useEffect(() => (store as { onPickRemote?: (fn: () => Promise<string | undefined>) => () => void }).onPickRemote?.(() => new Promise((done) => setServerFolders({
     ask: (kind, path) => (window as any).p9.mission(kind, { path }),
@@ -2316,6 +2321,7 @@ export default function NextApp() {
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
         {macroEdit && (
           <React.Suspense fallback={null}>
             <MacroForm
