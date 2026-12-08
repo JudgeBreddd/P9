@@ -3,7 +3,7 @@
 // (the focus modes, pets, the send limits, the New Chat switch) are kept as they are.
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -102,7 +102,9 @@ function General({ back, follow, runners }: { back: React.ReactNode; follow: (on
   return (
     <div className="flex flex-col divide-y divide-border">
       <Row title="P9 docs" note="The P9 guide, on GitHub.">
-        <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
+        {/* A phone has no window bridge to open them: a plain link does. */}
+        {p9()?.openDocs ? <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
+          : <a className={buttonVariants({ variant: "outline", size: "sm" })} href="https://github.com/JudgeBreddd/P9#readme" target="_blank" rel="noreferrer">P9 docs on GitHub</a>}
       </Row>
       {s && (
         <Row title="Zoom" note="Makes everything in this window bigger or smaller.">
@@ -352,13 +354,14 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
         <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
           <DialogTitle>Settings</DialogTitle>
           <div className="flex min-h-0 gap-4">
-            <nav aria-label="Settings pages" className="flex w-36 shrink-0 flex-col gap-0.5">
+            {/* No window bridge (a phone): every page but General has nothing to set, so it shows alone. */}
+            {p9()?.chat && <nav aria-label="Settings pages" className="flex w-36 shrink-0 flex-col gap-0.5">
               {PAGES.map((n) => (
                 <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
                   {n}
                 </Button>
               ))}
-            </nav>
+            </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General back={back} follow={follow} runners={runners} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>

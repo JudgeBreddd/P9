@@ -186,3 +186,43 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   await shot(page, 'phone-next-menu');
   assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
 });
+
+test('a phone\'s Settings shows only General, with what a phone can use, and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-set-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [];
+  let watch = false; const refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => { if (watch && r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  watch = true;
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByText('Reload window').waitFor();
+  // Only General: no list of pages that would each say there is nothing to set.
+  assert.equal(await win.getByRole('navigation', { name: 'Settings pages' }).count(), 0);
+  assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
+  // The docs are a plain link (no window bridge to open them), and the old screen is the phone page.
+  const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
+  assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9#readme');
+  assert.equal(await docs.getAttribute('target'), '_blank');
+  await win.getByRole('button', { name: 'Back to the old screen' }).waitFor();
+  // The section has the window's width, not half of it beside a page list.
+  assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
+  await shot(page, 'phone-next-settings');
+  assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
+  assert.deepEqual(errors, []);
+});
