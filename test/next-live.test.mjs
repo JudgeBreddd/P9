@@ -1270,6 +1270,64 @@ test('/next: a running chat offers Steer, Queue and Interrupt for what is typed,
   assert.deepEqual(errors, []);
 });
 
+// A project's page: opened from the chat's breadcrumb, it reads the project and lists its chats.
+test('/next: the breadcrumb opens the project page, with its folder, instructions and chats, and a chat row opens that chat', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const D = '44444444-4444-4444-8444-444444444444';
+  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one\ntwo\nthree\nfour\nfive', files: [], sprints: [] };
+  await page.addInitScript(({ list, project, HISTORY }) => {
+    window.calls = [];
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return body.id === 'p1' ? { status: 200, body: { project } } : { status: 404, body: {} };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list, project, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  await box.waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  await pj.getByRole('heading', { name: 'P9 · Event Horizon' }).waitFor();
+  assert.equal(await pj.getByText('The app itself').count(), 1, 'its line');
+  assert.match(await pj.locator('[data-slot="project-folder"]').innerText(), /Work folder\s*\/work\/app/);
+  assert.equal(await pj.getByText('one\ntwo\nthree', { exact: true }).count(), 1, 'the first 3 lines of its instructions');
+  assert.equal(await box.count(), 0, 'no message box on the page');
+  assert.deepEqual(await pj.locator('[data-slot="project-chat"]').allInnerTexts().then(r => r.map(x => x.split('\n')[0])).then(r => r.sort()), ['Deploy check', 'Second in project'], 'its chats, not the one outside it nor the archived one');
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-page ' + png.toString('base64'));
+  await pj.getByRole('button', { name: 'Show 2 more lines' }).click();
+  assert.equal(await pj.getByText('one\ntwo\nthree\nfour\nfive', { exact: true }).count(), 1, 'every line once asked');
+  // A chat row opens that chat, and the page gives way to it and its message box.
+  await pj.locator('[data-slot="project-chat"]', { hasText: 'Second in project' }).click();
+  await box.waitFor();
+  assert.equal(await pj.count(), 0);
+  await page.getByText('Second in project', { exact: true }).first().waitFor();
+  assert.equal(await page.getByTitle("Open this project's page").innerText(), 'P9 · Event Horizon', 'the breadcrumb names the opened chat\'s project');
+  // New chat starts in the project.
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'New chat' }).click();
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'create' && b.project === 'p1'));
+  assert.equal(await pj.count(), 0, 'New chat closes the page');
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;

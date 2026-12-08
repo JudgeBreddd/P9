@@ -78,6 +78,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { phoneChat } from "./phone-chat.mjs"
+import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -540,6 +541,10 @@ export default function NextApp() {
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   const [page, setPage] = React.useState<FooterPage | null>(null)
+  // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
+  const [projectPage, setProjectPage] = React.useState<string | null>(null)
+  // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
+  React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
@@ -601,6 +606,7 @@ export default function NextApp() {
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
+  const readProject = React.useCallback((id: string) => (store as unknown as { readProject: (id: string) => Promise<{ status?: number; body?: { project?: never } }> }).readProject(id), [store])
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
   // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
@@ -1044,15 +1050,15 @@ export default function NextApp() {
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
     const pressed = earlierRef.current
     if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
-    else if (el && followRef.current) el.scrollTop = el.scrollHeight
+    else if (el && followRef.current && !page && !projectPage) el.scrollTop = el.scrollHeight // a page drawn in this scroller keeps its own place
   }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
   // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
   // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
   const readTopRef = React.useRef(0)
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (el && !page) el.scrollTop = followRef.current ? el.scrollHeight : readTopRef.current
-  }, [page])
+    if (el && !page && !projectPage) el.scrollTop = followRef.current ? el.scrollHeight : readTopRef.current
+  }, [page, projectPage])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -1304,6 +1310,7 @@ export default function NextApp() {
   const handleSelectThread = (id: string) => {
     store.selectChat(id)
     setPage(null)
+    setProjectPage(null)
     setMobileDrawer(null)
   }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
@@ -1666,7 +1673,13 @@ export default function NextApp() {
                 </Button>
               )}
               <div className="truncate text-[13.5px] font-medium text-foreground">
-                <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
+                {isLive && activeChat?.projectId ? (
+                  <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
+                    {activeChat.projectName}
+                  </Button>
+                ) : (
+                  <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
+                )}
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
@@ -1729,7 +1742,7 @@ export default function NextApp() {
             onScroll={(e) => {
               if (!boxOpenRef.current) setSel(null)
               const el = e.currentTarget
-              if (page) return // the page's own scroll is not where the chat was read
+              if (page || projectPage) return // the page's own scroll is not where the chat was read
               readTopRef.current = el.scrollTop
               followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
             }}
@@ -1740,7 +1753,16 @@ export default function NextApp() {
             data-slot="thread-column"
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
-            {page ? (
+            {projectPage && isLive && !page ? (
+              <ProjectPage
+                id={projectPage}
+                read={readProject}
+                chats={chats}
+                onOpenChat={handleSelectThread}
+                onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
+                onClose={() => setProjectPage(null)}
+              />
+            ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
                   <div className="text-[14px] font-medium text-foreground">{PAGE_COPY[page].title}</div>
@@ -1938,7 +1960,8 @@ export default function NextApp() {
           </div>
         )}
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
-        {snap.focus === "chat" && (
+        {/* A project's page has no message box: what is typed belongs to a chat, and the page names none. */}
+        {snap.focus === "chat" && !(projectPage && isLive && !page) && (
           <div
             data-slot="chat-dock"
             onPaste={onPasteFiles}
@@ -2165,7 +2188,7 @@ export default function NextApp() {
         <div className="flex shrink-0 items-center gap-1">
         {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
-        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
