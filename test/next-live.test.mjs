@@ -7376,3 +7376,62 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   assert.deepEqual(await page.evaluate(() => [window.fake.get().asked, window.fake.get().checks]), [['remote wrong', 'remote right'], 2]);
   assert.deepEqual(errors, []);
 });
+
+// The setup wizard's welcome screen offers a remote, as the old screen does: Connect to a remote shows the same rows as
+// Settings > Remote Connect (the ssh config's hosts, Add remote, Connect), and Hide puts them away.
+test('/next: the setup wizard\'s welcome screen connects to a remote over ssh with the Remote Connect rows', { timeout: 120000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const asked = window.asked = [], remotes = [];
+    window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: 'Ada', nextChat: true }),
+      setSettings: async s => s,
+      getStatus: async () => ({ mode: '', status: 'ok' }),
+      server: async (...a) => { if (a.length) { asked.push('server ' + a[0]); return new Promise(() => {}); }
+        return { host: null, last: null, connected: true, error: null, hosts: ['box'], remotes: [...remotes], keep: {}, noKey: [], openOn: null }; },
+      remotes: async (action, h) => { asked.push(action + ' ' + h); if (action === 'add') remotes.push(h); return { remotes: [...remotes] }; },
+      chat: async function (action) {
+        if (action === 'setup') return { status: 200, body: { workspace: '/work/mine', writable: false, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false,
+          tmux: true, dependencies: [], settingsPresent: false, found: {} } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' }] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        return new Promise(() => {});
+      } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const wiz = page.locator('[data-slot="setup-wizard"]');
+  // It opens on the folder that fails; Back is the welcome.
+  await wiz.and(page.locator('[data-step="workspace"]')).waitFor({ timeout: 15000 });
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
+  assert.match(await wiz.innerText(), /Work on a remote over ssh\?\nThis window can use P9 on another machine\. Once connected, you choose how P9 runs there: kept running, so your phone and this desktop reach it any time, or only while you are connected\. A remote with no P9 yet gets it installed when you say so\./);
+  assert.equal(await wiz.getByRole('button', { name: 'Set up this computer' }).count(), 1, 'this window can work on a remote, so the welcome\'s next is this computer');
+  assert.equal(await wiz.locator('[data-slot="settings-remote"]').count(), 0, 'the rows wait for Connect to a remote');
+  await wiz.getByRole('button', { name: 'Connect to a remote' }).click();
+  const rows = wiz.locator('[data-slot="settings-remote"]');
+  await rows.getByText('From ~/.ssh/config').waitFor();
+  // A name ssh cannot take says so; a good one joins the list, and Connect asks main to move this window there.
+  await rows.getByRole('textbox', { name: 'Remote to add' }).fill('not a host');
+  await rows.getByRole('button', { name: 'Add remote' }).click();
+  await rows.getByRole('alert').filter({ hasText: 'A remote is a Host name' }).waitFor();
+  await rows.getByRole('textbox', { name: 'Remote to add' }).fill('me@devbox');
+  await rows.getByRole('button', { name: 'Add remote' }).click();
+  await rows.getByText('Added here').waitFor();
+  assert.equal(await rows.getByRole('alert').count(), 0);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT wizard-remote ' + (await page.screenshot()).toString('base64')); }
+  await rows.getByRole('button', { name: 'Connect to me@devbox' }).click();
+  await page.waitForFunction(() => window.asked.includes('server me@devbox'));
+  await wiz.getByRole('button', { name: 'Hide' }).click();
+  await rows.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.asked), ['add me@devbox', 'server me@devbox']);
+  assert.deepEqual(errors, []);
+});
