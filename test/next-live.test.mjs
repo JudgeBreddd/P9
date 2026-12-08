@@ -7265,7 +7265,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   assert.equal(await wiz.locator('h2').innerText(), 'Admin password required');
   assert.match(await wiz.innerText(), /Step 5 of 7/);
   const tmux = wiz.locator('[data-admin="tmux"]'), sandbox = wiz.locator('[data-admin="sandbox"]');
-  assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\nsudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
+  assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\s+sudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
   // A command P9 cannot run with a password here is copied and run in your own terminal app.
   assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Run it in your own terminal app and type your password there, then Retry\./);
   // No password, then a wrong one: each says so, with no Retry beside it (Install again fixes it).
