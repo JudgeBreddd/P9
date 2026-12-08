@@ -18,6 +18,9 @@ import { FILE_PROTECTION_RISK, partOrder, WIDGETS } from '../../../packages/prot
 import { DUWOP } from './theme-picker';
 import { onLookChange } from './lib/theme';
 import { pressHold } from './press-hold.mjs';
+// The Usage tab's switch to the new Chat screen: while it is on, this page opens /next/, whose Back turns it off.
+// A "Continue on phone" link (#chat=) still opens its chat here.
+if (localStorage.getItem('p9-next-chat') === '1' && !location.hash) location.replace('/next/');
 import { csrfToken } from './csrf.mjs';
 
 type Json = Record<string, unknown>;
@@ -84,6 +87,7 @@ mountBar('terminal', { title: `<button type="button" id="pickTerminal" class="pi
 one('#termState').setAttribute('role', 'status');
 mountBar('mission', { title: 'Mission', acts: [{ id: 'refreshMission', label: 'Refresh', icon: ICON.refresh }] });
 mountBar('usage', { title: 'Usage', subId: 'usageWhen', sub: '', acts: [{ id: 'refreshUsage', label: 'Refresh', icon: ICON.refresh }] });
+one('#useNext').addEventListener('click', () => { localStorage.setItem('p9-next-chat', '1'); location.replace('/next/'); });
 // Files: one bar for the folder list and for an open file (the CSS shows one set), so #fileState, #up and #closeFile stay single elements.
 one('[data-bar="files"]').innerHTML = `<button type="button" id="up" class="back" aria-label="Up one folder" disabled>${ICON.back}</button><button type="button" id="closeFile" class="back" aria-label="Back">${ICON.back}</button>`
   + '<div class="title"><h1><span id="dirPath">Workspace</span><span id="openPath"></span></h1><small id="fileState">Not loaded</small></div><span class="sync" role="img" aria-label="Live"></span>'
