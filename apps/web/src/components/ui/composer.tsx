@@ -121,8 +121,9 @@ function Composer({
         {tags}
         {/* The text and the mark that sends it stay together: when the tags
             leave them no room on the line, both go to the next one, and the
-            mark is never left on a line of its own. */}
-        <div className={cn("flex min-w-48 flex-1 items-end gap-1", Boolean(tags) && "ml-1.5", !leading && !tags && "pl-1.5")}>
+            mark is never left on a line of its own. On a narrow screen the controls after the text (a model pick and
+            that mark) go under it, at the right, so the text keeps a usable width. */}
+        <div className={cn("flex min-w-48 flex-1 flex-wrap items-end gap-1", Boolean(tags) && "ml-1.5", !leading && !tags && "pl-1.5")}>
           <textarea
             {...textareaProps}
             ref={textarea}
@@ -152,9 +153,10 @@ function Composer({
             }}
             className={cn(
               // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
-              "scrollbar-thin max-h-50 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
+              "scrollbar-thin max-h-50 min-w-36 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
             )}
           />
+          <div className="ml-auto flex items-end gap-1">
           {trailing}
           <Button
             size="icon"
@@ -172,6 +174,7 @@ function Composer({
           >
             <Icon className={cn("size-4", stops && "size-2.5 fill-current")} />
           </Button>
+          </div>
         </div>
       </div>
     </div>

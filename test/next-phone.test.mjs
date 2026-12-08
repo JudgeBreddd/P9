@@ -140,3 +140,49 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), null);
 });
+
+test('a phone\'s /next hides what only the desktop can do, and its message box keeps its width', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-hide-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const asked = [];
+  page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // The message box: its text has most of the row, the model pick and Send go under it.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  assert.ok((await box.boundingBox()).width >= 250, 'the message box keeps a usable width at 390 px');
+  await shot(page, 'phone-next-composer');
+  // Continue on phone is the desktop's: no Phone button on the phone.
+  assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
+  // The card: no Git or Usage, in it or in its checklist, and no New macro.
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  await page.getByRole('button', { name: 'Show in this card', exact: true }).first().click();
+  const checklist = page.getByRole('menuitemcheckbox');
+  await checklist.first().waitFor();
+  const items = await checklist.allInnerTexts();
+  assert.ok(items.some((x) => /Macros/.test(x)), items.join('|'));
+  assert.ok(!items.some((x) => /^(Git|Usage)/.test(x.trim())), items.join('|'));
+  await shot(page, 'phone-next-card');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('[data-slot="usage-pace"]').count(), 0);
+  assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
+  // A chat's menu: no Pin and no Open to questions (the daemon answers a phone desktop-only).
+  await page.getByRole('button', { name: /sidebar/i }).first().click();
+  await page.getByRole('button', { name: /^More for /, includeHidden: false }).first().click({ force: true });
+  await page.getByRole('menuitem', { name: /Rename/ }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
+  assert.equal(await page.getByRole('menuitem', { name: /to questions/ }).count(), 0);
+  await shot(page, 'phone-next-menu');
+  assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
+});

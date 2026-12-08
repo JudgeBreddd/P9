@@ -392,6 +392,10 @@ type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
 const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
+// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
+// plan windows, so those sections leave its card and its checklist.
+const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
+const PHONE_OFF: CardSection[] = ["git", "usage"]
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -472,6 +476,7 @@ function makeStore(): ReturnType<typeof createSeededFakeStore> {
 export default function NextApp() {
   const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
   if (!storeRef.current) storeRef.current = makeStore()
+  const [isPhone] = React.useState(onPhone)
   const store = storeRef.current
 
   const [snap, setSnap] = React.useState(() => store.getState())
@@ -675,7 +680,7 @@ export default function NextApp() {
   const anyCard = showFiles || showArtifacts || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
-  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage")
+  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {
@@ -1238,11 +1243,11 @@ export default function NextApp() {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
+        {!isPhone && <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
+        {!isPhone && <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
         <DropdownMenuItem variant="destructive" onClick={() => setDeleting(t)}><Trash2Icon />Delete…</DropdownMenuItem>
         {snap.projects.length > 0 && <p className="px-1.5 py-1 text-[11.5px] leading-snug text-muted-foreground">It reads a project's instructions and files from its next message; its folder and files stay where they are.</p>}
       </DropdownMenuContent>
@@ -1437,7 +1442,7 @@ export default function NextApp() {
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
     const soon = (id: CardSection) => live && CARD_SOON.includes(id)
-    const on = (id: CardSection) => !cardHidden.includes(id) && !soon(id)
+    const on = (id: CardSection) => !cardHidden.includes(id) && !soon(id) && !(isPhone && PHONE_OFF.includes(id))
     const showUsage = on("usage") || on("context")
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -1450,7 +1455,7 @@ export default function NextApp() {
       <>
         <M.Group>
           <M.Label>Show in this card</M.Label>
-          {CARD_SECTIONS.map((c) => (
+          {CARD_SECTIONS.filter((c) => !(isPhone && PHONE_OFF.includes(c.id))).map((c) => (
             <M.CheckboxItem
               key={c.id}
               checked={on(c.id)}
@@ -1541,9 +1546,10 @@ export default function NextApp() {
                     macros={on("macros") ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
-                    onEdit={live ? (id) => openMacro(id) : undefined}
+                    onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
                     onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
-                    onNew={live ? () => openMacro(null) : () =>
+                    // A phone has no macro editor: the daemon saves macros only for the desktop.
+                    onNew={isPhone ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,
                         shortcut: "",
@@ -1673,7 +1679,7 @@ export default function NextApp() {
                   Resume
                 </Button>
               )}
-              {isLive && activeChat && (
+              {isLive && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
                 </Button>
