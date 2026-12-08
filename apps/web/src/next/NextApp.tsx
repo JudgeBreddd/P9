@@ -84,6 +84,7 @@ import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
+import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -747,6 +748,10 @@ export default function NextApp() {
     if (a === "never") localStorage.setItem("p9-link-ok", "1")
     openLink(href)
   }
+  // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
+  // ships with the app (only when it is this version's); Full list of changes opens the release's page.
+  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string } | null>(null)
+  React.useEffect(() => { (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, [])
   React.useEffect(() => {
     const click = (e: MouseEvent) => {
       const t = e.target as Element | null
@@ -2331,6 +2336,19 @@ export default function NextApp() {
               </DialogContent>
             </Dialog>
           ) })()}
+        <Dialog open={!!news} onOpenChange={(open) => { if (!open) setNews(null) }}>
+          <DialogContent data-slot="whats-new" showCloseButton={false} className="sm:max-w-md">
+            <DialogTitle>Updated to {news?.version}</DialogTitle>
+            {news && ((changes) => <DialogDescription render={<div />} className="text-sm text-foreground">
+              <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
+              {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+            </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
+              <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>

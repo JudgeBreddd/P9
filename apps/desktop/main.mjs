@@ -1464,9 +1464,9 @@ export async function createDesktop({ state, open } = {}) {
     else await shell.openExternal(url);
     return { opened: true };
   });
-  // D13: the window asks once at load; the answer is given once, so a reload does not show it again.
+  // D13: the window (either screen) asks once at load; the answer is given once, so a reload does not show it again.
   ipcMain.handle('p9:whats-new', (event, ...args) => {
-    if (!fromApp(event) || args.length) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length) throw new Error('ipc-sender-refused');
     const answer = whatsNew; whatsNew = null; return answer;
   });
   ipcMain.handle('p9:open-updates', async (event, ...args) => {
