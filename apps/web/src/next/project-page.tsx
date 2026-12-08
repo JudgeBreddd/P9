@@ -18,6 +18,7 @@ type Project = {
   found: boolean
   instructions?: string
   files?: { name: string; size: number }[]
+  sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
 }
 type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null }
 type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
@@ -32,6 +33,11 @@ const FILE_ERR: Record<string, string> = {
 }
 const MAX_FILE = 4 * 1024 * 1024
 const size = (n: number) => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"
+
+// A sprint's state in the old page's words (projects-view.mjs stamp).
+const day = (at: number) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" })
+const sprintState = (sp: NonNullable<Project["sprints"]>[number]) =>
+  sp.prep ? "Not started" : sp.closed ? "Closed " + day(sp.closed.at) : sp.paused ? "Paused" : "Started" + (sp.started ? " " + day(sp.started.at) : "")
 
 const STATE: Record<string, string> = { running: "Working", "needs-review": "Needs you" }
 
@@ -76,13 +82,14 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, chats, onOpenChat, onNewChat, onClose }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
   remove: (id: string) => Promise<Read>
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
+  onOpenSprint?: (lead: string) => void // missing where there is no old screen to open it on (a phone)
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -151,6 +158,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, cha
     const q = pending.current
     if (q) sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) })
   }, [])
+  // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
+  const openSprint = async (lead: string) => {
+    if (pending.current && !(await saveText(pending.current.v))) return
+    onOpenSprint?.(lead)
+  }
   // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
   const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
   const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
@@ -319,6 +331,27 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, cha
               <p className="text-sm text-muted-foreground">No chats yet. Start one with New chat.</p>
             )}
           </section>
+
+          {!!p.sprints?.length && (
+            <section aria-labelledby="pj-sprints" className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <h2 id="pj-sprints" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                  Sprints <span className="ml-1 font-normal">{p.sprints.length}</span>
+                </h2>
+                {onOpenSprint && <span className="ml-auto pr-2 text-xs text-muted-foreground">Each opens on the old screen; P9 restarts, running chats carry on.</span>}
+              </div>
+              {p.sprints.map((sp) => {
+                const inner = <>
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{sp.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{sprintState(sp)}</span>
+                </>
+                return onOpenSprint ? (
+                  <Button key={sp.lead} type="button" variant="ghost" data-slot="project-sprint" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal"
+                    title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead)}>{inner}</Button>
+                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}</div>
+              })}
+            </section>
+          )}
 
           <div>
             <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>

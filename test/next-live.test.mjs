@@ -1494,6 +1494,58 @@ test('/next: the project page lists its added files, adds them from the picker o
   assert.deepEqual(errors, []);
 });
 
+test('/next: the project page lists its sprints with each one\'s state, and a sprint opens on the old screen', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const at = Date.UTC(2026, 11, 3, 12);
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
+    sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at } }, { lead: 's-pause', title: 'Phone pass', prep: false, paused: true, started: { at } }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at } }] };
+  await page.addInitScript(({ project, LIST, HISTORY }) => {
+    window.calls = []; window.switched = [];
+    window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) }, chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { project, LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  const row = pj.locator('[data-slot="project-sprint"]');
+  await row.first().waitFor();
+  const day = await page.evaluate((at) => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }), at);
+  assert.deepEqual((await row.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim()),
+    ['Docs prep Not started', `Phase 9 Started ${day}`, 'Phone pass Paused', `Phase 8 Closed ${day}`], 'each sprint with its state, in the old page\'s words');
+  assert.match(await pj.getByRole('heading', { name: /Sprints/ }).textContent(), /Sprints\s*4/);
+  assert.match(await pj.textContent(), /Each opens on the old screen; P9 restarts, running chats carry on\./);
+  if (!process.env.GITHUB_ACTIONS) { await row.last().scrollIntoViewIfNeeded(); console.log('P9_SHOT project-sprints ' + (await page.screenshot()).toString('base64')); }
+  // A row: instructions typed a moment ago are sent first, then the sprint is written down for the old screen and P9
+  // switches to it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('one, then two');
+  await row.nth(1).click();
+  await page.waitForFunction(() => window.switched.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.switched), [[false, JSON.stringify({ project: 'p1', lead: 's-run' })]]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved before the switch, once');
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;

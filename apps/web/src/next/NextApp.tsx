@@ -612,6 +612,13 @@ export default function NextApp() {
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
+  // A sprint row on the project page: the old screen has the Sprint Setup and Sprint View, so P9 starts again there
+  // and opens that sprint (panel.mjs reads p9-open-sprint once its projects are in). Only in the app, where the switch is.
+  const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
+  const openSprint = nextChat && projectPage ? (lead: string) => {
+    localStorage.setItem("p9-open-sprint", JSON.stringify({ project: projectPage, lead }))
+    nextChat(false).catch(() => localStorage.removeItem("p9-open-sprint"))
+  } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
   // asks: every 5 s until the daemon answers; on a remote every 5 s while connected and every 1 s while not. A remote
@@ -1766,6 +1773,7 @@ export default function NextApp() {
                 remove={deleteProject}
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
+                onOpenSprint={openSprint}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
