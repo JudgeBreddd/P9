@@ -436,7 +436,7 @@ function OldScreen() {
   const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
   const [busy, setBusy] = React.useState(false)
   if (!nextChat && document.querySelector('meta[name="p9-remote"]')) return (
-    <div className="mt-4 flex items-center justify-center gap-3">
+    <div className="mt-4 flex flex-col items-center gap-1">
       <Button type="button" variant="outline" size="sm"
         onClick={() => { localStorage.removeItem("p9-next-chat"); location.replace("/phone/") }}>Back to the old screen</Button>
       <span className="text-xs text-muted-foreground">Terminal, Mission and Files are there.</span>
